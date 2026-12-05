@@ -190,7 +190,11 @@ fn a_copied_clip_pastes_at_the_playhead_on_the_selected_track() {
     let steps = r.doc.history().undo_len();
 
     r.arrange.selected_track = Some(r.tracks[1]);
-    assert_eq!(r.arrange.can_paste(r.doc.project(), &clipboard), Ok(()));
+    assert_eq!(
+        r.arrange
+            .can_paste(r.doc.project(), &clipboard, TickTime(0)),
+        Ok(())
+    );
     let o = paste(&mut r, &clipboard, 5 * BAR).unwrap();
     assert!(o.document);
     // The playhead goes to the end of the pasted clip.
@@ -273,7 +277,7 @@ fn a_paste_with_nowhere_to_go_changes_nothing_and_says_why() {
 
     let refused = |r: &mut Rig, clipboard: &Clipboard, why: PasteRefusal| {
         assert_eq!(
-            r.arrange.can_paste(r.doc.project(), clipboard),
+            r.arrange.can_paste(r.doc.project(), clipboard, TickTime(0)),
             Err(why.clone())
         );
         assert_eq!(paste(r, clipboard, 4 * BAR), Err(why));
@@ -405,7 +409,7 @@ fn a_clipboard_survives_the_system_clipboard() {
     let m = r.midi(BAR, BAR, &[60, 67]);
     r.select(&[a, m], 0);
     let copied = r.arrange.copy(r.doc.project()).unwrap();
-    let read = Clipboard::from_json(&copied.to_json()).unwrap();
+    let read = Clipboard::from_json(&copied.to_json(None)).unwrap();
     assert_eq!(read, copied);
     paste(&mut r, &read, 4 * BAR).unwrap();
     assert_eq!(r.layout().len(), 4);
@@ -440,15 +444,22 @@ fn copied_points_paste_on_the_lane_last_clicked_and_replace_what_they_cover() {
     let Content::Points(copied) = clipboard.content() else {
         panic!("{clipboard:?}");
     };
-    assert_eq!(copied.len(), 2);
+    assert_eq!(copied.points.len(), 2);
+    assert_eq!(copied.target, AutomationTarget::Pan);
     assert_eq!(clipboard.span(), TickTime(BAR - BEAT));
 
     // Nothing was clicked on the other lane yet.
-    r.arrange.lanes.focus(r.doc.project(), to);
-    assert_eq!(r.arrange.can_paste(r.doc.project(), &clipboard), Ok(()));
+    r.arrange.lanes.focus(to);
+    assert_eq!(
+        r.arrange
+            .can_paste(r.doc.project(), &clipboard, TickTime(0)),
+        Ok(())
+    );
     let o = paste(&mut r, &clipboard, 2 * BAR).unwrap();
     assert!(o.document);
-    assert_eq!(o.locate, Some(TickTime(3 * BAR - BEAT)));
+    // The playhead goes a grid step (a beat, with snapping off) past the
+    // last pasted point.
+    assert_eq!(o.locate, Some(TickTime(3 * BAR)));
     // The point inside the pasted stretch is gone; those around it stay.
     assert_eq!(
         r.points(to),
@@ -482,21 +493,22 @@ fn points_land_as_high_in_a_lane_for_something_else() {
     r.click_point(pan, 1, true);
     let clipboard = r.arrange.copy(r.doc.project()).unwrap();
 
-    r.arrange.lanes.focus(r.doc.project(), volume);
+    r.arrange.lanes.focus(volume);
     paste(&mut r, &clipboard, BAR).unwrap();
     let pasted = r.points(volume);
     let level = LaneScale::LEVEL;
     assert_eq!(pasted.len(), 2);
     assert_eq!(pasted[0].0, BAR);
     assert!(
-        (level.to_norm(pasted[0].1) - 0.75).abs() < 1e-9,
+        // Drawn levels are kept to a hundredth of a dB.
+        (level.to_norm(pasted[0].1) - 0.75).abs() < 1e-3,
         "{pasted:?}"
     );
     // The bottom of a level lane is silence.
     assert_eq!(pasted[1], (BAR + BEAT, daw_core::level::SILENCE_DB));
 
     // Back on a pan lane the values are exactly what was copied.
-    r.arrange.lanes.focus(r.doc.project(), pan);
+    r.arrange.lanes.focus(pan);
     paste(&mut r, &clipboard, 2 * BAR).unwrap();
     assert_eq!(r.points(pan)[2..], [(2 * BAR, 0.5), (2 * BAR + BEAT, -1.0)]);
 }
@@ -564,12 +576,21 @@ fn points_need_a_lane_that_shows() {
     let clipboard = r.arrange.copy(r.doc.project()).unwrap();
     let before = r.doc.project().clone();
 
-    r.arrange.lanes.clear_selection();
+    // A view no lane was worked on in has none to paste on.
+    let mut fresh = Arrange::new();
+    fresh.resize(r.doc.project(), 1000.0, 900.0);
+    fresh.snap = Snap::Off;
+    fresh.expanded = r.arrange.expanded.clone();
+    fresh.relayout(r.doc.project());
     assert_eq!(
-        r.arrange.can_paste(r.doc.project(), &clipboard),
+        fresh.can_paste(r.doc.project(), &clipboard, TickTime(0)),
         Err(PasteRefusal::NoLane)
     );
-    assert_eq!(paste(&mut r, &clipboard, BAR), Err(PasteRefusal::NoLane));
+    assert_eq!(
+        fresh.paste(&mut r.doc, &clipboard, TickTime(BAR)),
+        Err(PasteRefusal::NoLane)
+    );
+    r.arrange = fresh;
 
     // A right click between points is enough to say where Paste goes.
     let frame = r.arrange.lane_frame(r.doc.project(), lane).unwrap();
@@ -580,11 +601,208 @@ fn points_need_a_lane_that_shows() {
     r.input(Input::Press(p));
     r.input(Input::Release(p));
     assert_eq!(*r.doc.project(), before);
-    assert_eq!(r.arrange.can_paste(r.doc.project(), &clipboard), Ok(()));
+    assert_eq!(
+        r.arrange
+            .can_paste(r.doc.project(), &clipboard, TickTime(0)),
+        Ok(())
+    );
 
     // Hidden, the lane takes nothing.
     let project = r.doc.project().clone();
     r.arrange.set_expanded(&project, r.tracks[0], false);
     assert_eq!(paste(&mut r, &clipboard, BAR), Err(PasteRefusal::NoLane));
     assert_eq!(*r.doc.project(), before);
+}
+
+#[test]
+fn the_lane_stays_the_paste_target_through_undo() {
+    let mut r = Rig::new();
+    let lane = r.lane(0, AutomationTarget::Pan, &[(0, 0.0), (BEAT, 0.5)]);
+    r.click_point(lane, 1, false);
+    let (clipboard, _) = r.arrange.cut(&mut r.doc);
+    let clipboard = clipboard.unwrap();
+    let can_paste = |r: &Rig| {
+        r.arrange
+            .can_paste(r.doc.project(), &clipboard, TickTime(0))
+    };
+
+    // Undoing the cut changes the lane's points under the view.
+    r.doc.undo().unwrap();
+    r.arrange.relayout(r.doc.project());
+    assert_eq!(can_paste(&r), Ok(()));
+    paste(&mut r, &clipboard, BAR).unwrap();
+    assert_eq!(r.points(lane), [(0, 0.0), (BEAT, 0.5), (BAR, 0.5)]);
+
+    // And so does undoing a paste, and redoing one.
+    r.doc.undo().unwrap();
+    paste(&mut r, &clipboard, 2 * BAR).unwrap();
+    assert_eq!(r.points(lane), [(0, 0.0), (BEAT, 0.5), (2 * BAR, 0.5)]);
+    r.doc.undo().unwrap();
+    r.doc.redo().unwrap();
+    assert_eq!(r.points(lane), [(0, 0.0), (BEAT, 0.5), (2 * BAR, 0.5)]);
+
+    // Duplicating clips leaves it the target too.
+    let clip = r.audio(0, 0, BAR);
+    r.select(&[clip], 0);
+    r.arrange.duplicate_selection(&mut r.doc);
+    assert_eq!(can_paste(&r), Ok(()));
+
+    // Until the lane itself goes.
+    r.arrange.remove_lane(&mut r.doc, lane);
+    assert_eq!(can_paste(&r), Err(PasteRefusal::NoLane));
+}
+
+#[test]
+fn pasting_again_where_the_playhead_went_repeats_the_shape() {
+    let mut r = Rig::new();
+    let lane = r.lane(0, AutomationTarget::Pan, &[(0, -1.0), (BEAT, 1.0)]);
+    r.click_point(lane, 0, false);
+    r.click_point(lane, 1, true);
+    let clipboard = r.arrange.copy(r.doc.project()).unwrap();
+
+    let first = paste(&mut r, &clipboard, BAR).unwrap();
+    let next = first.locate.expect("a paste moves the playhead");
+    assert_eq!(next, TickTime(BAR + 2 * BEAT));
+    paste(&mut r, &clipboard, next.0).unwrap();
+    // Both ramps are whole.
+    assert_eq!(
+        r.points(lane),
+        [
+            (0, -1.0),
+            (BEAT, 1.0),
+            (BAR, -1.0),
+            (BAR + BEAT, 1.0),
+            (BAR + 2 * BEAT, -1.0),
+            (BAR + 3 * BEAT, 1.0)
+        ]
+    );
+
+    // Clips follow on end to end.
+    r.arrange.lanes.clear_selection();
+    let clip = r.audio(0, 0, BAR);
+    r.select(&[clip], 0);
+    let clips = r.arrange.copy(r.doc.project()).unwrap();
+    let first = paste(&mut r, &clips, 4 * BAR).unwrap();
+    paste(&mut r, &clips, first.locate.unwrap().0).unwrap();
+    assert_eq!(
+        r.layout(),
+        [(0, 0, BAR), (0, 4 * BAR, BAR), (0, 5 * BAR, BAR)]
+    );
+}
+
+#[test]
+fn values_are_kept_as_they_are_on_a_lane_for_the_same_thing() {
+    let mut r = Rig::new();
+    // Levels no drawn point has: between hundredths of a dB, under the
+    // fader's floor, and over its top.
+    let odd = [(0, -6.123456), (BEAT, -70.0), (2 * BEAT, 30.0)];
+    let lane = r.lane(0, AutomationTarget::Volume, &odd);
+    let other = r.lane(1, AutomationTarget::Volume, &[]);
+    for i in 0..3 {
+        r.click_point(lane, i, i > 0);
+    }
+    let clipboard = r.arrange.copy(r.doc.project()).unwrap();
+
+    r.arrange.duplicate_selection(&mut r.doc);
+    let doubled = r.points(lane);
+    assert_eq!(doubled.len(), 6);
+    for (copy, original) in doubled[3..].iter().zip(&odd) {
+        assert_eq!(copy.1, original.1);
+    }
+
+    // Another track's volume lane means the same by them, also after a
+    // trip over the system clipboard.
+    let read = Clipboard::from_json(&clipboard.to_json(None)).unwrap();
+    r.arrange.lanes.focus(other);
+    paste(&mut r, &read, BAR).unwrap();
+    assert_eq!(
+        r.points(other),
+        [
+            (BAR, -6.123456),
+            (BAR + BEAT, -70.0),
+            (BAR + 2 * BEAT, 30.0)
+        ]
+    );
+}
+
+#[test]
+fn duplicate_puts_points_on_the_next_grid_line() {
+    use daw_midi::grid::{Division, Grid};
+    let mut r = Rig::new();
+    r.arrange.snap = Snap::Fixed(Grid::new(Division::Bar));
+    let lane = r.lane(0, AutomationTarget::Pan, &[(BEAT, 0.0), (BAR + 7, 0.5)]);
+    r.click_point(lane, 0, false);
+    r.click_point(lane, 1, true);
+    r.arrange.duplicate_selection(&mut r.doc);
+    // The next bar line after the last point; the copies keep their spacing.
+    assert_eq!(
+        r.points(lane),
+        [
+            (BEAT, 0.0),
+            (BAR + 7, 0.5),
+            (2 * BAR, 0.0),
+            (3 * BAR - BEAT + 7, 0.5)
+        ]
+    );
+}
+
+#[test]
+fn nothing_pastes_before_the_start_of_the_timeline() {
+    let mut r = Rig::new();
+    let lane = r.lane(0, AutomationTarget::Pan, &[(0, 0.0)]);
+    r.click_point(lane, 0, false);
+    let points = r.arrange.copy(r.doc.project()).unwrap();
+    r.arrange.lanes.clear_selection();
+    let clip = r.audio(0, 0, BAR);
+    r.select(&[clip], 0);
+    let clips = r.arrange.copy(r.doc.project()).unwrap();
+    let before = r.doc.project().clone();
+    for clipboard in [&points, &clips] {
+        assert_eq!(
+            r.arrange
+                .can_paste(r.doc.project(), clipboard, TickTime(-1)),
+            Err(PasteRefusal::BeforeStart)
+        );
+        for at in [-1, i64::MIN] {
+            assert_eq!(paste(&mut r, clipboard, at), Err(PasteRefusal::BeforeStart));
+        }
+    }
+    assert_eq!(*r.doc.project(), before);
+    // Past its end the model refuses points as it does clips.
+    assert!(matches!(
+        paste(&mut r, &points, i64::MAX),
+        Err(PasteRefusal::Edit(_))
+    ));
+    assert_eq!(*r.doc.project(), before);
+}
+
+#[test]
+fn a_pasted_audio_clip_names_its_file_as_the_project_does() {
+    let mut r = Rig::new();
+    let dir = tempfile::tempdir().unwrap();
+    r.doc.save_as(dir.path().join("song")).unwrap();
+    let root = r.doc.bundle().expect("saved").root().to_path_buf();
+    // "take.wav" is a path inside the bundle.
+    let a = r.audio(0, 0, BAR);
+    r.select(&[a], 0);
+    let copied = r.arrange.copy(r.doc.project()).unwrap();
+    let json = copied.to_json(Some(&root));
+
+    // Back in the same project the whole path is inside the bundle again.
+    let read = Clipboard::from_json(&json).unwrap();
+    assert_eq!(read.sources().next(), Some(root.join("take.wav").as_path()));
+    paste(&mut r, &read, 2 * BAR).unwrap();
+    let ClipContent::Audio(audio) = &r.clip(r.only_selected()).content else {
+        panic!("an audio clip");
+    };
+    assert_eq!(audio.source, std::path::Path::new("take.wav"));
+
+    // In a project elsewhere it stays the whole path to the same file.
+    let mut elsewhere = Rig::new();
+    elsewhere.arrange.selected_track = Some(elsewhere.tracks[0]);
+    paste(&mut elsewhere, &read, 0).unwrap();
+    let ClipContent::Audio(audio) = &elsewhere.clip(elsewhere.only_selected()).content else {
+        panic!("an audio clip");
+    };
+    assert_eq!(audio.source, root.join("take.wav"));
 }

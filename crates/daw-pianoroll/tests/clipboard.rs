@@ -165,7 +165,7 @@ fn notes_paste_into_another_clip_and_through_the_system_clipboard() {
     let mut r = Rig::new(&two_notes(), &[]);
     r.select_all();
     let copied = r.pr.copy(r.doc.project()).unwrap();
-    let clipboard = Clipboard::from_json(&copied.to_json()).unwrap();
+    let clipboard = Clipboard::from_json(&copied.to_json(None)).unwrap();
     assert_eq!(clipboard, copied);
 
     r.pr.open(r.doc.project(), r.next);
@@ -184,10 +184,35 @@ fn notes_that_would_start_after_the_clip_are_left_out() {
     // A quarter beat before the clip's end: only the first note starts
     // inside (and may ring past the end, as a drawn note may).
     let at = Q + 4 * Q - Q / 4;
-    r.paste(&clipboard, at).unwrap();
+    let o = r.paste(&clipboard, at).unwrap();
     assert_eq!(r.notes().len(), 3);
     assert_eq!(r.notes()[2], (4 * Q - Q / 4, Q / 2, 60));
     assert_eq!(r.pr.selection.len(), 1);
+    // The playhead stops at the clip's end, where nothing more fits.
+    assert_eq!(o.locate, Some(TickTime(5 * Q)));
+    assert_eq!(r.paste(&clipboard, 5 * Q), Err(PasteRefusal::OutsideClip));
+}
+
+#[test]
+fn pasting_again_where_the_playhead_went_follows_on() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    r.select_all();
+    let clipboard = r.pr.copy(r.doc.project()).unwrap();
+    let first = r.paste(&clipboard, 3 * Q).unwrap();
+    let next = first.locate.unwrap();
+    assert_eq!(next, TickTime(3 * Q + 3 * Q / 4));
+    assert_eq!(r.pr.can_paste(r.doc.project(), &clipboard, next), Ok(()));
+    r.paste(&clipboard, next.0).unwrap();
+    assert_eq!(r.notes().len(), 6);
+    assert_eq!(r.notes()[4], (2 * Q + 3 * Q / 4, Q / 2, 60));
+
+    // Pasted over notes already there, the copies lie beside them: one
+    // step that undo takes back whole.
+    r.paste(&clipboard, Q).unwrap();
+    assert_eq!(r.notes()[..2], [(0, Q / 2, 60), (0, Q / 2, 60)]);
+    r.doc.project().validate().unwrap();
+    r.doc.undo().unwrap();
+    assert_eq!(r.notes().len(), 6);
 }
 
 #[test]
@@ -268,7 +293,7 @@ fn selected_points_come_before_the_notes() {
     let mut r = Rig::new(&two_notes(), &[(0, -1.0), (Q, 0.5), (4 * Q, 1.0)]);
     r.pr.lanes.select_point(r.doc.project(), r.pan, 1);
     let clipboard = r.pr.copy(r.doc.project()).expect("a point is selected");
-    assert!(matches!(clipboard.content(), Content::Points(p) if p.len() == 1));
+    assert!(matches!(clipboard.content(), Content::Points(p) if p.points.len() == 1));
 
     // Pasted on the lane it came from, over the point already there.
     assert_eq!(
@@ -276,7 +301,8 @@ fn selected_points_come_before_the_notes() {
         Ok(())
     );
     let o = r.paste(&clipboard, 4 * Q).unwrap();
-    assert_eq!(o.locate, Some(TickTime(4 * Q)));
+    // A grid step (a sixteenth) past the pasted point.
+    assert_eq!(o.locate, Some(TickTime(4 * Q + Q / 4)));
     assert_eq!(r.points(), [(0, -1.0), (Q, 0.5), (4 * Q, 0.5)]);
     assert_eq!(r.undo_label().as_deref(), Some("Paste Automation"));
     assert_eq!(r.notes().len(), 2);
@@ -296,11 +322,14 @@ fn selected_points_come_before_the_notes() {
     r.pr.lanes_shown = false;
     assert_eq!(r.paste(&clipboard, 0), Err(PasteRefusal::NoLane));
     r.pr.lanes_shown = true;
-    r.pr.lanes.clear_selection();
+    // Undoing what was done on the lane leaves it the paste target.
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project());
     assert_eq!(
         r.pr.can_paste(r.doc.project(), &clipboard, TickTime(0)),
-        Err(PasteRefusal::NoLane)
+        Ok(())
     );
+    assert_eq!(r.paste(&clipboard, -1), Err(PasteRefusal::BeforeStart));
 }
 
 #[test]
@@ -315,7 +344,7 @@ fn pasting_notes_leaves_the_points_and_pasting_points_the_notes() {
     assert!(!r.pr.lanes.points_selected(r.doc.project()));
     assert_eq!(r.pr.selection.len(), 2);
 
-    r.pr.lanes.focus(r.doc.project(), r.pan);
+    r.pr.lanes.focus(r.pan);
     r.paste(&points, 2 * Q).unwrap();
     assert!(r.pr.selection.is_empty());
     assert!(r.pr.lanes.points_selected(r.doc.project()));

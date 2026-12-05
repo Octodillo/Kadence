@@ -13,22 +13,32 @@
 //! are those of the originals: pasting gives every copy fresh ones (see
 //! [`renew_ids`]), since the originals are usually still in the project.
 //!
-//! An audio clip names its file as the project it came from does. A path
-//! relative to that project's bundle means the same file only there, so a
-//! front end that pastes into another project must first point such clips at
-//! the file ([`sources`](Clipboard::sources) lists them).
+//! An audio clip names its file as the project it came from does, and a
+//! path relative to that project's bundle means the same file only there.
+//! So [`to_json`](Clipboard::to_json) takes the folder such paths start
+//! from and writes whole paths, which mean the same file in any project;
+//! pasting names the file again as the project pasted into would.
+//!
+//! The constructors take what a project holds, which is valid; only
+//! [`from_json`](Clipboard::from_json) reads what may be anything.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use daw_core::time::TickTime;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ModelError;
 use crate::id::{ClipId, NoteUid};
-use crate::model::{AutomationPoint, Clip, ClipContent, Note, check_points, invalid};
+use crate::model::{
+    AutomationPoint, AutomationTarget, Clip, ClipContent, Note, check_points, invalid,
+};
 
 /// The MIME type of [`Clipboard::to_json`] on the system clipboard.
 pub const MIME_TYPE: &str = "application/x-kadence-clipboard+json";
+
+/// The most clips, notes or points [`Clipboard::from_json`] takes: far more
+/// than anyone selects, and few enough to check and paste at once.
+pub const MAX_ITEMS: usize = 1 << 16;
 
 /// What [`Envelope::format`] says, so other JSON is told apart at once.
 const FORMAT: &str = "kadence-clipboard";
@@ -57,6 +67,16 @@ pub struct CopiedPoint {
     pub height: f64,
 }
 
+/// The automation points on a clipboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CopiedPoints {
+    /// What their lane automated. A lane for the same thing takes their
+    /// values as they are; any other takes their heights.
+    pub target: AutomationTarget,
+    /// The points, in time order.
+    pub points: Vec<CopiedPoint>,
+}
+
 /// The things on a clipboard: never none of them, and counted from tick 0
 /// and row 0.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,8 +86,8 @@ pub enum Content {
     Clips(Vec<CopiedClip>),
     /// Notes of one MIDI clip, sorted as a clip keeps them.
     Notes(Vec<Note>),
-    /// Points of one automation lane, in time order.
-    Points(Vec<CopiedPoint>),
+    /// Points of one automation lane.
+    Points(CopiedPoints),
 }
 
 /// Something copied or cut, ready to paste any number of times.
@@ -125,19 +145,22 @@ impl Clipboard {
         Some(Self(Content::Notes(notes)))
     }
 
-    /// Points of one lane, each with its [height](CopiedPoint::height).
-    /// `None` without any.
-    pub fn points(points: impl IntoIterator<Item = (AutomationPoint, f64)>) -> Option<Self> {
-        let mut items: Vec<CopiedPoint> = points
+    /// Points of one lane, which automates `target`, each with its
+    /// [height](CopiedPoint::height). `None` without any.
+    pub fn points(
+        target: AutomationTarget,
+        points: impl IntoIterator<Item = (AutomationPoint, f64)>,
+    ) -> Option<Self> {
+        let mut points: Vec<CopiedPoint> = points
             .into_iter()
             .map(|(point, height)| CopiedPoint { point, height })
             .collect();
-        let first = items.iter().map(|p| p.point.tick.0).min()?;
-        for p in &mut items {
+        let first = points.iter().map(|p| p.point.tick.0).min()?;
+        for p in &mut points {
             p.point.tick.0 -= first;
         }
-        items.sort_by_key(|p| p.point.tick);
-        Some(Self(Content::Points(items)))
+        points.sort_by_key(|p| p.point.tick);
+        Some(Self(Content::Points(CopiedPoints { target, points })))
     }
 
     pub fn content(&self) -> &Content {
@@ -151,13 +174,22 @@ impl Clipboard {
         let end = match &self.0 {
             Content::Clips(c) => c.iter().map(|c| c.clip.start.0 + c.clip.length.0).max(),
             Content::Notes(n) => n.iter().map(|n| n.start.0 + n.length.0).max(),
-            Content::Points(p) => p.iter().map(|p| p.point.tick.0).max(),
+            Content::Points(p) => p.points.iter().map(|p| p.point.tick.0).max(),
         };
         TickTime(end.unwrap_or(0))
     }
 
-    /// The audio files its clips play, as their project names them. See the
-    /// module notes on pasting into another project.
+    /// How many clips, notes or points it holds: at least one.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            Content::Clips(c) => c.len(),
+            Content::Notes(n) => n.len(),
+            Content::Points(p) => p.points.len(),
+        }
+    }
+
+    /// The audio files its clips play, as they are named in it.
     pub fn sources(&self) -> impl Iterator<Item = &Path> {
         let clips = match &self.0 {
             Content::Clips(c) => c.as_slice(),
@@ -169,19 +201,42 @@ impl Clipboard {
         })
     }
 
+    /// The clipboard with each of its audio clips' files named as `name`
+    /// makes of its present name.
+    pub fn map_sources(mut self, mut name: impl FnMut(&Path) -> PathBuf) -> Self {
+        if let Content::Clips(clips) = &mut self.0 {
+            for c in clips {
+                if let ClipContent::Audio(a) = &mut c.clip.content {
+                    a.source = name(&a.source);
+                }
+            }
+        }
+        self
+    }
+
     /// The clipboard as text for the system clipboard (see [`MIME_TYPE`]).
-    pub fn to_json(&self) -> String {
+    /// `root` is the folder the project's relative audio paths start from
+    /// (its bundle), so the text names each file by its whole path and
+    /// means the same in another project. Without one, paths are written
+    /// as they are.
+    pub fn to_json(&self, root: Option<&Path>) -> String {
+        let whole = match root {
+            Some(root) => self.clone().map_sources(|source| root.join(source)),
+            None => self.clone(),
+        };
         let envelope = Envelope {
             format: FORMAT.to_owned(),
             version: VERSION,
-            content: &self.0,
+            content: &whole.0,
         };
         serde_json::to_string(&envelope).expect("clipboard content always serializes")
     }
 
     /// Reads [`to_json`](Self::to_json) text. Anything may be on the system
     /// clipboard under our type, so everything is checked as a project
-    /// file's content would be.
+    /// file's content would be, and more than [`MAX_ITEMS`] items are
+    /// refused. As in a project file, an audio clip may name any file on
+    /// this machine: it is only ever read as audio.
     pub fn from_json(text: &str) -> Result<Self, ClipboardError> {
         let malformed = |e: serde_json::Error| ClipboardError::Malformed(e.to_string());
         // The header first: another version's content need not parse.
@@ -216,18 +271,22 @@ impl Clipboard {
                 }
                 Self::notes(notes)
             }
-            Content::Points(items) => {
-                if items.iter().any(|p| !(0.0..=1.0).contains(&p.height)) {
+            Content::Points(CopiedPoints { target, points }) => {
+                if points.iter().any(|p| !(0.0..=1.0).contains(&p.height)) {
                     return Err(invalid("automation point height must be within 0..1"));
                 }
-                let mut points: Vec<AutomationPoint> =
-                    items.iter().map(|p| p.point.clone()).collect();
-                points.sort_by_key(|p| p.tick);
-                check_points(&points)?;
-                Self::points(items.into_iter().map(|p| (p.point, p.height)))
+                let mut sorted: Vec<AutomationPoint> =
+                    points.iter().map(|p| p.point.clone()).collect();
+                sorted.sort_by_key(|p| p.tick);
+                check_points(&sorted)?;
+                Self::points(target, points.into_iter().map(|p| (p.point, p.height)))
             }
         };
-        clipboard.ok_or_else(|| invalid("clipboard is empty"))
+        let clipboard = clipboard.ok_or_else(|| invalid("clipboard is empty"))?;
+        if clipboard.len() > MAX_ITEMS {
+            return Err(invalid("clipboard holds too many items"));
+        }
+        Ok(clipboard)
     }
 }
 
@@ -271,7 +330,7 @@ mod tests {
     }
 
     fn round_trip(c: &Clipboard) -> Clipboard {
-        Clipboard::from_json(&c.to_json()).expect("reads its own JSON")
+        Clipboard::from_json(&c.to_json(None)).expect("reads its own JSON")
     }
 
     #[test]
@@ -305,16 +364,20 @@ mod tests {
         assert_eq!(placed, [(0, 60), (200, 64)]);
         assert_eq!(n.span(), TickTime(300));
 
-        let p = Clipboard::points([
-            (AutomationPoint::new(TickTime(-40), 1.0), 0.25),
-            (AutomationPoint::new(TickTime(60), 2.0), 0.5),
-        ])
+        let p = Clipboard::points(
+            AutomationTarget::Pan,
+            [
+                (AutomationPoint::new(TickTime(-40), 1.0), 0.25),
+                (AutomationPoint::new(TickTime(60), 2.0), 0.5),
+            ],
+        )
         .unwrap();
-        let Content::Points(points) = p.content() else {
+        let Content::Points(copied) = p.content() else {
             panic!("points");
         };
-        assert_eq!(points[0].point.tick, TickTime(0));
-        assert_eq!(points[1].point.tick, TickTime(100));
+        assert_eq!(copied.target, AutomationTarget::Pan);
+        assert_eq!(copied.points[0].point.tick, TickTime(0));
+        assert_eq!(copied.points[1].point.tick, TickTime(100));
         assert_eq!(p.span(), TickTime(100));
     }
 
@@ -322,7 +385,7 @@ mod tests {
     fn nothing_copied_is_no_clipboard() {
         assert_eq!(Clipboard::clips([]), None);
         assert_eq!(Clipboard::notes([]), None);
-        assert_eq!(Clipboard::points([]), None);
+        assert_eq!(Clipboard::points(AutomationTarget::Volume, []), None);
     }
 
     #[test]
@@ -335,7 +398,7 @@ mod tests {
             Clipboard::clips([(0, audio_clip(0)), (1, midi_clip(PPQ, vec![note.clone()]))])
                 .unwrap(),
             Clipboard::notes([note]).unwrap(),
-            Clipboard::points([(bent, 0.75)]).unwrap(),
+            Clipboard::points(AutomationTarget::Volume, [(bent, 0.75)]).unwrap(),
         ] {
             assert_eq!(round_trip(&c), c);
         }
@@ -359,7 +422,7 @@ mod tests {
 
     /// The JSON of `c` with its first `from` replaced by `to`.
     fn tampered(c: &Clipboard, from: &str, to: &str) -> String {
-        let json = c.to_json();
+        let json = c.to_json(None);
         assert!(json.contains(from), "{json} has no {from}");
         json.replacen(from, to, 1)
     }
@@ -381,10 +444,13 @@ mod tests {
         invalid(tampered(&clips, "audio/take.wav", ""));
         invalid(tampered(&clips, "\"length\":1920", "\"length\":-5"));
 
-        let points = Clipboard::points([
-            (AutomationPoint::new(TickTime(0), 1.0), 0.5),
-            (AutomationPoint::new(TickTime(10), 1.0), 0.5),
-        ])
+        let points = Clipboard::points(
+            AutomationTarget::Pan,
+            [
+                (AutomationPoint::new(TickTime(0), 1.0), 0.5),
+                (AutomationPoint::new(TickTime(10), 1.0), 0.5),
+            ],
+        )
         .unwrap();
         invalid(tampered(&points, "\"height\":0.5", "\"height\":1.5"));
         // Two points at one time.
@@ -395,11 +461,54 @@ mod tests {
             Err(ClipboardError::Malformed(_))
         ));
 
-        for empty in ["clips", "notes", "points"] {
+        for empty in ["clips", "notes"] {
             invalid(format!(
                 r#"{{"format":"kadence-clipboard","version":1,"kind":"{empty}","items":[]}}"#
             ));
         }
+        invalid(
+            r#"{"format":"kadence-clipboard","version":1,"kind":"points","items":{"target":{"type":"pan"},"points":[]}}"#
+                .to_owned(),
+        );
+    }
+
+    #[test]
+    fn more_items_than_anyone_selects_are_refused() {
+        let note = |i: usize| Note::new(TickTime(i as i64), TickTime(1), 60, 0.5);
+        let most = Clipboard::notes((0..MAX_ITEMS).map(note)).unwrap();
+        assert_eq!(round_trip(&most).len(), MAX_ITEMS);
+        let more = Clipboard::notes((0..=MAX_ITEMS).map(note)).unwrap();
+        assert!(matches!(
+            Clipboard::from_json(&more.to_json(None)),
+            Err(ClipboardError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn json_names_audio_files_by_their_whole_path() {
+        let outside = Clip::new(
+            "o",
+            TickTime(0),
+            TickTime(PPQ),
+            ClipContent::Audio(AudioClip::new(
+                "/samples/kick.wav",
+                daw_core::time::SampleTime(0),
+            )),
+        );
+        let c = Clipboard::clips([(0, audio_clip(0)), (1, outside), (2, midi_clip(0, vec![]))])
+            .unwrap();
+        let root = Path::new("/music/song.kadence");
+        let read = Clipboard::from_json(&c.to_json(Some(root))).unwrap();
+        assert_eq!(
+            read.sources().collect::<Vec<_>>(),
+            [
+                Path::new("/music/song.kadence/audio/take.wav"),
+                Path::new("/samples/kick.wav")
+            ]
+        );
+        // Named back as the project does, it is the clipboard that was copied.
+        let back = read.map_sources(|s| s.strip_prefix(root).unwrap_or(s).to_path_buf());
+        assert_eq!(back, c);
     }
 
     #[test]

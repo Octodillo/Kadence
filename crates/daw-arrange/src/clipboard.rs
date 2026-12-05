@@ -12,21 +12,25 @@
 //!
 //! - clips go on the selected track, and clips copied from the tracks
 //!   below their topmost one on the tracks as far below it;
-//! - points go on the lane last clicked (see
-//!   [`LaneEditor::focus`](crate::LaneEditor::focus)), and replace the
-//!   points in the stretch of time they cover.
+//! - points go on the lane last worked on (see
+//!   [`LaneEditor::focused_lane`]), and replace the points in the stretch
+//!   of time they cover. On a lane for the same thing they keep their
+//!   values; on any other they sit as high as they did in their own.
 //!
 //! Every one of these is one undo step. A paste that can go nowhere changes
 //! nothing and says why in a [`PasteRefusal`].
 
 use std::collections::BTreeSet;
+use std::mem;
 use std::ops::ControlFlow;
 
 use daw_core::time::TickTime;
-use daw_model::clipboard::{Clipboard, Content, CopiedClip, CopiedPoint, renew_ids};
+use daw_model::clipboard::{Clipboard, Content, CopiedClip, CopiedPoints, renew_ids};
 use daw_model::commands::{AddClip, Batch, RemoveClip};
+use daw_model::files::source_for;
 use daw_model::{
-    AutomationPoint, Clip, ClipId, Command, Document, LaneId, ModelError, Project, TrackId,
+    AutomationPoint, AutomationTarget, Clip, ClipContent, ClipId, Command, Document, LaneId,
+    MAX_PROJECT_TICK, ModelError, Project, TrackId,
 };
 
 use crate::lane_editor::{LaneEditor, LaneFrame, LaneGrid, lane_of};
@@ -38,6 +42,8 @@ pub enum PasteRefusal {
     /// The clipboard holds what this view has no place for: notes in the
     /// arrange view, clips in the piano roll.
     NotForThisView,
+    /// The time to paste at is before the start of the timeline.
+    BeforeStart,
     /// Clips need a selected track to go on.
     NoTrackSelected,
     /// The clips came from tracks further apart than there are tracks from
@@ -50,7 +56,8 @@ pub enum PasteRefusal {
     NoClipOpen,
     /// The place to paste notes at is not inside the open clip.
     OutsideClip,
-    /// Points need a lane to go on: none was clicked, or it no longer shows.
+    /// Points need a lane to go on: none was worked on, or it no longer
+    /// shows.
     NoLane,
     /// Nothing describes the lane's range (see
     /// [`Refusal::LaneNotDescribed`]).
@@ -60,46 +67,54 @@ pub enum PasteRefusal {
     Edit(ModelError),
 }
 
+impl From<Refusal> for PasteRefusal {
+    fn from(r: Refusal) -> Self {
+        match r {
+            Refusal::Edit(e) => Self::Edit(e),
+            Refusal::LaneNotDescribed => Self::LaneNotDescribed,
+            Refusal::NoteOutsideClip => Self::OutsideClip,
+        }
+    }
+}
+
 /// What [`Arrange::cut`] and its like give back: what was cut, for the
 /// clipboard, and what that changed. Without a clipboard nothing was cut.
 pub type Cut = (Option<Clipboard>, Outcome);
 
-/// What a paste that got as far as an edit comes to: the edit's outcome with
-/// the playhead sent to `end`, where the pasted stretch ends, so pasting
-/// again carries on from there; or why the edit was refused.
-pub fn pasted(outcome: Outcome, end: TickTime) -> Result<Outcome, PasteRefusal> {
-    match outcome.error {
-        Some(Refusal::Edit(e)) => Err(PasteRefusal::Edit(e)),
-        Some(Refusal::LaneNotDescribed) => Err(PasteRefusal::LaneNotDescribed),
-        Some(Refusal::NoteOutsideClip) => Err(PasteRefusal::OutsideClip),
+/// What a paste whose edit came to `edit` returns, for a view that pastes
+/// (the piano roll is one): the outcome with the playhead sent to `next`,
+/// where a paste that follows this one belongs, or why the edit was
+/// refused.
+pub fn paste_outcome(edit: Outcome, next: TickTime) -> Result<Outcome, PasteRefusal> {
+    match edit.error {
+        Some(refusal) => Err(refusal.into()),
         None => Ok(Outcome {
-            locate: Some(end),
-            ..outcome
+            locate: Some(next.min(MAX_PROJECT_TICK)),
+            ..edit
         }),
     }
 }
 
-/// `at` plus the clipboard's span, where a paste at `at` ends.
-pub fn end_of(clipboard: &Clipboard, at: TickTime) -> TickTime {
-    TickTime(at.0.saturating_add(clipboard.span().0))
+/// `Err` for a paste at `at` if that is before the start of the timeline.
+pub fn check_paste_time(at: TickTime) -> Result<(), PasteRefusal> {
+    if at.0 < 0 {
+        Err(PasteRefusal::BeforeStart)
+    } else {
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Automation points
 
-/// Why copies of points are being put on a lane.
-#[derive(Copy, Clone)]
-enum PointsEdit {
-    Paste,
-    Duplicate,
-}
-
-impl PointsEdit {
-    fn label(&self) -> &'static str {
-        match self {
-            Self::Paste => "Paste Automation",
-            Self::Duplicate => "Duplicate Automation",
-        }
+/// Whether lanes for `a` and `b` give their values the same meaning, so a
+/// point of one can go on the other as it is: both a track's volume, say.
+/// Two parameters do only if they are the same one.
+fn same_values(a: AutomationTarget, b: AutomationTarget) -> bool {
+    use AutomationTarget::DeviceParam;
+    match (a, b) {
+        (DeviceParam { .. }, DeviceParam { .. }) => a == b,
+        _ => mem::discriminant(&a) == mem::discriminant(&b),
     }
 }
 
@@ -111,6 +126,7 @@ impl LaneEditor {
         let (lane, selected) = self.selection(project)?;
         let (_, l) = lane_of(project, *lane)?;
         Clipboard::points(
+            l.target,
             selected
                 .iter()
                 .filter_map(|&i| l.points.get(i))
@@ -129,27 +145,43 @@ impl LaneEditor {
         (o.error.is_none().then_some(clipboard), o)
     }
 
-    /// Puts `points` on `lane`, drawn in `frame` (`None` if it doesn't
-    /// show), the first of them at `at`, and selects them. They replace the
-    /// lane's points from `at` to the last of them, so the stretch plays as
-    /// it did where it was copied. A point from a lane for something else
-    /// lands as high in this one as it was in its own.
+    /// The lane a paste of points goes to and its frame, which `frame_of`
+    /// gives if the lane shows.
+    pub fn paste_target(
+        &self,
+        frame_of: impl FnOnce(LaneId) -> Option<LaneFrame>,
+    ) -> Result<(LaneId, LaneFrame), PasteRefusal> {
+        let lane = self.focused_lane().ok_or(PasteRefusal::NoLane)?;
+        let frame = frame_of(lane).ok_or(PasteRefusal::NoLane)?;
+        if frame.editable() {
+            Ok((lane, frame))
+        } else {
+            Err(PasteRefusal::LaneNotDescribed)
+        }
+    }
+
+    /// Puts `copied` on `lane`, drawn in `frame`, the first of them at
+    /// `at`, and selects them. They replace the lane's points from `at` to
+    /// the last of them, so the stretch plays as it did where it was
+    /// copied. Points from a lane for something else land as high in this
+    /// one as they were in their own. The outcome's `locate` is one step of
+    /// `grid` after the last point, where pasting again repeats the shape.
     pub fn paste_points(
         &mut self,
         doc: &mut Document,
-        frame: Option<&LaneFrame>,
+        frame: &LaneFrame,
+        grid: &LaneGrid,
         lane: LaneId,
-        points: &[CopiedPoint],
+        copied: &CopiedPoints,
         at: TickTime,
     ) -> Result<Outcome, PasteRefusal> {
-        let frame = frame.ok_or(PasteRefusal::NoLane)?;
+        check_paste_time(at)?;
         if !frame.editable() {
             return Err(PasteRefusal::LaneNotDescribed);
         }
-        let end =
-            at.0.saturating_add(points.last().map_or(0, |p| p.point.tick.0));
-        let o = self.put_points(doc, frame, lane, points, at, PointsEdit::Paste);
-        pasted(o, TickTime(end))
+        let label = "Paste Automation";
+        let (o, last) = self.put_points(doc, frame, lane, copied, at, label)?;
+        paste_outcome(o, grid.after(frame, last))
     }
 
     /// Copies the selected points to one grid step after the last of them
@@ -168,70 +200,73 @@ impl LaneEditor {
         let (Some(frame), Some(clipboard)) = (frame, self.copy_points(doc.project(), frame)) else {
             return Outcome::view();
         };
-        let Content::Points(points) = clipboard.content() else {
+        let (Content::Points(copied), Some(last)) = (
+            clipboard.content(),
+            lane_of(doc.project(), lane).and_then(|(_, l)| l.points.get(*selected.last()?)),
+        ) else {
             return Outcome::view();
         };
-        let last = lane_of(doc.project(), lane)
-            .and_then(|(_, l)| l.points.get(*selected.last()?))
-            .map_or(TickTime(0), |p| p.tick);
-        let at = grid.snap.next(last, frame.view.px_per_tick(), &grid.meter);
-        self.put_points(doc, frame, lane, points, at, PointsEdit::Duplicate)
+        let at = grid.after(frame, last.tick);
+        let label = "Duplicate Automation";
+        match self.put_points(doc, frame, lane, copied, at, label) {
+            Ok((o, _)) => o,
+            Err(_) => Outcome::view(),
+        }
     }
 
+    /// Replaces `lane`'s points from `at` on with `copied` as the edit
+    /// `label`. Returns what that did and where the last of them went.
     fn put_points(
         &mut self,
         doc: &mut Document,
         frame: &LaneFrame,
         lane: LaneId,
-        copied: &[CopiedPoint],
+        copied: &CopiedPoints,
         at: TickTime,
-        edit: PointsEdit,
-    ) -> Outcome {
-        self.end_drag(doc);
-        let (Some((_, l)), Some(last)) = (lane_of(doc.project(), lane), copied.last()) else {
-            return Outcome::view();
-        };
-        let placed = |p: &CopiedPoint| AutomationPoint {
-            tick: TickTime(at.0.saturating_add(p.point.tick.0)),
-            value: frame.scale.at_height(p.height, p.point.value),
-            ..p.point.clone()
-        };
-        let covered = at..=placed(last).tick;
-        let before = l.points.partition_point(|p| p.tick < *covered.start());
-        let after = l.points.partition_point(|p| p.tick <= *covered.end());
+        label: &str,
+    ) -> Result<(Outcome, TickTime), PasteRefusal> {
+        let (_, l) = lane_of(doc.project(), lane).ok_or(PasteRefusal::NoLane)?;
+        let as_they_are = same_values(copied.target, l.target);
+        let placed: Vec<AutomationPoint> = copied
+            .points
+            .iter()
+            .map(|p| AutomationPoint {
+                tick: TickTime(at.0.saturating_add(p.point.tick.0)),
+                value: if as_they_are {
+                    p.point.value
+                } else {
+                    frame.scale.snap(frame.scale.from_norm(p.height))
+                },
+                ..p.point.clone()
+            })
+            .collect();
+        let last = placed.last().map_or(at, |p| p.tick);
+        let before = l.points.partition_point(|p| p.tick < at);
+        let after = l.points.partition_point(|p| p.tick <= last);
         let mut points = l.points[..before].to_vec();
-        points.extend(copied.iter().map(placed));
+        points.extend(placed);
         let selected: BTreeSet<usize> = (before..points.len()).collect();
         points.extend_from_slice(&l.points[after..]);
-        self.replace_points(doc, lane, points, selected, edit.label())
+        let o = self.replace_points(doc, lane, points, selected, label);
+        Ok((o, last))
     }
 }
 
 // ---------------------------------------------------------------------------
 // The arrange view
 
-/// Why copies of clips are being added.
-#[derive(Copy, Clone)]
-enum ClipsEdit {
-    Paste,
-    Duplicate,
-}
-
-impl ClipsEdit {
-    fn label(&self) -> &'static str {
-        match self {
-            Self::Paste => "Paste",
-            Self::Duplicate => "Duplicate",
-        }
-    }
-}
-
 impl Arrange {
+    /// The frame of the lane points are selected on, as it was last laid
+    /// out (for reading; edits lay the rows out afresh first).
+    fn points_frame(&self, project: &Project) -> Option<LaneFrame> {
+        self.lane_frame(project, self.lanes.selected_lane()?)
+    }
+
     /// The selection for the clipboard: the selected automation points, or
     /// else the selected clips. `None` with nothing selected.
-    pub fn copy(&mut self, project: &Project) -> Option<Clipboard> {
+    pub fn copy(&self, project: &Project) -> Option<Clipboard> {
         if self.lanes.points_selected(project) {
-            let frame = self.selected_frame(project);
+            let frame = self.points_frame(project);
             return self.lanes.copy_points(project, frame.as_ref());
         }
         self.copy_clips(project)
@@ -290,26 +325,33 @@ impl Arrange {
         Outcome::from_result(r)
     }
 
-    /// Whether [`paste`](Self::paste) of `clipboard` would have somewhere to
-    /// go, for enabling the action; `Err` says why not.
+    /// Whether [`paste`](Self::paste) of `clipboard` at `at` has somewhere
+    /// to go, for enabling the action; `Err` says why not. (The model may
+    /// still refuse the edit itself.)
     pub fn can_paste(
-        &mut self,
+        &self,
         project: &Project,
         clipboard: &Clipboard,
+        at: TickTime,
     ) -> Result<(), PasteRefusal> {
         match clipboard.content() {
+            Content::Notes(_) => return Err(PasteRefusal::NotForThisView),
             Content::Clips(clips) => {
-                Self::clip_tracks(project, self.paste_row(project)?, clips).map(|_| ())
+                Self::clip_tracks(project, self.paste_row(project)?, clips)?;
             }
-            Content::Notes(_) => Err(PasteRefusal::NotForThisView),
-            Content::Points(_) => self.paste_lane(project).map(|_| ()),
+            Content::Points(_) => {
+                self.lanes
+                    .paste_target(|lane| self.lane_frame(project, lane))?;
+            }
         }
+        check_paste_time(at)
     }
 
     /// Pastes `clipboard` with its earliest item at `at` (the playhead) and
     /// selects what was pasted: clips from the selected track down, points
-    /// on the lane last clicked. The outcome's `locate` is where the pasted
-    /// stretch ends, so the next paste follows on.
+    /// on the lane last worked on. The outcome's `locate` is where a paste
+    /// that follows this one belongs: the end of the pasted clips, or a
+    /// grid step after the last pasted point.
     pub fn paste(
         &mut self,
         doc: &mut Document,
@@ -317,19 +359,26 @@ impl Arrange {
         at: TickTime,
     ) -> Result<Outcome, PasteRefusal> {
         self.end_drag(doc);
+        self.relayout(doc.project());
+        self.can_paste(doc.project(), clipboard, at)?;
         match clipboard.content() {
+            Content::Notes(_) => Err(PasteRefusal::NotForThisView),
             Content::Clips(clips) => {
                 let project = doc.project();
                 let tracks = Self::clip_tracks(project, self.paste_row(project)?, clips)?;
-                let o = self.add_clips(doc, &tracks, clips, at, ClipsEdit::Paste);
-                pasted(o, end_of(clipboard, at))
+                let label = "Paste";
+                let o = self.add_clips(doc, &tracks, clips, at, label);
+                paste_outcome(o, TickTime(at.0.saturating_add(clipboard.span().0)))
             }
-            Content::Notes(_) => Err(PasteRefusal::NotForThisView),
             Content::Points(points) => {
-                let (lane, frame) = self.paste_lane(doc.project())?;
+                let project = doc.project();
+                let (lane, frame) = self
+                    .lanes
+                    .paste_target(|lane| self.lane_frame(project, lane))?;
+                let grid = self.lane_grid(project);
                 let o = self
                     .lanes
-                    .paste_points(doc, Some(&frame), lane, points, at)?;
+                    .paste_points(doc, &frame, &grid, lane, points, at)?;
                 // Clips and points aren't selected together.
                 self.selection.clear();
                 Ok(o)
@@ -365,8 +414,9 @@ impl Arrange {
         // of the originals.
         match Self::clip_tracks(project, top, clips) {
             Ok(tracks) => {
-                let at = end_of(&clipboard, first);
-                self.add_clips(doc, &tracks, clips, at, ClipsEdit::Duplicate)
+                let at = TickTime(first.0.saturating_add(clipboard.span().0));
+                let label = "Duplicate";
+                self.add_clips(doc, &tracks, clips, at, label)
             }
             Err(_) => Outcome::default(),
         }
@@ -402,27 +452,17 @@ impl Arrange {
             .collect()
     }
 
-    /// The lane points would be pasted on, and its frame.
-    fn paste_lane(&mut self, project: &Project) -> Result<(LaneId, LaneFrame), PasteRefusal> {
-        let lane = self.lanes.selected_lane().ok_or(PasteRefusal::NoLane)?;
-        let frame = self.selected_frame(project).ok_or(PasteRefusal::NoLane)?;
-        if frame.editable() {
-            Ok((lane, frame))
-        } else {
-            Err(PasteRefusal::LaneNotDescribed)
-        }
-    }
-
     /// Adds a copy of each of `clips` to the track at the same place in
-    /// `tracks`, the earliest of them at `at`, as one undo step, and
-    /// selects the copies.
+    /// `tracks`, the earliest of them at `at`, as the one undo step
+    /// `label`, and selects the copies. An audio file is named as this
+    /// project names it: by its place in the bundle if it is inside.
     fn add_clips(
         &mut self,
         doc: &mut Document,
         tracks: &[TrackId],
         clips: &[CopiedClip],
         at: TickTime,
-        edit: ClipsEdit,
+        label: &str,
     ) -> Outcome {
         let copies: Vec<(TrackId, Clip)> = tracks
             .iter()
@@ -431,6 +471,9 @@ impl Arrange {
                 let mut copy = c.clip.clone();
                 renew_ids(&mut copy);
                 copy.start = TickTime(at.0.saturating_add(c.clip.start.0));
+                if let ClipContent::Audio(a) = &mut copy.content {
+                    a.source = source_for(&a.source, doc.bundle());
+                }
                 (track, copy)
             })
             .collect();
@@ -440,10 +483,11 @@ impl Arrange {
             .map(|(track, copy)| Box::new(AddClip::new(track, copy)) as Box<dyn Command>)
             .collect();
         doc.seal();
-        let r = doc.execute(Batch::new(edit.label(), items)).map(|_| ());
+        let r = doc.execute(Batch::new(label, items)).map(|_| ());
         doc.seal();
         if r.is_ok() {
             self.selection = ids;
+            // Clips and points aren't selected together.
             self.lanes.clear_selection();
         }
         Outcome::from_result(r)

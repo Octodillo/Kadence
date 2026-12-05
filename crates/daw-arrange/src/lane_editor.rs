@@ -23,7 +23,8 @@ use daw_core::time::TickTime;
 use daw_midi::grid::Meter;
 use daw_model::commands::{Batch, LaneField, SetLane};
 use daw_model::{
-    AutomationLane, AutomationPoint, Command, Document, LaneId, MAX_CURVE, Project, Track,
+    AutomationLane, AutomationPoint, Command, Document, LaneId, MAX_CURVE, MAX_PROJECT_TICK,
+    Project, Track,
 };
 
 use crate::automation::{LaneScale, PointShape};
@@ -56,6 +57,14 @@ impl LaneGrid {
         } else {
             self.snap.apply(tick, frame.view.px_per_tick(), &self.meter)
         }
+    }
+
+    /// One grid step after `tick` at `frame`'s zoom (a beat with snapping
+    /// off): where what follows a point at `tick` goes.
+    pub(crate) fn after(&self, frame: &LaneFrame, tick: TickTime) -> TickTime {
+        // Within the timeline, so the step can't run off the numbers.
+        let tick = tick.clamp(TickTime(0), MAX_PROJECT_TICK);
+        self.snap.next(tick, frame.view.px_per_tick(), &self.meter)
     }
 }
 
@@ -219,6 +228,10 @@ pub struct LaneEditor {
     /// The selected lane's points when the selection was last set or
     /// edited here.
     seen: Vec<AutomationPoint>,
+    /// The lane last worked on, which a paste goes to. Unlike the
+    /// selection it outlives changes to the lane's points (an undo, say):
+    /// it names no points.
+    focus: Option<LaneId>,
     drag: Option<LaneDrag>,
 }
 
@@ -254,6 +267,7 @@ impl LaneEditor {
     /// Selects only point `index` of `lane`.
     pub fn select_point(&mut self, project: &Project, lane: LaneId, index: usize) {
         self.selection = Some((lane, BTreeSet::from([index])));
+        self.focus = Some(lane);
         self.saw(project);
     }
 
@@ -261,17 +275,25 @@ impl LaneEditor {
         self.selection = None;
     }
 
-    /// Makes `lane` the one a paste goes to, with none of its points
-    /// selected: what a click on it does, without the point a click adds.
-    pub fn focus(&mut self, project: &Project, lane: LaneId) {
-        self.selection = Some((lane, BTreeSet::new()));
-        self.saw(project);
+    /// Makes `lane` the one a paste goes to, as a press on it does.
+    pub fn focus(&mut self, lane: LaneId) {
+        self.focus = Some(lane);
     }
 
-    /// Drops the selection if it is on a lane `gone` says no longer shows.
+    /// The lane a paste goes to: the one last pressed, selected on or
+    /// pasted to, whether or not it still shows.
+    pub fn focused_lane(&self) -> Option<LaneId> {
+        self.focus
+    }
+
+    /// Drops the selection and the paste target if they are on a lane
+    /// `gone` says no longer shows.
     pub fn forget_lanes(&mut self, gone: impl Fn(LaneId) -> bool) {
         if self.selection.as_ref().is_some_and(|(l, _)| gone(*l)) {
             self.selection = None;
+        }
+        if self.focus.is_some_and(gone) {
+            self.focus = None;
         }
     }
 
@@ -348,6 +370,7 @@ impl LaneEditor {
             self.selection = None;
             return Outcome::refused(Refusal::LaneNotDescribed);
         }
+        self.focus = Some(lane);
         // The selection belongs to one lane.
         if self.selection.as_ref().is_some_and(|(l, _)| *l != lane) {
             self.selection = None;
@@ -355,16 +378,10 @@ impl LaneEditor {
         let selected =
             |e: &Self, i: usize| e.selection.as_ref().is_some_and(|(_, s)| s.contains(&i));
         if p.button == Button::Right {
-            match point {
-                Some(i) if !selected(self, i) => {
-                    self.selection = Some((lane, BTreeSet::from([i])));
-                }
-                Some(_) => {}
-                // The menu's Paste goes to this lane.
-                None => {
-                    self.selection
-                        .get_or_insert_with(|| (lane, BTreeSet::new()));
-                }
+            if let Some(i) = point
+                && !selected(self, i)
+            {
+                self.selection = Some((lane, BTreeSet::from([i])));
             }
             return Outcome::view();
         }
@@ -559,8 +576,8 @@ impl LaneEditor {
 
     /// The selected points, to be changed by a command, if there are any
     /// and their lane's `frame` shows and is editable. Otherwise the
-    /// selection is dropped (unless it is only the lane a paste goes to)
-    /// and the outcome says why nothing changed.
+    /// outcome says why nothing changed, and a selection that can't be
+    /// changed is dropped.
     pub(crate) fn editable_selection(
         &mut self,
         project: &Project,
@@ -602,8 +619,7 @@ impl LaneEditor {
     }
 
     /// Takes the selected points out of their lane, as an edit called
-    /// `label` if it has a name of its own. The lane stays the one a paste
-    /// goes to.
+    /// `label` if it has a name of its own.
     pub(crate) fn remove_points(
         &mut self,
         doc: &mut Document,
@@ -615,8 +631,8 @@ impl LaneEditor {
             ControlFlow::Continue(s) => s,
             ControlFlow::Break(o) => return o,
         };
+        self.selection = None;
         let Some((_, l)) = lane_of(doc.project(), lane) else {
-            self.selection = None;
             return Outcome::view();
         };
         let points: Vec<AutomationPoint> = l
@@ -626,17 +642,14 @@ impl LaneEditor {
             .filter(|(i, _)| !sel.contains(i))
             .map(|(_, p)| p.clone())
             .collect();
-        let o = if points.len() == l.points.len() {
-            Outcome::view()
-        } else {
-            commit_points(doc, lane, points, label)
-        };
-        self.focus(doc.project(), lane);
-        o
+        if points.len() == l.points.len() {
+            return Outcome::view();
+        }
+        commit_points(doc, lane, points, label)
     }
 
-    /// Sets `lane`'s points to `points` as the edit `label` and selects
-    /// those at `selected`.
+    /// Sets `lane`'s points to `points` as the edit `label`, selects those
+    /// at `selected` and makes the lane the one a paste goes to.
     pub(crate) fn replace_points(
         &mut self,
         doc: &mut Document,
@@ -649,6 +662,7 @@ impl LaneEditor {
         let o = commit_points(doc, lane, points, Some(label));
         if o.error.is_none() {
             self.selection = Some((lane, selected));
+            self.focus = Some(lane);
             self.saw(doc.project());
         }
         o
