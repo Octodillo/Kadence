@@ -12,6 +12,7 @@
 pub mod bundle;
 mod carry;
 pub mod change;
+pub mod clipboard;
 pub mod command;
 pub mod commands;
 pub mod document;
@@ -25,6 +26,7 @@ pub mod undo;
 
 pub use bundle::{Bundle, FORMAT_NAME, Link, SCHEMA_VERSION};
 pub use change::{Change, ChangeSet};
+pub use clipboard::Clipboard;
 pub use command::Command;
 pub use document::Document;
 pub use error::{FormatError, ModelError};

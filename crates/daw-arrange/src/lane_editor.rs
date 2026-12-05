@@ -21,7 +21,7 @@ use std::ops::ControlFlow;
 
 use daw_core::time::TickTime;
 use daw_midi::grid::Meter;
-use daw_model::commands::{LaneField, SetLane};
+use daw_model::commands::{Batch, LaneField, SetLane};
 use daw_model::{
     AutomationLane, AutomationPoint, Command, Document, LaneId, MAX_CURVE, Project, Track,
 };
@@ -261,6 +261,13 @@ impl LaneEditor {
         self.selection = None;
     }
 
+    /// Makes `lane` the one a paste goes to, with none of its points
+    /// selected: what a click on it does, without the point a click adds.
+    pub fn focus(&mut self, project: &Project, lane: LaneId) {
+        self.selection = Some((lane, BTreeSet::new()));
+        self.saw(project);
+    }
+
     /// Drops the selection if it is on a lane `gone` says no longer shows.
     pub fn forget_lanes(&mut self, gone: impl Fn(LaneId) -> bool) {
         if self.selection.as_ref().is_some_and(|(l, _)| gone(*l)) {
@@ -348,10 +355,16 @@ impl LaneEditor {
         let selected =
             |e: &Self, i: usize| e.selection.as_ref().is_some_and(|(_, s)| s.contains(&i));
         if p.button == Button::Right {
-            if let Some(i) = point
-                && !selected(self, i)
-            {
-                self.selection = Some((lane, BTreeSet::from([i])));
+            match point {
+                Some(i) if !selected(self, i) => {
+                    self.selection = Some((lane, BTreeSet::from([i])));
+                }
+                Some(_) => {}
+                // The menu's Paste goes to this lane.
+                None => {
+                    self.selection
+                        .get_or_insert_with(|| (lane, BTreeSet::new()));
+                }
             }
             return Outcome::view();
         }
@@ -544,16 +557,17 @@ impl LaneEditor {
     // lane (`None` if it doesn't show), and change nothing on a lane that
     // doesn't show or can't be edited there.
 
-    /// The selection, to be changed by a command, if its lane's `frame`
-    /// shows and is editable. Otherwise the selection is dropped and the
-    /// outcome says why nothing changed.
-    fn editable_selection(
+    /// The selected points, to be changed by a command, if there are any
+    /// and their lane's `frame` shows and is editable. Otherwise the
+    /// selection is dropped (unless it is only the lane a paste goes to)
+    /// and the outcome says why nothing changed.
+    pub(crate) fn editable_selection(
         &mut self,
         project: &Project,
         frame: Option<&LaneFrame>,
     ) -> ControlFlow<Outcome, (LaneId, BTreeSet<usize>)> {
         self.check(project);
-        let Some(selection) = self.selection.clone() else {
+        let Some(selection) = self.selection.clone().filter(|(_, s)| !s.is_empty()) else {
             return ControlFlow::Break(Outcome::default());
         };
         match frame {
@@ -584,13 +598,25 @@ impl LaneEditor {
 
     /// Deletes the selected points.
     pub fn delete_points(&mut self, doc: &mut Document, frame: Option<&LaneFrame>) -> Outcome {
+        self.remove_points(doc, frame, None)
+    }
+
+    /// Takes the selected points out of their lane, as an edit called
+    /// `label` if it has a name of its own. The lane stays the one a paste
+    /// goes to.
+    pub(crate) fn remove_points(
+        &mut self,
+        doc: &mut Document,
+        frame: Option<&LaneFrame>,
+        label: Option<&str>,
+    ) -> Outcome {
         self.end_drag(doc);
         let (lane, sel) = match self.editable_selection(doc.project(), frame) {
             ControlFlow::Continue(s) => s,
             ControlFlow::Break(o) => return o,
         };
-        self.selection = None;
         let Some((_, l)) = lane_of(doc.project(), lane) else {
+            self.selection = None;
             return Outcome::view();
         };
         let points: Vec<AutomationPoint> = l
@@ -600,10 +626,32 @@ impl LaneEditor {
             .filter(|(i, _)| !sel.contains(i))
             .map(|(_, p)| p.clone())
             .collect();
-        if points.len() == l.points.len() {
-            return Outcome::view();
+        let o = if points.len() == l.points.len() {
+            Outcome::view()
+        } else {
+            commit_points(doc, lane, points, label)
+        };
+        self.focus(doc.project(), lane);
+        o
+    }
+
+    /// Sets `lane`'s points to `points` as the edit `label` and selects
+    /// those at `selected`.
+    pub(crate) fn replace_points(
+        &mut self,
+        doc: &mut Document,
+        lane: LaneId,
+        points: Vec<AutomationPoint>,
+        selected: BTreeSet<usize>,
+        label: &str,
+    ) -> Outcome {
+        self.end_drag(doc);
+        let o = commit_points(doc, lane, points, Some(label));
+        if o.error.is_none() {
+            self.selection = Some((lane, selected));
+            self.saw(doc.project());
         }
-        commit_points(doc, lane, points)
+        o
     }
 
     /// Gives the segments after the selected points `shape`.
@@ -630,7 +678,7 @@ impl LaneEditor {
                 shape.apply(p);
             }
         }
-        let o = commit_points(doc, lane, points);
+        let o = commit_points(doc, lane, points, None);
         self.saw(doc.project());
         o
     }
@@ -764,10 +812,21 @@ fn set_points(lane: LaneId, points: Vec<AutomationPoint>) -> Box<dyn Command> {
     })
 }
 
-/// Sets `lane`'s points as an undo step of its own.
-fn commit_points(doc: &mut Document, lane: LaneId, points: Vec<AutomationPoint>) -> Outcome {
+/// Sets `lane`'s points as an undo step of its own, named `label` if the
+/// edit is more than "Edit Automation" says.
+fn commit_points(
+    doc: &mut Document,
+    lane: LaneId,
+    points: Vec<AutomationPoint>,
+    label: Option<&str>,
+) -> Outcome {
     doc.seal();
-    let r = doc.execute_boxed(set_points(lane, points)).map(|_| ());
+    let edit = set_points(lane, points);
+    let edit = match label {
+        Some(label) => Box::new(Batch::new(label, vec![edit])),
+        None => edit,
+    };
+    let r = doc.execute_boxed(edit).map(|_| ());
     doc.seal();
     Outcome::from_result(r)
 }

@@ -32,6 +32,7 @@
 //! down, auditions its pitch: [`PianoRoll::audition`] says which note should
 //! sound, and the front end plays it through the track's instrument.
 
+mod clipboard;
 mod draw;
 pub mod lanes;
 mod view;
@@ -1143,8 +1144,14 @@ impl PianoRoll {
         self.execute(doc, glue::split_selection(id, &m, &sel, rel))
     }
 
-    /// Duplicates the selection right after itself and selects the copies.
+    /// Duplicates the selection right after itself and selects the copies:
+    /// the selected automation points, or else the selected notes.
     pub fn duplicate(&mut self, doc: &mut Document) -> Outcome {
+        if self.lanes.points_selected(doc.project()) {
+            let frame = self.selected_frame(doc.project());
+            let grid = self.lane_grid(doc.project());
+            return self.lanes.duplicate_points(doc, frame.as_ref(), &grid);
+        }
         let Some((id, m, sel, clip)) = self.selected(doc.project()) else {
             return Outcome::default();
         };
@@ -1153,14 +1160,25 @@ impl PianoRoll {
         let grid = self.grid();
         let snap = grid.as_ref().map(|g| ClipSnap::new(g, &meter, clip.start));
         let offset = edit::duplicate_offset(&notes, snap.as_ref());
-        match glue::duplicate_selection(id, &m, &sel, offset) {
-            Some((cmd, ids)) => {
-                let out = self.execute(doc, Some(cmd));
-                self.selection = ids.into_iter().collect();
-                out
-            }
-            None => outcome_view(),
+        self.add_notes(doc, glue::duplicate_selection(id, &m, &sel, offset))
+    }
+
+    /// Runs an edit that adds notes and selects them.
+    fn add_notes(
+        &mut self,
+        doc: &mut Document,
+        edit: Option<(Box<dyn Command>, Vec<NoteUid>)>,
+    ) -> Outcome {
+        let Some((cmd, ids)) = edit else {
+            return outcome_view();
+        };
+        doc.seal();
+        let out = self.execute(doc, Some(cmd));
+        doc.seal();
+        if out.error.is_none() {
+            self.selection = ids.into_iter().collect();
         }
+        out
     }
 
     /// Notes of the open clip, for tests and the front end.

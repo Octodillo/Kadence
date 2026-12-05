@@ -19,6 +19,10 @@ use crate::rows::Group;
 use crate::scene::Rect;
 use crate::{Arrange, Button, Hit, Outcome, Pointer};
 
+/// How far a value may be from the one at its height and still be taken
+/// for it (see [`LaneScale::at_height`]), as a part of the value.
+const HEIGHT_ROUNDING: f64 = 1e-9;
+
 /// How a lane maps its target's values to heights.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum LaneScale {
@@ -80,6 +84,17 @@ impl LaneScale {
             } => Stepped::new(s, min, max).snap(v),
             _ => v,
         }
+    }
+
+    /// The value of a point pasted at `height` (0 to 1) of a lane on this
+    /// scale, having had `value` where it was copied: `value` itself if
+    /// that is what sits at `height` here (it came from a lane like this
+    /// one, and going by way of the height must not round it), else the
+    /// value that does; in both cases one its target takes.
+    pub fn at_height(self, height: f64, value: f64) -> f64 {
+        let here = self.from_norm(height);
+        let same = (here - value).abs() <= HEIGHT_ROUNDING * here.abs().max(1.0);
+        self.snap(if same { value } else { here })
     }
 
     /// What `lane`, drawn along this scale, plays at `tick`: holding each
@@ -429,7 +444,7 @@ impl Arrange {
     }
 
     /// The frame of the lane points are selected on, if it shows.
-    fn selected_frame(&mut self, project: &Project) -> Option<LaneFrame> {
+    pub(crate) fn selected_frame(&mut self, project: &Project) -> Option<LaneFrame> {
         self.relayout(project);
         self.lane_frame(project, self.lanes.selected_lane()?)
     }
