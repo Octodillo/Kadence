@@ -31,10 +31,9 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use zbus::blocking::Connection;
-use zbus::blocking::connection::Builder as ConnectionBuilder;
-use zbus::blocking::proxy::Builder as ProxyBuilder;
-use zbus::proxy::CacheProperties;
+use zbus::Connection;
+use zbus::connection::Builder as ConnectionBuilder;
+use zbus::proxy::{Builder as ProxyBuilder, CacheProperties};
 
 use crate::shm::Shm;
 
@@ -86,7 +85,7 @@ const RETRIES: u32 = 3;
 /// RealtimeKit and the portal offer the same properties and method under different names.
 struct Broker {
     name: &'static str,
-    bus: fn() -> zbus::Result<ConnectionBuilder<'static>>,
+    bus: fn() -> ConnectionBuilder<'static>,
     destination: &'static str,
     path: &'static str,
     interface: &'static str,
@@ -135,25 +134,29 @@ impl From<zbus::Error> for Refusal {
 }
 
 impl Broker {
+    /// Blocks the calling thread, which runs the connection, until the broker has answered.
     fn promote(&self, thread: libc::pid_t, priority: i32) -> Result<(), Refusal> {
-        let bus = (self.bus)()?.method_timeout(BROKER_TIMEOUT).build()?;
-        self.promote_on(&bus, thread, priority)
+        zbus::block_on(async {
+            let bus = (self.bus)().method_timeout(BROKER_TIMEOUT).build().await?;
+            self.promote_on(&bus, thread, priority).await
+        })
     }
 
-    fn promote_on(
+    async fn promote_on(
         &self,
         bus: &Connection,
         thread: libc::pid_t,
         priority: i32,
     ) -> Result<(), Refusal> {
-        let proxy: zbus::blocking::Proxy<'_> = ProxyBuilder::new(bus)
-            .destination(self.destination)?
-            .path(self.path)?
-            .interface(self.interface)?
+        let proxy: zbus::Proxy<'_> = ProxyBuilder::new(bus)
+            .destination(self.destination)
+            .path(self.path)
+            .interface(self.interface)
             .cache_properties(CacheProperties::No)
-            .build()?;
-        let max_priority: i32 = proxy.get_property("MaxRealtimePriority")?;
-        let max_run: i64 = proxy.get_property("RTTimeUSecMax")?;
+            .build()
+            .await?;
+        let max_priority: i32 = proxy.get_property("MaxRealtimePriority").await?;
+        let max_run: i64 = proxy.get_property("RTTimeUSecMax").await?;
         let priority = u32::try_from(priority.min(max_priority))
             .ok()
             .filter(|p| *p > 0)
@@ -163,7 +166,9 @@ impl Broker {
         limit_realtime_run(max_run).map_err(Refusal::Os)?;
         let process = u64::from(std::process::id());
         let thread = u64::try_from(thread).unwrap_or_default();
-        proxy.call::<_, _, ()>("MakeThreadRealtimeWithPID", &(process, thread, priority))?;
+        proxy
+            .call::<_, _, ()>("MakeThreadRealtimeWithPID", &(process, thread, priority))
+            .await?;
         Ok(())
     }
 }
@@ -371,21 +376,25 @@ mod tests {
     /// serving connection to keep alive.
     fn serve(kit: FakeKit) -> (Connection, Connection) {
         let (ours, theirs) = UnixStream::pair().unwrap();
+        // The two ends shake hands with each other, so each is built on a thread of its own.
+        // Once built, zbus keeps the server answering between the test's own calls.
         let server = std::thread::spawn(move || {
-            ConnectionBuilder::async_io_unix_stream(theirs)
-                .server(zbus::Guid::generate())
-                .unwrap()
-                .p2p()
-                .serve_at(BROKERS[0].path, kit)
-                .unwrap()
-                .build()
-                .unwrap()
+            zbus::block_on(
+                ConnectionBuilder::unix_stream(theirs)
+                    .server(zbus::Guid::generate())
+                    .p2p()
+                    .serve_at(BROKERS[0].path, kit)
+                    .build(),
+            )
+            .unwrap()
         });
-        let client = ConnectionBuilder::async_io_unix_stream(ours)
-            .p2p()
-            .method_timeout(BROKER_TIMEOUT)
-            .build()
-            .unwrap();
+        let client = zbus::block_on(
+            ConnectionBuilder::unix_stream(ours)
+                .p2p()
+                .method_timeout(BROKER_TIMEOUT)
+                .build(),
+        )
+        .unwrap();
         (client, server.join().unwrap())
     }
 
@@ -412,7 +421,7 @@ mod tests {
             asked: asked.clone(),
         });
         let thread = current_thread();
-        BROKERS[0].promote_on(&bus, thread, 70).unwrap();
+        zbus::block_on(BROKERS[0].promote_on(&bus, thread, 70)).unwrap();
         // The priority is cut to the broker's maximum, and the thread is named by process.
         assert_eq!(
             *asked.lock().unwrap(),
@@ -432,9 +441,8 @@ mod tests {
             refuse: true,
             asked: asked.clone(),
         });
-        let refusal = BROKERS[0]
-            .promote_on(&bus, current_thread(), 70)
-            .unwrap_err();
+        let refusal =
+            zbus::block_on(BROKERS[0].promote_on(&bus, current_thread(), 70)).unwrap_err();
         assert!(matches!(refusal, Refusal::Bus(_)), "{refusal}");
         assert_eq!(asked.lock().unwrap().len(), 1);
     }
@@ -448,9 +456,8 @@ mod tests {
             refuse: false,
             asked: asked.clone(),
         });
-        let refusal = BROKERS[0]
-            .promote_on(&bus, current_thread(), 70)
-            .unwrap_err();
+        let refusal =
+            zbus::block_on(BROKERS[0].promote_on(&bus, current_thread(), 70)).unwrap_err();
         assert!(matches!(refusal, Refusal::NoPriority), "{refusal}");
         assert!(asked.lock().unwrap().is_empty());
     }
