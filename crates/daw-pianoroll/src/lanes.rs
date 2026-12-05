@@ -107,7 +107,7 @@ impl PianoRoll {
         self.frame_at(track, index)
     }
 
-    fn lane_grid(&self, project: &Project) -> LaneGrid {
+    pub(crate) fn lane_grid(&self, project: &Project) -> LaneGrid {
         LaneGrid {
             snap: self.snap,
             meter: self.meter(project),
@@ -224,7 +224,7 @@ impl PianoRoll {
     }
 
     /// The frame of the lane points are selected on, if it shows.
-    fn selected_frame(&self, project: &Project) -> Option<LaneFrame> {
+    pub(crate) fn selected_frame(&self, project: &Project) -> Option<LaneFrame> {
         self.lane_frame(project, self.lanes.selected_lane()?)
     }
 

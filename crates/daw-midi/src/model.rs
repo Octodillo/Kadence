@@ -332,9 +332,30 @@ pub fn duplicate_selection(
     offset: i64,
 ) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
     let notes = selected_notes(clip, selected);
-    let e = NoteEdit::new(clip_id, "Duplicate Notes").add_notes(edit::duplicate(&notes, offset));
-    let ids = e.added_ids();
-    e.into_command().map(|c| (c, ids))
+    adding(NoteEdit::new(clip_id, "Duplicate Notes").add_notes(edit::duplicate(&notes, offset)))
+}
+
+/// Adds copies of `notes`, which count from tick 0 as a clipboard's do,
+/// `at` ticks into the clip. Returns the command and the copies' IDs.
+pub fn paste_notes(
+    clip_id: ClipId,
+    notes: &[Note],
+    at: TickTime,
+) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
+    adding(NoteEdit::new(clip_id, "Paste Notes").add_notes(edit::duplicate(notes, at.0)))
+}
+
+/// Deletes the selected notes, as the edit a cut is.
+pub fn cut_selection(clip_id: ClipId, selected: &[NoteUid]) -> Option<Box<dyn Command>> {
+    NoteEdit::new(clip_id, "Cut Notes")
+        .remove_notes(selected.iter().copied())
+        .into_command()
+}
+
+/// The command of an edit that adds notes, and the IDs they will have.
+fn adding(edit: NoteEdit) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
+    let ids = edit.added_ids();
+    edit.into_command().map(|c| (c, ids))
 }
 
 /// Adds a recorded take (see [`to_clip_notes`](crate::record::to_clip_notes))

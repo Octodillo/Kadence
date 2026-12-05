@@ -912,7 +912,7 @@ impl MidiClip {
         self.notes.sort_by_key(Self::sort_key);
     }
 
-    fn sort_key(n: &Note) -> (TickTime, u8, NoteUid) {
+    pub(crate) fn sort_key(n: &Note) -> (TickTime, u8, NoteUid) {
         (n.start, n.key, n.id)
     }
 }

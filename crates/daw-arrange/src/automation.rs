@@ -429,7 +429,7 @@ impl Arrange {
     }
 
     /// The frame of the lane points are selected on, if it shows.
-    fn selected_frame(&mut self, project: &Project) -> Option<LaneFrame> {
+    pub(crate) fn selected_frame(&mut self, project: &Project) -> Option<LaneFrame> {
         self.relayout(project);
         self.lane_frame(project, self.lanes.selected_lane()?)
     }

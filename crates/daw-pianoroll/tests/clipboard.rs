@@ -1,0 +1,351 @@
+//! Copy, cut and paste in the piano roll: notes of the open clip and
+//! points of the lanes under them.
+
+use daw_arrange::{Outcome, PasteRefusal, Snap};
+use daw_core::time::{PPQ, TickTime};
+use daw_midi::NoteData;
+use daw_midi::grid::Grid;
+use daw_midi::model::new_note;
+use daw_model::clipboard::{Clipboard, Content};
+use daw_model::commands::{AddClip, AddLane, AddTrack};
+use daw_model::{
+    AutomationLane, AutomationPoint, AutomationTarget, Clip, ClipContent, ClipId, Document, LaneId,
+    MidiClip, Note, NoteUid, Project, Track, TrackKind,
+};
+use daw_pianoroll::PianoRoll;
+
+const Q: i64 = PPQ;
+
+struct Rig {
+    doc: Document,
+    pr: PianoRoll,
+    /// The open clip, from beat 1 for four beats, and one after it.
+    clip: ClipId,
+    next: ClipId,
+    pan: LaneId,
+}
+
+impl Rig {
+    /// The open clip holds `notes`; its track has a pan lane with `points`.
+    /// Sixteenth-note snapping.
+    fn new(notes: &[NoteData], points: &[(i64, f64)]) -> Self {
+        let mut doc = Document::new(Project::new("t"));
+        let track = Track::new(TrackKind::Instrument, "keys");
+        let tid = track.id;
+        doc.execute(AddTrack::new(0, track)).unwrap();
+        let mut ids = Vec::new();
+        for (start, notes) in [(Q, notes), (8 * Q, &[][..])] {
+            let mut notes: Vec<Note> = notes.iter().copied().map(new_note).collect();
+            notes.sort_by_key(|n| (n.start, n.key, n.id));
+            let clip = Clip::new(
+                "part",
+                TickTime(start),
+                TickTime(4 * Q),
+                ClipContent::Midi(MidiClip { notes }),
+            );
+            ids.push(clip.id);
+            doc.execute(AddClip::new(tid, clip)).unwrap();
+        }
+        let mut lane = AutomationLane::new(AutomationTarget::Pan);
+        lane.points = points
+            .iter()
+            .map(|&(tick, value)| AutomationPoint::new(TickTime(tick), value))
+            .collect();
+        let pan = lane.id;
+        doc.execute(AddLane { track: tid, lane }).unwrap();
+        doc.seal();
+        let mut pr = PianoRoll::new();
+        pr.snap = Snap::Fixed(Grid::note(16));
+        pr.resize(800.0, 600.0);
+        pr.open(doc.project(), ids[0]);
+        pr.sync(doc.project());
+        Self {
+            doc,
+            pr,
+            clip: ids[0],
+            next: ids[1],
+            pan,
+        }
+    }
+
+    /// The notes of `clip` as (start, length, key), in the clip's order.
+    fn notes_of(&self, clip: ClipId) -> Vec<(i64, i64, u8)> {
+        let ClipContent::Midi(m) = &self.doc.project().clip(clip).unwrap().content else {
+            panic!("a MIDI clip");
+        };
+        m.notes
+            .iter()
+            .map(|n| (n.start.0, n.length.0, n.key))
+            .collect()
+    }
+
+    fn notes(&self) -> Vec<(i64, i64, u8)> {
+        self.notes_of(self.clip)
+    }
+
+    fn ids(&self) -> Vec<NoteUid> {
+        self.pr
+            .notes(self.doc.project())
+            .iter()
+            .map(|n| n.id)
+            .collect()
+    }
+
+    fn select_all(&mut self) {
+        self.pr.select_all(self.doc.project());
+    }
+
+    fn points(&self) -> Vec<(i64, f64)> {
+        let p = self.doc.project();
+        let (track, index) = p.lane_location(self.pan).unwrap();
+        let points = &p.track(track).unwrap().automation[index].points;
+        points.iter().map(|p| (p.tick.0, p.value)).collect()
+    }
+
+    fn paste(&mut self, clipboard: &Clipboard, at: i64) -> Result<Outcome, PasteRefusal> {
+        self.pr.paste(&mut self.doc, clipboard, TickTime(at))
+    }
+
+    fn undo_label(&self) -> Option<String> {
+        self.doc.history().undo_label()
+    }
+}
+
+fn two_notes() -> [NoteData; 2] {
+    let mut soft = NoteData::new(Q / 2, Q / 4, 64, 0.3);
+    soft.channel = 9;
+    [NoteData::new(0, Q / 2, 60, 0.8), soft]
+}
+
+#[test]
+fn copied_notes_paste_at_the_playhead_inside_the_clip() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    r.select_all();
+    let originals = r.ids();
+    let clipboard = r.pr.copy(r.doc.project()).expect("notes are selected");
+    assert_eq!(clipboard.span(), TickTime(3 * Q / 4));
+    assert!(!r.doc.history().can_undo() || r.undo_label().is_some());
+    let steps = r.doc.history().undo_len();
+
+    // The clip starts at beat 1, so beat 3 on the timeline is two beats in.
+    let at = 3 * Q;
+    assert_eq!(
+        r.pr.can_paste(r.doc.project(), &clipboard, TickTime(at)),
+        Ok(())
+    );
+    let o = r.paste(&clipboard, at).unwrap();
+    assert!(o.document);
+    assert_eq!(o.locate, Some(TickTime(at + 3 * Q / 4)));
+    assert_eq!(
+        r.notes(),
+        [
+            (0, Q / 2, 60),
+            (Q / 2, Q / 4, 64),
+            (2 * Q, Q / 2, 60),
+            (2 * Q + Q / 2, Q / 4, 64)
+        ]
+    );
+    // The copies are selected, as new notes that kept everything else.
+    assert_eq!(r.pr.selection.len(), 2);
+    assert!(originals.iter().all(|id| !r.pr.selection.contains(id)));
+    let pasted = r.pr.selected_data(r.doc.project());
+    assert_eq!((pasted[1].channel, pasted[1].velocity), (9, 0.3));
+
+    assert_eq!(r.doc.history().undo_len(), steps + 1);
+    assert_eq!(r.undo_label().as_deref(), Some("Paste Notes"));
+    r.doc.undo().unwrap();
+    assert_eq!(r.notes().len(), 2);
+    r.doc.redo().unwrap();
+    assert_eq!(r.notes().len(), 4);
+    r.doc.project().validate().unwrap();
+}
+
+#[test]
+fn notes_paste_into_another_clip_and_through_the_system_clipboard() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    r.select_all();
+    let copied = r.pr.copy(r.doc.project()).unwrap();
+    let clipboard = Clipboard::from_json(&copied.to_json(None)).unwrap();
+    assert_eq!(clipboard, copied);
+
+    r.pr.open(r.doc.project(), r.next);
+    // The other clip starts at beat 8.
+    r.paste(&clipboard, 9 * Q).unwrap();
+    assert_eq!(r.notes_of(r.next), [(Q, Q / 2, 60), (Q + Q / 2, Q / 4, 64)]);
+    assert_eq!(r.notes_of(r.clip).len(), 2);
+    r.doc.project().validate().unwrap();
+}
+
+#[test]
+fn notes_that_would_start_after_the_clip_are_left_out() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    r.select_all();
+    let clipboard = r.pr.copy(r.doc.project()).unwrap();
+    // A quarter beat before the clip's end: only the first note starts
+    // inside (and may ring past the end, as a drawn note may).
+    let at = Q + 4 * Q - Q / 4;
+    let o = r.paste(&clipboard, at).unwrap();
+    assert_eq!(r.notes().len(), 3);
+    assert_eq!(r.notes()[2], (4 * Q - Q / 4, Q / 2, 60));
+    assert_eq!(r.pr.selection.len(), 1);
+    // The playhead stops at the clip's end, where nothing more fits.
+    assert_eq!(o.locate, Some(TickTime(5 * Q)));
+    assert_eq!(r.paste(&clipboard, 5 * Q), Err(PasteRefusal::OutsideClip));
+}
+
+#[test]
+fn pasting_again_where_the_playhead_went_follows_on() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    r.select_all();
+    let clipboard = r.pr.copy(r.doc.project()).unwrap();
+    let first = r.paste(&clipboard, 3 * Q).unwrap();
+    let next = first.locate.unwrap();
+    assert_eq!(next, TickTime(3 * Q + 3 * Q / 4));
+    assert_eq!(r.pr.can_paste(r.doc.project(), &clipboard, next), Ok(()));
+    r.paste(&clipboard, next.0).unwrap();
+    assert_eq!(r.notes().len(), 6);
+    assert_eq!(r.notes()[4], (2 * Q + 3 * Q / 4, Q / 2, 60));
+
+    // Pasted over notes already there, the copies lie beside them: one
+    // step that undo takes back whole.
+    r.paste(&clipboard, Q).unwrap();
+    assert_eq!(r.notes()[..2], [(0, Q / 2, 60), (0, Q / 2, 60)]);
+    r.doc.project().validate().unwrap();
+    r.doc.undo().unwrap();
+    assert_eq!(r.notes().len(), 6);
+}
+
+#[test]
+fn notes_need_an_open_clip_under_the_playhead() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    r.select_all();
+    let clipboard = r.pr.copy(r.doc.project()).unwrap();
+    let before = r.doc.project().clone();
+    let steps = r.doc.history().undo_len();
+
+    // Before the clip, at its end and after it.
+    for at in [0, Q - 1, 5 * Q, 9 * Q] {
+        assert_eq!(
+            r.pr.can_paste(r.doc.project(), &clipboard, TickTime(at)),
+            Err(PasteRefusal::OutsideClip)
+        );
+        assert_eq!(r.paste(&clipboard, at), Err(PasteRefusal::OutsideClip));
+    }
+    // Clips belong in the arrange view.
+    let clip = (**r.doc.project().clip(r.clip).unwrap()).clone();
+    let clips = Clipboard::clips([(0, clip)]).unwrap();
+    assert_eq!(r.paste(&clips, 2 * Q), Err(PasteRefusal::NotForThisView));
+
+    r.pr.clip = None;
+    assert_eq!(r.paste(&clipboard, 2 * Q), Err(PasteRefusal::NoClipOpen));
+    assert_eq!(r.pr.copy(r.doc.project()), None);
+
+    assert_eq!(*r.doc.project(), before);
+    assert_eq!(r.doc.history().undo_len(), steps);
+}
+
+#[test]
+fn cut_takes_the_notes_and_pastes_them_back() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    let first = r.ids()[0];
+    r.pr.selection.insert(first);
+    let (clipboard, o) = r.pr.cut(&mut r.doc);
+    let clipboard = clipboard.expect("a note was cut");
+    assert!(o.document);
+    assert_eq!(r.notes(), [(Q / 2, Q / 4, 64)]);
+    assert!(r.pr.selection.is_empty());
+    assert_eq!(r.undo_label().as_deref(), Some("Cut Notes"));
+
+    // Nothing is selected now: nothing to cut or copy.
+    let steps = r.doc.history().undo_len();
+    assert_eq!(r.pr.cut(&mut r.doc), (None, Outcome::default()));
+    assert_eq!(r.pr.copy(r.doc.project()), None);
+    assert_eq!(r.doc.history().undo_len(), steps);
+
+    r.paste(&clipboard, 4 * Q).unwrap();
+    assert_eq!(r.notes(), [(Q / 2, Q / 4, 64), (3 * Q, Q / 2, 60)]);
+    // The cut and the paste are a step each.
+    r.doc.undo().unwrap();
+    r.doc.undo().unwrap();
+    assert_eq!(r.notes().len(), 2);
+    assert_eq!(r.ids()[0], first);
+}
+
+#[test]
+fn duplicate_still_follows_the_selection_on_the_grid() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    r.select_all();
+    let o = r.pr.duplicate(&mut r.doc);
+    assert!(o.document);
+    // The two notes span three quarters of a beat, which is on the grid.
+    assert_eq!(
+        r.notes()[2..],
+        [(3 * Q / 4, Q / 2, 60), (5 * Q / 4, Q / 4, 64)]
+    );
+    assert_eq!(r.pr.selection.len(), 2);
+    assert_eq!(r.undo_label().as_deref(), Some("Duplicate Notes"));
+    r.doc.undo().unwrap();
+    assert_eq!(r.notes().len(), 2);
+}
+
+#[test]
+fn selected_points_come_before_the_notes() {
+    let mut r = Rig::new(&two_notes(), &[(0, -1.0), (Q, 0.5), (4 * Q, 1.0)]);
+    r.pr.lanes.select_point(r.doc.project(), r.pan, 1);
+    let clipboard = r.pr.copy(r.doc.project()).expect("a point is selected");
+    assert!(matches!(clipboard.content(), Content::Points(p) if p.points.len() == 1));
+
+    // Pasted on the lane it came from, over the point already there.
+    assert_eq!(
+        r.pr.can_paste(r.doc.project(), &clipboard, TickTime(0)),
+        Ok(())
+    );
+    let o = r.paste(&clipboard, 4 * Q).unwrap();
+    // A grid step (a sixteenth) past the pasted point.
+    assert_eq!(o.locate, Some(TickTime(4 * Q + Q / 4)));
+    assert_eq!(r.points(), [(0, -1.0), (Q, 0.5), (4 * Q, 0.5)]);
+    assert_eq!(r.undo_label().as_deref(), Some("Paste Automation"));
+    assert_eq!(r.notes().len(), 2);
+
+    // Cut takes the pasted point, which is the selected one.
+    let (cut, _) = r.pr.cut(&mut r.doc);
+    assert!(cut.is_some());
+    assert_eq!(r.points(), [(0, -1.0), (Q, 0.5)]);
+
+    // Duplicate repeats a point one grid step (a sixteenth) on.
+    r.pr.lanes.select_point(r.doc.project(), r.pan, 1);
+    r.pr.duplicate(&mut r.doc);
+    assert_eq!(r.points(), [(0, -1.0), (Q, 0.5), (Q + Q / 4, 0.5)]);
+    assert_eq!(r.notes().len(), 2);
+
+    // With the lanes hidden there is no lane to paste on.
+    r.pr.lanes_shown = false;
+    assert_eq!(r.paste(&clipboard, 0), Err(PasteRefusal::NoLane));
+    r.pr.lanes_shown = true;
+    // Undoing what was done on the lane leaves it the paste target.
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project());
+    assert_eq!(
+        r.pr.can_paste(r.doc.project(), &clipboard, TickTime(0)),
+        Ok(())
+    );
+    assert_eq!(r.paste(&clipboard, -1), Err(PasteRefusal::BeforeStart));
+}
+
+#[test]
+fn pasting_notes_leaves_the_points_and_pasting_points_the_notes() {
+    let mut r = Rig::new(&two_notes(), &[(0, 0.0)]);
+    r.select_all();
+    let notes = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.lanes.select_point(r.doc.project(), r.pan, 0);
+    let points = r.pr.copy(r.doc.project()).unwrap();
+
+    r.paste(&notes, 3 * Q).unwrap();
+    assert!(!r.pr.lanes.points_selected(r.doc.project()));
+    assert_eq!(r.pr.selection.len(), 2);
+
+    r.pr.lanes.focus(r.pan);
+    r.paste(&points, 2 * Q).unwrap();
+    assert!(r.pr.selection.is_empty());
+    assert!(r.pr.lanes.points_selected(r.doc.project()));
+}

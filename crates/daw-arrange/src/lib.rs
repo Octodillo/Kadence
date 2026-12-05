@@ -13,6 +13,7 @@
 //! tall each and scrolled by [`Arrange::scroll_y`].
 
 pub mod automation;
+pub mod clipboard;
 pub mod commands;
 mod draw;
 pub mod gesture;
@@ -30,13 +31,14 @@ use std::sync::Arc;
 
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TempoMap, TickTime};
 use daw_midi::grid::Meter;
-use daw_model::commands::{AddClip, AddTrack, Batch, ClipField, MoveClip, RemoveClip, SetClip};
+use daw_model::commands::{AddClip, AddTrack, Batch, ClipField, MoveClip, SetClip};
 use daw_model::{
     AudioClip, Clip, ClipContent, ClipId, Command, Document, Fade, FadeShape, LaneId, MidiClip,
     ModelError, Project, Track, TrackId, TrackKind,
 };
 
 pub use automation::{LaneScale, ParamCatalog, PointShape};
+pub use clipboard::{Cut, PasteRefusal};
 use commands::TrimClip;
 pub use draw::track_color;
 use gesture::DRAG_THRESHOLD;
@@ -1590,63 +1592,7 @@ impl Arrange {
         if self.lanes.points_selected(doc.project()) {
             return self.delete_points(doc);
         }
-        let ids: Vec<ClipId> = self
-            .selected_clips(doc.project())
-            .iter()
-            .map(|(_, c)| c.id)
-            .collect();
-        if ids.is_empty() {
-            return Outcome::default();
-        }
-        let items = ids
-            .iter()
-            .map(|&id| Box::new(RemoveClip::new(id)) as Box<dyn Command>)
-            .collect();
-        let label = if ids.len() == 1 {
-            "Delete Clip"
-        } else {
-            "Delete Clips"
-        };
-        let r = doc.execute(Batch::new(label, items)).map(|_| ());
-        doc.seal();
-        self.selection.clear();
-        Outcome::from_result(r)
-    }
-
-    /// Copies the selection to just after itself and selects the copies.
-    pub fn duplicate_selection(&mut self, doc: &mut Document) -> Outcome {
-        self.end_drag(doc);
-        let project = doc.project();
-        let sel = self.selected_clips(project);
-        let (Some(first), Some(last)) = (
-            sel.iter().map(|(_, c)| c.start.0).min(),
-            sel.iter().map(|(_, c)| c.start.0 + c.length.0).max(),
-        ) else {
-            return Outcome::default();
-        };
-        let shift = last - first;
-        let mut new_ids = BTreeSet::new();
-        let items: Vec<Box<dyn Command>> = sel
-            .iter()
-            .map(|(t, c)| {
-                let mut copy = (***c).clone();
-                copy.id = ClipId::new();
-                copy.start = TickTime(c.start.0 + shift);
-                if let ClipContent::Midi(m) = &mut copy.content {
-                    for n in &mut m.notes {
-                        n.id = daw_model::NoteUid::new();
-                    }
-                }
-                new_ids.insert(copy.id);
-                Box::new(AddClip::new(t.id, copy)) as Box<dyn Command>
-            })
-            .collect();
-        let r = doc.execute(Batch::new("Duplicate", items)).map(|_| ());
-        doc.seal();
-        if r.is_ok() {
-            self.selection = new_ids;
-        }
-        Outcome::from_result(r)
+        self.remove_clips(doc, false)
     }
 
     /// Splits every selected clip under `at` in two (or, with nothing
