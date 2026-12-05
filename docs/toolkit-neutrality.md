@@ -35,14 +35,13 @@ that turn its state into Qt types and back, the QML, and the C++ start-up.
 | Engine, model, plugins, audio | `daw-core`, `daw-model`, `daw-engine`, `daw-session`, `daw-backend`, `daw-devices`, `daw-media`, `daw-midi`, `daw-plugin*` | none |
 | Editors (scene + input) | `daw-arrange`, `daw-pianoroll` | none |
 | Application logic | inside `daw-app` today; `daw-frontend` after the move | none, but built with Qt |
-| Bridge objects | `daw-app/src/`: `bridge.rs`, `*_bridge.rs`, `project.rs`, `arrange_view.rs`, `piano_roll.rs`, `test_helper.rs`, `paint.rs`, `qt_lists.rs`, `ffi.rs`, `lib.rs` | Qt (`cxx-qt`; `ffi.rs` is plain `cxx`) |
+| Bridge objects | `daw-app/src/`: `bridge.rs`, `*_bridge.rs`, `project.rs`, `arrange_view.rs`, `piano_roll.rs`, `test_helper.rs`, `paint.rs`, `qt_lists.rs`, `ffi.rs`, `kconfig.rs`, `lib.rs` | Qt (`cxx-qt`; `ffi.rs` is plain `cxx`) |
 | Views | `daw-app/qml/*.qml`, `daw-app/src/cpp/*` | Qt Quick, Kirigami, KF6 |
 
 ## What is in `daw-app` and uses no Qt
 
-These modules import no Qt type and no bridge module, except that
-`settings.rs` reaches KConfig through `ffi.rs` (see item 3 below). Lines
-include their unit tests:
+These modules import no Qt type and no bridge module. Lines include their
+unit tests, as counted when this audit was written:
 
 | Module | Lines | What it is |
 |---|---|---|
@@ -50,8 +49,9 @@ include their unit tests:
 | `session_mixer.rs`, `session_mixer/automation_write.rs` | 2,035 | `AppMixer`: strips, sends, inserts, touch-write automation |
 | `device_panel.rs` | 1,394 | The device panel's parameters and their values |
 | `lanes.rs` | 1,072 | Automation lane modes, parameter names and ranges |
+| `audio.rs` | 780 | `AudioControl`: the audio settings, start-up fallbacks, restarts and the problem on show (added by item 3 below) |
 | `engine.rs` | 869 | `EngineHandle`, `SessionEngine`, `StubEngine`, plugin loading |
-| `settings.rs` | 672 | Settings and their stores (except `KConfigStore`, see below) |
+| `settings.rs` | 672 | Settings and their stores (`KConfigStore` is in `kconfig.rs`, on the Qt side) |
 | `message.rs` | 664 | `Message` and its `Fields` (context, reason, arguments) |
 | `recording.rs` | 611 | MIDI and audio takes |
 | `recovery.rs` | 550 | Scratch folders, locks, recovery candidates |
@@ -74,14 +74,15 @@ tables and stay.
 
 These are the places where a second front end would have to write the same
 decision again, because it is made in a bridge object or in QML rather
-than in the neutral layer.
+than in the neutral layer. Items 1, 3 and 4 are done; they are kept here
+as found, each with a note on where the logic is now.
 
 1. **The frame tick** (`project.rs`, `Project::tick`). The order in which
    each frame ticks the engine, mixer and plugins, resyncs a refused
    update, polls peaks, routes live MIDI, follows the playhead, polls the
    recording and autosaves is app policy written inside a `cxx-qt`
    invokable. It belongs in `AppState::tick`, with the bridge only
-   refreshing its properties after it.
+   refreshing its properties after it. *Done: `AppState::tick`.*
 2. **The beat's schedule** (`qml/UiClock.qml`). Each beat QML calls
    `Project.tick`, `Transport.sync`, `Plugins.tick` and, while one runs,
    `Exporter.poll`; every few beats `Engine.poll` and then
@@ -96,12 +97,15 @@ than in the neutral layer.
    neutral decisions; `status_error` compares raw `qenum` numbers to do it.
    They should move next to `EngineHandle`, with a neutral enum for the
    context (named apart from the bridge's `ErrorContext` qenum) that the
-   bridge maps to its `qenum`.
+   bridge maps to its `qenum`. *Done: `audio.rs`, whose `AudioControl`
+   the `Engine` bridge shows; the context is `NoticeContext`.*
 4. **Settings storage** (`settings.rs`). The module is neutral apart from
    `KConfigStore`, which calls KConfig through `ffi.rs`. The
    `SettingsStore` trait already separates them: `KConfigStore` moves to
    the Qt side, and a GNOME front end would implement `SettingsStore` over
-   GSettings or a key file.
+   GSettings or a key file. *Done: `kconfig.rs`. The front end also
+   tells the state where the saved audio settings are
+   (`state::start_audio_at`), so `state.rs` names no store.*
 5. **Plugin browser folders** (`plugins_bridge.rs`). `display_folder`,
    `shown_folders`, `home_folder`, `same_rows`, `format_at` and the filter
    construction (`filter_for`) are decisions inside the bridge.

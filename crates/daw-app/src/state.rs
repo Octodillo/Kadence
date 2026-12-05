@@ -6,7 +6,7 @@
 //! its invokables there and reaches the state through [`with`]. Nothing
 //! here is a Qt type.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ use daw_plugins::Scanner;
 use daw_session::BuiltinStateFiles;
 use daw_session::catalog::PluginCatalog;
 
-use crate::engine::{EngineHandle, default_engine};
+use crate::engine::{AudioConfig, EngineHandle, default_engine};
 use crate::message::{Context, Fields, Message};
 use crate::recovery::{self, Candidate, DirLock, Scratch, TempFolder};
 use crate::settings::{self, MemoryStore, MidiSettings, SettingsStore};
@@ -151,8 +151,25 @@ fn plugin_cache_file() -> Option<PathBuf> {
     crate::paths::cache_dir().map(|dir| dir.join("plugins.json"))
 }
 
+/// Reads the audio settings saved by an earlier run, if any.
+pub type SavedAudio = fn() -> Option<AudioConfig>;
+
 thread_local! {
     static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+    static SAVED_AUDIO: Cell<SavedAudio> = const { Cell::new(nothing_saved) };
+}
+
+fn nothing_saved() -> Option<AudioConfig> {
+    None
+}
+
+/// Tells [`with`] where the saved audio settings are, so the state it
+/// creates starts audio at them. A front end calls this on the GUI thread
+/// before anything uses the state; `saved` runs once, when the state is
+/// created (by then the front end's settings can be read). Without it
+/// audio starts at what the engine picks.
+pub fn start_audio_at(saved: SavedAudio) {
+    SAVED_AUDIO.set(saved);
 }
 
 /// Runs `f` with the application state, creating it on first use. Must not
@@ -160,7 +177,7 @@ thread_local! {
 pub fn with<R>(f: impl FnOnce(&mut AppState) -> R) -> R {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let state = s.get_or_insert_with(AppState::new);
+        let state = s.get_or_insert_with(|| AppState::new(SAVED_AUDIO.get()().as_ref()));
         f(state)
     })
 }
@@ -202,11 +219,10 @@ impl View for PianoRoll {
 }
 
 impl AppState {
-    fn new() -> Self {
-        // Audio starts at the saved settings, which the engine bridge then
-        // applies without another restart.
-        let saved = settings::load_audio_config(&settings::KConfigStore);
-        Self::with_engine(default_engine(saved.as_ref()))
+    /// Audio starts at the `saved` settings, which the audio control then
+    /// applies without another restart.
+    fn new(saved: Option<&AudioConfig>) -> Self {
+        Self::with_engine(default_engine(saved))
     }
 
     pub(crate) fn with_engine(engine: Box<dyn EngineHandle>) -> Self {
@@ -768,6 +784,47 @@ impl AppState {
             .as_ref()
             .is_some_and(|l| l.dir() == canonical(&root));
         (!ours && recovery::is_locked(&root)).then_some(root)
+    }
+
+    /// One beat of the UI clock, about 30 times a second: runs the engine,
+    /// the touch-write takes and the plugin scan, sends the session an
+    /// update a full player queue refused, picks up drawn peaks, routes
+    /// live MIDI, follows the playhead, polls a take and autosaves. The
+    /// front end refreshes what it shows afterwards.
+    pub fn tick(&mut self) {
+        self.tick_engine();
+        self.tick_mixer();
+        self.tick_plugins();
+        // An update a full player queue refused; the queue has drained.
+        if self
+            .engine
+            .session()
+            .is_some_and(|session| session.wants_sync())
+        {
+            self.resync();
+        }
+        if self.arrange.peaks.poll() {
+            self.touch();
+        }
+        // Live MIDI goes where recording would, while nothing is armed.
+        let focus = crate::recording::input_focus(self);
+        if let Some(session) = self.engine.session_mut() {
+            session.set_input_focus(focus);
+        }
+        if self.engine.is_playing() && self.follow_playhead && !self.arrange.dragging() {
+            let at = self.playhead();
+            if self.arrange.follow(at) {
+                self.touch();
+            }
+        }
+        if self.is_recording() {
+            self.poll_recording();
+            if !self.is_recording() {
+                self.sync();
+                self.touch();
+            }
+        }
+        self.autosave();
     }
 
     /// Records the touch-write takes in progress at the playhead, and
