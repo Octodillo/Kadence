@@ -1,5 +1,5 @@
 //! `Instruments`: the QML list model of instruments a track can play, over
-//! the app's [`InstrumentChoices`](crate::instrument::InstrumentChoices).
+//! the app's [`InstrumentChoices`](daw_frontend::instrument::InstrumentChoices).
 //!
 //! The instrument menus on the track header and the channel strip show its
 //! rows and pass a row to `Tracks.setInstrument` or
@@ -12,10 +12,10 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
 use daw_core::plugin::PluginFormatKind;
 
-use crate::instrument::InstrumentChoice;
 use crate::model_roles;
 use crate::qt_lists::{ModelRole, row};
-use crate::state;
+use daw_frontend::instrument::InstrumentChoice;
+use daw_frontend::state;
 
 #[cxx_qt::bridge]
 pub mod qobject {

@@ -15,8 +15,8 @@ use cxx_qt_lib::QUrl;
 use daw_arrange::{Arrange, Env, Outcome};
 use daw_model::{Document, FadeShape};
 
-use crate::message::{Context, Message};
-use crate::state::{self, AppState};
+use daw_frontend::message::{Context, Message};
+use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
 pub mod qobject {

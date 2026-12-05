@@ -1,14 +1,14 @@
 //! `Exporter`: the QML-facing side of exporting the song to a file (see
-//! [`crate::export`]). The dialog is `ExportDialog.qml`.
+//! [`daw_frontend::export`]). The dialog is `ExportDialog.qml`.
 
 use std::pin::Pin;
 
 use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QUrl};
 
-use crate::export::{FORMATS, Range, Request, extension};
-use crate::message::{Context, Message};
 use crate::project::message_map;
-use crate::state;
+use daw_frontend::export::{FORMATS, Range, Request, extension};
+use daw_frontend::message::{Context, Message};
+use daw_frontend::state;
 
 #[cxx_qt::bridge]
 pub mod qobject {

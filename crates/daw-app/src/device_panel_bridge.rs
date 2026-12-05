@@ -1,5 +1,5 @@
 //! `DevicePanel`: the QML list model of the open device's parameters,
-//! over a [`DevicePanel`](crate::device_panel::DevicePanel).
+//! over a [`DevicePanel`](daw_frontend::device_panel::DevicePanel).
 //!
 //! Each row is a parameter. Open a device with `open` and its id (the
 //! Mixer gives an insert's with `insertDevice`); the panel's properties
@@ -13,10 +13,10 @@ use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QUrl, QV
 use daw_plugin_host::Realtime;
 use daw_session::PluginStatus;
 
-use crate::device_panel::{AppDevicePanel, DeviceView, ParamControl, ParamView};
-use crate::message::Context;
 use crate::model_roles;
 use crate::qt_lists::{ModelRole, string_list};
+use daw_frontend::device_panel::{AppDevicePanel, DeviceView, ParamControl, ParamView};
+use daw_frontend::message::Context;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -326,7 +326,7 @@ impl qobject::DevicePanel {
     fn load_sample(mut self: Pin<&mut Self>, url: &QUrl) {
         match crate::project::local_file(url, Context::Import) {
             Ok(path) => self.as_mut().rust_mut().panel.load_sample(&path),
-            Err(e) => crate::state::with(|s| s.report(e)),
+            Err(e) => daw_frontend::state::with(|s| s.report(e)),
         }
         self.reload();
     }

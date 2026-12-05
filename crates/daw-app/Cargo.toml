@@ -1,6 +1,6 @@
 [package]
 name = "daw-app"
-description = "Kadence's Plasma front end: a Kirigami application written with CXX-Qt."
+description = "Kadence's Plasma front end: a Kirigami application written with CXX-Qt, over daw-frontend."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 daw-arrange = { path = "../daw-arrange" }
+daw-frontend = { path = "../daw-frontend" }
 daw-core.workspace = true
 log.workspace = true
 daw-media = { path = "../daw-media" }
@@ -24,21 +25,11 @@ daw-model = { path = "../daw-model" }
 daw-midi = { path = "../daw-midi" }
 daw-pianoroll = { path = "../daw-pianoroll" }
 daw-session = { path = "../daw-session" }
-daw-plugins = { path = "../daw-plugins" }
 daw-plugin-host = { path = "../daw-plugin-host" }
 cxx = "1.0.176"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }
 daw-devices = { path = "../daw-devices" }
-daw-engine = { path = "../daw-engine" }
-daw-backend = { path = "../daw-backend" }
-libc = "0.2"
-uuid = { version = "1", features = ["v4"] }
-
-[dev-dependencies]
-daw-test-support.workspace = true
-serde_json.workspace = true
-tempfile = "3"
 
 [build-dependencies]
 cxx-qt-build = "0.10"

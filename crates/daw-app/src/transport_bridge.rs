@@ -1,6 +1,6 @@
 //! `Transport`: the QML-facing playhead, playback and recording, tempo,
-//! time signature and click, over [`crate::state`] (the Qt-free half is
-//! [`crate::transport`]).
+//! time signature and click, over [`daw_frontend::state`] (the Qt-free half is
+//! [`daw_frontend::transport`]).
 //!
 //! Its properties follow the state when [`sync`](qobject::Transport::sync)
 //! is called, which only the UI clock (`UiClock.qml`) does: on every beat
@@ -15,8 +15,8 @@ use cxx_qt_lib::QString;
 use daw_core::time::{PPQ, TickTime};
 
 use crate::kconfig::KConfigStore;
-use crate::settings::{self, ClickSettings};
-use crate::state::{self, AppState};
+use daw_frontend::settings::{self, ClickSettings};
+use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
 pub mod qobject {

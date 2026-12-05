@@ -2,7 +2,7 @@
 //! (`~/.config/kadencerc`).
 
 use crate::ffi;
-use crate::settings::SettingsStore;
+use daw_frontend::settings::SettingsStore;
 
 /// The application's KConfig file. Writes reach disk on [`SettingsStore::sync`].
 #[derive(Debug, Default)]

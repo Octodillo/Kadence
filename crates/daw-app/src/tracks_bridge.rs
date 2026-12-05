@@ -1,5 +1,5 @@
 //! `Tracks`: the QML list model of the tracks beside the timeline, over
-//! [`TrackRow`](crate::tracks::TrackRow)s.
+//! [`TrackRow`](daw_frontend::tracks::TrackRow)s.
 //!
 //! Each row is a track; a track header is its delegate and takes the roles
 //! as required properties. The edits a header makes are invokables that
@@ -21,8 +21,8 @@ use crate::automation_bridge::{lane_kind_value, lane_mode_value};
 use crate::model_roles;
 use crate::paint::to_qcolor;
 use crate::qt_lists::{ModelRole, role_map, row, string_list};
-use crate::state::{self, AppState};
-use crate::tracks::{HeaderRow, TrackKind, TrackRow};
+use daw_frontend::state::{self, AppState};
+use daw_frontend::tracks::{HeaderRow, TrackKind, TrackRow};
 
 #[cxx_qt::bridge]
 pub mod qobject {

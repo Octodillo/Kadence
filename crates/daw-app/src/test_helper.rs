@@ -92,7 +92,7 @@ impl self_test::TestHelper {
     }
 
     fn load_demo_project(&self) -> bool {
-        crate::state::with(|s| match crate::demo::build() {
+        daw_frontend::state::with(|s| match daw_frontend::demo::build() {
             Ok(doc) => {
                 s.replace_document(doc);
                 true
@@ -107,7 +107,7 @@ impl self_test::TestHelper {
 
     fn load_stress_project(&self, tracks: i32, clips: i32, lanes: bool) -> bool {
         let (tracks, clips) = (tracks.max(0) as usize, clips.max(0) as usize);
-        crate::state::with(|s| match crate::demo::stress(tracks, clips, lanes) {
+        daw_frontend::state::with(|s| match daw_frontend::demo::stress(tracks, clips, lanes) {
             Ok(doc) => {
                 s.replace_document(doc);
                 let project = s.doc.project().clone();
@@ -148,11 +148,11 @@ impl self_test::TestHelper {
     }
 
     fn remove_temp_files(&self) {
-        crate::demo::remove_temp_files();
+        daw_frontend::demo::remove_temp_files();
     }
 
     fn open_first_midi_clip(&self) -> bool {
-        crate::state::with(|s| {
+        daw_frontend::state::with(|s| {
             let clip = s
                 .doc
                 .project()
@@ -175,11 +175,11 @@ impl self_test::TestHelper {
     }
 
     fn piano_note_count(&self) -> i32 {
-        crate::state::with(|s| s.piano.notes(s.doc.project()).len() as i32)
+        daw_frontend::state::with(|s| s.piano.notes(s.doc.project()).len() as i32)
     }
 
     fn piano_key_sum(&self) -> i32 {
-        crate::state::with(|s| {
+        daw_frontend::state::with(|s| {
             s.piano
                 .notes(s.doc.project())
                 .iter()
@@ -201,7 +201,8 @@ impl self_test::TestHelper {
     fn offer_test_recovery(&self) -> bool {
         let base = test_dir("recovery");
         let result = (|| -> Result<(), String> {
-            let scratch = crate::recovery::Scratch::create(&base).map_err(|e| e.to_string())?;
+            let scratch =
+                daw_frontend::recovery::Scratch::create(&base).map_err(|e| e.to_string())?;
             let mut p = daw_model::Project::default();
             p.tracks
                 .push(daw_model::Track::new(daw_model::TrackKind::Instrument, "Recovered").into());
@@ -213,8 +214,8 @@ impl self_test::TestHelper {
             log::error!("recovery test: {e}");
             return false;
         }
-        crate::state::with(|s| {
-            s.recovery = crate::recovery::find(Some(&base), &[]);
+        daw_frontend::state::with(|s| {
+            s.recovery = daw_frontend::recovery::find(Some(&base), &[]);
             s.touch();
             !s.recovery.is_empty()
         })

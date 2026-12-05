@@ -12,7 +12,7 @@ use daw_arrange::{
     Button, Cursor, Input, Outcome, Pointer, Prim, Rgba, Scene, Surface, scene::Align,
 };
 
-use crate::state::{self, View};
+use daw_frontend::state::{self, View};
 
 #[cxx::bridge(namespace = "kadence")]
 mod ffi {

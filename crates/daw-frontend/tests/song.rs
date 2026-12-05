@@ -15,8 +15,8 @@
 //! music-shaped: not silent, each part audible where it should be, and the
 //! same after the round trip.
 //!
-//! No Qt runs here; it lives in this crate because the track, instrument,
-//! mixer and device panel code it drives does. The plugin is `daw-clap-test-plugin`, a
+//! No UI toolkit runs here: the track, instrument, mixer and device panel
+//! code it drives is this crate's. The plugin is `daw-clap-test-plugin`, a
 //! gain, built with the sandbox host the first time the test needs them.
 //!
 //! CI runs this as its own step; set `KADENCE_SMOKE_OUT` to a directory to
@@ -27,15 +27,15 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use daw_app::device_panel::{BuiltinParams, DevicePanel, ParamSource, PluginParams};
-use daw_app::instrument::{self, InstrumentChoices};
-use daw_app::mixer::{Control, StripId};
-use daw_app::session_mixer::SessionMixer;
 use daw_arrange::{Arrange, PointShape, Pointer};
 use daw_core::event::EventList;
 use daw_core::plugin::{PluginDescriptor, PluginFormatKind};
 use daw_core::time::{PPQ, SampleTime, TickTime};
 use daw_engine::EngineConfig;
+use daw_frontend::device_panel::{BuiltinParams, DevicePanel, ParamSource, PluginParams};
+use daw_frontend::instrument::{self, InstrumentChoices};
+use daw_frontend::mixer::{Control, StripId};
+use daw_frontend::session_mixer::SessionMixer;
 use daw_media::{AudioData, FileFormat, FlacBits, WavFormat, decode_file, write_wav};
 use daw_model::bundle::to_json;
 use daw_model::commands::{

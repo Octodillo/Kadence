@@ -14,10 +14,10 @@ use cxx_qt_lib::{
 };
 use daw_core::plugin::PluginFormatKind;
 
-use crate::mixer::{Control, MeterBallistics, MeterDisplay, StripId, StripInfo, StripKind};
 use crate::model_roles;
 use crate::qt_lists::{ModelRole, list, role_map, role_numbers, row, string_list};
-use crate::session_mixer::AppMixer;
+use daw_frontend::mixer::{Control, MeterBallistics, MeterDisplay, StripId, StripInfo, StripKind};
+use daw_frontend::session_mixer::AppMixer;
 
 #[cxx_qt::bridge]
 pub mod qobject {

@@ -653,23 +653,16 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "daw-arrange",
- "daw-backend",
  "daw-core",
  "daw-devices",
- "daw-engine",
+ "daw-frontend",
  "daw-media",
  "daw-midi",
  "daw-model",
  "daw-pianoroll",
  "daw-plugin-host",
- "daw-plugins",
  "daw-session",
- "daw-test-support",
- "libc",
  "log",
- "serde_json",
- "tempfile",
- "uuid",
 ]
 
 [[package]]
@@ -738,6 +731,30 @@ dependencies = [
  "daw-test-support",
  "hound",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "daw-frontend"
+version = "0.1.0"
+dependencies = [
+ "daw-arrange",
+ "daw-backend",
+ "daw-core",
+ "daw-devices",
+ "daw-engine",
+ "daw-media",
+ "daw-midi",
+ "daw-model",
+ "daw-pianoroll",
+ "daw-plugin-host",
+ "daw-plugins",
+ "daw-session",
+ "daw-test-support",
+ "libc",
+ "log",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

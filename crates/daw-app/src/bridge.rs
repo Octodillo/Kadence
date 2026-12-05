@@ -1,5 +1,5 @@
 //! `Engine`: the QML-facing wrapper around the audio engine
-//! ([`EngineHandle`](crate::engine::EngineHandle)).
+//! ([`EngineHandle`](daw_frontend::engine::EngineHandle)).
 //!
 //! It shows an [`AudioControl`], which decides what starts and what is
 //! wrong, as Qt properties. User-facing wording lives in QML so it goes
@@ -10,12 +10,12 @@ use std::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QList, QString, QStringList};
 
-use crate::audio::{AudioChoice, AudioControl, AudioView, Notice, NoticeContext, Problem};
-use crate::engine::{BackendKind, EngineError};
 use crate::kconfig::KConfigStore;
 use crate::qt_lists::{list, string_list};
-use crate::settings;
-use crate::state;
+use daw_frontend::audio::{AudioChoice, AudioControl, AudioView, Notice, NoticeContext, Problem};
+use daw_frontend::engine::{BackendKind, EngineError};
+use daw_frontend::settings;
+use daw_frontend::state;
 
 #[cxx_qt::bridge]
 pub mod qobject {

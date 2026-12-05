@@ -13,9 +13,9 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QUrl};
 use daw_arrange::{Arrange, Hit, Input};
 
-use crate::message::{Context, Message};
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
-use crate::state;
+use daw_frontend::message::{Context, Message};
+use daw_frontend::state;
 
 #[cxx_qt::bridge]
 pub mod qobject {

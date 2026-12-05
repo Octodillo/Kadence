@@ -19,8 +19,8 @@ use daw_session::catalog::{FORMATS, Filter, PluginKind};
 use crate::kconfig::KConfigStore;
 use crate::model_roles;
 use crate::qt_lists::{ModelRole, row, string_list};
-use crate::settings;
-use crate::state;
+use daw_frontend::settings;
+use daw_frontend::state;
 
 #[cxx_qt::bridge]
 pub mod qobject {
