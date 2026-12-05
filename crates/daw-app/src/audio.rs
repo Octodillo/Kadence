@@ -92,10 +92,13 @@ pub struct AudioControl {
 }
 
 impl AudioControl {
-    /// Starts audio with the `saved` settings. If they are refused it
-    /// falls back to the saved rate and buffer on the default device, then
-    /// to what the engine runs at, then to the defaults, and the notice
-    /// says why the saved settings are not in use. Returns the view.
+    /// Applies the `saved` settings at start-up. Audio already runs, at
+    /// the saved rate and buffer when the state was created with them (see
+    /// [`crate::state::start_audio_at`]), so this normally restarts
+    /// nothing. If the settings are refused it falls back to the saved rate
+    /// and buffer on the default device, then to what the engine runs at,
+    /// then to the defaults, and the notice says why the saved settings are
+    /// not in use. Returns the view.
     pub fn start(&mut self, s: &mut AppState, saved: Option<&AudioConfig>) -> AudioView {
         if let Some((context, e)) = start_audio(s.engine.as_mut(), saved) {
             self.notice = Some(Notice::engine(context, e));
@@ -107,6 +110,9 @@ impl AudioControl {
 
     /// Applies the user's `choice` and saves it in `store` if it took.
     /// Returns whether it took, and the view; its notice says why not.
+    /// A choice that restarts audio ends a take in progress, and the state
+    /// reports [`RecordProblem::AudioRestarted`]; a refused one leaves the
+    /// take running.
     pub fn apply(
         &mut self,
         s: &mut AppState,
