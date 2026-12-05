@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-11-19 01:13+0000\n"
+"POT-Creation-Date: 2026-12-05 23:22+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1266,6 +1266,26 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Cut Automation"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Cut Clip"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Cut Clips"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Cut Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Delete Clip"
 msgstr ""
 
@@ -1282,6 +1302,11 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Delete Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Duplicate Automation"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -1372,6 +1397,21 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Nudge"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Paste Automation"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Paste Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Paste"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
