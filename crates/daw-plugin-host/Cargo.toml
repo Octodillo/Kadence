@@ -16,6 +16,9 @@ log.workspace = true
 memmap2 = "0.9"
 serde.workspace = true
 serde_json.workspace = true
+# Without zbus's `unixexec` feature: a bus address of that kind (a bridge command, which
+# no desktop session sets) is refused like an absent broker, and the feature would put
+# tokio in the lockfile and the vendored sources.
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
 
 [dev-dependencies]
