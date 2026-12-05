@@ -44,12 +44,13 @@ pub fn run() -> i32 {
         args.extend_from_slice(arg.as_bytes());
         args.push(0);
     }
-    // Read when the state is first used, which is after the application
-    // object exists and KConfig knows whose settings to open.
+    // Read when a bridge object first uses the state, by when the
+    // application object exists and KConfig knows whose settings to open.
     state::start_audio_at(|| settings::load_audio_config(&kconfig::KConfigStore));
     let code = ffi::run_application(&args, env!("CARGO_PKG_VERSION"));
     // `main` exits without running thread-local destructors, so stop a
-    // running export here: dropping it removes its temporary file.
-    drop(state::with(|s| s.export.take()));
+    // running export here: dropping it removes its temporary file. There
+    // is no state when the application left before showing anything.
+    drop(state::with_existing(|s| s.export.take()));
     code
 }

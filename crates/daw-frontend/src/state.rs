@@ -1,12 +1,12 @@
-//! The application state shared by the QML-facing objects: the open
-//! document, the audio engine and the two painted views of it, the arrange
-//! view and the piano roll.
+//! The application state a front end shows: the open document, the audio
+//! engine and the two painted views of it, the arrange view and the piano
+//! roll.
 //!
-//! It lives in a thread-local on the GUI thread. Every bridge object runs
-//! its invokables there and reaches the state through [`with`]. Nothing
-//! here is a Qt type.
+//! It lives in a thread-local on the GUI thread. A front end's objects
+//! (the Plasma app's bridge objects) run there and reach the state through
+//! [`with`]. Nothing here is a toolkit's type.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -152,15 +152,11 @@ fn plugin_cache_file() -> Option<PathBuf> {
 }
 
 /// Reads the audio settings saved by an earlier run, if any.
-pub type SavedAudio = fn() -> Option<AudioConfig>;
+type SavedAudio = Box<dyn FnOnce() -> Option<AudioConfig>>;
 
 thread_local! {
     static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
-    static SAVED_AUDIO: Cell<SavedAudio> = const { Cell::new(nothing_saved) };
-}
-
-fn nothing_saved() -> Option<AudioConfig> {
-    None
+    static SAVED_AUDIO: RefCell<Option<SavedAudio>> = const { RefCell::new(None) };
 }
 
 /// Tells [`with`] where the saved audio settings are, so the state it
@@ -168,8 +164,19 @@ fn nothing_saved() -> Option<AudioConfig> {
 /// before anything uses the state; `saved` runs once, when the state is
 /// created (by then the front end's settings can be read). Without it
 /// audio starts at what the engine picks.
-pub fn start_audio_at(saved: SavedAudio) {
-    SAVED_AUDIO.set(saved);
+///
+/// # Panics
+///
+/// If this thread's state exists already: audio has started, and the
+/// saved settings would be ignored without a word.
+pub fn start_audio_at(saved: impl FnOnce() -> Option<AudioConfig> + 'static) {
+    assert!(!exists(), "the state has already started audio");
+    SAVED_AUDIO.set(Some(Box::new(saved)));
+}
+
+/// Whether this thread's state has been created.
+fn exists() -> bool {
+    STATE.with(|s| s.borrow().is_some())
 }
 
 /// Runs `f` with the application state, creating it on first use. Must not
@@ -177,9 +184,19 @@ pub fn start_audio_at(saved: SavedAudio) {
 pub fn with<R>(f: impl FnOnce(&mut AppState) -> R) -> R {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let state = s.get_or_insert_with(|| AppState::new(SAVED_AUDIO.get()().as_ref()));
+        let state = s.get_or_insert_with(|| {
+            let saved = SAVED_AUDIO.take().and_then(|saved| saved());
+            AppState::new(saved.as_ref())
+        });
         f(state)
     })
+}
+
+/// Runs `f` with the application state if it has been created, as [`with`]
+/// does. For leaving: a program that never showed anything has no state to
+/// tidy up, and should not start audio to find that out.
+pub fn with_existing<R>(f: impl FnOnce(&mut AppState) -> R) -> Option<R> {
+    exists().then(|| with(f))
 }
 
 /// Whether `file` is audio this program can read. Collect Files copies

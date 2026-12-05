@@ -6,7 +6,7 @@ import io.github.octodillo.daw
 
 // Words a project message map (Project.status, or what openProject, save
 // and saveAs return) in the user's language. Rust sends only data; see
-// crates/daw-app/src/message.rs for what each reason fills in.
+// crates/daw-frontend/src/message.rs for what each reason fills in.
 QtObject {
     // Why it happened, as a full sentence.
     function reason(m: var): string {

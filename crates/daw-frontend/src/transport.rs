@@ -24,7 +24,7 @@ impl AppState {
     }
 
     /// Sets the tempo in effect at the playhead. Changes in a row (see
-    /// [`TEMPO_GESTURE`]) are one undo step.
+    /// `TEMPO_GESTURE`) are one undo step.
     pub fn set_bpm(&mut self, bpm: f64) -> Result<(), ModelError> {
         let tempo = self.doc.project().tempo.with_bpm_at(self.playhead(), bpm);
         if tempo == self.doc.project().tempo {

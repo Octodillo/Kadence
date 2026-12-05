@@ -270,7 +270,7 @@ macro_rules! host_midi {
 }
 
 /// Loads plugins in sandbox host processes: this executable again, which
-/// answers `--plugin-host` before Qt starts (see
+/// answers `--plugin-host` before its toolkit starts (see
 /// [`run_plugin_child`](crate::run_plugin_child)). The loader learns which
 /// plugins are installed from the plugin catalog, through
 /// [`Session::set_known_plugins`].

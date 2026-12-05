@@ -9,11 +9,11 @@
 //! Touch writing: with [`write automation`](SessionMixer::set_write) on (or
 //! the control's lane in write mode), a fader, pan, send or device
 //! parameter (from the device panel) grabbed during playback is recorded with an
-//! [`AutomationRecorder`] instead of changing the control's static value.
+//! `AutomationRecorder` instead of changing the control's static value.
 //! While held, the control's existing lane is left out of playback so the
 //! user hears the hand, not the old curve. On release the take is merged
 //! into the lane (creating it if needed) as one undoable edit. That half of
-//! the mixer is in [`automation_write`].
+//! the mixer is in `automation_write`.
 
 mod automation_write;
 

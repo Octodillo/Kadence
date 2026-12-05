@@ -22,15 +22,21 @@ import sys
 # The crates that are a front end for one toolkit.
 FRONT_ENDS = {"daw-app"}
 
-# Crates that bind a UI toolkit, or generate or build such bindings: Qt's
-# (cxx, cxx-qt, cxxbridge-macro, qt-build-utils, ...) and GTK's.
-TOOLKIT = re.compile(r"(cxx|cxxbridge|qt|gtk4?|gdk4?|gsk4?|libadwaita)([-_].*)?")
+# Crates that bind a UI toolkit, or generate or build such bindings, by
+# name: Qt's (cxx, cxx-qt, cxxbridge-macro, qt-build-utils, qmetaobject,
+# ...), GTK's (gtk4, libadwaita, relm4, ...) and the Rust toolkits. A
+# binding under a name not listed here passes; add it when one appears.
+TOOLKIT = re.compile(
+    r"(cxx|cxxbridge|qt\d*|qml|qmetaobject|qttypes"
+    r"|gtk\d*|gdk\d*|gsk\d*|libadwaita|adw|libhandy|sourceview\d*|relm4"
+    r"|slint|iced|egui|eframe|druid|fltk|wx)([-_].*)?"
+)
 
 
 def toolkit_paths(metadata):
     """A shortest dependency path to a toolkit crate for each workspace
     crate that has one, as {crate: [crate, ..., toolkit crate]}. Normal,
-    build and dev dependencies all count."""
+    build and dev dependencies all count, with every feature on."""
     names = {p["id"]: p["name"] for p in metadata["packages"]}
     deps = {n["id"]: [d["pkg"] for d in n["deps"]] for n in metadata["resolve"]["nodes"]}
     found = {}
@@ -54,7 +60,9 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     manifest = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "..", "Cargo.toml")
     cargo = os.environ.get("CARGO", "cargo")
-    command = [cargo, "metadata", "--format-version", "1", "--locked", "--manifest-path", manifest]
+    # Every feature, so a toolkit behind an optional one counts too.
+    command = [cargo, "metadata", "--format-version", "1", "--locked", "--all-features"]
+    command += ["--manifest-path", manifest]
     result = subprocess.run(command, stdout=subprocess.PIPE)
     if result.returncode != 0:
         # cargo has said why.

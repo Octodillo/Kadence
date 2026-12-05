@@ -7,8 +7,9 @@ moves. It was written from `main` at `cd02d50` (2026-11-19).
 
 **Where it stands (2026-12-05):** the move is made. The application logic
 is the crate `daw-frontend`, which builds and is tested without Qt, and
-`daw-app` holds only the Qt binding. CI refuses a toolkit dependency in any
-other crate (`ci/check-toolkit-free.py`). Of the logic that sat in Qt-bound
+`daw-app` holds only the Qt binding. CI refuses a dependency on a known
+toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
+goes by a list of crate names). Of the logic that sat in Qt-bound
 code, items 1, 3 and 4 below have moved; items 2 and 5 to 9 are still in
 bridges or QML, and can now move one at a time. The sections below are the
 audit as written, with notes where something has been done.
@@ -208,7 +209,10 @@ Each step is its own pull request, and each leaves the app working.
    and `crate::tracks_bridge` are rewritten. This is done once the open
    pull requests that touch `lanes.rs`, `message.rs`, `engine.rs` and
    `project.rs` have merged, so they do not have to follow a rename.
-   *Done. No `test-support` feature was needed: once the audio policy
+   *Done, with two differences. Of the private modules only `demo` and
+   `transport` became public (`transport` so that the bridge's doc link
+   to it resolves); nothing outside the crate uses `paths` or `recording`.
+   And no `test-support` feature was needed: once the audio policy
    tests had moved with `audio.rs`, no bridge test used those hooks, and
    no `pub(crate)` item was used from a bridge.*
 4. **Guard the line**: a CI check that no crate except `daw-app` depends on

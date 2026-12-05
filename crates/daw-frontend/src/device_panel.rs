@@ -718,7 +718,7 @@ fn read_plugin_values(
 
 impl PluginParams {
     /// Describes `device` from `session`, reading the plugin's own values
-    /// again (at most every [`PLUGIN_REREAD`]) when the document has
+    /// again (at most every `PLUGIN_REREAD`) when the document has
     /// changed since `revision` or they couldn't be read. Returns true if
     /// what the panel shows changed.
     pub fn update(
