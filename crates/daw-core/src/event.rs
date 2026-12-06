@@ -17,8 +17,9 @@ pub enum EventKind {
         note_id: NoteId,
     },
     /// Releases notes on `channel`. `key: None` is a wildcard: every key, or with a `note_id` of
-    /// 0 or more, that note whatever its key. Targets with no wildcard form (MIDI, LV2, VST3)
-    /// get MIDI all notes off (CC 123) on the channel for a wildcard.
+    /// 0 or more, that note whatever its key. Targets with no wildcard form get MIDI all notes
+    /// off (CC 123) on the channel for a wildcard (MIDI, LV2), or a note off for each note
+    /// they hold (VST3).
     NoteOff {
         channel: u8,
         key: Option<u8>,
