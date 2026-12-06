@@ -162,6 +162,7 @@ pub fn midi_player(capture_capacity: usize) -> (MidiPlayer, PlayerHandle) {
         next_note_id: 0,
         capture_tx,
         live: [0; 16],
+        live_ids: Box::new([[-1; 128]; 16]),
         pedal: 0,
         captured: [0; 16],
         owed: Owed::default(),
@@ -297,6 +298,9 @@ pub struct MidiPlayer {
     /// Live input notes passed on and not yet ended: one bit per key, per
     /// channel.
     live: [u128; 16],
+    /// The note id each live note went out with, by channel and key; see
+    /// [`MidiPlayer::own_live_note`].
+    live_ids: Box<[[NoteId; 128]; 16]>,
     /// Channels whose sustain pedal live input holds down.
     pedal: u16,
     /// Live notes captured and not yet ended, like `live`.
@@ -500,9 +504,10 @@ impl MidiPlayer {
     /// Ends the live notes, and lifts the sustain pedal, on channels `gate`
     /// no longer lets through.
     fn close_live(&mut self, gate: &InputGate, out: &mut EventList) {
-        let (owed, shared) = (&mut self.owed, &*self.shared);
+        let (owed, shared, ids) = (&mut self.owed, &*self.shared, &self.live_ids);
         close_held(&mut self.live, gate, |channel, key| {
-            owed.note_off(out, shared, 0, (channel, key), -1);
+            let note_id = ids[usize::from(channel)][usize::from(key)];
+            owed.note_off(out, shared, 0, (channel, key), note_id);
         });
         for channel in 0..16u8 {
             let bit = 1 << channel;
@@ -517,7 +522,11 @@ impl MidiPlayer {
     fn pass_input(&mut self, gate: &InputGate, input: &EventList, out: &mut EventList) {
         for e in input.iter() {
             let (live, pedal) = (self.live, self.pedal);
-            if self.admit(gate, &e.kind) && !push(out, &self.shared, e.frame, e.kind) {
+            if !self.admit(gate, &e.kind) {
+                continue;
+            }
+            let kind = self.own_live_note(&live, e.kind);
+            if !push(out, &self.shared, e.frame, kind) {
                 // The instrument never heard this event: what it would
                 // have released is still down there.
                 for (owed, (before, now)) in
@@ -528,6 +537,66 @@ impl MidiPlayer {
                 self.owed.pedals |= pedal & !self.pedal;
             }
         }
+    }
+
+    /// Gives a live note that has no note id one of the player's, and the
+    /// end of that note the same id. A note-off without an id ends whatever
+    /// sounds on its key in an instrument that goes by ids, so the end of a
+    /// live note would cut a clip's note on the same key short.
+    ///
+    /// `held` is the live notes down before this event. A note-off for a
+    /// key not among them goes on as it came.
+    fn own_live_note(&mut self, held: &[u128; 16], kind: EventKind) -> EventKind {
+        let slot = |channel: u8, key: u8| (usize::from(channel & 0x0F), usize::from(key & 0x7F));
+        match kind {
+            EventKind::NoteOn {
+                channel,
+                key,
+                velocity,
+                note_id,
+            } => {
+                let note_id = if note_id < 0 {
+                    self.fresh_note_id()
+                } else {
+                    note_id
+                };
+                let (c, k) = slot(channel, key);
+                self.live_ids[c][k] = note_id;
+                EventKind::NoteOn {
+                    channel,
+                    key,
+                    velocity,
+                    note_id,
+                }
+            }
+            EventKind::NoteOff {
+                channel,
+                key: Some(key),
+                velocity,
+                note_id,
+            } if note_id < 0 => {
+                let (c, k) = slot(channel, key);
+                let note_id = if held[c] & 1 << k != 0 {
+                    self.live_ids[c][k]
+                } else {
+                    note_id
+                };
+                EventKind::NoteOff {
+                    channel,
+                    key: Some(key),
+                    velocity,
+                    note_id,
+                }
+            }
+            kind => kind,
+        }
+    }
+
+    /// The next unused note id.
+    fn fresh_note_id(&mut self) -> NoteId {
+        let note_id = self.next_note_id;
+        self.next_note_id = note_id.wrapping_add(1) & NoteId::MAX;
+        note_id
     }
 
     /// Follows a new preview request: ends the old note, starts the new.
@@ -572,10 +641,7 @@ impl MidiPlayer {
             velocity,
             note_id,
         };
-        push(out, &self.shared, frame, kind).then(|| {
-            self.next_note_id = note_id.wrapping_add(1) & NoteId::MAX;
-            note_id
-        })
+        push(out, &self.shared, frame, kind).then(|| self.fresh_note_id())
     }
 
     /// Starts `n`, ending the note already on its key. `false` when `out`

@@ -314,20 +314,28 @@ fn live(kind: EventKind) -> Event {
 }
 
 fn on(channel: u8, key: u8) -> EventKind {
+    on_id(channel, key, -1)
+}
+
+fn on_id(channel: u8, key: u8, note_id: i32) -> EventKind {
     EventKind::NoteOn {
         channel,
         key,
         velocity: 0.7,
-        note_id: -1,
+        note_id,
     }
 }
 
 fn off(channel: u8, key: Option<u8>) -> EventKind {
+    off_id(channel, key, -1)
+}
+
+fn off_id(channel: u8, key: Option<u8>, note_id: i32) -> EventKind {
     EventKind::NoteOff {
         channel,
         key,
         velocity: 0.0,
-        note_id: -1,
+        note_id,
     }
 }
 
@@ -388,7 +396,8 @@ fn a_channel_gate_passes_one_channel() {
     assert_eq!(
         kinds,
         [
-            on(2, 60),
+            // A live note goes out with a note id of the player's.
+            on_id(2, 60, 0),
             EventKind::Midi([0xB2, 7, 1]),
             EventKind::Midi([0xF8, 0, 0])
         ]
@@ -756,4 +765,57 @@ fn a_full_list_never_leaves_a_sequence_note_sounding() {
     }
     assert!(sounding.is_empty(), "still sounding: {sounding:?}");
     assert!(rig.block(300, 64, false, &[]).is_empty());
+}
+
+/// The note id of a note event.
+fn id_of(kind: &EventKind) -> i32 {
+    match *kind {
+        EventKind::NoteOn { note_id, .. } | EventKind::NoteOff { note_id, .. } => note_id,
+        _ => panic!("not a note: {kind:?}"),
+    }
+}
+
+#[test]
+fn a_live_note_ends_by_its_own_id_and_leaves_a_clip_note_on_its_key() {
+    let mut rig = Rig::with(vec![note(10, 1000, 60, 1)]);
+    let out = rig.block(0, 64, true, &[live(on(0, 60))]);
+    assert_eq!(simple(&out), [(0, 60, true), (10, 60, true)]);
+    let (live_id, clip_id) = (id_of(&out[0].1), id_of(&out[1].1));
+    assert!(live_id >= 0 && clip_id >= 0 && live_id != clip_id);
+    // The key going up names the live note: an instrument that goes by
+    // note ids keeps the clip's note sounding.
+    let out = rig.block(64, 64, true, &[live(off(0, Some(60)))]);
+    assert_eq!(simple(&out), [(64, 60, false)]);
+    assert_eq!(id_of(&out[0].1), live_id);
+    // The clip's note still ends with its own id.
+    let out = rig.block(128, 64, false, &[]);
+    assert_eq!(simple(&out), [(128, 60, false)]);
+    assert_eq!(id_of(&out[0].1), clip_id);
+}
+
+#[test]
+fn a_closing_gate_ends_live_notes_by_their_ids() {
+    let mut rig = Rig::new();
+    let out = rig.block(0, 64, false, &[live(on(0, 60)), live(on(0, 61))]);
+    let ids: Vec<i32> = out.iter().map(|(_, k)| id_of(k)).collect();
+    assert_ne!(ids[0], ids[1]);
+    rig.handle.end_live();
+    let out = rig.block(64, 64, false, &[]);
+    assert_eq!(simple(&out), [(64, 60, false), (64, 61, false)]);
+    assert_eq!(out.iter().map(|(_, k)| id_of(k)).collect::<Vec<_>>(), ids);
+}
+
+#[test]
+fn live_note_events_the_player_cannot_pair_go_on_as_they_came() {
+    let mut rig = Rig::new();
+    // The end of a note the player never passed on.
+    let out = rig.block(0, 64, false, &[live(off(0, Some(60)))]);
+    assert_eq!(out[0].1, off(0, Some(60)));
+    // A note that comes with an id keeps it, on and off.
+    let input = [live(on_id(0, 62, 77)), live(off_id(0, Some(62), 77))];
+    let out = rig.block(64, 64, false, &input);
+    assert_eq!(
+        out.iter().map(|(_, k)| id_of(k)).collect::<Vec<_>>(),
+        [77, 77]
+    );
 }

@@ -233,3 +233,97 @@ fn rerouting_a_track_ends_the_notes_it_holds() {
     }
     assert!(rig.run(&[&none]) < HEARD, "the held note was ended");
 }
+
+impl Rig {
+    /// Sends one event from the first keyboard.
+    fn send(&mut self, kind: EventKind) {
+        let mut events = EventList::with_capacity(1);
+        events.push(Event { frame: 0, kind }).unwrap();
+        let none = EventList::with_capacity(0);
+        self.run(&[&none, &events, &none]);
+    }
+
+    /// Holds key 60 down and returns once it sounds.
+    fn hold_a_note(&mut self) {
+        self.send(EventKind::NoteOn {
+            channel: 0,
+            key: 60,
+            velocity: 0.9,
+            note_id: -1,
+        });
+        assert!(self.run(&[&EventList::with_capacity(0)]) > HEARD);
+    }
+
+    /// Lets the key from [`hold_a_note`](Self::hold_a_note) go.
+    fn let_the_note_go(&mut self) {
+        self.send(EventKind::NoteOff {
+            channel: 0,
+            key: Some(60),
+            velocity: 0.0,
+            note_id: -1,
+        });
+    }
+
+    /// Puts a built-in device of `kind` first in `track`'s chain.
+    fn insert_first(&mut self, track: TrackId, kind: &str) {
+        let device = Device::new(kind, DeviceSource::Builtin { kind: kind.into() });
+        self.doc
+            .execute(AddDevice {
+                track,
+                index: 0,
+                device,
+            })
+            .unwrap();
+        self.sync();
+    }
+
+    /// The loudest sample once whatever was released has rung out.
+    fn after_a_while(&mut self) -> f32 {
+        let none = EventList::with_capacity(0);
+        for _ in 0..200 {
+            self.run(&[&none]);
+        }
+        self.run(&[&none])
+    }
+}
+
+/// An effect takes events too (its parameters), but the notes are the
+/// instrument's: one put in front of it must not get them in its place.
+#[test]
+fn an_effect_in_front_of_the_instrument_leaves_it_its_notes() {
+    let (mut rig, t) = Rig::new(1);
+    rig.hold_a_note();
+    rig.insert_first(t[0], "daw.eq");
+    assert!(rig.after_a_while() > HEARD, "the held note plays on");
+    rig.let_the_note_go();
+    assert!(
+        rig.after_a_while() < HEARD,
+        "the instrument heard the note end"
+    );
+    // New notes still reach it.
+    assert!(rig.play_note(0, 0) > HEARD);
+}
+
+/// The notes move to an instrument put in front of the first one, which
+/// would never hear the end of what it holds.
+#[test]
+fn an_instrument_that_loses_the_notes_is_told_to_end_them() {
+    let (mut rig, t) = Rig::new(1);
+    rig.hold_a_note();
+    rig.insert_first(t[0], "daw.synth");
+    assert!(rig.after_a_while() < HEARD, "the held note was ended");
+    // The new first instrument plays from here on.
+    assert!(rig.play_note(0, 0) > HEARD);
+}
+
+/// The graph that moved the notes may be replaced before the engine ran
+/// it once: the next one still has the old instrument end its notes.
+#[test]
+fn a_graph_replaced_before_it_ran_does_not_lose_the_note_release() {
+    let (mut rig, t) = Rig::new(1);
+    rig.hold_a_note();
+    rig.insert_first(t[0], "daw.synth");
+    // No block in between.
+    rig.insert_first(t[0], "daw.eq");
+    assert!(rig.after_a_while() < HEARD, "the held note was ended");
+}

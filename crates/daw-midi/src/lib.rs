@@ -11,6 +11,8 @@
 //!   that plays a [`Sequence`](sequence::Sequence), takes live edits
 //!   without a graph rebuild, and captures input for recording.
 //! - [`record`]: turns captured input into the notes of a take.
+//! - [`release`]: [`ReleaseNotes`](release::ReleaseNotes), a node that ends
+//!   the notes an instrument holds when its player moves to another.
 //! - [`model`]: glue to `daw-model`: notes as [`EditNote`], edits as one
 //!   undoable command, the meter and tempo map, and compiling a track.
 //!
@@ -21,6 +23,7 @@ pub mod grid;
 pub mod note;
 pub mod player;
 pub mod record;
+pub mod release;
 pub mod sequence;
 
 pub use grid::{Bar, BarBeat, Division, Feel, Grid, GridLine, LineKind, Meter, MeterPoint};
