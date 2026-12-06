@@ -224,8 +224,9 @@ pub mod qobject {
         #[qinvokable]
         fn tick(self: Pin<&mut Project>);
         /// Whether closing or replacing the project now would lose
-        /// something; ask the user first if so. Ends a take in progress,
-        /// which then shows as an edit like any other.
+        /// something; ask the user first if so. Not only a question: it
+        /// ends a take in progress, which then shows as an edit like any
+        /// other, and the properties here follow before it returns.
         #[qinvokable]
         fn has_unsaved_work(self: Pin<&mut Project>) -> bool;
         /// Shows an edit made through another bridge (`Tracks`,

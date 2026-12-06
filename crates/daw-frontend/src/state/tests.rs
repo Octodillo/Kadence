@@ -569,6 +569,14 @@ fn asking_about_unsaved_work_ends_a_take_first() {
     s.save_as(&dir.path().join("Song")).unwrap();
     assert!(!s.has_unsaved_work());
 
+    // Playback alone is no work to lose, and goes on.
+    s.engine.play();
+    let revision = s.view_revision;
+    assert!(!s.has_unsaved_work());
+    assert!(s.engine.is_playing());
+    assert_eq!(s.view_revision, revision);
+    s.engine.stop();
+
     record_a_moment(&mut s);
     let revision = s.view_revision;
     assert!(s.has_unsaved_work());

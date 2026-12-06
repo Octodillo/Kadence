@@ -101,7 +101,7 @@ pub struct AppState {
     /// was made, so the next one in a row merges into it.
     pub(crate) tempo_edit: Option<(u64, Instant)>,
     /// The taps of the transport bar's tap tempo.
-    pub tap_tempo: crate::transport::TapTempo,
+    pub(crate) taps: crate::transport::TapTempo,
     /// Where the recent list is kept: in memory until [`AppState::start_session`]
     /// hands over the real config, so tests never touch it.
     settings: Box<dyn SettingsStore>,
@@ -281,7 +281,7 @@ impl AppState {
             midi_tried: None,
             click: Default::default(),
             tempo_edit: None,
-            tap_tempo: Default::default(),
+            taps: Default::default(),
             settings: Box::new(MemoryStore::default()),
             recent: Vec::new(),
             scratch: None,

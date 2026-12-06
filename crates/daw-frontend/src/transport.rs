@@ -17,7 +17,7 @@ const TEMPO_GESTURE: Duration = Duration::from_secs(2);
 
 /// Tap tempo: the tempo is the average of the gaps between recent taps.
 #[derive(Debug, Default)]
-pub struct TapTempo {
+pub(crate) struct TapTempo {
     /// The taps that count, oldest first.
     taps: Vec<Instant>,
 }
@@ -31,7 +31,7 @@ impl TapTempo {
 
     /// A tap at `now`. Returns the tempo tapped so far, to a tenth of a
     /// beat per minute, from the second tap on.
-    pub fn tap(&mut self, now: Instant) -> Option<f64> {
+    fn tap(&mut self, now: Instant) -> Option<f64> {
         self.taps
             .retain(|&t| now.saturating_duration_since(t) < Self::LONGEST_GAP);
         self.taps.push(now);
@@ -224,6 +224,23 @@ impl AppState {
         }
     }
 
+    /// A tap of a tap-tempo button at `now`. From the second tap on, sets
+    /// the tempo at the playhead to the one tapped, as an edit like
+    /// [`set_bpm`](Self::set_bpm) (a tempo that cannot be set says why in
+    /// the status line). Returns whether it made that edit; a first tap
+    /// changes nothing.
+    pub fn tap_tempo(&mut self, now: Instant) -> bool {
+        let Some(bpm) = self.taps.tap(now) else {
+            return false;
+        };
+        self.edit(|s| {
+            if let Err(e) = s.set_bpm(bpm) {
+                s.report(e.into());
+            }
+        });
+        true
+    }
+
     /// The tempo and time signature in effect at the playhead, as
     /// (bpm, numerator, denominator).
     pub fn tempo_at_playhead(&self) -> (f64, u8, u8) {
@@ -375,6 +392,19 @@ mod tests {
     }
 
     #[test]
+    fn the_second_tap_sets_the_tempo_and_the_first_changes_nothing() {
+        let (mut s, start) = (state(), Instant::now());
+        let revision = s.view_revision;
+        assert!(!s.tap_tempo(start));
+        assert_eq!(s.view_revision, revision);
+        assert_eq!(s.tempo_at_playhead().0, 120.0);
+
+        assert!(s.tap_tempo(start + Duration::from_millis(400)));
+        assert_eq!(s.tempo_at_playhead().0, 150.0);
+        assert!(s.view_revision > revision);
+    }
+
+    #[test]
     fn positions_count_from_one_and_times_keep_a_tenth() {
         assert_eq!(position_text(0, 0), "1.1");
         assert_eq!(position_text(2, 3), "3.4");
@@ -402,8 +432,11 @@ mod tests {
         assert!(!s.engine.is_playing());
         assert!(s.transport_view(Some(playing)).is_some());
 
+        // Standing still, nothing is read; a view revision alone is enough.
+        let (stopped, _) = s.transport_view(None).unwrap();
+        assert_eq!(s.transport_view(Some(stopped)), None);
         s.touch();
-        assert!(s.transport_view(Some(mark)).is_some());
+        assert!(s.transport_view(Some(stopped)).is_some());
     }
 
     #[test]
@@ -444,8 +477,12 @@ mod tests {
             .flat_map(|t| t.clips.iter())
             .map(|c| (c.id, c.start.0, c.start.0 + c.length.0))
             .collect();
-        let (id, start, end) = clips[0];
-        s.arrange.selection.insert(id);
+        assert!(clips.len() > 1, "the demo has several clips");
+        for (id, ..) in &clips {
+            s.arrange.selection.insert(*id);
+        }
+        let start = clips.iter().map(|c| c.1).min().unwrap();
+        let end = clips.iter().map(|c| c.2).max().unwrap();
         s.toggle_loop();
         assert_eq!(s.loop_range(), Some((TickTime(start), TickTime(end))));
     }

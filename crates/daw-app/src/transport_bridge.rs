@@ -194,9 +194,8 @@ impl qobject::Transport {
     }
 
     fn tap(self: Pin<&mut Self>) {
-        let tapped = state::with(|s| s.tap_tempo.tap(std::time::Instant::now()));
-        if let Some(bpm) = tapped {
-            self.set_tempo(bpm);
+        if state::with(|s| s.tap_tempo(std::time::Instant::now())) {
+            self.edited();
         }
     }
 

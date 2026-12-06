@@ -157,8 +157,8 @@ as found, each with a note on where the logic is now.
 
 8. **Tap tempo** (`TransportBar.qml`, `tap`). The averaging and reset
    rules are in JavaScript. They belong in `transport.rs`.
-   *Done: `transport::TapTempo`, kept by the state; the button calls
-   `Transport.tap`.*
+   *Done: `AppState::tap_tempo`, over the taps the state keeps; the
+   button calls `Transport.tap`.*
 9. **Closing with unsaved work** (`Main.qml`, `hasUnsavedWork`). Stopping a
    take before asking about unsaved changes is policy; the dialogs around
    it are view code and stay.
@@ -235,8 +235,8 @@ Each step is its own pull request, and each leaves the app working.
    pull requests that touch `lanes.rs`, `message.rs`, `engine.rs` and
    `project.rs` have merged, so they do not have to follow a rename.
    *Done, with two differences. Of the private modules only `demo` and
-   `transport` became public (`transport` so that the bridge's doc link
-   to it resolves); nothing outside the crate uses `paths` or `recording`.
+   `transport` became public (`transport` for a doc link at first; since
+   item 7 the bridge uses its types); nothing outside the crate uses `paths` or `recording`.
    And no `test-support` feature was needed: once the audio policy
    tests had moved with `audio.rs`, no bridge test used those hooks, and
    no `pub(crate)` item was used from a bridge.*
