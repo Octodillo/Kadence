@@ -10,6 +10,7 @@ pub mod arrange_view;
 pub mod arrangement_bridge;
 pub mod automation_bridge;
 pub mod bridge;
+pub mod clock_bridge;
 pub mod device_panel_bridge;
 // `Exporter.start` takes the export dialog's fields one by one.
 #[allow(clippy::too_many_arguments)]

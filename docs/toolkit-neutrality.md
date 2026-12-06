@@ -10,7 +10,7 @@ is the crate `daw-frontend`, which builds and is tested without Qt, and
 `daw-app` holds only the Qt binding. CI refuses a dependency on a known
 toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
 goes by a list of crate names). Of the logic that sat in Qt-bound
-code, items 1, 3 and 4 below have moved; items 2 and 5 to 9 are still in
+code, items 1 to 4 below have moved; items 5 to 9 are still in
 bridges or QML, and can now move one at a time. The sections below are the
 audit as written, with notes where something has been done.
 
@@ -86,7 +86,7 @@ tables and stay.
 
 These are the places where a second front end would have to write the same
 decision again, because it is made in a bridge object or in QML rather
-than in the neutral layer. Items 1, 3 and 4 are done; they are kept here
+than in the neutral layer. Items 1 to 4 are done; they are kept here
 as found, each with a note on where the logic is now.
 
 1. **The frame tick** (`project.rs`, `Project::tick`). The order in which
@@ -103,6 +103,12 @@ as found, each with a note on where the logic is now.
    `Plugins.tick` also calls `tick_plugins` a second time after
    `Project::tick` has. The schedule belongs in the neutral layer, which
    says each beat what changed; a front end only refreshes what it shows.
+   *Done: `clock.rs`. A front end's timer triggers `Clock::trigger`, which
+   runs `AppState::tick` when a beat is due and returns the `Step`s to
+   take after it, in order, and `Clock::interval` says how long the timer
+   waits next; `UiClock.qml` keeps the timer and passes each step to the
+   bridge that shows it. `Plugins` no longer ticks the scan
+   itself.*
 3. **Audio start-up and restart** (`bridge.rs`). `start_audio` (the
    fallback order when saved settings are refused), `replacing_session`,
    `poll_audio`, and `status_error` (which error stays on show) are all
@@ -183,7 +189,8 @@ move below keeps `Fields` exactly as it is, so either choice stays open.
 - **Timers**: QML's `UiClock` is the only clock that polls app state (other
   QML timers are view details: the long-press menu, a debounce before
   saving a layout). GTK would use a frame clock tick callback. Once the
-  beat's schedule is neutral (items 1 and 2), a front end only calls it.
+  beat's schedule is neutral (items 1 and 2, both done), a front end
+  only calls it.
 - **Plugin editors** open in their own X11 windows through
   `daw-plugin-window`, which is toolkit-neutral but names Kadence's
   `WM_CLASS` itself; a front end with another app id would pass its own.
@@ -196,7 +203,7 @@ Each step is its own pull request, and each leaves the app working.
 2. **Cleanup inside `daw-app`** (items 1 to 9 above, in one or two PRs):
    move the neutral logic out of bridges and QML into the neutral
    modules, with tests; move `KConfigStore` next to `ffi.rs`. No behaviour
-   change. *Items 1, 3 and 4 are done. The rest did not block the move:
+   change. *Items 1 to 4 are done. The rest did not block the move:
    each now moves from a bridge or QML into `daw-frontend`.*
 3. **Create `daw-frontend`** and move the neutral modules, `tests/song.rs`
    and `run_plugin_child` into it with `git mv`, so history follows.

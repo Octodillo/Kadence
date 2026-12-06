@@ -217,8 +217,10 @@ pub mod qobject {
         #[qinvokable]
         fn collect_files(self: Pin<&mut Project>) -> i32;
 
-        /// Called by the UI's clock (`UiClock.qml`): picks up engine position
-        /// and background work.
+        /// Runs the state's beat now and shows what it left, for a caller
+        /// that cannot wait for the clock's: after an edit through the
+        /// Mixer, and in the self test. The UI's clock runs the beat
+        /// itself (`Clock.trigger`), and `UiClock.qml` then calls `sync`.
         #[qinvokable]
         fn tick(self: Pin<&mut Project>);
         /// Shows an edit made through another bridge (`Tracks`,

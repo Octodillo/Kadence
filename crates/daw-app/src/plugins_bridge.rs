@@ -2,7 +2,7 @@
 //! browser, over the app's [`PluginCatalog`](daw_session::catalog::PluginCatalog).
 //!
 //! Each row is a plugin that passes the current filter. The model starts a
-//! background scan when QML first uses it; `tick` picks up its progress and
+//! background scan when QML first uses it; `sync` shows its progress and
 //! results. Plugin names, vendors and scan failures are the plugins' own
 //! text; the format names (`formats`) are not translated.
 
@@ -83,9 +83,10 @@ pub mod qobject {
 
         fn formats(self: &Plugins) -> QStringList;
 
-        /// Picks up scan progress and results. Called by the UI's clock.
+        /// Shows the scan's progress and results as the state's beat left
+        /// them. Called by the UI's clock.
         #[qinvokable]
-        fn tick(self: Pin<&mut Plugins>);
+        fn sync(self: Pin<&mut Plugins>);
 
         /// Scans again, retrying plugins that failed before.
         #[qinvokable]
@@ -301,11 +302,8 @@ impl qobject::Plugins {
         self.as_mut().set_scan_total(count(p.total));
     }
 
-    fn tick(mut self: Pin<&mut Self>) {
-        let revision = state::with(|s| {
-            s.tick_plugins();
-            s.plugins.revision()
-        });
+    fn sync(mut self: Pin<&mut Self>) {
+        let revision = state::with(|s| s.plugins.revision());
         if self.revision != Some(revision) {
             self.as_mut().reload();
         } else {
