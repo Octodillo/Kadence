@@ -45,3 +45,4 @@ pub use client::{
 pub use format::SandboxFormat;
 pub use realtime::Realtime;
 pub use shm::{EVENT_CAPACITY, MAX_CHANNELS};
+pub use supervisor::LoadCancel;

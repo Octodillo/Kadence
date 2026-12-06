@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use daw_backend::{DummyBackend, DummySystem, Pacing, PortDirection, PortKind};
 use daw_core::plugin::PluginDescriptor;
-use daw_plugin_host::{HostLauncher, SandboxConfig};
+use daw_plugin_host::{HostLauncher, LoadCancel, SandboxConfig};
 pub use daw_session::host::MidiSource;
 use daw_session::host::{AudioHost, AudioServer, HostConfig, HostHealth, HostKind, JackServer};
 use daw_session::{PluginLoader, SandboxLoader, Session};
@@ -278,10 +278,17 @@ fn plugin_loader() -> Option<Box<dyn PluginLoader>> {
     Some(Box::new(sandbox_loader(|c| c)?))
 }
 
-/// [`plugin_loader`] for an export, which renders faster than real time and
-/// starts out knowing the catalog's plugins.
-fn export_plugin_loader(known: Vec<PluginDescriptor>) -> Option<Box<dyn PluginLoader>> {
-    let loader = sandbox_loader(daw_session::export::offline_sandbox)?;
+/// [`plugin_loader`] for an export, which renders faster than real time,
+/// starts out knowing the catalog's plugins, and gives up on a plugin that
+/// is loading when the export is cancelled (`cancel`).
+fn export_plugin_loader(
+    known: Vec<PluginDescriptor>,
+    cancel: LoadCancel,
+) -> Option<Box<dyn PluginLoader>> {
+    let loader = sandbox_loader(|config| SandboxConfig {
+        cancel_load: Some(cancel),
+        ..daw_session::export::offline_sandbox(config)
+    })?;
     Some(Box::new(loader.with_known(known)))
 }
 
@@ -514,7 +521,7 @@ impl EngineHandle for SessionEngine {
         &self,
         known: Vec<PluginDescriptor>,
     ) -> Option<daw_session::export::LoaderFactory> {
-        Some(Box::new(move || export_plugin_loader(known)))
+        Some(Box::new(move |cancel| export_plugin_loader(known, cancel)))
     }
 
     fn backend_kind(&self) -> BackendKind {

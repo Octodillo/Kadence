@@ -346,10 +346,11 @@ mod tests {
 
     #[test]
     fn a_call_withdraws_from_a_host_busy_in_the_editor_and_leaves_it_running() {
+        // Before the pump starts: the host counts as busy by the pump's age, not the call's.
+        let start = Instant::now();
         let (control, shm, host) = busy_host();
         let h = Some(shm.header());
 
-        let start = Instant::now();
         let result = control.call(&Request::ParamValue(7), &[], LONG, h);
         assert!(matches!(result, Err(CallError::Busy)), "{result:?}");
         let waited = start.elapsed();
