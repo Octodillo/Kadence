@@ -12,11 +12,11 @@ use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
-use daw_core::time::{PPQ, TickTime};
 
 use crate::kconfig::KConfigStore;
-use daw_frontend::settings::{self, ClickSettings};
+use daw_frontend::settings::{self, ClickSettings, SettingsStore};
 use daw_frontend::state::{self, AppState};
+use daw_frontend::transport::TransportMark;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -82,6 +82,10 @@ pub mod qobject {
         /// Sets the tempo at the playhead. Calls in a row are one undo step.
         #[qinvokable]
         fn set_tempo(self: Pin<&mut Transport>, bpm: f64);
+        /// A tap of the tap-tempo button: from the second tap on, sets the
+        /// tempo to the one tapped.
+        #[qinvokable]
+        fn tap(self: Pin<&mut Transport>);
         /// Sets the time signature at the playhead; the denominator is
         /// rounded down to a power of two.
         #[qinvokable]
@@ -118,56 +122,8 @@ pub struct TransportRust {
     metronome_volume: f64,
     count_in_bars: i32,
     counting_in: bool,
-    /// What the properties were last copied at; see [`Seen`].
-    seen: Option<Seen>,
-}
-
-/// When the properties need copying again: the view revision moved, the
-/// playhead moved, or playback or a count-in started or ended (both can
-/// happen with the playhead standing still).
-type Seen = (u64, i64, bool, bool);
-
-/// The transport as the properties show it.
-struct Shown {
-    playing: bool,
-    recording: bool,
-    looping: bool,
-    position: String,
-    time: String,
-    tempo: (f64, u8, u8),
-    click: ClickSettings,
-    counting_in: bool,
-}
-
-impl Shown {
-    fn of(s: &AppState) -> Self {
-        let playhead = s.playhead();
-        // Bars and beats as the engine counts them (what the metronome
-        // clicks), else from the document.
-        let (bar, beat) = match s.engine.session() {
-            Some(x) => {
-                let m = x.music();
-                (m.bar, m.bar_beat().floor() as i64)
-            }
-            None => {
-                let bb = s.arrange.meter(s.doc.project()).bar_beat(playhead);
-                (bb.bar, bb.beat)
-            }
-        };
-        let secs = s.engine.session().map_or(0.0, |x| {
-            x.ticks_to_samples(playhead).0 as f64 / x.sample_rate()
-        });
-        Self {
-            playing: s.engine.is_playing(),
-            recording: s.is_recording(),
-            looping: s.loop_range().is_some(),
-            position: format!("{}.{}", bar + 1, beat + 1),
-            time: format!("{}:{:04.1}", (secs / 60.0).floor() as i64, secs % 60.0),
-            tempo: s.tempo_at_playhead(),
-            click: s.click(),
-            counting_in: s.is_counting_in(),
-        }
-    }
+    /// What the properties were last copied at.
+    seen: Option<TransportMark>,
 }
 
 impl cxx_qt::Initialize for qobject::Transport {
@@ -181,15 +137,7 @@ impl cxx_qt::Initialize for qobject::Transport {
 impl qobject::Transport {
     fn sync(mut self: Pin<&mut Self>) {
         let seen = self.seen;
-        let Some((at, shown)) = state::with(|s| {
-            let at = (
-                s.view_revision,
-                s.playhead().0,
-                s.engine.is_playing(),
-                s.is_counting_in(),
-            );
-            (seen != Some(at)).then(|| (at, Shown::of(s)))
-        }) else {
+        let Some((at, shown)) = state::with(|s| s.transport_view(seen)) else {
             return;
         };
         self.as_mut().rust_mut().seen = Some(at);
@@ -222,81 +170,33 @@ impl qobject::Transport {
     }
 
     fn toggle_play(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            if s.is_recording() {
-                s.stop_recording();
-            } else if s.engine.is_playing() {
-                s.engine.stop();
-            } else {
-                s.engine.play();
-            }
-        });
+        self.edit(AppState::toggle_play);
     }
 
     fn stop(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            s.stop_recording();
-            s.engine.stop();
-        });
+        self.edit(AppState::stop_transport);
     }
 
     fn stop_all_sound(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            s.stop_recording();
-            s.silence();
-        });
+        self.edit(AppState::stop_all_sound);
     }
 
     fn toggle_record(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            if s.is_recording() {
-                s.stop_recording();
-            } else if let Err(e) = s.start_recording() {
-                s.report(e);
-            }
-        });
+        self.edit(AppState::toggle_record);
     }
 
     fn go_to_start(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            if let Some(session) = s.engine.session_mut() {
-                let _ = session.locate(TickTime(0));
-            }
-            s.arrange.view.scroll_x = 0.0;
-        });
+        self.edit(AppState::go_to_start);
     }
 
     fn toggle_loop(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            let playhead = s.playhead();
-            let p = s.doc.project();
-            let looping = s.loop_range().is_some();
-            let sel = p
-                .tracks
-                .iter()
-                .flat_map(|t| t.clips.iter())
-                .filter(|c| s.arrange.selection.contains(&c.id));
-            let (lo, hi) = sel.fold((i64::MAX, i64::MIN), |(lo, hi), c| {
-                (lo.min(c.start.0), hi.max(c.start.0 + c.length.0))
-            });
-            let bar = s.arrange.meter(p).bar_at(playhead);
-            let bars = (bar.start, TickTime(bar.start.0 + 4 * bar.len.max(PPQ)));
-            let Some(session) = s.engine.session_mut() else {
-                return;
-            };
-            if looping {
-                let _ = session.set_loop(None);
-                return;
-            }
-            // The selected clips, or four bars from the playhead when
-            // nothing is selected or the selection is too short to loop.
-            if lo < hi {
-                let _ = session.set_loop(Some((TickTime(lo), TickTime(hi))));
-            }
-            if session.loop_range().is_none() {
-                let _ = session.set_loop(Some(bars));
-            }
-        });
+        self.edit(AppState::toggle_loop);
+    }
+
+    fn tap(self: Pin<&mut Self>) {
+        if state::with(|s| s.tap_tempo(std::time::Instant::now())) {
+            self.edited();
+        }
     }
 
     fn set_tempo(self: Pin<&mut Self>, bpm: f64) {
@@ -320,12 +220,8 @@ impl qobject::Transport {
     /// when `save`.
     fn change_click(self: Pin<&mut Self>, save: bool, f: impl FnOnce(&mut ClickSettings)) {
         self.edit(|s| {
-            let mut click = s.click();
-            f(&mut click);
-            s.set_click(click);
-            if save {
-                settings::save_click_settings(&mut KConfigStore, &s.click());
-            }
+            let mut store = KConfigStore;
+            s.change_click(save.then_some(&mut store as &mut dyn SettingsStore), f);
         });
     }
 

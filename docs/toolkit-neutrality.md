@@ -10,9 +10,8 @@ is the crate `daw-frontend`, which builds and is tested without Qt, and
 `daw-app` holds only the Qt binding. CI refuses a dependency on a known
 toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
 goes by a list of crate names). Of the logic that sat in Qt-bound
-code, items 1 to 6 below have moved; items 7 to 9 are still in
-bridges or QML, and can now move one at a time. The sections below are the
-audit as written, with notes where something has been done.
+code, all nine items below have moved. The sections below are the audit
+as written, with notes where something has been done.
 
 ## Summary
 
@@ -86,7 +85,7 @@ tables and stay.
 
 These are the places where a second front end would have to write the same
 decision again, because it is made in a bridge object or in QML rather
-than in the neutral layer. Items 1 to 6 are done; they are kept here
+than in the neutral layer. All nine are done; they are kept here
 as found, each with a note on where the logic is now.
 
 1. **The frame tick** (`project.rs`, `Project::tick`). The order in which
@@ -145,6 +144,10 @@ as found, each with a note on where the logic is now.
    bar and beat come from the engine or the document, and the "bar.beat"
    and "m:ss.s" texts. Also the window title's fallback from the project's
    name to the bundle's (`project.rs`, `shown_name`).
+   *Done: `transport.rs` has `TransportView` and
+   `AppState::transport_view`, and the transport's actions that were
+   written in the bridge too (play, stop, record, go to start, loop, the
+   click settings); `AppState::shown_name` is the title's name.*
 
    Some of these were Qt-shaped: `filter_for` took a `qenum`, the
    editor lookup took a `QString` (and repeated the device panel's), and
@@ -154,9 +157,13 @@ as found, each with a note on where the logic is now.
 
 8. **Tap tempo** (`TransportBar.qml`, `tap`). The averaging and reset
    rules are in JavaScript. They belong in `transport.rs`.
+   *Done: `AppState::tap_tempo`, over the taps the state keeps; the
+   button calls `Transport.tap`.*
 9. **Closing with unsaved work** (`Main.qml`, `hasUnsavedWork`). Stopping a
    take before asking about unsaved changes is policy; the dialogs around
    it are view code and stay.
+   *Done: `AppState::has_unsaved_work`, which `Project.hasUnsavedWork`
+   calls and shows the result of.*
 
 ## Leaks in the other direction
 
@@ -214,8 +221,8 @@ Each step is its own pull request, and each leaves the app working.
 2. **Cleanup inside `daw-app`** (items 1 to 9 above, in one or two PRs):
    move the neutral logic out of bridges and QML into the neutral
    modules, with tests; move `KConfigStore` next to `ffi.rs`. No behaviour
-   change. *Items 1 to 6 are done. The rest did not block the move:
-   each now moves from a bridge or QML into `daw-frontend`.*
+   change. *All nine are done: items 1, 3 and 4 before the move, the
+   rest after it, from a bridge or QML straight into `daw-frontend`.*
 3. **Create `daw-frontend`** and move the neutral modules, `tests/song.rs`
    and `run_plugin_child` into it with `git mv`, so history follows.
    `daw-app` depends on it and re-exports nothing; bridges import from
@@ -228,8 +235,8 @@ Each step is its own pull request, and each leaves the app working.
    pull requests that touch `lanes.rs`, `message.rs`, `engine.rs` and
    `project.rs` have merged, so they do not have to follow a rename.
    *Done, with two differences. Of the private modules only `demo` and
-   `transport` became public (`transport` so that the bridge's doc link
-   to it resolves); nothing outside the crate uses `paths` or `recording`.
+   `transport` became public (`transport` for a doc link at first; since
+   item 7 the bridge uses its types); nothing outside the crate uses `paths` or `recording`.
    And no `test-support` feature was needed: once the audio policy
    tests had moved with `audio.rs`, no bridge test used those hooks, and
    no `pub(crate)` item was used from a bridge.*

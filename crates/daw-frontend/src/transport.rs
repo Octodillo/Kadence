@@ -1,19 +1,246 @@
-//! Tempo, time signature, metronome and count-in, over [`AppState`]. Kept
-//! free of Qt so it can be tested without a window.
+//! The transport over [`AppState`]: what a transport bar shows
+//! ([`TransportView`]), play, stop, record and loop, and tempo, time
+//! signature, metronome and count-in.
 
 use std::time::{Duration, Instant};
 
+use daw_core::time::{PPQ, TickTime};
 use daw_model::ModelError;
 use daw_model::commands::{SetTempo, SetTimeSignature};
 
-use crate::settings::ClickSettings;
+use crate::settings::{self, ClickSettings, SettingsStore};
 use crate::state::AppState;
 
 /// Tempo changes closer together than this, with nothing in between, are
 /// one gesture (a drag, a scroll, typing) and one undo step.
 const TEMPO_GESTURE: Duration = Duration::from_secs(2);
 
+/// Tap tempo: the tempo is the average of the gaps between recent taps.
+#[derive(Debug, Default)]
+pub(crate) struct TapTempo {
+    /// The taps that count, oldest first.
+    taps: Vec<Instant>,
+}
+
+impl TapTempo {
+    /// A pause this long starts over: the gap of the slowest tempo there
+    /// is, 20 bpm.
+    const LONGEST_GAP: Duration = Duration::from_secs(3);
+    /// How many taps are averaged.
+    const TAPS: usize = 8;
+
+    /// A tap at `now`. Returns the tempo tapped so far, to a tenth of a
+    /// beat per minute, from the second tap on.
+    fn tap(&mut self, now: Instant) -> Option<f64> {
+        self.taps
+            .retain(|&t| now.saturating_duration_since(t) < Self::LONGEST_GAP);
+        self.taps.push(now);
+        let extra = self.taps.len().saturating_sub(Self::TAPS);
+        self.taps.drain(..extra);
+        let span = now.saturating_duration_since(*self.taps.first()?);
+        let gaps = self.taps.len() - 1;
+        if gaps == 0 || span.is_zero() {
+            return None;
+        }
+        let gap = span.as_secs_f64() / gaps as f64;
+        Some((60.0 / gap * 10.0).round() / 10.0)
+    }
+}
+
+/// The transport as a front end shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransportView {
+    pub playing: bool,
+    pub recording: bool,
+    pub looping: bool,
+    /// The playhead as "bar.beat", both from 1.
+    pub position: String,
+    /// The playhead as "m:ss.s".
+    pub time: String,
+    /// The tempo and time signature at the playhead: see
+    /// [`AppState::tempo_at_playhead`].
+    pub tempo: (f64, u8, u8),
+    pub click: ClickSettings,
+    pub counting_in: bool,
+}
+
+/// What a [`TransportView`] was read at. It needs reading again when this
+/// has changed: the view revision moved, the playhead moved, or playback
+/// or a count-in started or ended (both can happen with the playhead
+/// standing still).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransportMark {
+    view_revision: u64,
+    playhead: TickTime,
+    playing: bool,
+    counting_in: bool,
+}
+
+/// A position as "bar.beat", from a bar and a beat in it counted from 0.
+fn position_text(bar: i64, beat: i64) -> String {
+    format!("{}.{}", bar + 1, beat + 1)
+}
+
+/// A time in seconds as "m:ss.s".
+fn time_text(seconds: f64) -> String {
+    format!(
+        "{}:{:04.1}",
+        (seconds / 60.0).floor() as i64,
+        seconds % 60.0
+    )
+}
+
 impl AppState {
+    /// The transport for showing, unless it stands as it did at `seen`,
+    /// with the mark to pass next time.
+    pub fn transport_view(
+        &self,
+        seen: Option<TransportMark>,
+    ) -> Option<(TransportMark, TransportView)> {
+        let playhead = self.playhead();
+        let mark = TransportMark {
+            view_revision: self.view_revision,
+            playhead,
+            playing: self.engine.is_playing(),
+            counting_in: self.is_counting_in(),
+        };
+        if seen == Some(mark) {
+            return None;
+        }
+        // Bars and beats as the engine counts them (what the metronome
+        // clicks), else from the document.
+        let (bar, beat) = match self.engine.session() {
+            Some(x) => {
+                let m = x.music();
+                (m.bar, m.bar_beat().floor() as i64)
+            }
+            None => {
+                let bb = self.arrange.meter(self.doc.project()).bar_beat(playhead);
+                (bb.bar, bb.beat)
+            }
+        };
+        let seconds = self.engine.session().map_or(0.0, |x| {
+            x.ticks_to_samples(playhead).0 as f64 / x.sample_rate()
+        });
+        let view = TransportView {
+            playing: mark.playing,
+            recording: self.is_recording(),
+            looping: self.loop_range().is_some(),
+            position: position_text(bar, beat),
+            time: time_text(seconds),
+            tempo: self.tempo_at_playhead(),
+            click: self.click(),
+            counting_in: mark.counting_in,
+        };
+        Some((mark, view))
+    }
+
+    /// Play or stop; while recording, ends the take.
+    pub fn toggle_play(&mut self) {
+        if self.is_recording() {
+            self.stop_recording();
+        } else if self.engine.is_playing() {
+            self.engine.stop();
+        } else {
+            self.engine.play();
+        }
+    }
+
+    /// Stops, ending a take; what sounds rings out.
+    pub fn stop_transport(&mut self) {
+        self.stop_recording();
+        self.engine.stop();
+    }
+
+    /// Stops, ending a take, and cuts off everything still sounding (see
+    /// [`silence`](Self::silence)).
+    pub fn stop_all_sound(&mut self) {
+        self.stop_recording();
+        self.silence();
+    }
+
+    /// Starts a take on the armed tracks, or ends the one running. A take
+    /// that cannot start says why in the status line.
+    pub fn toggle_record(&mut self) {
+        if self.is_recording() {
+            self.stop_recording();
+        } else if let Err(e) = self.start_recording() {
+            self.report(e);
+        }
+    }
+
+    /// Moves the playhead, and the arrange view, to the start.
+    pub fn go_to_start(&mut self) {
+        if let Some(session) = self.engine.session_mut() {
+            let _ = session.locate(TickTime(0));
+        }
+        self.arrange.view.scroll_x = 0.0;
+    }
+
+    /// Ends the loop, or loops the selected clips, or four bars from the
+    /// playhead when nothing is selected or the selection is too short to
+    /// loop.
+    pub fn toggle_loop(&mut self) {
+        let playhead = self.playhead();
+        let p = self.doc.project();
+        let looping = self.loop_range().is_some();
+        let selected = p
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .filter(|c| self.arrange.selection.contains(&c.id));
+        let (lo, hi) = selected.fold((i64::MAX, i64::MIN), |(lo, hi), c| {
+            (lo.min(c.start.0), hi.max(c.start.0 + c.length.0))
+        });
+        let bar = self.arrange.meter(p).bar_at(playhead);
+        let bars = (bar.start, TickTime(bar.start.0 + 4 * bar.len.max(PPQ)));
+        let Some(session) = self.engine.session_mut() else {
+            return;
+        };
+        if looping {
+            let _ = session.set_loop(None);
+            return;
+        }
+        if lo < hi {
+            let _ = session.set_loop(Some((TickTime(lo), TickTime(hi))));
+        }
+        if session.loop_range().is_none() {
+            let _ = session.set_loop(Some(bars));
+        }
+    }
+
+    /// Changes the click settings with `f` and applies them; with a
+    /// `store`, saves them there too.
+    pub fn change_click(
+        &mut self,
+        store: Option<&mut dyn SettingsStore>,
+        f: impl FnOnce(&mut ClickSettings),
+    ) {
+        let mut click = self.click();
+        f(&mut click);
+        self.set_click(click);
+        if let Some(store) = store {
+            settings::save_click_settings(store, &self.click());
+        }
+    }
+
+    /// A tap of a tap-tempo button at `now`. From the second tap on, sets
+    /// the tempo at the playhead to the one tapped, as an edit like
+    /// [`set_bpm`](Self::set_bpm) (a tempo that cannot be set says why in
+    /// the status line). Returns whether it made that edit; a first tap
+    /// changes nothing.
+    pub fn tap_tempo(&mut self, now: Instant) -> bool {
+        let Some(bpm) = self.taps.tap(now) else {
+            return false;
+        };
+        self.edit(|s| {
+            if let Err(e) = s.set_bpm(bpm) {
+                s.report(e.into());
+            }
+        });
+        true
+    }
+
     /// The tempo and time signature in effect at the playhead, as
     /// (bpm, numerator, denominator).
     pub fn tempo_at_playhead(&self) -> (f64, u8, u8) {
@@ -124,6 +351,153 @@ mod tests {
 
     fn state() -> AppState {
         AppState::with_engine(Box::new(StubEngine::default()))
+    }
+
+    /// Taps at these milliseconds after a start, and what each gave.
+    fn tap_at(millis: &[u64]) -> Vec<Option<f64>> {
+        let (mut taps, start) = (TapTempo::default(), Instant::now());
+        millis
+            .iter()
+            .map(|&ms| taps.tap(start + Duration::from_millis(ms)))
+            .collect()
+    }
+
+    #[test]
+    fn taps_give_the_tempo_from_the_second_on() {
+        assert_eq!(tap_at(&[0, 500, 1000]), [None, Some(120.0), Some(120.0)]);
+        // The average of the gaps, to a tenth.
+        assert_eq!(tap_at(&[0, 500, 900])[2], Some(133.3));
+        assert_eq!(tap_at(&[0, 0]), [None, None]);
+    }
+
+    #[test]
+    fn a_pause_of_three_seconds_starts_the_taps_over() {
+        assert_eq!(tap_at(&[0, 500, 3500, 4000])[2..], [None, Some(120.0)]);
+        // Just short of it, the slow tap counts.
+        assert_eq!(tap_at(&[0, 2999])[1], Some(20.0));
+        // Each tap is weighed against now, not the tap before: the first
+        // has left by the third.
+        assert_eq!(tap_at(&[0, 2000, 4000])[2], Some(30.0));
+    }
+
+    #[test]
+    fn only_the_last_eight_taps_count() {
+        // Eight taps 300 ms apart, then one 100 ms later: the first tap
+        // has left, or the tempo would be 218.2.
+        let mut at: Vec<u64> = (0..8).map(|i| i * 300).collect();
+        at.push(2200);
+        let tempos = tap_at(&at);
+        assert_eq!(tempos[7], Some(200.0));
+        assert_eq!(tempos[8], Some(221.1));
+    }
+
+    #[test]
+    fn the_second_tap_sets_the_tempo_and_the_first_changes_nothing() {
+        let (mut s, start) = (state(), Instant::now());
+        let revision = s.view_revision;
+        assert!(!s.tap_tempo(start));
+        assert_eq!(s.view_revision, revision);
+        assert_eq!(s.tempo_at_playhead().0, 120.0);
+
+        assert!(s.tap_tempo(start + Duration::from_millis(400)));
+        assert_eq!(s.tempo_at_playhead().0, 150.0);
+        assert!(s.view_revision > revision);
+    }
+
+    #[test]
+    fn positions_count_from_one_and_times_keep_a_tenth() {
+        assert_eq!(position_text(0, 0), "1.1");
+        assert_eq!(position_text(2, 3), "3.4");
+        assert_eq!(time_text(0.0), "0:00.0");
+        assert_eq!(time_text(65.5), "1:05.5");
+        assert_eq!(time_text(600.0), "10:00.0");
+    }
+
+    #[test]
+    fn the_view_is_read_again_only_when_the_transport_moved() {
+        let mut s = state();
+        let (mark, view) = s.transport_view(None).unwrap();
+        assert_eq!(
+            (view.position.as_str(), view.time.as_str()),
+            ("1.1", "0:00.0")
+        );
+        assert_eq!(view.tempo, (120.0, 4, 4));
+        assert!(!view.playing && !view.recording && !view.looping && !view.counting_in);
+        assert_eq!(s.transport_view(Some(mark)), None);
+
+        s.toggle_play();
+        let (playing, view) = s.transport_view(Some(mark)).unwrap();
+        assert!(view.playing);
+        s.toggle_play();
+        assert!(!s.engine.is_playing());
+        assert!(s.transport_view(Some(playing)).is_some());
+
+        // Standing still, nothing is read; a view revision alone is enough.
+        let (stopped, _) = s.transport_view(None).unwrap();
+        assert_eq!(s.transport_view(Some(stopped)), None);
+        s.touch();
+        assert!(s.transport_view(Some(stopped)).is_some());
+    }
+
+    #[test]
+    fn stopping_ends_playback_and_going_to_the_start_scrolls_back() {
+        let mut s = state();
+        s.toggle_play();
+        s.arrange.view.scroll_x = 300.0;
+        s.stop_transport();
+        assert!(!s.engine.is_playing());
+        s.go_to_start();
+        assert_eq!(s.playhead(), TickTime(0));
+        assert_eq!(s.arrange.view.scroll_x, 0.0);
+
+        s.toggle_play();
+        s.stop_all_sound();
+        assert!(!s.engine.is_playing());
+    }
+
+    #[test]
+    fn the_loop_is_four_bars_from_the_playhead_when_nothing_is_selected() {
+        let mut s = state();
+        s.toggle_loop();
+        assert_eq!(s.loop_range(), Some((TickTime(0), TickTime(16 * PPQ))));
+        assert!(s.transport_view(None).unwrap().1.looping);
+        s.toggle_loop();
+        assert_eq!(s.loop_range(), None);
+    }
+
+    #[test]
+    fn the_loop_spans_the_selected_clips() {
+        let mut s = state();
+        s.replace_document(crate::demo::build().unwrap());
+        let clips: Vec<_> = s
+            .doc
+            .project()
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .map(|c| (c.id, c.start.0, c.start.0 + c.length.0))
+            .collect();
+        assert!(clips.len() > 1, "the demo has several clips");
+        for (id, ..) in &clips {
+            s.arrange.selection.insert(*id);
+        }
+        let start = clips.iter().map(|c| c.1).min().unwrap();
+        let end = clips.iter().map(|c| c.2).max().unwrap();
+        s.toggle_loop();
+        assert_eq!(s.loop_range(), Some((TickTime(start), TickTime(end))));
+    }
+
+    #[test]
+    fn a_click_change_is_saved_only_with_a_store() {
+        use crate::settings::{MemoryStore, load_click_settings};
+        let mut s = state();
+        let mut store = MemoryStore::default();
+        let before = load_click_settings(&store);
+        s.change_click(None, |c| c.count_in_bars = 2);
+        assert_eq!(s.click().count_in_bars, 2);
+        assert_eq!(load_click_settings(&store), before);
+        s.change_click(Some(&mut store), |c| c.count_in_bars = 1);
+        assert_eq!(load_click_settings(&store).count_in_bars, 1);
     }
 
     #[test]

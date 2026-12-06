@@ -223,6 +223,12 @@ pub mod qobject {
         /// itself (`Clock.trigger`), and `UiClock.qml` then calls `sync`.
         #[qinvokable]
         fn tick(self: Pin<&mut Project>);
+        /// Whether closing or replacing the project now would lose
+        /// something; ask the user first if so. Not only a question: it
+        /// ends a take in progress, which then shows as an edit like any
+        /// other, and the properties here follow before it returns.
+        #[qinvokable]
+        fn has_unsaved_work(self: Pin<&mut Project>) -> bool;
         /// Shows an edit made through another bridge (`Tracks`,
         /// `Transport`, `Arrangement`): moves `revision` if the state
         /// changed. Called by the UI's clock.
@@ -277,15 +283,6 @@ pub struct ProjectRust {
     files_seen: Option<(u64, u64)>,
     /// Last view revision copied into the properties.
     seen: u64,
-}
-
-/// The name the window title shows: the project's own, else the bundle's.
-/// Empty for a new project that was never saved; QML words that one.
-fn shown_name(p: &daw_model::Project, bundle: Option<&daw_model::Bundle>) -> String {
-    if !p.name.is_empty() {
-        return p.name.clone();
-    }
-    bundle.map(|b| b.name().to_owned()).unwrap_or_default()
 }
 
 /// A message as QML sees it: `context` and `reason` (the qenums above),
@@ -442,8 +439,8 @@ impl qobject::Project {
             let h = s.doc.history();
             Some(Shown {
                 revision: s.view_revision,
-                name: shown_name(s.doc.project(), s.doc.bundle()),
-                modified: s.doc.is_modified() || s.has_pending_plugin_changes(),
+                name: s.shown_name(),
+                modified: s.is_modified(),
                 saved_before: s.doc.bundle().is_some(),
                 can_undo: h.can_undo(),
                 can_redo: h.can_redo(),
@@ -516,6 +513,12 @@ impl qobject::Project {
 
     fn sync(self: Pin<&mut Self>) {
         self.refresh(false);
+    }
+
+    fn has_unsaved_work(self: Pin<&mut Self>) -> bool {
+        let unsaved = state::with(AppState::has_unsaved_work);
+        self.refresh(false);
+        unsaved
     }
 
     fn new_project(self: Pin<&mut Self>) {

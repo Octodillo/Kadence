@@ -100,6 +100,8 @@ pub struct AppState {
     /// The document revision right after the last tempo change and when it
     /// was made, so the next one in a row merges into it.
     pub(crate) tempo_edit: Option<(u64, Instant)>,
+    /// The taps of the transport bar's tap tempo.
+    pub(crate) taps: crate::transport::TapTempo,
     /// Where the recent list is kept: in memory until [`AppState::start_session`]
     /// hands over the real config, so tests never touch it.
     settings: Box<dyn SettingsStore>,
@@ -279,6 +281,7 @@ impl AppState {
             midi_tried: None,
             click: Default::default(),
             tempo_edit: None,
+            taps: Default::default(),
             settings: Box::new(MemoryStore::default()),
             recent: Vec::new(),
             scratch: None,
@@ -380,6 +383,37 @@ impl AppState {
                 false
             }
         }
+    }
+
+    /// Whether the project has changes that are not saved: edits, or a
+    /// plugin's own changes not yet recorded as one.
+    pub fn is_modified(&self) -> bool {
+        self.doc.is_modified() || self.has_pending_plugin_changes()
+    }
+
+    /// Whether closing or replacing the project now would lose something,
+    /// for a front end to ask about first. A take in progress is unsaved
+    /// work the project doesn't show yet, so this ends it: it becomes an
+    /// edit like any other, or nothing if nothing was recorded.
+    pub fn has_unsaved_work(&mut self) -> bool {
+        if self.is_recording() {
+            self.edit(Self::stop_transport);
+        }
+        self.is_modified()
+    }
+
+    /// The name a window title shows: the project's own, else the
+    /// bundle's. Empty for a new project that was never saved; the front
+    /// end words that one.
+    pub fn shown_name(&self) -> String {
+        let name = &self.doc.project().name;
+        if !name.is_empty() {
+            return name.clone();
+        }
+        self.doc
+            .bundle()
+            .map(|b| b.name().to_owned())
+            .unwrap_or_default()
     }
 
     /// Every device in the project, track by track.
