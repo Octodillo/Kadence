@@ -558,8 +558,7 @@ impl MidiPlayer {
     /// player's, and its end with the same id: a note-off without an id
     /// ends whatever sounds on its key in an instrument that goes by ids,
     /// so the end of a live note would cut a clip's note on the same key
-    /// short. (An instrument with one voice per key, like the built-in
-    /// synth, still plays both notes on that one voice.)
+    /// short.
     fn pass_input(&mut self, gate: &InputGate, input: &EventList, out: &mut EventList) {
         for e in input.iter() {
             let (live, pedal) = (self.live, self.pedal);
