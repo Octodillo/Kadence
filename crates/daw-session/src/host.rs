@@ -10,7 +10,8 @@
 //! port of its own, so a track can listen to one device. The host connects
 //! each source to its port whenever the source is there, which also covers
 //! a device plugged back in, as long as [`AudioHost::refresh_midi`] is
-//! called now and then. Anything else can still be patched into the
+//! called now and then; that also tries again for a source the server
+//! would not give a port. Anything else can still be patched into the
 //! general `midi_in` port, which every track listening to all inputs hears.
 
 use std::collections::HashMap;
@@ -340,7 +341,6 @@ impl AudioHost {
             }
         }
         self.midi_wanted = wanted;
-        let mut failed = Vec::new();
         let mut i = 0;
         while i < self.midi.len() {
             if self.midi_wanted.contains(&self.midi[i].source) {
@@ -352,6 +352,16 @@ impl AudioHost {
                 log::warn!("could not remove the MIDI input for {}: {e}", link.source);
             }
         }
+        let failed = self.link_wanted();
+        self.connect_midi();
+        self.publish_midi_sources();
+        failed
+    }
+
+    /// Gives every wanted source that has no port one. Returns the sources
+    /// that could not get one, with why.
+    fn link_wanted(&mut self) -> Vec<(String, BackendError)> {
+        let mut failed = Vec::new();
         for source in self.midi_wanted.clone() {
             if self.midi.iter().any(|l| l.source == source) {
                 continue;
@@ -361,8 +371,6 @@ impl AudioHost {
                 Err(e) => failed.push((source, e)),
             }
         }
-        self.refresh_midi();
-        self.publish_midi_sources();
         failed
     }
 
@@ -408,10 +416,26 @@ impl AudioHost {
         })
     }
 
-    /// Connects every picked source that is there and not connected yet.
-    /// Call now and then (a second is fine) so devices plugged back in are
-    /// heard again. Returns whether a source came or went.
+    /// Connects every picked source that is there and not connected yet,
+    /// and tries again to give a port to the picked sources that could not
+    /// get one: a server can refuse a port for a moment (PipeWire does,
+    /// with the name of a port just removed). Call now and then (a second
+    /// is fine) so devices plugged back in are heard again. Returns whether
+    /// a source came or went, or got its port.
     pub fn refresh_midi(&mut self) -> bool {
+        let ports = self.midi.len();
+        self.link_wanted();
+        let linked = self.midi.len() > ports;
+        if linked {
+            self.publish_midi_sources();
+        }
+        // Not `||`: the sources are connected either way.
+        self.connect_midi() | linked
+    }
+
+    /// Connects every source with a port that is there and not connected
+    /// yet. Returns whether a source came or went.
+    fn connect_midi(&mut self) -> bool {
         self.backend.collect_removed();
         let present: Vec<String> = self.midi_sources().into_iter().map(|s| s.name).collect();
         let mut changed = false;

@@ -208,15 +208,18 @@ impl qobject::AppSettings {
     }
 
     fn refresh_midi(mut self: Pin<&mut Self>) {
-        let rows = state::with(|s| {
-            if s.refresh_midi() {
+        let (changed, rows) = state::with(|s| {
+            let changed = s.refresh_midi();
+            if changed {
                 s.touch();
             }
-            source_rows(s)
+            (changed, source_rows(s))
         });
-        // The list of sources other clients offer can change without our
-        // ports changing (a program started), so compare what is shown.
-        if self.midi_source_names != string_list(rows.iter().map(|r| r.name.as_str()))
+        // Our ports changed (a source came, went, or got the port it was
+        // refused before); or the list of sources other clients offer did
+        // without that (a program started), so compare what is shown.
+        if changed
+            || self.midi_source_names != string_list(rows.iter().map(|r| r.name.as_str()))
             || self.midi_source_present != list(rows.iter().map(|r| r.present))
         {
             self.as_mut().sync_midi();

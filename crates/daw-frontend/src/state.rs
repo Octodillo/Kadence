@@ -600,9 +600,13 @@ impl AppState {
             .filter_map(|t| t.midi_input.device.clone())
             .collect();
         let wanted = self.midi.wanted(&present, &current, &listened);
-        // A source that can't get a port stays wanted; don't retry it
-        // every poll, only when what is wanted changes.
-        if wanted != current && self.midi_tried.as_ref() != Some(&wanted) {
+        // A source that can't get a port stays wanted. Ask only when what
+        // is wanted changes: the engine's own `refresh_midi` keeps trying
+        // for the sources it was last asked for. That is also why a change
+        // is passed on even when it leaves the ports as they are (a source
+        // without a port turned off): the engine must stop trying for it.
+        let asked = self.midi_tried.as_ref();
+        if asked != Some(&wanted) && (asked.is_some() || wanted != current) {
             self.engine.set_midi_inputs(&wanted);
             self.midi_tried = Some(wanted);
             changed = true;

@@ -238,7 +238,9 @@ pub trait EngineHandle {
         Vec::new()
     }
 
-    /// Connects sources plugged back in. Returns whether any came or went.
+    /// Connects sources plugged back in, and tries again for the sources
+    /// of the last `set_midi_inputs` that failed. Returns whether any came
+    /// or went, or got its port.
     fn refresh_midi(&mut self) -> bool {
         false
     }
@@ -924,6 +926,41 @@ mod tests {
             config.buffer_size = saved.buffer_size;
         }
         (SessionEngine::start_on(server, config), system)
+    }
+
+    /// The app's side of a server that refuses a MIDI port for a moment:
+    /// the source gets its port at a later poll, which reports the change,
+    /// and a source turned off meanwhile is not tried for any more.
+    #[test]
+    fn a_refused_midi_source_is_tried_again_until_it_is_turned_off() {
+        let (engine, system) = on_pretend_server(None);
+        for name in ["keys:out", "pads:out"] {
+            system.add_port(name, PortKind::Midi, PortDirection::Output, true);
+        }
+        let mut s = crate::state::AppState::with_engine(Box::new(engine));
+        s.midi.use_new_devices = false;
+        let inputs = |s: &crate::state::AppState| -> Vec<String> {
+            s.engine.midi_inputs().into_iter().map(|i| i.0).collect()
+        };
+
+        s.midi.set_used("keys:out", true);
+        system.refuse_midi_inputs(1);
+        assert!(s.refresh_midi(), "asked for");
+        assert!(inputs(&s).is_empty(), "refused");
+        assert!(s.refresh_midi(), "the poll that gets the port says so");
+        assert_eq!(inputs(&s), ["keys:out"]);
+        assert!(!s.refresh_midi());
+
+        // Refused for good, then turned off: nobody tries for it again.
+        s.midi.set_used("pads:out", true);
+        system.refuse_midi_inputs(u32::MAX);
+        assert!(s.refresh_midi());
+        assert!(!s.refresh_midi());
+        s.midi.set_used("pads:out", false);
+        s.refresh_midi();
+        system.refuse_midi_inputs(0);
+        assert!(!s.refresh_midi(), "no port made and taken back");
+        assert_eq!(inputs(&s), ["keys:out"]);
     }
 
     /// Polls until `engine` reports `status`, as the app's timer would,
