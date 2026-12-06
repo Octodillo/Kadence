@@ -511,7 +511,7 @@ fn render(doc: &mut Document) -> AudioData {
 /// the saved project, rendered on the export's own thread with a plugin
 /// loader made there.
 fn export(doc: &mut Document, path: PathBuf, format: FileFormat) {
-    let factory: LoaderFactory = Box::new(|| Some(Box::new(plugin_loader(offline_sandbox))));
+    let factory: LoaderFactory = Box::new(|_| Some(Box::new(plugin_loader(offline_sandbox))));
     let job = ExportJob::start(
         doc.snapshot(),
         doc.bundle().map(|b| b.root().to_path_buf()),

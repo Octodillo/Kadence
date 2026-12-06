@@ -14,7 +14,7 @@ use daw_core::plugin::{
     PluginDescriptor, PluginError, PluginFormat, PluginFormatKind, PluginInstance,
 };
 use daw_plugin_host::{
-    CrashReason, HostLauncher, Realtime, SandboxConfig, SandboxFormat, SandboxStatus,
+    CrashReason, HostLauncher, LoadCancel, Realtime, SandboxConfig, SandboxFormat, SandboxStatus,
     SandboxedInstance,
 };
 use daw_test_support::no_alloc::assert_no_alloc;
@@ -481,6 +481,83 @@ fn a_missing_host_program_is_a_load_error() {
         result,
         Err(daw_core::plugin::PluginError::Load(_))
     ));
+}
+
+/// A host that starts but never connects: loading with it waits out `load_timeout`.
+fn silent_host() -> HostLauncher {
+    HostLauncher::new("sh", ["-c", "sleep 60"])
+}
+
+#[test]
+fn a_cancelled_load_ends_at_once_and_later_loads_are_refused() {
+    let was_cancelled = |r: Result<SandboxedInstance, PluginError>| match r {
+        Err(PluginError::Load(why)) => why.contains("cancelled"),
+        _ => false,
+    };
+    let d = descriptor();
+    let cancel = LoadCancel::default();
+    let mut stuck = config();
+    stuck.launcher = silent_host();
+    stuck.cancel_load = Some(cancel.clone());
+    assert_eq!(stuck.load_timeout, Duration::from_secs(30));
+
+    let start = Instant::now();
+    let canceller = std::thread::spawn({
+        let cancel = cancel.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(300));
+            cancel.cancel();
+        }
+    });
+    let result = SandboxedInstance::new(d.clone(), stuck, SR, MAX);
+    canceller.join().unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(300), "it waited");
+    assert!(was_cancelled(result), "the load reports the cancel");
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "the cancel did not wait for the load's time limit ({:?})",
+        start.elapsed()
+    );
+
+    // Once cancelled, even a plugin that would load does not start.
+    let mut working = config();
+    working.cancel_load = Some(cancel);
+    assert!(was_cancelled(SandboxedInstance::new(d, working, SR, MAX)));
+
+    // A cancel nobody asked for changes nothing.
+    let mut untouched = config();
+    untouched.cancel_load = Some(LoadCancel::default());
+    assert!(plays_at(&mut instance_with(untouched), 1.0));
+}
+
+/// The host is connected and inside the plugin, which takes its time over a state.
+#[test]
+fn a_cancel_ends_a_slow_state_load() {
+    let cancel = LoadCancel::default();
+    let mut config = config();
+    config.cancel_load = Some(cancel.clone());
+    let mut plugin = instance_with(config);
+    let start = Instant::now();
+    let canceller = std::thread::spawn({
+        let cancel = cancel.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(300));
+            cancel.cancel();
+        }
+    });
+    // Twenty seconds to load, within the 30 s a load may take.
+    let result = plugin.load_state(&command_state(b"DAWS", 20_000));
+    canceller.join().unwrap();
+    assert!(result.is_err(), "the load was given up on");
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "the cancel did not wait for the plugin ({:?})",
+        start.elapsed()
+    );
+    // Its host is gone; nothing waits for it again.
+    let start = Instant::now();
+    let _ = plugin.load_state(&gain_state(0.5));
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[test]

@@ -27,7 +27,7 @@ use crate::shm::{
     self, DONE, EVENT_CAPACITY, FLAG_RESET, Header, Layout, REQUEST, Shm, decode_event,
     encode_event, futex_wait, futex_wake, shm_dir,
 };
-use crate::supervisor::{HostProcess, Limits, Reports};
+use crate::supervisor::{HostProcess, Limits, LoadCancel, Reports};
 
 /// How to start a host process: `<program> <args>... --plugin-host <socket>`.
 #[derive(Clone, Debug)]
@@ -105,6 +105,11 @@ pub struct SandboxConfig {
     pub rt_priority: Option<i32>,
     /// Told when a plugin crashes or hangs, so the UI can offer to reload it.
     pub on_crash: Option<CrashHook>,
+    /// Ends loads early: without it, starting a host and loading its plugin, and loading the
+    /// plugin's state, can only be waited for, up to `load_timeout` each. A load ended this
+    /// way fails like any other ([`PluginError::Load`], [`PluginError::State`]); whoever
+    /// cancelled knows why. Default `None`.
+    pub cancel_load: Option<LoadCancel>,
 }
 
 impl SandboxConfig {
@@ -117,6 +122,7 @@ impl SandboxConfig {
             process_timeout: None,
             rt_priority: Some(70),
             on_crash: None,
+            cancel_load: None,
         }
     }
 }
@@ -131,6 +137,7 @@ impl fmt::Debug for SandboxConfig {
             .field("process_timeout", &self.process_timeout)
             .field("rt_priority", &self.rt_priority)
             .field("on_crash", &self.on_crash.is_some())
+            .field("cancel_load", &self.cancel_load)
             .finish()
     }
 }
@@ -409,6 +416,12 @@ impl Link {
         max_frames: u32,
     ) -> Result<(Self, InstanceInfo, u32), PluginError> {
         let load = |e: String| PluginError::Load(e);
+        let cancel = config.cancel_load.as_ref();
+        let cancelled = || cancel.is_some_and(LoadCancel::is_cancelled);
+        let was_cancelled = || load("the load was cancelled".into());
+        if cancelled() {
+            return Err(was_cancelled());
+        }
 
         // The socket lives in a directory only we can enter, so no other user can connect to
         // it before our host does.
@@ -451,6 +464,15 @@ impl Link {
             ))
         })?;
 
+        // From here until the plugin is loaded, a cancel kills the host, which ends the waits
+        // below at once.
+        let loading = match cancel.map(|c| c.loading(&host)) {
+            Some(None) => {
+                host.kill_and_wait();
+                return Err(was_cancelled());
+            }
+            loading => loading.flatten(),
+        };
         let started = (|| {
             let deadline = Instant::now() + config.load_timeout;
             let control = loop {
@@ -519,12 +541,17 @@ impl Link {
             )?;
             Ok((control, info, shm, latency))
         })();
-        let (control, info, shm, latency) = match started {
-            Ok(v) => v,
-            Err(e) => {
+        drop(loading);
+        let (control, info, shm, latency) = match (started, cancelled()) {
+            (Ok(v), false) => v,
+            (started, cancelled) => {
                 // Gone before the error is returned, so a retry never overlaps with it.
                 host.kill_and_wait();
-                return Err(e);
+                return Err(match started {
+                    Err(e) if !cancelled => e,
+                    // A cancel that came in time killed the host, whatever it had answered.
+                    _ => was_cancelled(),
+                });
             }
         };
 
@@ -1503,7 +1530,16 @@ impl PluginInstance for SandboxedInstance {
             self.mark_clean(before);
             return Ok(());
         }
-        let latency = match self.control_with(Request::LoadState, data, self.config.load_timeout) {
+        // A cancel kills the host, which ends the wait for it below at once.
+        let loading = match (&self.config.cancel_load, self.running()) {
+            (Some(cancel), Some(link)) => Some(cancel.loading(&link.host).ok_or_else(|| {
+                PluginError::State("loading the plugin state was cancelled".into())
+            })?),
+            _ => None,
+        };
+        let loaded = self.control_with(Request::LoadState, data, self.config.load_timeout);
+        drop(loading);
+        let latency = match loaded {
             Ok((_, _, latency)) => latency,
             Err(e) => {
                 // A plugin error leaves the host running and the old state in place.

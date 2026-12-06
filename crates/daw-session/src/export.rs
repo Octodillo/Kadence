@@ -24,7 +24,7 @@ use daw_core::time::TickTime;
 use daw_engine::EngineConfig;
 use daw_media::{AudioWriter, FileFormat, MediaError};
 use daw_model::{Project, ProjectSnapshot};
-use daw_plugin_host::SandboxConfig;
+use daw_plugin_host::{LoadCancel, SandboxConfig};
 
 use crate::player::Offline;
 use crate::plugins::PluginLoader;
@@ -107,8 +107,11 @@ pub fn offline_sandbox(mut config: SandboxConfig) -> SandboxConfig {
 }
 
 /// Makes the plugin loader for an export, on the thread that renders: plugin
-/// instances stay on the thread that loaded them.
-pub type LoaderFactory = Box<dyn FnOnce() -> Option<Box<dyn PluginLoader>> + Send>;
+/// instances stay on the thread that loaded them. It is given the export's
+/// [`Progress::load_cancel`], for a loader that can end a load early (a
+/// sandboxing one, through [`SandboxConfig::cancel_load`]); without that, a
+/// cancelled export still waits for the plugin being loaded.
+pub type LoaderFactory = Box<dyn FnOnce(LoadCancel) -> Option<Box<dyn PluginLoader>> + Send>;
 
 /// What a finished export did.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -133,6 +136,9 @@ pub struct Progress {
     /// Shared with the render's clip players, so a cancel also stops them
     /// waiting for the disk.
     offline: Arc<Offline>,
+    /// Shared with the render's plugin loader, so a cancel also stops it
+    /// waiting for a plugin to load.
+    loads: LoadCancel,
 }
 
 impl Progress {
@@ -145,10 +151,19 @@ impl Progress {
         (self.done.load(Ordering::Relaxed) as f64 / total as f64).min(1.0)
     }
 
-    /// Asks the render to stop at the end of its current block.
+    /// Asks the render to stop: at the end of its current block, or now if
+    /// it waits for a plugin to load or to load its state (with a loader
+    /// that took [`load_cancel`](Self::load_cancel)).
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
         self.offline.stop.store(true, Ordering::Relaxed);
+        self.loads.cancel();
+    }
+
+    /// Cancelled with this render; for its plugin loader (see
+    /// [`LoaderFactory`]).
+    pub fn load_cancel(&self) -> LoadCancel {
+        self.loads.clone()
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -357,7 +372,7 @@ impl ExportJob {
                 .spawn(move || {
                     // As on the audio thread, so an export sounds and costs the same.
                     daw_core::denormals::flush_to_zero();
-                    let loader = loader.and_then(|make| make());
+                    let loader = loader.and_then(|make| make(progress.load_cancel()));
                     export(&snapshot, root, loader, &path, &settings, &progress)
                 })?
         };

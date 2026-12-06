@@ -345,6 +345,72 @@ fn cancelling_leaves_no_file_and_keeps_the_old_one() {
     assert_eq!(after.len(), before.len(), "no temporary file left");
 }
 
+/// Stop Export while a plugin is still loading: the export ends then, not
+/// when the load's own time limit (30 s) is up.
+#[test]
+fn cancelling_does_not_wait_for_a_plugin_that_is_loading() {
+    use daw_core::plugin::{PluginDescriptor, PluginFormatKind};
+    use daw_plugin_host::{HostLauncher, SandboxConfig};
+    use daw_session::SandboxLoader;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = song(dir.path());
+    let track = doc.project().tracks[0].id;
+    let source = DeviceSource::Plugin {
+        format: PluginFormatKind::Clap,
+        id: "org.daw.never-loads".into(),
+    };
+    doc.execute(AddDevice {
+        track,
+        index: 0,
+        device: Device::new("Never Loads", source),
+    })
+    .unwrap();
+    let known = PluginDescriptor {
+        format: PluginFormatKind::Clap,
+        id: "org.daw.never-loads".into(),
+        name: "Never Loads".into(),
+        vendor: String::new(),
+        path: dir.path().join("never-loads.clap"),
+        is_instrument: false,
+        ports: (2, 2),
+    };
+    // A plugin host that starts but never answers.
+    let launcher = HostLauncher::new("sh", ["-c", "sleep 60"]);
+    let path = dir.path().join("mix.wav");
+    let job = ExportJob::start(
+        doc.snapshot(),
+        Some(dir.path().to_path_buf()),
+        Some(Box::new(move |cancel| {
+            let config = SandboxConfig {
+                cancel_load: Some(cancel),
+                ..SandboxConfig::new(launcher)
+            };
+            Some(Box::new(SandboxLoader::new(config).with_known(vec![known])))
+        })),
+        path.clone(),
+        ExportSettings {
+            render: settings(0, 4 * PPQ, 0.0),
+            format: FileFormat::Wav(WavFormat::Float32),
+            dither: false,
+        },
+    )
+    .unwrap();
+    // Long enough for the render to be waiting on the host.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!job.is_finished(), "the export waits for the plugin");
+    let start = Instant::now();
+    job.cancel();
+    assert!(matches!(job.wait(), Err(ExportError::Cancelled)));
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "the cancel did not wait for the load ({:?})",
+        start.elapsed()
+    );
+    assert!(!path.exists());
+}
+
 #[test]
 fn a_job_reports_progress_and_finishes() {
     let dir = tempfile::tempdir().unwrap();

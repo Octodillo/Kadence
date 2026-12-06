@@ -11,6 +11,7 @@
 //!
 //! Needs pidfds (Linux 5.3). Where they are refused, hosts fail to start and say why.
 
+use std::fmt;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::process::{Child, Command, ExitStatus};
@@ -102,6 +103,78 @@ impl Watched {
 
 /// A host process under supervision. Dropping it kills the host.
 pub(crate) struct HostProcess(Arc<Watched>);
+
+/// Lets another thread give up on plugins that are being loaded: an export's Stop, say, while
+/// the thread that renders waits for a host to start and load its plugin, or for the plugin
+/// to load its state ([`SandboxConfig::cancel_load`](crate::SandboxConfig::cancel_load)).
+///
+/// [`cancel`](Self::cancel) kills the hosts whose load is under way, which then fails at
+/// once, and every later load with this handle fails without waiting for a host. A plugin
+/// that is not loading is left alone. It is for giving up on all of these plugins: a host
+/// killed here is not reported as a crash to be reloaded.
+#[derive(Clone, Default)]
+pub struct LoadCancel(Arc<Mutex<Loads>>);
+
+#[derive(Default)]
+struct Loads {
+    cancelled: bool,
+    /// The hosts that are starting or loading their plugin.
+    under_way: Vec<Arc<Watched>>,
+}
+
+impl LoadCancel {
+    /// Gives up on the loads under way and refuses those that follow.
+    pub fn cancel(&self) {
+        let mut loads = locked(&self.0);
+        loads.cancelled = true;
+        for host in &loads.under_way {
+            // Asked for, not a crash.
+            host.stopping.store(true, Ordering::Relaxed);
+            host.kill();
+        }
+    }
+
+    /// Whether [`cancel`](Self::cancel) was called.
+    pub fn is_cancelled(&self) -> bool {
+        locked(&self.0).cancelled
+    }
+
+    /// Notes that `host` is loading until the result is dropped, so a cancel kills it. `None`
+    /// if the loads were cancelled already.
+    pub(crate) fn loading(&self, host: &HostProcess) -> Option<Loading> {
+        let mut loads = locked(&self.0);
+        if loads.cancelled {
+            return None;
+        }
+        loads.under_way.push(host.0.clone());
+        Some(Loading {
+            loads: self.clone(),
+            host: host.0.clone(),
+        })
+    }
+}
+
+impl fmt::Debug for LoadCancel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoadCancel")
+            .field("cancelled", &self.is_cancelled())
+            .finish()
+    }
+}
+
+/// A host's load that a [`LoadCancel`] can end; dropped when the load is over.
+pub(crate) struct Loading {
+    loads: LoadCancel,
+    host: Arc<Watched>,
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        locked(&self.loads.0)
+            .under_way
+            .retain(|h| !Arc::ptr_eq(h, &self.host));
+    }
+}
 
 impl HostProcess {
     /// Starts `command` in its own process group and has the supervisor wait for it. Nothing
