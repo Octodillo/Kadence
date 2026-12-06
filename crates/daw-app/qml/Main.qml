@@ -397,6 +397,7 @@ Kirigami.ApplicationWindow {
     readonly property alias recoveryDialog: recoveryDialog
     readonly property alias unsavedDialog: unsavedDialog
     readonly property alias devicePanelDrawer: devicePanel
+    readonly property alias pluginBrowser: pluginBrowser
 
     // Set once the user agreed to close with the project as it is.
     property bool closeConfirmed: false
@@ -659,6 +660,20 @@ Kirigami.ApplicationWindow {
         pluginBrowser.pickHandler = pick;
         pluginBrowser.open();
         return pluginBrowser;
+    }
+
+    // Opens the plugin browser to add an effect to the Mixer's strip with
+    // the `stripId` role `strip`. The strip's row may change while the
+    // browser is open (a track added, removed or moved), so the row is
+    // looked up when the user picks; nothing is added if the strip is gone.
+    function browseEffectPlugins(strip: string): var {
+        return browsePlugins(Plugins.EffectPlugin, (format, pluginId, name) => {
+            Mixer.sync();
+            const row = Mixer.rowOf(strip);
+            if (row >= 0) {
+                Mixer.addPluginInsert(row, format, pluginId, name);
+            }
+        });
     }
 
     // Opens the settings on `tab`, a SettingsPage.Tab.

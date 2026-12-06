@@ -156,6 +156,12 @@ pub mod qobject {
         /// match the project (after an edit another view made).
         #[qinvokable]
         fn sync(self: Pin<&mut Mixer>);
+
+        /// The row of the strip whose `stripId` role is `strip`, or -1 if
+        /// it is gone. For work that outlives a menu or dialog: rows change
+        /// as tracks are added, removed and moved, a strip's id does not.
+        #[qinvokable]
+        fn row_of(self: &Mixer, strip: &QString) -> i32;
     }
 
     unsafe extern "RustQt" {
@@ -190,12 +196,6 @@ pub mod qobject {
         /// outputs); empty when there is no such row.
         #[qinvokable]
         fn get(self: &Mixer, row: i32) -> QMap_QString_QVariant;
-
-        /// The row of the strip whose `stripId` role is `strip`, or -1 if
-        /// it is gone. For work that outlives a menu or dialog: rows change
-        /// as tracks are added, removed and moved, a strip's id does not.
-        #[qinvokable]
-        fn row_of(self: &Mixer, strip: &QString) -> i32;
 
         #[qinvokable]
         #[cxx_override]
