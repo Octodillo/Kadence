@@ -382,11 +382,30 @@ impl AppState {
         }
     }
 
-    fn device_name(&self, device: daw_model::DeviceId) -> String {
+    /// Every device in the project, track by track.
+    fn devices(&self) -> impl Iterator<Item = &daw_model::Device> {
         self.doc
             .project()
             .all_tracks()
             .flat_map(|t| t.devices.iter())
+    }
+
+    /// The device whose id reads `id`, as views name devices.
+    pub fn device_by_id(&self, id: &str) -> Option<daw_model::DeviceId> {
+        self.devices()
+            .find(|d| d.id.to_string() == id)
+            .map(|d| d.id)
+    }
+
+    /// The devices that are plugins.
+    pub fn plugin_devices(&self) -> impl Iterator<Item = daw_model::DeviceId> + '_ {
+        self.devices()
+            .filter(|d| matches!(d.source, daw_model::DeviceSource::Plugin { .. }))
+            .map(|d| d.id)
+    }
+
+    fn device_name(&self, device: daw_model::DeviceId) -> String {
+        self.devices()
             .find(|d| d.id == device)
             .map(device_label)
             .unwrap_or_default()
@@ -422,12 +441,7 @@ impl AppState {
             return;
         };
         let open: Vec<daw_model::DeviceId> = self
-            .doc
-            .project()
-            .all_tracks()
-            .flat_map(|t| t.devices.iter())
-            .filter(|d| matches!(d.source, daw_model::DeviceSource::Plugin { .. }))
-            .map(|d| d.id)
+            .plugin_devices()
             .filter(|&id| session.plugin_editor_open(id))
             .collect();
         for id in open {
@@ -896,11 +910,7 @@ impl AppState {
 
     /// Whether any device in the project is a plugin.
     pub(crate) fn uses_plugins(&self) -> bool {
-        self.doc.project().all_tracks().any(|t| {
-            t.devices
-                .iter()
-                .any(|d| matches!(d.source, daw_model::DeviceSource::Plugin { .. }))
-        })
+        self.plugin_devices().next().is_some()
     }
 
     /// Picks up a finished plugin scan and tells the session's loader what

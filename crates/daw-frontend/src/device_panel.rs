@@ -816,14 +816,7 @@ impl AppDevicePanel {
     /// Opens the device whose id reads `id`. Returns false if there is
     /// none.
     pub fn open(&mut self, id: &str) -> bool {
-        let found = crate::state::with(|s| {
-            s.doc
-                .project()
-                .all_tracks()
-                .flat_map(|t| t.devices.iter())
-                .find(|d| d.id.to_string() == id)
-                .map(|d| d.id)
-        });
+        let found = crate::state::with(|s| s.device_by_id(id));
         match found {
             Some(d) => {
                 // A control still held on the device open now lets go.

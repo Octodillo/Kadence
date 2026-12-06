@@ -11,6 +11,7 @@ use std::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 
+use daw_frontend::plugin_editors::Editors;
 use daw_frontend::state;
 
 #[cxx_qt::bridge]
@@ -63,38 +64,13 @@ pub mod qobject {
 #[derive(Default)]
 pub struct PluginEditorsRust {
     revision: i32,
-    /// The open editors at the last refresh.
-    open: Vec<daw_model::DeviceId>,
-    /// The plugin devices with an editor at the last refresh.
-    with_editor: Vec<daw_model::DeviceId>,
+    /// The editors at the last refresh.
+    shown: Editors,
 }
 
 /// The device whose id reads `id`.
 fn device(s: &state::AppState, id: &QString) -> Option<daw_model::DeviceId> {
-    let id = id.to_string();
-    s.doc
-        .project()
-        .all_tracks()
-        .flat_map(|t| t.devices.iter())
-        .find(|d| d.id.to_string() == id)
-        .map(|d| d.id)
-}
-
-/// The plugin devices.
-fn plugin_devices(s: &state::AppState) -> impl Iterator<Item = daw_model::DeviceId> + '_ {
-    s.doc
-        .project()
-        .all_tracks()
-        .flat_map(|t| t.devices.iter())
-        .filter(|d| matches!(d.source, daw_model::DeviceSource::Plugin { .. }))
-        .map(|d| d.id)
-}
-
-/// The plugin devices whose editor is open.
-fn open_editors(s: &state::AppState) -> Vec<daw_model::DeviceId> {
-    plugin_devices(s)
-        .filter(|&d| s.plugin_editor_open(d))
-        .collect()
+    s.device_by_id(&id.to_string())
 }
 
 impl qobject::PluginEditors {
@@ -131,27 +107,11 @@ impl qobject::PluginEditors {
     }
 
     fn refresh(mut self: Pin<&mut Self>) {
-        let closed = |open: &[daw_model::DeviceId]| self.open.iter().any(|d| !open.contains(d));
-        let (open, with_editor) = state::with(|s| {
-            let open = open_editors(s);
-            // The user closed a window: what they set there shows in the
-            // device panel.
-            if closed(&open) {
-                s.plugin_values_epoch += 1;
-            }
-            let with_editor: Vec<_> = plugin_devices(s)
-                .filter(|&d| s.plugin_has_editor(d))
-                .collect();
-            (open, with_editor)
-        });
-        if open != self.open || with_editor != self.with_editor {
-            {
-                let mut this = self.as_mut().rust_mut();
-                this.open = open;
-                this.with_editor = with_editor;
-            }
-            let revision = self.revision().wrapping_add(1);
-            self.set_revision(revision);
-        }
+        let Some(editors) = state::with(|s| s.poll_plugin_editors(&self.shown)) else {
+            return;
+        };
+        self.as_mut().rust_mut().shown = editors;
+        let revision = self.revision().wrapping_add(1);
+        self.set_revision(revision);
     }
 }

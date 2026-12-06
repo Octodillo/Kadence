@@ -10,7 +10,7 @@ is the crate `daw-frontend`, which builds and is tested without Qt, and
 `daw-app` holds only the Qt binding. CI refuses a dependency on a known
 toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
 goes by a list of crate names). Of the logic that sat in Qt-bound
-code, items 1 to 5 below have moved; items 6 to 9 are still in
+code, items 1 to 6 below have moved; items 7 to 9 are still in
 bridges or QML, and can now move one at a time. The sections below are the
 audit as written, with notes where something has been done.
 
@@ -86,7 +86,7 @@ tables and stay.
 
 These are the places where a second front end would have to write the same
 decision again, because it is made in a bridge object or in QML rather
-than in the neutral layer. Items 1 to 5 are done; they are kept here
+than in the neutral layer. Items 1 to 6 are done; they are kept here
 as found, each with a note on where the logic is now.
 
 1. **The frame tick** (`project.rs`, `Project::tick`). The order in which
@@ -135,6 +135,12 @@ as found, each with a note on where the logic is now.
    `instruments_bridge.rs`, `plugin_editors_bridge.rs`). `midi_label`,
    `source_rows`, `choice_at` and the plugin-device lookups are only called
    from bridges.
+   *Done: `midi_sources.rs` (the label, the rows, and the edits of which
+   sources are listened to) and `plugin_editors.rs`
+   (`AppState::poll_plugin_editors`); `AppState::device_by_id` is the one
+   lookup of a device by the id views name it with. `choice_at` stays in
+   the bridge: all it does is compare QML's `int` revision and call
+   `InstrumentChoices::get`.*
 7. **The transport display** (`transport_bridge.rs`, `Shown::of`): whether
    bar and beat come from the engine or the document, and the "bar.beat"
    and "m:ss.s" texts. Also the window title's fallback from the project's
@@ -207,7 +213,7 @@ Each step is its own pull request, and each leaves the app working.
 2. **Cleanup inside `daw-app`** (items 1 to 9 above, in one or two PRs):
    move the neutral logic out of bridges and QML into the neutral
    modules, with tests; move `KConfigStore` next to `ffi.rs`. No behaviour
-   change. *Items 1 to 5 are done. The rest did not block the move:
+   change. *Items 1 to 6 are done. The rest did not block the move:
    each now moves from a bridge or QML into `daw-frontend`.*
 3. **Create `daw-frontend`** and move the neutral modules, `tests/song.rs`
    and `run_plugin_child` into it with `git mv`, so history follows.
