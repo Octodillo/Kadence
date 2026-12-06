@@ -10,6 +10,7 @@ use cxx_qt_lib::{QList, QString, QStringList, QUrl};
 
 use crate::kconfig::KConfigStore;
 use crate::qt_lists::{list, string_list};
+use daw_frontend::midi_sources;
 use daw_frontend::settings::{self, GeneralSettings, MAX_AUTOSAVE_MINUTES};
 use daw_frontend::state::{self, AppState};
 
@@ -123,53 +124,6 @@ pub struct AppSettingsRust {
     general: GeneralSettings,
 }
 
-/// What people call a MIDI source: the port's own name, without the
-/// program's (`Midi-Bridge:Keys (capture)` is `Keys (capture)`).
-pub fn midi_label(name: &str) -> &str {
-    name.split_once(':')
-        .map(|(_, port)| port.trim())
-        .filter(|p| !p.is_empty())
-        .unwrap_or(name)
-}
-
-/// One row of the MIDI settings list.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SourceRow {
-    pub name: String,
-    pub physical: bool,
-    pub used: bool,
-    pub present: bool,
-}
-
-/// The rows the settings page shows: sources there now, then sources with
-/// ports that are unplugged, so they can be turned off too.
-pub fn source_rows(s: &AppState) -> Vec<SourceRow> {
-    let inputs = s.engine.midi_inputs();
-    let has_port = |n: &str| inputs.iter().any(|(i, _)| i == n);
-    let mut rows: Vec<SourceRow> = s
-        .engine
-        .midi_sources()
-        .into_iter()
-        .map(|src| SourceRow {
-            used: has_port(&src.name),
-            physical: src.is_physical,
-            present: true,
-            name: src.name,
-        })
-        .collect();
-    for (name, _) in &inputs {
-        if !rows.iter().any(|r| &r.name == name) {
-            rows.push(SourceRow {
-                name: name.clone(),
-                physical: true,
-                used: true,
-                present: false,
-            });
-        }
-    }
-    rows
-}
-
 impl cxx_qt::Initialize for qobject::AppSettings {
     fn initialize(mut self: Pin<&mut Self>) {
         let midi = settings::load_midi_settings(&KConfigStore);
@@ -187,39 +141,20 @@ impl cxx_qt::Initialize for qobject::AppSettings {
 
 impl qobject::AppSettings {
     fn use_midi_source(mut self: Pin<&mut Self>, name: &QString, used: bool) {
-        let name = name.to_string();
-        state::with(|s| {
-            s.midi.set_used(&name, used);
-            settings::save_midi_settings(&mut KConfigStore, &s.midi);
-            s.refresh_midi();
-            s.touch();
-        });
+        state::with(|s| s.set_midi_source_used(&mut KConfigStore, &name.to_string(), used));
         self.as_mut().sync_midi();
     }
 
     fn choose_use_new_midi_devices(mut self: Pin<&mut Self>, on: bool) {
-        state::with(|s| {
-            s.midi.use_new_devices = on;
-            settings::save_midi_settings(&mut KConfigStore, &s.midi);
-            s.refresh_midi();
-            s.touch();
-        });
+        state::with(|s| s.set_use_new_midi_devices(&mut KConfigStore, on));
         self.as_mut().sync_midi();
     }
 
     fn refresh_midi(mut self: Pin<&mut Self>) {
-        let (changed, rows) = state::with(|s| {
-            let changed = s.refresh_midi();
-            if changed {
-                s.touch();
-            }
-            (changed, source_rows(s))
-        });
-        // Our ports changed (a source came, went, or got the port it was
-        // refused before); or the list of sources other clients offer did
-        // without that (a program started), so compare what is shown.
-        if changed
-            || self.midi_source_names != string_list(rows.iter().map(|r| r.name.as_str()))
+        let rows = state::with(AppState::poll_midi_sources);
+        // Compared as shown: see `poll_midi_sources`.
+        if self.midi_source_names != string_list(rows.iter().map(|r| r.name.as_str()))
+            || self.midi_source_used != list(rows.iter().map(|r| r.used))
             || self.midi_source_present != list(rows.iter().map(|r| r.present))
         {
             self.as_mut().sync_midi();
@@ -227,19 +162,20 @@ impl qobject::AppSettings {
     }
 
     fn midi_label(&self, name: &QString) -> QString {
-        QString::from(midi_label(&name.to_string()))
+        QString::from(midi_sources::label(&name.to_string()))
     }
 
     /// Copies the MIDI state into the properties.
     fn sync_midi(mut self: Pin<&mut Self>) {
         let (rows, inputs, use_new) = state::with(|s| {
             let inputs: Vec<String> = s.engine.midi_inputs().into_iter().map(|i| i.0).collect();
-            (source_rows(s), inputs, s.midi.use_new_devices)
+            (s.midi_source_rows(), inputs, s.midi.use_new_devices)
         });
         self.as_mut()
             .set_midi_source_names(string_list(rows.iter().map(|r| r.name.as_str())));
-        self.as_mut()
-            .set_midi_source_labels(string_list(rows.iter().map(|r| midi_label(&r.name))));
+        self.as_mut().set_midi_source_labels(string_list(
+            rows.iter().map(|r| midi_sources::label(&r.name)),
+        ));
         self.as_mut()
             .set_midi_source_physical(list(rows.iter().map(|r| r.physical)));
         self.as_mut()
@@ -250,7 +186,7 @@ impl qobject::AppSettings {
         self.as_mut()
             .set_midi_input_names(string_list(inputs.iter().map(String::as_str)));
         self.as_mut()
-            .set_midi_input_labels(string_list(inputs.iter().map(|n| midi_label(n))));
+            .set_midi_input_labels(string_list(inputs.iter().map(|n| midi_sources::label(n))));
     }
 
     fn choose_project_folder(self: Pin<&mut Self>, url: &QUrl) {
@@ -345,21 +281,5 @@ impl qobject::AppSettings {
         self.as_mut()
             .set_autosave_minutes(general.autosave_minutes as i32);
         self.as_mut().rust_mut().general = general;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn labels_drop_the_program_name() {
-        assert_eq!(midi_label("Midi-Bridge:Keys (capture)"), "Keys (capture)");
-        assert_eq!(
-            midi_label("a2j:Pads [24] (capture): Pads MIDI 1"),
-            "Pads [24] (capture): Pads MIDI 1"
-        );
-        assert_eq!(midi_label("nameless"), "nameless");
-        assert_eq!(midi_label("odd:"), "odd:");
     }
 }
