@@ -1,7 +1,7 @@
 //! Kadence's application logic, with no UI toolkit in it.
 //!
 //! A front end (the Plasma one is `daw-app`) holds the [`state::AppState`]
-//! through [`state::with`], calls [`state::AppState::tick`] on its UI clock,
+//! through [`state::with`], triggers a [`clock::Clock`] from its timer,
 //! shows what the modules here return and passes the user's actions back.
 //! It brings three things of its own:
 //!
@@ -14,6 +14,7 @@
 //! `docs/toolkit-neutrality.md` says what belongs on which side.
 
 pub mod audio;
+pub mod clock;
 pub mod demo;
 pub mod device_panel;
 pub mod double_click;
