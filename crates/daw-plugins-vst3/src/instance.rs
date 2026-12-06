@@ -49,8 +49,11 @@ const EDIT_QUEUE: usize = 1024;
 /// pitch bend.
 const MIDI_CONTROLLERS: usize = 130;
 
+/// MIDI all notes off.
+const ALL_NOTES_OFF_CC: u8 = 123;
+
 /// The MIDI controllers that end every note of a channel: all sound off and all notes off.
-const ALL_NOTES_OFF: [u8; 2] = [120, 123];
+const NOTE_ENDING_CCS: [u8; 2] = [120, ALL_NOTES_OFF_CC];
 
 const STATE_MAGIC: &[u8; 8] = b"KDNVST3\0";
 const STATE_VERSION: u32 = 1;
@@ -324,6 +327,37 @@ impl Rt {
         }
     }
 
+    /// Sends a note on and remembers the note, if the plugin got it.
+    fn start_note(&mut self, frame: u32, channel: u8, key: u8, velocity: f32, note_id: NoteId) {
+        let on = vst_event(
+            frame,
+            EventTypes_::kNoteOnEvent,
+            Event__type0 {
+                noteOn: NoteOnEvent {
+                    channel: channel as i16,
+                    pitch: key as i16,
+                    tuning: 0.0,
+                    velocity,
+                    length: 0,
+                    noteId: note_id,
+                },
+            },
+        );
+        if self.in_events.push(on) {
+            self.held.note_on(channel, key, note_id);
+        }
+    }
+
+    /// Sends a note off on `key`. One `in_events` has no room for stays owed.
+    fn end_note(&mut self, frame: u32, channel: u8, key: u8, velocity: f32, note_id: NoteId) {
+        let off = note_off_event(frame, channel, key, velocity, note_id);
+        if self.in_events.push(off) {
+            self.held.note_off(channel, key, note_id);
+        } else {
+            self.held.release_key(channel, key, note_id);
+        }
+    }
+
     /// Ends the held notes on `channel` (those `note_id` names, if it is 0 or more) with a
     /// note off each at `frame`, as VST3 has no wildcard for it. What `in_events` has no
     /// room for stays owed.
@@ -403,7 +437,6 @@ impl Audio {
         rt.out_events.clear();
         // Note offs an earlier block's list had no room for.
         rt.send_owed_note_offs(0);
-        let takes_notes = self.event_in;
 
         // Edits made in the plugin's editor: to the processor, and out to the host so it can
         // record automation.
@@ -415,6 +448,18 @@ impl Audio {
                 kind: EventKind::ParamValue { param: e.id, value },
             });
         }
+
+        // A parameter change to the processor, which the controller is told of as well.
+        let (params, unknown_tx) = (&self.params, &mut self.unknown_tx);
+        let mut set_param = |in_params: &ParamChanges, frame: u32, id: ParamID, normalized| {
+            in_params.add(id, frame as i32, normalized);
+            params.send(unknown_tx, Edit { id, normalized });
+        };
+        // The parameter the plugin maps a MIDI controller to, if it maps it.
+        let mapped = |channel: u8, cc: usize| {
+            let id = self.midi_map[usize::from(channel & 0x0f)][cc];
+            (id != kNoParamId).then_some(id)
+        };
 
         for ev in ctx.events_in.iter() {
             let frame = ev.frame.min(frames.saturating_sub(1) as u32);
@@ -428,57 +473,59 @@ impl Audio {
                 kind => kind,
             };
             match kind {
+                // Notes have nowhere to go without an event bus. A wildcard note off still
+                // has its controller to send, below.
+                EventKind::NoteOn { .. } | EventKind::NoteOff { key: Some(_), .. }
+                    if !self.event_in => {}
                 EventKind::NoteOn {
                     channel,
                     key,
                     velocity,
                     note_id,
-                } => {
-                    if takes_notes {
-                        rt.held.note_on(channel, key, note_id);
-                    }
-                    rt.in_events.push(vst_event(
-                        frame,
-                        EventTypes_::kNoteOnEvent,
-                        Event__type0 {
-                            noteOn: NoteOnEvent {
-                                channel: channel as i16,
-                                pitch: key as i16,
-                                tuning: 0.0,
-                                velocity,
-                                length: 0,
-                                noteId: note_id,
-                            },
-                        },
-                    ));
-                }
+                } => rt.start_note(frame, channel, key, velocity, note_id),
                 EventKind::NoteOff {
                     channel,
                     key: Some(key),
                     velocity,
                     note_id,
-                } => {
-                    rt.held.note_off(channel, key, note_id);
-                    rt.in_events
-                        .push(note_off_event(frame, channel, key, velocity, note_id));
-                }
+                } => rt.end_note(frame, channel, key, velocity, note_id),
+                // VST3 has no wildcard note off: each held note it means gets its own. One
+                // for every key is MIDI all notes off as well, for what a plugin that maps
+                // the controller sounds beyond the notes held here (an arpeggiator's, say).
                 EventKind::NoteOff {
                     channel,
                     key: None,
                     note_id,
                     ..
-                } => rt.release_notes(frame, channel, note_id),
+                } => {
+                    rt.release_notes(frame, channel, note_id);
+                    if note_id < 0
+                        && let Some(id) = mapped(channel, usize::from(ALL_NOTES_OFF_CC))
+                    {
+                        set_param(&rt.in_params, frame, id, 0.0);
+                    }
+                }
                 EventKind::Midi(bytes) => {
                     if let Some(e) = poly_pressure_event(frame, bytes) {
-                        rt.in_events.push(e);
+                        if self.event_in {
+                            rt.in_events.push(e);
+                        }
                         continue;
                     }
                     // Controllers, channel pressure and pitch bend become parameter changes
                     // through the plugin's MIDI mapping. The data bytes are 7 bits (the codec
                     // above saw to it), so no value passes 1.
-                    let channel = (bytes[0] & 0x0f) as usize;
+                    let channel = bytes[0] & 0x0f;
                     let (cc, normalized) = match bytes[0] & 0xf0 {
-                        0xb0 => (bytes[1] as usize, bytes[2] as f64 / 127.0),
+                        0xb0 => {
+                            // Few plugins map these, and one that does may still not act on
+                            // them: the host ends the notes it knows of either way. A note
+                            // off too many is harmless, a missing one hangs.
+                            if NOTE_ENDING_CCS.contains(&bytes[1]) {
+                                rt.release_notes(frame, channel, -1);
+                            }
+                            (bytes[1] as usize, bytes[2] as f64 / 127.0)
+                        }
                         0xd0 => (
                             ControllerNumbers_::kAfterTouch as usize,
                             bytes[1] as f64 / 127.0,
@@ -489,40 +536,17 @@ impl Audio {
                         ),
                         _ => continue,
                     };
-                    let id = self.midi_map[channel][cc];
-                    let notes_off = bytes[0] & 0xf0 == 0xb0 && ALL_NOTES_OFF.contains(&bytes[1]);
-                    match (notes_off, id != kNoParamId) {
-                        // The plugin maps the controller, so it ends its notes itself.
-                        (true, true) => rt.held.forget(channel as u8),
-                        // Few plugins do: the message would be dropped and the notes hang.
-                        (true, false) => rt.release_notes(frame, channel as u8, -1),
-                        (false, _) => {}
-                    }
-                    if id != kNoParamId {
-                        rt.in_params.add(id, frame as i32, normalized);
-                        self.params
-                            .send(&mut self.unknown_tx, Edit { id, normalized });
+                    if let Some(id) = mapped(channel, cc) {
+                        set_param(&rt.in_params, frame, id, normalized);
                     }
                 }
                 EventKind::ParamValue { param, value } => {
-                    let normalized = self.params.index(param).map_or(value.clamp(0.0, 1.0), |i| {
-                        self.params.list[i].to_normalized(value)
+                    let normalized = params.index(param).map_or(value.clamp(0.0, 1.0), |i| {
+                        params.list[i].to_normalized(value)
                     });
-                    rt.in_params.add(param, frame as i32, normalized);
-                    self.params.send(
-                        &mut self.unknown_tx,
-                        Edit {
-                            id: param,
-                            normalized,
-                        },
-                    );
+                    set_param(&rt.in_params, frame, param, normalized);
                 }
             }
-        }
-
-        if !self.event_in {
-            // Notes have nowhere to go without an event bus.
-            rt.in_events.clear();
         }
 
         for (i, buf) in rt.in_audio.iter_mut().enumerate() {
@@ -1752,11 +1776,20 @@ mod tests {
 
     /// Runs one block of ones through `process` and returns the left output's first sample.
     fn heard_through(process: &mut dyn FnMut(&mut ProcessContext), events: &[EventKind]) -> f32 {
+        let events: Vec<_> = events.iter().map(|&kind| (0, kind)).collect();
+        heard_through_at(process, &events)
+    }
+
+    /// As [`heard_through`], with each event at its own frame.
+    fn heard_through_at(
+        process: &mut dyn FnMut(&mut ProcessContext),
+        events: &[(u32, EventKind)],
+    ) -> f32 {
         let input = [1.0f32; FRAMES as usize];
         let mut outs = [[0.0f32; FRAMES as usize]; 2];
-        let mut events_in = EventList::with_capacity(8);
-        for &kind in events {
-            events_in.push(DawEvent { frame: 0, kind }).unwrap();
+        let mut events_in = EventList::with_capacity(events.len().max(8));
+        for &(frame, kind) in events {
+            events_in.push(DawEvent { frame, kind }).unwrap();
         }
         let mut events_out = EventList::with_capacity(64);
         let transport = TransportState::default();
@@ -2051,15 +2084,59 @@ mod tests {
         assert_eq!(notes_sent(&p), [(OFF, 0, 60, 7)]);
     }
 
+    fn note_off(channel: u8, key: u8, note_id: i32) -> EventKind {
+        EventKind::NoteOff {
+            channel,
+            key: Some(key),
+            velocity: 0.0,
+            note_id,
+        }
+    }
+
+    /// The sample offsets of the note events the last block handed the plugin.
+    fn note_offsets(p: &Vst3Instance) -> Vec<i32> {
+        p.audio.main(|a| {
+            let events = &a.rt.as_ref().unwrap().in_events;
+            events.iter().map(|e| e.sampleOffset).collect()
+        })
+    }
+
     #[test]
-    fn all_notes_off_the_plugin_does_not_map_ends_the_held_notes() {
-        // The test plugin maps CC 7 only.
-        for cc in [120, 123] {
+    fn a_controller_that_ends_notes_ends_the_held_ones_mapped_or_not() {
+        // The test plugin maps CC 123 (to its gain), but not CC 120.
+        for (cc, mapped) in [(120, false), (123, true)] {
             let mut p = instance();
             gain_heard_with(&mut p, &[EventKind::Midi([0x92, 60, 100])]);
-            gain_heard_with(&mut p, &[EventKind::Midi([0xb2, cc, 0])]);
+            let gain = gain_heard_with(&mut p, &[EventKind::Midi([0xb2, cc, 0])]);
             assert_eq!(notes_sent(&p), [(OFF, 2, 60, -1)], "CC {cc}");
+            // A mapped controller goes to its parameter as well.
+            assert_eq!(gain == 0.0, mapped, "CC {cc}");
         }
+    }
+
+    #[test]
+    fn a_wildcard_note_off_for_every_key_is_also_all_notes_off_to_a_plugin_that_maps_it() {
+        let mut p = instance();
+        // One note id is no reason to end what else the plugin sounds.
+        assert_ne!(gain_heard_with(&mut p, &[off_any(0, 7)]), 0.0);
+        assert_eq!(gain_heard_with(&mut p, &[off_any(0, -1)]), 0.0);
+    }
+
+    #[test]
+    fn generated_note_offs_keep_their_place_in_the_block() {
+        let mut p = instance();
+        gain_heard_with(&mut p, &[note_on(0, 60, 7)]);
+        let events = [
+            (3, off_any(0, -1)),
+            (3, note_on(0, 60, 8)),
+            (5, off_any(0, 8)),
+        ];
+        heard_through_at(&mut |ctx| p.process(ctx), &events);
+        assert_eq!(
+            notes_sent(&p),
+            [(OFF, 0, 60, 7), (ON, 0, 60, 8), (OFF, 0, 60, 8)]
+        );
+        assert_eq!(note_offsets(&p), [3, 3, 5]);
     }
 
     #[test]
@@ -2067,36 +2144,55 @@ mod tests {
         let mut p = instance();
         gain_heard_with(&mut p, &[note_on(0, 60, 7), note_on(3, 61, 8)]);
         p.reset();
-        gain_heard(&mut p);
-        assert_eq!(notes_sent(&p), [(OFF, 0, 60, 7), (OFF, 3, 61, 8)]);
+        // The note offs come before a new note on the same key, which is then held.
+        gain_heard_with(&mut p, &[note_on(0, 60, 9)]);
+        assert_eq!(
+            notes_sent(&p),
+            [(OFF, 0, 60, 7), (OFF, 3, 61, 8), (ON, 0, 60, 9)]
+        );
         gain_heard_with(&mut p, &[off_any(0, -1), off_any(3, -1)]);
-        assert_eq!(notes_sent(&p), []);
+        assert_eq!(notes_sent(&p), [(OFF, 0, 60, 9)]);
     }
 
     #[test]
     fn note_offs_a_full_block_had_no_room_for_go_out_in_the_next() {
         let mut p = instance();
-        // More notes than one block's event list holds, a few blocks' worth.
-        let keys = |channel: u8| (0..128u8).map(move |key| note_on(channel, key, -1));
-        for channel in 0..2 {
-            for block in keys(channel).collect::<Vec<_>>().chunks(8) {
-                gain_heard_with(&mut p, block);
-            }
-        }
-        // The list is full of other events when the wildcards come.
-        p.audio.main(|a| {
-            let rt = a.rt.as_mut().unwrap();
-            rt.in_events.clear();
-            let filler = note_off_event(0, 9, 0, 0.0, -1);
-            while rt.in_events.push(filler) {}
-            rt.release_notes(0, 0, -1);
-            rt.release_notes(0, 1, -1);
-        });
-        let ended = |p: &Vst3Instance| notes_sent(p).iter().filter(|n| n.0 == OFF).count();
+        gain_heard_with(
+            &mut p,
+            &[note_on(0, 60, 1), note_on(0, 61, 2), note_on(1, 62, 3)],
+        );
+        // A block with more events than the plugin's list holds: the note offs at its end,
+        // a wildcard's and one by key, find the list full, as does a note on.
+        let mut events = vec![(0, note_off(9, 0, -1)); MAX_EVENTS];
+        events.extend([off_any(0, -1), note_off(1, 62, 3), note_on(4, 64, 4)].map(|e| (1, e)));
+        heard_through_at(&mut |ctx| p.process(ctx), &events);
+        assert_eq!(notes_sent(&p).len(), MAX_EVENTS);
         gain_heard(&mut p);
-        assert_eq!(ended(&p), 256);
-        gain_heard(&mut p);
-        assert_eq!(ended(&p), 0);
+        assert_eq!(
+            notes_sent(&p),
+            [(OFF, 0, 60, 1), (OFF, 0, 61, 2), (OFF, 1, 62, 3)]
+        );
+        assert_eq!(note_offsets(&p), [0, 0, 0]);
+        // All are ended, and the note on that never arrived is not held.
+        gain_heard_with(&mut p, &[off_any(0, -1), off_any(1, -1), off_any(4, -1)]);
+        assert_eq!(notes_sent(&p), []);
+    }
+
+    #[test]
+    fn a_plugin_without_an_event_bus_gets_no_notes_and_holds_none() {
+        let mut p = instance();
+        p.audio.main(|a| a.event_in = false);
+        gain_heard_with(
+            &mut p,
+            &[note_on(0, 60, 7), EventKind::Midi([0xa0, 60, 100])],
+        );
+        assert_eq!(notes_sent(&p), []);
+        // A wildcard note off still reaches the controller the plugin maps.
+        assert_eq!(gain_heard_with(&mut p, &[off_any(0, -1)]), 0.0);
+        assert_eq!(notes_sent(&p), []);
+        p.audio.main(|a| a.event_in = true);
+        gain_heard_with(&mut p, &[off_any(0, -1)]);
+        assert_eq!(notes_sent(&p), []);
     }
 
     #[test]

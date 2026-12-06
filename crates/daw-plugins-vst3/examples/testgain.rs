@@ -11,7 +11,7 @@
 //! - Reports 32 samples of latency.
 //! - Component state is the gain as a little-endian f64. The controller saves 8 bytes but
 //!   answers kNotImplemented when asked to load them.
-//! - MIDI CC 7 is mapped to the gain.
+//! - MIDI CC 7 and CC 123 (all notes off) are mapped to the gain.
 //! - After a `meter_on` message the processor sends its controller a `meter` message from
 //!   every `process` call. The controller counts the messages it gets in (hidden) parameter
 //!   4, and those that arrive on a thread other than the one that created it in parameter 3.
@@ -475,7 +475,9 @@ impl IMidiMappingTrait for Controller {
         cc: CtrlNumber,
         id: *mut ParamID,
     ) -> tresult {
-        if bus == 0 && cc == ControllerNumbers_::kCtrlVolume as CtrlNumber {
+        const ALL_NOTES_OFF: CtrlNumber = 123;
+        let mapped = [ControllerNumbers_::kCtrlVolume as CtrlNumber, ALL_NOTES_OFF];
+        if bus == 0 && mapped.contains(&cc) {
             unsafe { *id = GAIN };
             kResultTrue
         } else {
