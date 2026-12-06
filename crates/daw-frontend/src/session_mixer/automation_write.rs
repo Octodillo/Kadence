@@ -454,8 +454,8 @@ fn target_of(
         Control::Volume => Some((AutomationTarget::Volume, track.volume_db)),
         Control::Pan if track.kind == TrackKind::Master => None,
         Control::Pan => Some((AutomationTarget::Pan, track.pan)),
-        Control::Send(target) => {
-            let send = track.sends.iter().find(|s| strip_id(s.target) == target)?;
+        Control::Send(send) => {
+            let send = track.sends.iter().find(|s| s.id == send)?;
             Some((AutomationTarget::SendLevel { send: send.id }, send.level_db))
         }
         Control::Param { device, param } => {

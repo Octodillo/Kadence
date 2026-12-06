@@ -20,6 +20,10 @@ QQC2.ToolButton {
     signal chosen(int choice, int revision)
     // The user asked to see the instrument's settings.
     signal settingsRequested()
+    // The user asked for the plugin browser. Whoever answers must not rely
+    // on this button when the user picks: its strip or header may have
+    // been rebuilt by then (see Main.qml's browseInstrumentPlugins).
+    signal browseRequested()
 
     // The name as shown: a built-in instrument's is translated.
     readonly property string label: DeviceNames.name(instrument)
@@ -38,18 +42,6 @@ QQC2.ToolButton {
     // Closes the menu, if open.
     function dismiss(): void {
         menu.dismiss();
-    }
-
-    // Opens the plugin browser for an instrument. Defined here, not in the
-    // menu: the browser calls back after the menu has closed and unloaded.
-    function browse(): void {
-        applicationWindow().browsePlugins(Plugins.InstrumentPlugin, (format, pluginId, name) => {
-            // The browser and this list come from the same scan.
-            Instruments.refresh();
-            const row = Instruments.rowOf(format, pluginId);
-            if (row >= 0)
-                button.chosen(row, Instruments.revision);
-        });
     }
 
     onClicked: {
@@ -90,7 +82,7 @@ QQC2.ToolButton {
             QQC2.MenuItem {
                 icon.name: "preferences-plugin"
                 text: i18nc("@action:inmenu", "Browse Plugins…")
-                onTriggered: button.browse()
+                onTriggered: button.browseRequested()
             }
         }
     }

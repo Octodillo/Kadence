@@ -36,6 +36,9 @@ pub struct InsertInfo {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SendInfo {
+    /// The send's own id: a strip may have two sends to one bus (the model
+    /// allows it), so the bus does not say which send is meant.
+    pub id: daw_model::SendId,
     pub target: StripId,
     pub target_name: String,
     pub level_db: f64,
@@ -164,8 +167,8 @@ impl MeterBallistics {
 pub enum Control {
     Volume,
     Pan,
-    /// The send to this strip.
-    Send(StripId),
+    /// The level of this send.
+    Send(daw_model::SendId),
     /// A parameter of a device on the strip (from the device panel).
     Param {
         device: daw_model::DeviceId,
