@@ -3,7 +3,7 @@
 //! and passes each step on to the object that shows it.
 
 use std::pin::Pin;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cxx_qt::CxxQtType;
 
@@ -17,12 +17,9 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qml_singleton]
+        /// Milliseconds the timer waits before the next trigger.
+        #[qproperty(i32, interval)]
         type Clock = super::ClockRust;
-
-        /// Milliseconds the timer waits between triggers, by whether the
-        /// transport is `playing`.
-        #[qinvokable]
-        fn interval(self: &Clock, playing: bool) -> i32;
 
         /// The timer fired: runs the state's beat if one is due, then
         /// emits the signals below for what is to be done after it, in
@@ -30,10 +27,15 @@ pub mod qobject {
         #[qinvokable]
         fn trigger(self: Pin<&mut Clock>);
 
-        /// The state ran a beat: show the project, the transport and the
-        /// plugin scan again.
+        /// The state ran a beat: show the project again.
         #[qsignal]
-        fn refresh(self: Pin<&mut Clock>);
+        fn project_turn(self: Pin<&mut Clock>);
+        /// Then the transport,
+        #[qsignal]
+        fn transport_turn(self: Pin<&mut Clock>);
+        /// and the plugin scan.
+        #[qsignal]
+        fn plugins_turn(self: Pin<&mut Clock>);
         /// An export is running: poll it.
         #[qsignal]
         fn export_turn(self: Pin<&mut Clock>);
@@ -57,30 +59,38 @@ pub mod qobject {
 
 pub struct ClockRust {
     clock: Clock,
+    interval: i32,
+}
+
+fn millis(interval: Duration) -> i32 {
+    i32::try_from(interval.as_millis()).unwrap_or(i32::MAX)
 }
 
 impl Default for ClockRust {
     fn default() -> Self {
         Self {
             clock: Clock::new(Instant::now()),
+            interval: millis(Clock::BEAT),
         }
     }
 }
 
 impl qobject::Clock {
-    fn interval(&self, playing: bool) -> i32 {
-        i32::try_from(Clock::interval(playing).as_millis()).unwrap_or(i32::MAX)
-    }
-
     fn trigger(mut self: Pin<&mut Self>) {
-        let steps = {
+        let (steps, interval) = {
             let mut rust = self.as_mut().rust_mut();
-            state::with(|s| rust.clock.trigger(s, Instant::now()))
+            state::with(|s| {
+                let steps = rust.clock.trigger(s, Instant::now());
+                (steps, Clock::interval(s))
+            })
         };
+        self.as_mut().set_interval(millis(interval));
         for step in steps {
             let this = self.as_mut();
             match step {
-                Step::Refresh => this.refresh(),
+                Step::Project => this.project_turn(),
+                Step::Transport => this.transport_turn(),
+                Step::Plugins => this.plugins_turn(),
                 Step::Export => this.export_turn(),
                 Step::Beat(seconds) => this.beat(seconds),
                 Step::Slow => this.slow(),

@@ -1476,4 +1476,4 @@ pub fn probe_audio(file: &Path) -> Result<AudioFileInfo, Message> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

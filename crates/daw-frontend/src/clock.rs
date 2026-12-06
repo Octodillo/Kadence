@@ -1,12 +1,12 @@
 //! The application's one clock: what is polled, how often and in which
 //! order.
 //!
-//! A front end keeps a timer of its toolkit's that fires every
-//! [`Clock::interval`] and calls [`Clock::trigger`], which runs the
-//! state's beat ([`AppState::tick`]) and returns the [`Step`]s the front
-//! end takes after it, in order. A step names something the front end
-//! shows or polls; the clock decides when and in which order, so every
-//! front end polls alike.
+//! A front end keeps a timer of its toolkit's and calls [`Clock::trigger`]
+//! when it fires, which runs the state's beat ([`AppState::tick`]) and
+//! returns the [`Step`]s the front end takes after it, in order. A step
+//! names one thing the front end shows or polls; the clock decides when
+//! and in which order, so every front end polls alike. The timer then
+//! waits [`Clock::interval`].
 
 use std::time::{Duration, Instant};
 
@@ -17,9 +17,12 @@ use crate::state::AppState;
 /// them in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Step {
-    /// The state ran a beat: show the project, the transport and the
-    /// plugin scan again.
-    Refresh,
+    /// The state ran a beat: show the project again.
+    Project,
+    /// Then the transport,
+    Transport,
+    /// and the plugin scan.
+    Plugins,
     /// An export is running: poll it ([`AppState::poll_export`]).
     Export,
     /// A beat, this many seconds after the last one: for meters and
@@ -52,6 +55,9 @@ pub struct Clock {
 impl Clock {
     /// A beat: about 30 a second.
     pub const BEAT: Duration = Duration::from_millis(33);
+    /// The timer's wait while the transport runs: half a beat, in whole
+    /// milliseconds.
+    pub const FRAME: Duration = Duration::from_millis(16);
     /// How many beats make a [`Step::Slow`].
     pub const SLOW_BEATS: u64 = 3;
     /// How many beats pass between looks at the audio and MIDI devices.
@@ -69,12 +75,13 @@ impl Clock {
         }
     }
 
-    /// How long the front end's timer waits between triggers: a beat, or
-    /// half of one (in whole milliseconds) while the transport is
-    /// `playing`, for [`Step::Frame`].
-    pub fn interval(playing: bool) -> Duration {
-        if playing {
-            Duration::from_millis(Self::BEAT.as_millis() as u64 / 2)
+    /// How long the front end's timer waits before the next trigger: a
+    /// [`BEAT`](Self::BEAT), or a [`FRAME`](Self::FRAME) while the
+    /// transport runs, for [`Step::Frame`]. Read it after each
+    /// [`trigger`](Self::trigger).
+    pub fn interval(s: &AppState) -> Duration {
+        if s.engine.is_playing() {
+            Self::FRAME
         } else {
             Self::BEAT
         }
@@ -95,7 +102,7 @@ impl Clock {
             self.last_beat = now;
             self.beats += 1;
             s.tick();
-            steps.push(Step::Refresh);
+            steps.extend([Step::Project, Step::Transport, Step::Plugins]);
             if s.export.is_some() {
                 steps.push(Step::Export);
             }
@@ -120,8 +127,16 @@ mod tests {
     use crate::engine::StubEngine;
     use crate::export::{FORMATS, Range, Request};
 
+    /// What every beat starts with.
+    const REFRESH: [Step; 3] = [Step::Project, Step::Transport, Step::Plugins];
+
     fn state() -> AppState {
         AppState::with_engine(Box::new(StubEngine::default()))
+    }
+
+    /// A beat's steps: the refresh, then `rest`.
+    fn beat(rest: &[Step]) -> Vec<Step> {
+        [&REFRESH, rest].concat()
     }
 
     /// Triggers `clock` every `interval` from `start`, `count` times.
@@ -146,8 +161,11 @@ mod tests {
 
     #[test]
     fn the_timer_waits_a_beat_or_half_of_one_while_playing() {
-        assert_eq!(Clock::interval(false), Duration::from_millis(33));
-        assert_eq!(Clock::interval(true), Duration::from_millis(16));
+        let mut s = state();
+        assert_eq!(Clock::interval(&s), Duration::from_millis(33));
+        s.engine.play();
+        assert_eq!(Clock::interval(&s), Duration::from_millis(16));
+        assert_eq!(Clock::FRAME.as_millis(), Clock::BEAT.as_millis() / 2);
     }
 
     #[test]
@@ -155,8 +173,8 @@ mod tests {
         let (mut s, start) = (state(), Instant::now());
         let mut clock = Clock::new(start);
         let turns = run(&mut clock, &mut s, start, Clock::BEAT, 2);
-        assert_eq!(turns[0], [Step::Refresh, Step::Beat(0.033)]);
-        assert_eq!(turns[1], [Step::Refresh, Step::Beat(0.033)]);
+        assert_eq!(turns[0], beat(&[Step::Beat(0.033)]));
+        assert_eq!(turns[1], beat(&[Step::Beat(0.033)]));
     }
 
     #[test]
@@ -168,12 +186,12 @@ mod tests {
             let beat = i + 1;
             assert_eq!(steps.contains(&Step::Slow), beat % 3 == 0, "beat {beat}");
             assert_eq!(steps.contains(&Step::Audio), beat % 30 == 0, "beat {beat}");
+            assert_eq!(steps.contains(&Step::Midi), beat % 30 == 0, "beat {beat}");
         }
         // Audio before MIDI, both after the views' turns.
-        let beat = Step::Beat(0.033);
         assert_eq!(
             turns[29],
-            [Step::Refresh, beat, Step::Slow, Step::Audio, Step::Midi]
+            beat(&[Step::Beat(0.033), Step::Slow, Step::Audio, Step::Midi])
         );
     }
 
@@ -182,11 +200,11 @@ mod tests {
         let (mut s, start) = (state(), Instant::now());
         let mut clock = Clock::new(start);
         s.engine.play();
-        let turns = run(&mut clock, &mut s, start, Clock::interval(true), 4);
+        let turns = run(&mut clock, &mut s, start, Clock::FRAME, 4);
         assert_eq!(turns[0], [Step::Frame]);
-        assert_eq!(turns[1], [Step::Refresh, Step::Beat(0.032), Step::Frame]);
+        assert_eq!(turns[1], beat(&[Step::Beat(0.032), Step::Frame]));
         assert_eq!(turns[2], [Step::Frame]);
-        assert_eq!(turns[3], [Step::Refresh, Step::Beat(0.032), Step::Frame]);
+        assert_eq!(turns[3], beat(&[Step::Beat(0.032), Step::Frame]));
     }
 
     #[test]
@@ -194,11 +212,11 @@ mod tests {
         let (mut s, start) = (state(), Instant::now());
         let mut clock = Clock::new(start);
         s.engine.play();
-        run(&mut clock, &mut s, start, Clock::interval(true), 2);
+        run(&mut clock, &mut s, start, Clock::FRAME, 2);
         s.engine.stop();
         // An odd trigger, but nothing plays: a beat again, and no frame.
         let steps = clock.trigger(&mut s, start + Duration::from_millis(48));
-        assert_eq!(steps, [Step::Refresh, Step::Beat(0.016)]);
+        assert_eq!(steps, beat(&[Step::Beat(0.016)]));
     }
 
     #[test]
@@ -229,6 +247,23 @@ mod tests {
         };
         s.start_export(dir.path().join("song"), &request).unwrap();
         let steps = clock.trigger(&mut s, start + Clock::BEAT);
-        assert_eq!(steps[..2], [Step::Refresh, Step::Export]);
+        assert_eq!(steps[..4], beat(&[Step::Export]));
+    }
+
+    /// The state's own beat ends a take once playback has stopped.
+    #[test]
+    fn a_beat_runs_the_states_beat_and_a_frame_alone_does_not() {
+        use crate::state::tests::{arm_audio_track, record_a_moment};
+        let (mut s, start) = (state(), Instant::now());
+        let mut clock = Clock::new(start);
+        arm_audio_track(&mut s);
+        record_a_moment(&mut s);
+        assert!(s.engine.is_playing());
+        // The first trigger while playing is a frame alone.
+        assert_eq!(clock.trigger(&mut s, start + Clock::FRAME), [Step::Frame]);
+        s.engine.stop();
+        assert!(s.is_recording());
+        clock.trigger(&mut s, start + Clock::FRAME * 2);
+        assert!(!s.is_recording());
     }
 }

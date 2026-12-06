@@ -15,7 +15,7 @@ fn state() -> AppState {
 }
 
 /// Adds an armed audio track.
-fn arm_audio_track(s: &mut AppState) -> TrackId {
+pub(crate) fn arm_audio_track(s: &mut AppState) -> TrackId {
     let mut track = Track::new(TrackKind::Audio, "Guitar");
     track.armed = true;
     let id = track.id;
@@ -25,7 +25,7 @@ fn arm_audio_track(s: &mut AppState) -> TrackId {
 }
 
 /// Starts a take on the armed tracks and lets it run for a moment.
-fn record_a_moment(s: &mut AppState) {
+pub(crate) fn record_a_moment(s: &mut AppState) {
     s.start_recording().unwrap();
     assert!(s.is_recording(), "{:?}", s.status);
     std::thread::sleep(Duration::from_millis(150));

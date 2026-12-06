@@ -37,18 +37,16 @@ QtObject {
     signal frame()
 
     property Timer timer: Timer {
-        interval: Clock.interval(Transport.playing)
+        interval: Clock.interval
         repeat: true
         running: true
         onTriggered: Clock.trigger()
     }
     property Connections steps: Connections {
         target: Clock
-        function onRefresh() {
-            Project.sync();
-            Transport.sync();
-            Plugins.sync();
-        }
+        function onProjectTurn() { Project.sync(); }
+        function onTransportTurn() { Transport.sync(); }
+        function onPluginsTurn() { Plugins.sync(); }
         function onExportTurn() { Exporter.poll(); }
         function onBeat(seconds) { clock.ticked(seconds); }
         function onSlow() { clock.slow(); }

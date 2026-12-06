@@ -105,8 +105,9 @@ as found, each with a note on where the logic is now.
    says each beat what changed; a front end only refreshes what it shows.
    *Done: `clock.rs`. A front end's timer triggers `Clock::trigger`, which
    runs `AppState::tick` when a beat is due and returns the `Step`s to
-   take after it, in order; `UiClock.qml` keeps the timer and passes each
-   step to the bridge that shows it. `Plugins` no longer ticks the scan
+   take after it, in order, and `Clock::interval` says how long the timer
+   waits next; `UiClock.qml` keeps the timer and passes each step to the
+   bridge that shows it. `Plugins` no longer ticks the scan
    itself.*
 3. **Audio start-up and restart** (`bridge.rs`). `start_audio` (the
    fallback order when saved settings are refused), `replacing_session`,
