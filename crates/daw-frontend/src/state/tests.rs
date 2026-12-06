@@ -551,3 +551,12 @@ fn saved_settings_named_after_audio_started_are_refused() {
     .map_err(std::panic::resume_unwind)
     .ok();
 }
+
+#[test]
+fn the_shown_name_falls_back_to_the_bundles() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = state();
+    assert_eq!(s.shown_name(), "");
+    s.save_as(&dir.path().join("Song")).unwrap();
+    assert_eq!(s.shown_name(), "Song");
+}

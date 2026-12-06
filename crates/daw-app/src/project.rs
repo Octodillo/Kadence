@@ -279,15 +279,6 @@ pub struct ProjectRust {
     seen: u64,
 }
 
-/// The name the window title shows: the project's own, else the bundle's.
-/// Empty for a new project that was never saved; QML words that one.
-fn shown_name(p: &daw_model::Project, bundle: Option<&daw_model::Bundle>) -> String {
-    if !p.name.is_empty() {
-        return p.name.clone();
-    }
-    bundle.map(|b| b.name().to_owned()).unwrap_or_default()
-}
-
 /// A message as QML sees it: `context` and `reason` (the qenums above),
 /// `fileName` (of `Fields::file`), `path`, `name`, `detail`, `number` and
 /// `number2`.
@@ -442,7 +433,7 @@ impl qobject::Project {
             let h = s.doc.history();
             Some(Shown {
                 revision: s.view_revision,
-                name: shown_name(s.doc.project(), s.doc.bundle()),
+                name: s.shown_name(),
                 modified: s.doc.is_modified() || s.has_pending_plugin_changes(),
                 saved_before: s.doc.bundle().is_some(),
                 can_undo: h.can_undo(),

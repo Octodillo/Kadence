@@ -1,19 +1,197 @@
-//! Tempo, time signature, metronome and count-in, over [`AppState`]. Kept
-//! free of Qt so it can be tested without a window.
+//! The transport over [`AppState`]: what a transport bar shows
+//! ([`TransportView`]), play, stop, record and loop, and tempo, time
+//! signature, metronome and count-in.
 
 use std::time::{Duration, Instant};
 
+use daw_core::time::{PPQ, TickTime};
 use daw_model::ModelError;
 use daw_model::commands::{SetTempo, SetTimeSignature};
 
-use crate::settings::ClickSettings;
+use crate::settings::{self, ClickSettings, SettingsStore};
 use crate::state::AppState;
 
 /// Tempo changes closer together than this, with nothing in between, are
 /// one gesture (a drag, a scroll, typing) and one undo step.
 const TEMPO_GESTURE: Duration = Duration::from_secs(2);
 
+/// The transport as a front end shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransportView {
+    pub playing: bool,
+    pub recording: bool,
+    pub looping: bool,
+    /// The playhead as "bar.beat", both from 1.
+    pub position: String,
+    /// The playhead as "m:ss.s".
+    pub time: String,
+    /// The tempo and time signature at the playhead: see
+    /// [`AppState::tempo_at_playhead`].
+    pub tempo: (f64, u8, u8),
+    pub click: ClickSettings,
+    pub counting_in: bool,
+}
+
+/// What a [`TransportView`] was read at. It needs reading again when this
+/// has changed: the view revision moved, the playhead moved, or playback
+/// or a count-in started or ended (both can happen with the playhead
+/// standing still).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransportMark {
+    view_revision: u64,
+    playhead: TickTime,
+    playing: bool,
+    counting_in: bool,
+}
+
+/// A position as "bar.beat", from a bar and a beat in it counted from 0.
+fn position_text(bar: i64, beat: i64) -> String {
+    format!("{}.{}", bar + 1, beat + 1)
+}
+
+/// A time in seconds as "m:ss.s".
+fn time_text(seconds: f64) -> String {
+    format!(
+        "{}:{:04.1}",
+        (seconds / 60.0).floor() as i64,
+        seconds % 60.0
+    )
+}
+
 impl AppState {
+    /// The transport for showing, unless it stands as it did at `seen`,
+    /// with the mark to pass next time.
+    pub fn transport_view(
+        &self,
+        seen: Option<TransportMark>,
+    ) -> Option<(TransportMark, TransportView)> {
+        let playhead = self.playhead();
+        let mark = TransportMark {
+            view_revision: self.view_revision,
+            playhead,
+            playing: self.engine.is_playing(),
+            counting_in: self.is_counting_in(),
+        };
+        if seen == Some(mark) {
+            return None;
+        }
+        // Bars and beats as the engine counts them (what the metronome
+        // clicks), else from the document.
+        let (bar, beat) = match self.engine.session() {
+            Some(x) => {
+                let m = x.music();
+                (m.bar, m.bar_beat().floor() as i64)
+            }
+            None => {
+                let bb = self.arrange.meter(self.doc.project()).bar_beat(playhead);
+                (bb.bar, bb.beat)
+            }
+        };
+        let seconds = self.engine.session().map_or(0.0, |x| {
+            x.ticks_to_samples(playhead).0 as f64 / x.sample_rate()
+        });
+        let view = TransportView {
+            playing: mark.playing,
+            recording: self.is_recording(),
+            looping: self.loop_range().is_some(),
+            position: position_text(bar, beat),
+            time: time_text(seconds),
+            tempo: self.tempo_at_playhead(),
+            click: self.click(),
+            counting_in: mark.counting_in,
+        };
+        Some((mark, view))
+    }
+
+    /// Play or stop; while recording, ends the take.
+    pub fn toggle_play(&mut self) {
+        if self.is_recording() {
+            self.stop_recording();
+        } else if self.engine.is_playing() {
+            self.engine.stop();
+        } else {
+            self.engine.play();
+        }
+    }
+
+    /// Stops, ending a take; what sounds rings out.
+    pub fn stop_transport(&mut self) {
+        self.stop_recording();
+        self.engine.stop();
+    }
+
+    /// Stops, ending a take, and cuts off everything still sounding (see
+    /// [`silence`](Self::silence)).
+    pub fn stop_all_sound(&mut self) {
+        self.stop_recording();
+        self.silence();
+    }
+
+    /// Starts a take on the armed tracks, or ends the one running. A take
+    /// that cannot start says why in the status line.
+    pub fn toggle_record(&mut self) {
+        if self.is_recording() {
+            self.stop_recording();
+        } else if let Err(e) = self.start_recording() {
+            self.report(e);
+        }
+    }
+
+    /// Moves the playhead, and the arrange view, to the start.
+    pub fn go_to_start(&mut self) {
+        if let Some(session) = self.engine.session_mut() {
+            let _ = session.locate(TickTime(0));
+        }
+        self.arrange.view.scroll_x = 0.0;
+    }
+
+    /// Ends the loop, or loops the selected clips, or four bars from the
+    /// playhead when nothing is selected or the selection is too short to
+    /// loop.
+    pub fn toggle_loop(&mut self) {
+        let playhead = self.playhead();
+        let p = self.doc.project();
+        let looping = self.loop_range().is_some();
+        let selected = p
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .filter(|c| self.arrange.selection.contains(&c.id));
+        let (lo, hi) = selected.fold((i64::MAX, i64::MIN), |(lo, hi), c| {
+            (lo.min(c.start.0), hi.max(c.start.0 + c.length.0))
+        });
+        let bar = self.arrange.meter(p).bar_at(playhead);
+        let bars = (bar.start, TickTime(bar.start.0 + 4 * bar.len.max(PPQ)));
+        let Some(session) = self.engine.session_mut() else {
+            return;
+        };
+        if looping {
+            let _ = session.set_loop(None);
+            return;
+        }
+        if lo < hi {
+            let _ = session.set_loop(Some((TickTime(lo), TickTime(hi))));
+        }
+        if session.loop_range().is_none() {
+            let _ = session.set_loop(Some(bars));
+        }
+    }
+
+    /// Changes the click settings with `f` and applies them; with a
+    /// `store`, saves them there too.
+    pub fn change_click(
+        &mut self,
+        store: Option<&mut dyn SettingsStore>,
+        f: impl FnOnce(&mut ClickSettings),
+    ) {
+        let mut click = self.click();
+        f(&mut click);
+        self.set_click(click);
+        if let Some(store) = store {
+            settings::save_click_settings(store, &self.click());
+        }
+    }
+
     /// The tempo and time signature in effect at the playhead, as
     /// (bpm, numerator, denominator).
     pub fn tempo_at_playhead(&self) -> (f64, u8, u8) {
@@ -124,6 +302,95 @@ mod tests {
 
     fn state() -> AppState {
         AppState::with_engine(Box::new(StubEngine::default()))
+    }
+
+    #[test]
+    fn positions_count_from_one_and_times_keep_a_tenth() {
+        assert_eq!(position_text(0, 0), "1.1");
+        assert_eq!(position_text(2, 3), "3.4");
+        assert_eq!(time_text(0.0), "0:00.0");
+        assert_eq!(time_text(65.5), "1:05.5");
+        assert_eq!(time_text(600.0), "10:00.0");
+    }
+
+    #[test]
+    fn the_view_is_read_again_only_when_the_transport_moved() {
+        let mut s = state();
+        let (mark, view) = s.transport_view(None).unwrap();
+        assert_eq!(
+            (view.position.as_str(), view.time.as_str()),
+            ("1.1", "0:00.0")
+        );
+        assert_eq!(view.tempo, (120.0, 4, 4));
+        assert!(!view.playing && !view.recording && !view.looping && !view.counting_in);
+        assert_eq!(s.transport_view(Some(mark)), None);
+
+        s.toggle_play();
+        let (playing, view) = s.transport_view(Some(mark)).unwrap();
+        assert!(view.playing);
+        s.toggle_play();
+        assert!(!s.engine.is_playing());
+        assert!(s.transport_view(Some(playing)).is_some());
+
+        s.touch();
+        assert!(s.transport_view(Some(mark)).is_some());
+    }
+
+    #[test]
+    fn stopping_ends_playback_and_going_to_the_start_scrolls_back() {
+        let mut s = state();
+        s.toggle_play();
+        s.arrange.view.scroll_x = 300.0;
+        s.stop_transport();
+        assert!(!s.engine.is_playing());
+        s.go_to_start();
+        assert_eq!(s.playhead(), TickTime(0));
+        assert_eq!(s.arrange.view.scroll_x, 0.0);
+
+        s.toggle_play();
+        s.stop_all_sound();
+        assert!(!s.engine.is_playing());
+    }
+
+    #[test]
+    fn the_loop_is_four_bars_from_the_playhead_when_nothing_is_selected() {
+        let mut s = state();
+        s.toggle_loop();
+        assert_eq!(s.loop_range(), Some((TickTime(0), TickTime(16 * PPQ))));
+        assert!(s.transport_view(None).unwrap().1.looping);
+        s.toggle_loop();
+        assert_eq!(s.loop_range(), None);
+    }
+
+    #[test]
+    fn the_loop_spans_the_selected_clips() {
+        let mut s = state();
+        s.replace_document(crate::demo::build().unwrap());
+        let clips: Vec<_> = s
+            .doc
+            .project()
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .map(|c| (c.id, c.start.0, c.start.0 + c.length.0))
+            .collect();
+        let (id, start, end) = clips[0];
+        s.arrange.selection.insert(id);
+        s.toggle_loop();
+        assert_eq!(s.loop_range(), Some((TickTime(start), TickTime(end))));
+    }
+
+    #[test]
+    fn a_click_change_is_saved_only_with_a_store() {
+        use crate::settings::{MemoryStore, load_click_settings};
+        let mut s = state();
+        let mut store = MemoryStore::default();
+        let before = load_click_settings(&store);
+        s.change_click(None, |c| c.count_in_bars = 2);
+        assert_eq!(s.click().count_in_bars, 2);
+        assert_eq!(load_click_settings(&store), before);
+        s.change_click(Some(&mut store), |c| c.count_in_bars = 1);
+        assert_eq!(load_click_settings(&store).count_in_bars, 1);
     }
 
     #[test]

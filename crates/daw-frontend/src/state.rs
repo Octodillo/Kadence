@@ -382,6 +382,20 @@ impl AppState {
         }
     }
 
+    /// The name a window title shows: the project's own, else the
+    /// bundle's. Empty for a new project that was never saved; the front
+    /// end words that one.
+    pub fn shown_name(&self) -> String {
+        let name = &self.doc.project().name;
+        if !name.is_empty() {
+            return name.clone();
+        }
+        self.doc
+            .bundle()
+            .map(|b| b.name().to_owned())
+            .unwrap_or_default()
+    }
+
     /// Every device in the project, track by track.
     fn devices(&self) -> impl Iterator<Item = &daw_model::Device> {
         self.doc
