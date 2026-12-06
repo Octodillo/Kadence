@@ -10,8 +10,7 @@ is the crate `daw-frontend`, which builds and is tested without Qt, and
 `daw-app` holds only the Qt binding. CI refuses a dependency on a known
 toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
 goes by a list of crate names). Of the logic that sat in Qt-bound
-code, items 1 to 7 below have moved; items 8 and 9 are still in
-bridges or QML, and can now move one at a time. The sections below are the
+code, items 1 to 8 below have moved; item 9 is still in QML. The sections below are the
 audit as written, with notes where something has been done.
 
 ## Summary
@@ -86,7 +85,7 @@ tables and stay.
 
 These are the places where a second front end would have to write the same
 decision again, because it is made in a bridge object or in QML rather
-than in the neutral layer. Items 1 to 7 are done; they are kept here
+than in the neutral layer. Items 1 to 8 are done; they are kept here
 as found, each with a note on where the logic is now.
 
 1. **The frame tick** (`project.rs`, `Project::tick`). The order in which
@@ -158,6 +157,8 @@ as found, each with a note on where the logic is now.
 
 8. **Tap tempo** (`TransportBar.qml`, `tap`). The averaging and reset
    rules are in JavaScript. They belong in `transport.rs`.
+   *Done: `transport::TapTempo`, kept by the state; the button calls
+   `Transport.tap`.*
 9. **Closing with unsaved work** (`Main.qml`, `hasUnsavedWork`). Stopping a
    take before asking about unsaved changes is policy; the dialogs around
    it are view code and stay.
@@ -218,7 +219,7 @@ Each step is its own pull request, and each leaves the app working.
 2. **Cleanup inside `daw-app`** (items 1 to 9 above, in one or two PRs):
    move the neutral logic out of bridges and QML into the neutral
    modules, with tests; move `KConfigStore` next to `ffi.rs`. No behaviour
-   change. *Items 1 to 7 are done. The rest did not block the move:
+   change. *Items 1 to 8 are done. The rest did not block the move:
    each now moves from a bridge or QML into `daw-frontend`.*
 3. **Create `daw-frontend`** and move the neutral modules, `tests/song.rs`
    and `run_plugin_child` into it with `git mv`, so history follows.

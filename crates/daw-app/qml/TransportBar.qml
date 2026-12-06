@@ -27,21 +27,6 @@ QQC2.ToolBar {
     // Beat note values the time signature offers.
     readonly property list<int> denominators: [1, 2, 4, 8, 16, 32]
 
-    // Tap tempo: the average of the gaps between recent taps.
-    property list<real> taps: []
-
-    function tap(): void {
-        const now = Date.now();
-        // A pause longer than the slowest tempo starts over.
-        const kept = taps.filter(t => now - t < 60000 / 20);
-        kept.push(now);
-        taps = kept.slice(-8);
-        if (taps.length >= 2) {
-            const gap = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
-            Transport.setTempo(Math.round(60000 / gap * 10) / 10);
-        }
-    }
-
     // The controls set their own values when used, which replaces a plain
     // binding; follow the project (undo, moving the playhead) from here.
     Connections {
@@ -160,7 +145,7 @@ QQC2.ToolBar {
             QQC2.ToolButton {
                 text: i18nc("@action:button tap tempo", "Tap")
                 display: QQC2.AbstractButton.TextOnly
-                onClicked: bar.tap()
+                onClicked: Transport.tap()
                 QQC2.ToolTip.text: i18nc("@info:tooltip", "Tap along to set the tempo")
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

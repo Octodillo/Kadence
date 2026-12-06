@@ -82,6 +82,10 @@ pub mod qobject {
         /// Sets the tempo at the playhead. Calls in a row are one undo step.
         #[qinvokable]
         fn set_tempo(self: Pin<&mut Transport>, bpm: f64);
+        /// A tap of the tap-tempo button: from the second tap on, sets the
+        /// tempo to the one tapped.
+        #[qinvokable]
+        fn tap(self: Pin<&mut Transport>);
         /// Sets the time signature at the playhead; the denominator is
         /// rounded down to a power of two.
         #[qinvokable]
@@ -187,6 +191,13 @@ impl qobject::Transport {
 
     fn toggle_loop(self: Pin<&mut Self>) {
         self.edit(AppState::toggle_loop);
+    }
+
+    fn tap(self: Pin<&mut Self>) {
+        let tapped = state::with(|s| s.tap_tempo.tap(std::time::Instant::now()));
+        if let Some(bpm) = tapped {
+            self.set_tempo(bpm);
+        }
     }
 
     fn set_tempo(self: Pin<&mut Self>, bpm: f64) {

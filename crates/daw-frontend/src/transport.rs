@@ -15,6 +15,38 @@ use crate::state::AppState;
 /// one gesture (a drag, a scroll, typing) and one undo step.
 const TEMPO_GESTURE: Duration = Duration::from_secs(2);
 
+/// Tap tempo: the tempo is the average of the gaps between recent taps.
+#[derive(Debug, Default)]
+pub struct TapTempo {
+    /// The taps that count, oldest first.
+    taps: Vec<Instant>,
+}
+
+impl TapTempo {
+    /// A pause this long starts over: the gap of the slowest tempo there
+    /// is, 20 bpm.
+    const LONGEST_GAP: Duration = Duration::from_secs(3);
+    /// How many taps are averaged.
+    const TAPS: usize = 8;
+
+    /// A tap at `now`. Returns the tempo tapped so far, to a tenth of a
+    /// beat per minute, from the second tap on.
+    pub fn tap(&mut self, now: Instant) -> Option<f64> {
+        self.taps
+            .retain(|&t| now.saturating_duration_since(t) < Self::LONGEST_GAP);
+        self.taps.push(now);
+        let extra = self.taps.len().saturating_sub(Self::TAPS);
+        self.taps.drain(..extra);
+        let span = now.saturating_duration_since(*self.taps.first()?);
+        let gaps = self.taps.len() - 1;
+        if gaps == 0 || span.is_zero() {
+            return None;
+        }
+        let gap = span.as_secs_f64() / gaps as f64;
+        Some((60.0 / gap * 10.0).round() / 10.0)
+    }
+}
+
 /// The transport as a front end shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransportView {
@@ -302,6 +334,44 @@ mod tests {
 
     fn state() -> AppState {
         AppState::with_engine(Box::new(StubEngine::default()))
+    }
+
+    /// Taps at these milliseconds after a start, and what each gave.
+    fn tap_at(millis: &[u64]) -> Vec<Option<f64>> {
+        let (mut taps, start) = (TapTempo::default(), Instant::now());
+        millis
+            .iter()
+            .map(|&ms| taps.tap(start + Duration::from_millis(ms)))
+            .collect()
+    }
+
+    #[test]
+    fn taps_give_the_tempo_from_the_second_on() {
+        assert_eq!(tap_at(&[0, 500, 1000]), [None, Some(120.0), Some(120.0)]);
+        // The average of the gaps, to a tenth.
+        assert_eq!(tap_at(&[0, 500, 900])[2], Some(133.3));
+        assert_eq!(tap_at(&[0, 0]), [None, None]);
+    }
+
+    #[test]
+    fn a_pause_of_three_seconds_starts_the_taps_over() {
+        assert_eq!(tap_at(&[0, 500, 3500, 4000])[2..], [None, Some(120.0)]);
+        // Just short of it, the slow tap counts.
+        assert_eq!(tap_at(&[0, 2999])[1], Some(20.0));
+        // Each tap is weighed against now, not the tap before: the first
+        // has left by the third.
+        assert_eq!(tap_at(&[0, 2000, 4000])[2], Some(30.0));
+    }
+
+    #[test]
+    fn only_the_last_eight_taps_count() {
+        // Eight taps 300 ms apart, then one 100 ms later: the first tap
+        // has left, or the tempo would be 218.2.
+        let mut at: Vec<u64> = (0..8).map(|i| i * 300).collect();
+        at.push(2200);
+        let tempos = tap_at(&at);
+        assert_eq!(tempos[7], Some(200.0));
+        assert_eq!(tempos[8], Some(221.1));
     }
 
     #[test]
