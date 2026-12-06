@@ -156,6 +156,12 @@ pub mod qobject {
         /// match the project (after an edit another view made).
         #[qinvokable]
         fn sync(self: Pin<&mut Mixer>);
+
+        /// The row of the strip whose `stripId` role is `strip`, or -1 if
+        /// it is gone. For work that outlives a menu or dialog: rows change
+        /// as tracks are added, removed and moved, a strip's id does not.
+        #[qinvokable]
+        fn row_of(self: &Mixer, strip: &QString) -> i32;
     }
 
     unsafe extern "RustQt" {
@@ -208,6 +214,8 @@ pub mod qobject {
 model_roles!(
     /// What a strip delegate reads.
     enum Role {
+        /// The strip's id, which stays with it when its row changes.
+        StripId => "stripId",
         Name => "name",
         Kind => "kind",
         VolumeDb => "volumeDb",
@@ -619,6 +627,15 @@ impl qobject::Mixer {
         role_map(|role| strip_value(s, &m, role))
     }
 
+    fn row_of(&self, strip: &QString) -> i32 {
+        strip
+            .to_string()
+            .parse::<StripId>()
+            .ok()
+            .and_then(|id| self.strips.iter().position(|s| s.id == id))
+            .map_or(-1, |row| row as i32)
+    }
+
     fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
         Role::names()
     }
@@ -631,6 +648,7 @@ impl qobject::Mixer {
 /// What role `role` of strip `s`, metered as `m`, holds.
 fn strip_value(s: &StripInfo, m: &MeterDisplay, role: Role) -> QVariant {
     match role {
+        Role::StripId => QVariant::from(&QString::from(&s.id.to_string())),
         Role::Name => QVariant::from(&QString::from(s.name.as_str())),
         Role::Kind => QVariant::from(&qml_kind(s.kind).repr),
         Role::VolumeDb => QVariant::from(&s.volume_db),

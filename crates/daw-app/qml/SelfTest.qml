@@ -18,7 +18,10 @@ Item {
     // Made by TestHelper.makeFilesTest().
     property string filesDir
     property var browser
-    property var picked: null
+    // Whether a plugin was picked in the browser, and the `stripId` of the
+    // strip whose Add Effect menu opened it.
+    property bool picked: false
+    property string effectStrip
     // Times steps have asked to be run again.
     property int waits: 0
     // The Edit strip's row before a track is put in front of it.
@@ -31,6 +34,11 @@ Item {
 
     EngineErrorText {
         id: engineError
+    }
+
+    Component {
+        id: addEffectMenu
+        AddEffectMenu {}
     }
 
     EditNames {
@@ -57,6 +65,18 @@ Item {
 
     // Saves the window titled `title` as <screenshotDir>/<name>.png, if
     // screenshots were asked for.
+    // Adds an instrument track called `name` as the first track, in two
+    // undo steps; every strip moves a row on.
+    function addTrackInFront(name: string): void {
+        Tracks.add(Tracks.InstrumentTrack, name);
+        for (let i = 0; i < Tracks.count; i++) {
+            if (Tracks.get(i).name === name) {
+                Tracks.moveTrack(i, 0);
+                break;
+            }
+        }
+    }
+
     function shoot(title: string, name: string): void {
         if (window.screenshotDir !== "") {
             const path = window.screenshotDir + "/" + name + ".png";
@@ -517,11 +537,19 @@ Item {
             }
             test.waits = 0;
             check(!window.devicePanelDrawer.drawerOpen, "device panel closed");
-            // The plugin browser, as Add Effect opens it.
-            test.browser = window.browsePlugins(Plugins.EffectPlugin, (format, pluginId, name) => {
-                test.picked = [format, pluginId, name];
-                check(Mixer.addPluginInsert(0, format, pluginId, name), "insert the chosen plugin");
-            });
+            // The plugin browser, as a strip's Add Effect menu opens it.
+            // The menu is gone before the user picks, as in a track header.
+            test.effectStrip = Mixer.get(0).stripId;
+            check(Mixer.rowOf(test.effectStrip) === 0, "a strip's id finds its row");
+            check(Mixer.rowOf("") === -1 && Mixer.rowOf("1") === -1, "no row for an id that is no strip's");
+            const menu = addEffectMenu.createObject(window, { row: 0 });
+            for (let i = 0; i < menu.count; i++) {
+                if (menu.itemAt(i).icon?.name === "preferences-plugin") {
+                    menu.itemAt(i).triggered();
+                }
+            }
+            menu.destroy();
+            test.browser = window.pluginBrowser;
             check(test.browser.visible, "plugin browser opens");
             check(Plugins.scanning || Plugins.hasScanned, "plugin scan started");
         },
@@ -554,17 +582,30 @@ Item {
             Plugins.setFilter("test gain", 0, Plugins.InstrumentPlugin);
             check(Plugins.count === 0, "it is not an instrument");
             Plugins.setFilter("test gain", 1, Plugins.EffectPlugin);
+            // A track put in front while the browser is open moves the
+            // strip a row on; the plugin must still go to that strip.
+            addTrackInFront("Browser Test");
             test.browser.pick(0);
-            check(test.picked !== null && test.picked[0] === "clap" && test.picked[2] === "DAW Test Gain",
-                  "picking a plugin reports it");
+            test.picked = true;
             check(!test.browser.opened, "the browser closes on a pick");
+            const row = Mixer.rowOf(test.effectStrip);
+            check(row === 1 && Mixer.get(row).stripId === test.effectStrip, "the strip's id follows it to its new row");
+            check(Mixer.get(row).inserts.slice(-1)[0] === "DAW Test Gain",
+                  "the picked plugin goes to the strip that asked (its inserts: " + Mixer.get(row).inserts + ")");
+            check(Mixer.get(0).name === "Browser Test" && Mixer.get(0).inserts.length === 0,
+                  "and not to the strip now in its old row");
         },
         () => {
             test.browser.close();
-            if (window.smokeTest && test.picked !== null) {
+            if (test.picked) {
                 Project.tick();
                 check(Project.undoText === "Add Device", "the plugin was inserted");
+                // The plugin, then the track's move and the track.
                 Project.undo();
+                Project.undo();
+                Project.undo();
+                Mixer.sync();
+                check(Mixer.rowOf(test.effectStrip) === 0, "the strip is back in its row");
             }
         },
         () => {
@@ -612,13 +653,7 @@ Item {
             // A track in front moves the clip's strip a row on; the Mixer
             // resets its rows, and the strip must survive that.
             test.stripRow = roll.stripRow;
-            Tracks.add(Tracks.InstrumentTrack, "Strip Test");
-            for (let i = 0; i < Tracks.count; i++) {
-                if (Tracks.get(i).name === "Strip Test") {
-                    Tracks.moveTrack(i, 0);
-                    break;
-                }
-            }
+            addTrackInFront("Strip Test");
             // Dragging the velocity lane's edge up makes it taller, but
             // never so tall the notes lose their last three rows.
             const velocity = window.pageStack.currentItem.velocitySize;

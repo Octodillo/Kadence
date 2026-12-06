@@ -26,12 +26,8 @@ QQC2.Menu {
     QQC2.MenuItem {
         icon.name: "preferences-plugin"
         text: i18nc("@action:inmenu", "Browse Plugins…")
-        onTriggered: {
-            // The strip may move while the browser is open.
-            const row = menu.row;
-            applicationWindow().browsePlugins(Plugins.EffectPlugin, (format, pluginId, name) => {
-                Mixer.addPluginInsert(row, format, pluginId, name);
-            });
-        }
+        // The window adds the plugin: this menu, and maybe its strip's
+        // row, are gone by the time the user picks one.
+        onTriggered: applicationWindow().browseEffectPlugins(Mixer.get(menu.row).stripId)
     }
 }
