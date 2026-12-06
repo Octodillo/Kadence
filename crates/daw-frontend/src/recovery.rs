@@ -28,7 +28,7 @@ use daw_model::{Bundle, FormatError, Project, bundle};
 const SCRATCH_FILE: &str = "Untitled.kadence.autosave";
 
 /// The folder scratch folders go in: `recovery` in Kadence's data folder
-/// (see [`crate::paths::data_dir`]).
+/// (see `paths::data_dir`).
 pub fn default_base() -> Option<PathBuf> {
     crate::paths::data_dir().map(|data| data.join("recovery"))
 }
@@ -317,7 +317,7 @@ fn rescue_takes(scratch: &Path, base: &Path) -> bool {
 /// Autosaves nobody owns: from scratch folders under `base` and from the
 /// `recent` bundles. Newest first. Scratch folders a crash left without an
 /// autosave are removed on the way, after their takes are moved to safety
-/// (see [`rescue_takes`]).
+/// (see `rescue_takes`).
 pub fn find(base: Option<&Path>, recent: &[PathBuf]) -> Vec<Candidate> {
     let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
     let mut found = Vec::new();

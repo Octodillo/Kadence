@@ -4,7 +4,7 @@
 //! switches, what it records from, its instrument, and the rows under it
 //! as their headers show them ([`HeaderRow`]). [`AppState::track_rows`] reads
 //! them all at once, so the list model over them
-//! ([`Tracks`](crate::tracks_bridge)) can tell which rows changed. The edits
+//! (`Tracks`, in the Plasma front end) can tell which rows changed. The edits
 //! a header makes are here too, each one undo step.
 
 use daw_arrange::Rgba;

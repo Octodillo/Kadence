@@ -18,10 +18,10 @@ use daw_pianoroll::{Accidentals, PianoRoll as Roll};
 use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
-use crate::session_mixer::strip_row;
-use crate::state;
-use crate::tracks::HeaderRow;
 use crate::tracks_bridge::row_list;
+use daw_frontend::session_mixer::strip_row;
+use daw_frontend::state;
+use daw_frontend::tracks::HeaderRow;
 
 #[cxx_qt::bridge]
 pub mod qobject {

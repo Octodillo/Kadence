@@ -514,3 +514,40 @@ fn a_sampler_file_is_relinked_and_collected() {
     s.doc.undo().unwrap();
     assert_eq!(loaded_sample(&s, &panel).as_deref(), Some(moved.as_path()));
 }
+
+/// The thread's own state, as a front end has it: nothing exists until the
+/// first `with`, which starts audio at the settings `start_audio_at` gave.
+#[test]
+fn the_shared_state_starts_audio_at_the_saved_settings_on_first_use() {
+    // On its own thread, so on a state no other test has made.
+    std::thread::spawn(|| {
+        assert_eq!(with_existing(|_| ()), None, "nothing made it yet");
+        assert!(!exists(), "and asking did not make it");
+        start_audio_at(|| {
+            Some(AudioConfig {
+                buffer_size: 512,
+                ..AudioConfig::default()
+            })
+        });
+        let (backend, config) = with(|s| (s.engine.backend_kind(), s.engine.audio_config()));
+        // An audio server keeps its own buffer size.
+        if backend != crate::engine::BackendKind::Jack {
+            assert_eq!(config.buffer_size, 512);
+        }
+        assert_eq!(with_existing(|_| ()), Some(()));
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+#[should_panic(expected = "already started audio")]
+fn saved_settings_named_after_audio_started_are_refused() {
+    std::thread::spawn(|| {
+        with(|_| ());
+        start_audio_at(|| None);
+    })
+    .join()
+    .map_err(std::panic::resume_unwind)
+    .ok();
+}

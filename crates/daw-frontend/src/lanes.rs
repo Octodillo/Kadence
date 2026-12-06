@@ -360,7 +360,7 @@ impl AppState {
     /// automates and the document doesn't store, the value the plugin
     /// holds (what the device panel shows for it). Each value is a round
     /// trip to the plugin, so they are read at most every
-    /// [`PLUGIN_REREAD`], as for the panel.
+    /// `PLUGIN_REREAD`, as for the panel.
     pub(crate) fn refresh_lane_params(&mut self) {
         let session = self.engine.session();
         let project = self.doc.project();

@@ -5,6 +5,15 @@ may follow, on the same engine. This page says where the line between the
 two runs today, what is on the wrong side of it, and the order in which it
 moves. It was written from `main` at `cd02d50` (2026-11-19).
 
+**Where it stands (2026-12-05):** the move is made. The application logic
+is the crate `daw-frontend`, which builds and is tested without Qt, and
+`daw-app` holds only the Qt binding. CI refuses a dependency on a known
+toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
+goes by a list of crate names). Of the logic that sat in Qt-bound
+code, items 1, 3 and 4 below have moved; items 2 and 5 to 9 are still in
+bridges or QML, and can now move one at a time. The sections below are the
+audit as written, with notes where something has been done.
+
 ## Summary
 
 Nothing below the app knows about Qt. The engine crates (`daw-core`,
@@ -34,11 +43,14 @@ that turn its state into Qt types and back, the QML, and the C++ start-up.
 |---|---|---|
 | Engine, model, plugins, audio | `daw-core`, `daw-model`, `daw-engine`, `daw-session`, `daw-backend`, `daw-devices`, `daw-media`, `daw-midi`, `daw-plugin*` | none |
 | Editors (scene + input) | `daw-arrange`, `daw-pianoroll` | none |
-| Application logic | inside `daw-app` today; `daw-frontend` after the move | none, but built with Qt |
+| Application logic | `daw-frontend` (inside `daw-app` when this was written) | none |
 | Bridge objects | `daw-app/src/`: `bridge.rs`, `*_bridge.rs`, `project.rs`, `arrange_view.rs`, `piano_roll.rs`, `test_helper.rs`, `paint.rs`, `qt_lists.rs`, `ffi.rs`, `kconfig.rs`, `lib.rs` | Qt (`cxx-qt`; `ffi.rs` is plain `cxx`) |
 | Views | `daw-app/qml/*.qml`, `daw-app/src/cpp/*` | Qt Quick, Kirigami, KF6 |
 
-## What is in `daw-app` and uses no Qt
+## What was in `daw-app` and uses no Qt
+
+*Done: these are now `daw-frontend/src/`, with `tests/song.rs` and
+`run_plugin_child`.*
 
 These modules import no Qt type and no bridge module. Lines include their
 unit tests, as counted when this audit was written:
@@ -180,11 +192,12 @@ move below keeps `Fields` exactly as it is, so either choice stays open.
 
 Each step is its own pull request, and each leaves the app working.
 
-1. **This audit.**
+1. **This audit.** *Done.*
 2. **Cleanup inside `daw-app`** (items 1 to 9 above, in one or two PRs):
    move the neutral logic out of bridges and QML into the neutral
    modules, with tests; move `KConfigStore` next to `ffi.rs`. No behaviour
-   change.
+   change. *Items 1, 3 and 4 are done. The rest did not block the move:
+   each now moves from a bridge or QML into `daw-frontend`.*
 3. **Create `daw-frontend`** and move the neutral modules, `tests/song.rs`
    and `run_plugin_child` into it with `git mv`, so history follows.
    `daw-app` depends on it and re-exports nothing; bridges import from
@@ -196,11 +209,21 @@ Each step is its own pull request, and each leaves the app working.
    and `crate::tracks_bridge` are rewritten. This is done once the open
    pull requests that touch `lanes.rs`, `message.rs`, `engine.rs` and
    `project.rs` have merged, so they do not have to follow a rename.
+   *Done, with two differences. Of the private modules only `demo` and
+   `transport` became public (`transport` so that the bridge's doc link
+   to it resolves); nothing outside the crate uses `paths` or `recording`.
+   And no `test-support` feature was needed: once the audio policy
+   tests had moved with `audio.rs`, no bridge test used those hooks, and
+   no `pub(crate)` item was used from a bridge.*
 4. **Guard the line**: a CI check that no crate except `daw-app` depends on
    `cxx-qt` or `cxx`. The fast job's `--workspace --exclude daw-app` then
    builds and tests `daw-frontend` without Qt as it is. The Arch job's
    song-test filters (`package(daw-app) and binary(song)`) move to
    `daw-frontend`, and the fast job leaves the song test to that step.
+   *Done: `ci/check-toolkit-free.py`, which follows dependencies through
+   other crates too and also names GTK's bindings, so the line holds when
+   a second front end arrives (it is then added to the script's
+   `FRONT_ENDS`).*
 
 After that a GNOME front end is a new crate beside `daw-app` that depends on
 `daw-frontend`, implements `SettingsStore`, paints `Scene`, runs the beat,

@@ -2,9 +2,10 @@
 //!
 //! Errors from the model, the media decoder and the session arrive here as
 //! typed values, and [`Message::fields`] flattens one into a context, a
-//! reason and its arguments. The sentences are written in QML
-//! (`ProjectMessageText.qml`) so KI18n can translate them. Nothing here may
-//! mention Qt.
+//! reason and its arguments. The sentences are written by the front end,
+//! in its toolkit's translation system (the Plasma app's are in
+//! `ProjectMessageText.qml`, for KI18n). Nothing here may mention a
+//! toolkit.
 
 use std::path::{Path, PathBuf};
 

@@ -1,6 +1,6 @@
 //! `Project`: the QML-facing document's lifecycle: opening, saving,
 //! recovering and relinking it, undo, and the status line, over
-//! [`crate::state`]. Its `revision` is the one every view follows.
+//! [`daw_frontend::state`]. Its `revision` is the one every view follows.
 //!
 //! The rest of what QML sees of the project has bridges of its own: the
 //! track list is [`Tracks`](crate::tracks_bridge), playback and tempo
@@ -13,11 +13,11 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant};
 
 use crate::kconfig::KConfigStore;
-use crate::message::{Context, Fields, Message, Reason};
 use crate::qt_lists::string_list;
-use crate::recovery::Candidate;
-use crate::settings;
-use crate::state::{self, AppState};
+use daw_frontend::message::{Context, Fields, Message, Reason};
+use daw_frontend::recovery::Candidate;
+use daw_frontend::settings;
+use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -33,7 +33,7 @@ pub mod qobject {
     }
 
     /// The `context` of a message map: what the user was doing. See
-    /// `crate::message::Context`.
+    /// `daw_frontend::message::Context`.
     #[qenum(Project)]
     enum MessageContext {
         OpenContext,
@@ -49,7 +49,7 @@ pub mod qobject {
         EditorContext,
     }
 
-    /// The `reason` of a message map. See `crate::message::Reason` for
+    /// The `reason` of a message map. See `daw_frontend::message::Reason` for
     /// which other keys each one fills.
     #[qenum(Project)]
     enum MessageReason {
@@ -603,7 +603,7 @@ impl qobject::Project {
         self.edit(|s| {
             s.start_session(
                 Box::new(KConfigStore),
-                crate::recovery::default_base().as_deref(),
+                daw_frontend::recovery::default_base().as_deref(),
             );
             s.start_plugin_scan(settings::load_plugin_folders(&KConfigStore));
         });

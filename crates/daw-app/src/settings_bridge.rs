@@ -1,5 +1,5 @@
 //! `AppSettings`: the MIDI and General settings pages, over
-//! [`crate::settings`] and [`crate::state`]. Audio settings are on
+//! [`daw_frontend::settings`] and [`daw_frontend::state`]. Audio settings are on
 //! `Engine` (see [`crate::bridge`]).
 
 use std::pin::Pin;
@@ -10,8 +10,8 @@ use cxx_qt_lib::{QList, QString, QStringList, QUrl};
 
 use crate::kconfig::KConfigStore;
 use crate::qt_lists::{list, string_list};
-use crate::settings::{self, GeneralSettings, MAX_AUTOSAVE_MINUTES};
-use crate::state::{self, AppState};
+use daw_frontend::settings::{self, GeneralSettings, MAX_AUTOSAVE_MINUTES};
+use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
 pub mod qobject {

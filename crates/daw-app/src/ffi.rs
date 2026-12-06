@@ -33,14 +33,14 @@ mod bridge {
 
     extern "Rust" {
         /// Called once the command line is parsed, before QML loads, for a
-        /// test or benchmark run. See [`crate::engine::use_quiet_audio`].
+        /// test or benchmark run. See [`daw_frontend::engine::use_quiet_audio`].
         #[cxx_name = "useQuietAudio"]
         fn use_quiet_audio(purpose: &str);
     }
 }
 
 fn use_quiet_audio(purpose: &str) {
-    crate::engine::use_quiet_audio(purpose);
+    daw_frontend::engine::use_quiet_audio(purpose);
 }
 
 pub use bridge::*;

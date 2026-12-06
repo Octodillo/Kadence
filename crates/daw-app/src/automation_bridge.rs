@@ -9,8 +9,8 @@ use std::pin::Pin;
 use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QVariant};
 use daw_arrange::PointShape;
 
-use crate::lanes::{LaneKind, LaneMode};
-use crate::state::{self, AppState};
+use daw_frontend::lanes::{LaneKind, LaneMode};
+use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
 pub mod qobject {
