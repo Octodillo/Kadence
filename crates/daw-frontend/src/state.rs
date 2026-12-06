@@ -398,7 +398,7 @@ impl AppState {
     }
 
     /// The devices that are plugins.
-    pub fn plugin_devices(&self) -> impl Iterator<Item = daw_model::DeviceId> + '_ {
+    pub(crate) fn plugin_devices(&self) -> impl Iterator<Item = daw_model::DeviceId> + '_ {
         self.devices()
             .filter(|d| matches!(d.source, daw_model::DeviceSource::Plugin { .. }))
             .map(|d| d.id)

@@ -5,6 +5,9 @@
 //!
 //! A browser numbers its format choices: 0 is any format, and
 //! [`FORMATS`] follow from 1.
+//!
+//! The folder edits take the front end's [`SettingsStore`] to save in: a
+//! browser can be used before a session, and its store, has started.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,12 +20,12 @@ use crate::state::AppState;
 
 /// The format a browser numbers `number`: [`FORMATS`] from 1. `None` for 0
 /// (any format) and for numbers past the last.
-pub fn format_at(number: usize) -> Option<PluginFormatKind> {
+fn format_at(number: usize) -> Option<PluginFormatKind> {
     number.checked_sub(1).and_then(|i| FORMATS.get(i)).cloned()
 }
 
 /// The filter for a browser's choices: the words typed, the format's
-/// number (see [`format_at`]) and the kind, `None` meaning any.
+/// number (0 for any, then [`FORMATS`] from 1) and the kind, `None` meaning any.
 pub fn filter_for(text: &str, format: usize, kind: Option<PluginKind>) -> Filter {
     Filter {
         text: text.to_owned(),
@@ -48,12 +51,12 @@ pub fn same_rows(a: &[PluginDescriptor], b: &[PluginDescriptor]) -> bool {
 
 /// `$HOME` as a folder of the user's own: not when unset, empty or `/`,
 /// where everything would count as theirs.
-pub fn home_folder(home: Option<OsString>) -> Option<PathBuf> {
+fn home_folder(home: Option<OsString>) -> Option<PathBuf> {
     home.map(PathBuf::from).filter(|h| h.parent().is_some())
 }
 
 /// `path` for showing, with `home` shortened to `~` as users write it.
-pub fn display_folder(path: &Path, home: Option<&Path>) -> String {
+fn display_folder(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -64,7 +67,7 @@ pub fn display_folder(path: &Path, home: Option<&Path>) -> String {
 /// The searched `folders` worth showing, as text: those that `exists`, and
 /// those in `home` even when they don't, since the user may create them.
 /// A system folder this distribution doesn't have is only noise.
-pub fn shown_folders(
+fn shown_folders(
     folders: &[PathBuf],
     home: Option<&Path>,
     exists: impl Fn(&Path) -> bool,
@@ -77,9 +80,11 @@ pub fn shown_folders(
 }
 
 impl AppState {
-    /// The folders the format numbered `format` (see [`format_at`]) is
-    /// searched in, for showing (see [`shown_folders`]); none for a
-    /// number that names no format.
+    /// The folders the format numbered `format` ([`FORMATS`] from 1) is
+    /// searched in, as text for showing: those that exist, and those in
+    /// the user's home folder (shortened to `~`) even when they don't,
+    /// since the user may create them. None for a number that names no
+    /// format.
     pub fn shown_format_folders(&self, format: usize) -> Vec<String> {
         let Some(format) = format_at(format) else {
             return Vec::new();

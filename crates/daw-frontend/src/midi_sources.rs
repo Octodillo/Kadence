@@ -1,5 +1,8 @@
 //! The MIDI sources a settings page lists, and the choice of which of them
 //! the app listens to (see [`MidiSettings`](crate::settings::MidiSettings)).
+//!
+//! The edits take the front end's [`SettingsStore`] to save in: a settings
+//! page can be used before a session, and its store, has started.
 
 use crate::settings::{self, SettingsStore};
 use crate::state::AppState;
@@ -54,14 +57,14 @@ impl AppState {
 
     /// Listens to the source `name`, or stops: saved in `store` and applied
     /// at once.
-    pub fn use_midi_source(&mut self, store: &mut dyn SettingsStore, name: &str, used: bool) {
+    pub fn set_midi_source_used(&mut self, store: &mut dyn SettingsStore, name: &str, used: bool) {
         self.midi.set_used(name, used);
         self.midi_settings_changed(store);
     }
 
     /// Whether devices plugged in later are listened to: saved in `store`
     /// and applied at once.
-    pub fn use_new_midi_devices(&mut self, store: &mut dyn SettingsStore, on: bool) {
+    pub fn set_use_new_midi_devices(&mut self, store: &mut dyn SettingsStore, on: bool) {
         self.midi.use_new_devices = on;
         self.midi_settings_changed(store);
     }
@@ -116,7 +119,14 @@ mod tests {
         let name = rows[0].name.clone();
         let physical = rows[0].physical;
 
-        s.use_midi_source(&mut store, &name, true);
+        // Nothing came or went: the views are left alone.
+        let revision = s.view_revision;
+        s.poll_midi_sources();
+        assert_eq!(s.view_revision, revision);
+
+        s.set_midi_source_used(&mut store, &name, true);
+        assert!(s.view_revision > revision, "an edit shows at once");
+        let revision = s.view_revision;
         let row = |s: &AppState| {
             let rows = s.midi_source_rows();
             let at = rows.iter().position(|r| r.name == name).unwrap();
@@ -134,6 +144,7 @@ mod tests {
         // Unplugged: listed last, as hardware that can be turned off.
         system.remove_port(&name);
         let unplugged = s.poll_midi_sources();
+        assert!(s.view_revision > revision, "a device that went shows");
         let gone = SourceRow {
             name: name.clone(),
             physical: true,
@@ -143,7 +154,7 @@ mod tests {
         assert_eq!(unplugged.last(), Some(&gone));
         assert_eq!(unplugged.len(), rows.len());
 
-        s.use_midi_source(&mut store, &name, false);
+        s.set_midi_source_used(&mut store, &name, false);
         assert!(s.midi_source_rows().iter().all(|r| r.name != name));
         assert!(
             settings::load_midi_settings(&store)
@@ -156,11 +167,11 @@ mod tests {
     fn new_devices_are_listened_to_when_the_setting_says_so() {
         let mut s = AppState::with_engine(Box::new(StubEngine::default()));
         let mut store = MemoryStore::default();
-        s.use_new_midi_devices(&mut store, false);
+        s.set_use_new_midi_devices(&mut store, false);
         assert!(s.midi_source_rows().iter().all(|r| !r.used));
         assert!(!settings::load_midi_settings(&store).use_new_devices);
 
-        s.use_new_midi_devices(&mut store, true);
+        s.set_use_new_midi_devices(&mut store, true);
         let rows = s.midi_source_rows();
         // Hardware gets a port; another program's output does not.
         assert!(rows.iter().any(|r| r.used));

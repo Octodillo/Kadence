@@ -141,12 +141,12 @@ impl cxx_qt::Initialize for qobject::AppSettings {
 
 impl qobject::AppSettings {
     fn use_midi_source(mut self: Pin<&mut Self>, name: &QString, used: bool) {
-        state::with(|s| s.use_midi_source(&mut KConfigStore, &name.to_string(), used));
+        state::with(|s| s.set_midi_source_used(&mut KConfigStore, &name.to_string(), used));
         self.as_mut().sync_midi();
     }
 
     fn choose_use_new_midi_devices(mut self: Pin<&mut Self>, on: bool) {
-        state::with(|s| s.use_new_midi_devices(&mut KConfigStore, on));
+        state::with(|s| s.set_use_new_midi_devices(&mut KConfigStore, on));
         self.as_mut().sync_midi();
     }
 

@@ -13,26 +13,37 @@ pub struct Editors {
     pub with_editor: Vec<DeviceId>,
 }
 
+impl Editors {
+    /// Whether an editor that was open in `shown` no longer is.
+    fn closed_since(&self, shown: &Editors) -> bool {
+        shown.open.iter().any(|d| !self.open.contains(d))
+    }
+}
+
 impl AppState {
-    /// The editors as they are now, if that differs from `shown`, what a
+    /// The editors as they are now, if that differs from `shown`, what the
     /// front end last showed. Call it now and then while a view shows
     /// editor state: the user closes these windows themselves.
+    ///
+    /// It also acts on what it finds: when an editor open in `shown` has
+    /// closed, the device panel is told to read the plugin's values again
+    /// (`plugin_values_epoch`). So one caller polls, with what it showed
+    /// last.
     pub fn poll_plugin_editors(&mut self, shown: &Editors) -> Option<Editors> {
         let plugins: Vec<DeviceId> = self.plugin_devices().collect();
+        let those = |keep: fn(&Self, DeviceId) -> bool| -> Vec<DeviceId> {
+            plugins.iter().copied().filter(|&d| keep(self, d)).collect()
+        };
         let editors = Editors {
-            open: self.filtered(&plugins, Self::plugin_editor_open),
-            with_editor: self.filtered(&plugins, Self::plugin_has_editor),
+            open: those(Self::plugin_editor_open),
+            with_editor: those(Self::plugin_has_editor),
         };
         // The user closed a window: what they set there shows in the
         // device panel.
-        if shown.open.iter().any(|d| !editors.open.contains(d)) {
+        if editors.closed_since(shown) {
             self.plugin_values_epoch += 1;
         }
         (editors != *shown).then_some(editors)
-    }
-
-    fn filtered(&self, devices: &[DeviceId], keep: fn(&Self, DeviceId) -> bool) -> Vec<DeviceId> {
-        devices.iter().copied().filter(|&d| keep(self, d)).collect()
     }
 }
 
@@ -40,6 +51,21 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::engine::StubEngine;
+
+    #[test]
+    fn an_editor_has_closed_when_one_shown_as_open_is_missing() {
+        let (a, b) = (DeviceId::new(), DeviceId::new());
+        let editors = |open: &[DeviceId]| Editors {
+            open: open.to_vec(),
+            with_editor: vec![a, b],
+        };
+        assert!(editors(&[a]).closed_since(&editors(&[a, b])));
+        assert!(editors(&[]).closed_since(&editors(&[b])));
+        // Opening one, or nothing changing, closes none.
+        assert!(!editors(&[a, b]).closed_since(&editors(&[a])));
+        assert!(!editors(&[a]).closed_since(&editors(&[a])));
+        assert!(!editors(&[a]).closed_since(&Editors::default()));
+    }
 
     #[test]
     fn nothing_changes_while_no_plugin_has_an_editor() {

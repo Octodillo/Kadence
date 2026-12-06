@@ -146,11 +146,12 @@ as found, each with a note on where the logic is now.
    and "m:ss.s" texts. Also the window title's fallback from the project's
    name to the bundle's (`project.rs`, `shown_name`).
 
-   Some of these are Qt-shaped today: `filter_for` takes a `qenum`, the
-   editor lookup takes a `QString` (and repeats the device panel's), and
-   `choice_at` takes `i32` rows and revisions. They move with neutral
-   signatures (`usize`, `u64`, `&str`, a Rust enum) and the bridge
-   converts.
+   Some of these were Qt-shaped: `filter_for` took a `qenum`, the
+   editor lookup took a `QString` (and repeated the device panel's), and
+   `choice_at` takes `i32` rows and revisions. Those that moved have
+   neutral signatures (`usize`, `&str`, a Rust enum) and the bridge
+   converts; `choice_at` is such a conversion and stays (see item 6).
+
 8. **Tap tempo** (`TransportBar.qml`, `tap`). The averaging and reset
    rules are in JavaScript. They belong in `transport.rs`.
 9. **Closing with unsaved work** (`Main.qml`, `hasUnsavedWork`). Stopping a
