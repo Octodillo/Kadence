@@ -274,21 +274,10 @@ Kirigami.ApplicationWindow {
         onRejected: then = null
     }
 
-    // Whether closing or replacing the project now would lose something.
-    // A take in progress is unsaved work the project doesn't show yet, so
-    // this ends it first: it becomes an edit like any other, or nothing if
-    // nothing was recorded.
-    function hasUnsavedWork(): bool {
-        if (Transport.recording) {
-            Transport.stop();
-        }
-        return Project.modified;
-    }
-
     // Runs `proceed` once the project's unsaved changes are saved or the
     // user chose to discard them; not at all if they cancel.
     function whenChangesHandled(proceed: var): void {
-        if (!hasUnsavedWork()) {
+        if (!Project.hasUnsavedWork()) {
             proceed();
             return;
         }
@@ -403,7 +392,7 @@ Kirigami.ApplicationWindow {
     property bool closeConfirmed: false
 
     onClosing: (close) => {
-        if (!closeConfirmed && !smokeTest && screenshotDir === "" && hasUnsavedWork()) {
+        if (!closeConfirmed && !smokeTest && screenshotDir === "" && Project.hasUnsavedWork()) {
             close.accepted = false;
             whenChangesHandled(() => {
                 root.closeConfirmed = true;

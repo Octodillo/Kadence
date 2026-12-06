@@ -385,6 +385,23 @@ impl AppState {
         }
     }
 
+    /// Whether the project has changes that are not saved: edits, or a
+    /// plugin's own changes not yet recorded as one.
+    pub fn is_modified(&self) -> bool {
+        self.doc.is_modified() || self.has_pending_plugin_changes()
+    }
+
+    /// Whether closing or replacing the project now would lose something,
+    /// for a front end to ask about first. A take in progress is unsaved
+    /// work the project doesn't show yet, so this ends it: it becomes an
+    /// edit like any other, or nothing if nothing was recorded.
+    pub fn has_unsaved_work(&mut self) -> bool {
+        if self.is_recording() {
+            self.edit(Self::stop_transport);
+        }
+        self.is_modified()
+    }
+
     /// The name a window title shows: the project's own, else the
     /// bundle's. Empty for a new project that was never saved; the front
     /// end words that one.

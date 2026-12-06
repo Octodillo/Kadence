@@ -223,6 +223,11 @@ pub mod qobject {
         /// itself (`Clock.trigger`), and `UiClock.qml` then calls `sync`.
         #[qinvokable]
         fn tick(self: Pin<&mut Project>);
+        /// Whether closing or replacing the project now would lose
+        /// something; ask the user first if so. Ends a take in progress,
+        /// which then shows as an edit like any other.
+        #[qinvokable]
+        fn has_unsaved_work(self: Pin<&mut Project>) -> bool;
         /// Shows an edit made through another bridge (`Tracks`,
         /// `Transport`, `Arrangement`): moves `revision` if the state
         /// changed. Called by the UI's clock.
@@ -434,7 +439,7 @@ impl qobject::Project {
             Some(Shown {
                 revision: s.view_revision,
                 name: s.shown_name(),
-                modified: s.doc.is_modified() || s.has_pending_plugin_changes(),
+                modified: s.is_modified(),
                 saved_before: s.doc.bundle().is_some(),
                 can_undo: h.can_undo(),
                 can_redo: h.can_redo(),
@@ -507,6 +512,12 @@ impl qobject::Project {
 
     fn sync(self: Pin<&mut Self>) {
         self.refresh(false);
+    }
+
+    fn has_unsaved_work(self: Pin<&mut Self>) -> bool {
+        let unsaved = state::with(AppState::has_unsaved_work);
+        self.refresh(false);
+        unsaved
     }
 
     fn new_project(self: Pin<&mut Self>) {

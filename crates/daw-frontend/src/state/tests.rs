@@ -560,3 +560,24 @@ fn the_shown_name_falls_back_to_the_bundles() {
     s.save_as(&dir.path().join("Song")).unwrap();
     assert_eq!(s.shown_name(), "Song");
 }
+
+#[test]
+fn asking_about_unsaved_work_ends_a_take_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = state();
+    let track = arm_audio_track(&mut s);
+    s.save_as(&dir.path().join("Song")).unwrap();
+    assert!(!s.has_unsaved_work());
+
+    record_a_moment(&mut s);
+    let revision = s.view_revision;
+    assert!(s.has_unsaved_work());
+    assert!(!s.is_recording() && !s.engine.is_playing());
+    assert_eq!(clips(&s, track), 1);
+    assert!(s.view_revision > revision, "the views show the take");
+
+    // Asked again, nothing more happens.
+    let revision = s.view_revision;
+    assert!(s.has_unsaved_work());
+    assert_eq!(s.view_revision, revision);
+}
