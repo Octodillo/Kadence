@@ -10,7 +10,7 @@ is the crate `daw-frontend`, which builds and is tested without Qt, and
 `daw-app` holds only the Qt binding. CI refuses a dependency on a known
 toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
 goes by a list of crate names). Of the logic that sat in Qt-bound
-code, items 1 to 4 below have moved; items 5 to 9 are still in
+code, items 1 to 5 below have moved; items 6 to 9 are still in
 bridges or QML, and can now move one at a time. The sections below are the
 audit as written, with notes where something has been done.
 
@@ -86,7 +86,7 @@ tables and stay.
 
 These are the places where a second front end would have to write the same
 decision again, because it is made in a bridge object or in QML rather
-than in the neutral layer. Items 1 to 4 are done; they are kept here
+than in the neutral layer. Items 1 to 5 are done; they are kept here
 as found, each with a note on where the logic is now.
 
 1. **The frame tick** (`project.rs`, `Project::tick`). The order in which
@@ -127,6 +127,10 @@ as found, each with a note on where the logic is now.
 5. **Plugin browser folders** (`plugins_bridge.rs`). `display_folder`,
    `shown_folders`, `home_folder`, `same_rows`, `format_at` and the filter
    construction (`filter_for`) are decisions inside the bridge.
+   *Done: `plugin_browser.rs`, which also has the edits of the user's own
+   folders (`AppState::add_plugin_folder`, `remove_plugin_folder`) and
+   `shown_format_folders`. The bridge turns QML's numbers and its kind
+   `qenum` into theirs.*
 6. **Device and instrument lists** (`settings_bridge.rs`,
    `instruments_bridge.rs`, `plugin_editors_bridge.rs`). `midi_label`,
    `source_rows`, `choice_at` and the plugin-device lookups are only called
@@ -203,7 +207,7 @@ Each step is its own pull request, and each leaves the app working.
 2. **Cleanup inside `daw-app`** (items 1 to 9 above, in one or two PRs):
    move the neutral logic out of bridges and QML into the neutral
    modules, with tests; move `KConfigStore` next to `ffi.rs`. No behaviour
-   change. *Items 1 to 4 are done. The rest did not block the move:
+   change. *Items 1 to 5 are done. The rest did not block the move:
    each now moves from a bridge or QML into `daw-frontend`.*
 3. **Create `daw-frontend`** and move the neutral modules, `tests/song.rs`
    and `run_plugin_child` into it with `git mv`, so history follows.

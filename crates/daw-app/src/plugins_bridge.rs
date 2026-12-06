@@ -6,19 +6,20 @@
 //! results. Plugin names, vendors and scan failures are the plugins' own
 //! text; the format names (`formats`) are not translated.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{
     QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QStringList, QUrl, QVariant,
 };
-use daw_core::plugin::{PluginDescriptor, PluginFormatKind};
+use daw_core::plugin::PluginDescriptor;
 use daw_session::catalog::{FORMATS, Filter, PluginKind};
 
 use crate::kconfig::KConfigStore;
 use crate::model_roles;
 use crate::qt_lists::{ModelRole, row, string_list};
+use daw_frontend::plugin_browser::{self, same_rows};
 use daw_frontend::settings;
 use daw_frontend::state;
 
@@ -176,72 +177,21 @@ pub struct PluginsRust {
     rows: Vec<PluginDescriptor>,
 }
 
-fn same_rows(a: &[PluginDescriptor], b: &[PluginDescriptor]) -> bool {
-    let key = |d: &PluginDescriptor| {
-        (
-            d.format.clone(),
-            d.id.clone(),
-            d.name.clone(),
-            d.vendor.clone(),
-            d.is_instrument,
-        )
-    };
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| key(x) == key(y))
-}
-
-/// The format `Plugins.setFilter` numbers `format`: [`FORMATS`] from 1.
-fn format_at(format: i32) -> Option<PluginFormatKind> {
-    usize::try_from(format)
-        .ok()
-        .and_then(|i| i.checked_sub(1))
-        .and_then(|i| FORMATS.get(i))
-        .cloned()
-}
-
-/// `$HOME` as a folder of the user's own: not when unset, empty or `/`,
-/// where everything would count as theirs.
-fn home_folder(home: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    home.map(PathBuf::from).filter(|h| h.parent().is_some())
-}
-
-/// `path` for showing, with `home` shortened to `~` as users write it.
-fn display_folder(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
-}
-
-/// The searched `folders` worth showing, as text: those that `exists`, and
-/// those in `home` even when they don't, since the user may create them.
-/// A system folder this distribution doesn't have is only noise.
-fn shown_folders(
-    folders: &[PathBuf],
-    home: Option<&Path>,
-    exists: impl Fn(&Path) -> bool,
-) -> Vec<String> {
-    folders
-        .iter()
-        .filter(|f| home.is_some_and(|home| f.starts_with(home)) || exists(f))
-        .map(|f| display_folder(f, home))
-        .collect()
+/// A row or number from QML as the browser's logic counts them. A negative
+/// one becomes a number that is out of range there too.
+fn number(n: i32) -> usize {
+    usize::try_from(n).unwrap_or(usize::MAX)
 }
 
 /// The filter for the browser's choices: `format` and `kind` as in
 /// `Plugins.setFilter`, out-of-range values meaning any.
-pub fn filter_for(text: &str, format: i32, kind: qobject::PluginKind) -> Filter {
-    let format = format_at(format);
+fn filter_for(text: &str, format: i32, kind: qobject::PluginKind) -> Filter {
     let kind = match kind {
         qobject::PluginKind::InstrumentPlugin => Some(PluginKind::Instrument),
         qobject::PluginKind::EffectPlugin => Some(PluginKind::Effect),
         _ => None,
     };
-    Filter {
-        text: text.to_owned(),
-        format,
-        kind,
-    }
+    plugin_browser::filter_for(text, number(format), kind)
 }
 
 impl cxx_qt::Initialize for qobject::Plugins {
@@ -329,46 +279,27 @@ impl qobject::Plugins {
         }
     }
 
-    fn set_folders(mut self: Pin<&mut Self>, folders: Vec<PathBuf>) {
-        settings::save_plugin_folders(&mut KConfigStore, &folders);
-        state::with(|s| {
-            s.plugins.set_extra_folders(folders);
-            s.plugins.scan(false);
-        });
-        self.as_mut().reload();
-    }
-
-    fn add_folder(self: Pin<&mut Self>, url: &QUrl) -> bool {
+    fn add_folder(mut self: Pin<&mut Self>, url: &QUrl) -> bool {
         let Some(path) = url.to_local_file() else {
             return false;
         };
         let path = PathBuf::from(path.to_string());
-        let mut folders = state::with(|s| s.plugins.extra_folders().to_vec());
-        // One path per line in the settings.
-        if path.to_string_lossy().contains('\n') || folders.contains(&path) {
-            return false;
+        let added = state::with(|s| s.add_plugin_folder(&mut KConfigStore, path));
+        if added {
+            self.as_mut().reload();
         }
-        folders.push(path);
-        self.set_folders(folders);
-        true
+        added
     }
 
-    fn remove_folder(self: Pin<&mut Self>, index: i32) {
-        let mut folders = state::with(|s| s.plugins.extra_folders().to_vec());
-        let Some(i) = usize::try_from(index).ok().filter(|&i| i < folders.len()) else {
-            return;
-        };
-        folders.remove(i);
-        self.set_folders(folders);
+    fn remove_folder(mut self: Pin<&mut Self>, index: i32) {
+        let changed = state::with(|s| s.remove_plugin_folder(&mut KConfigStore, number(index)));
+        if changed {
+            self.as_mut().reload();
+        }
     }
 
     fn format_folders(&self, format: i32) -> QStringList {
-        let Some(format) = format_at(format) else {
-            return QStringList::default();
-        };
-        let home = home_folder(std::env::var_os("HOME"));
-        let folders = state::with(|s| s.plugins.format_folders(&format));
-        string_list(shown_folders(&folders, home.as_deref(), Path::is_dir))
+        string_list(state::with(|s| s.shown_format_folders(number(format))))
     }
 
     fn formats(&self) -> QStringList {
@@ -412,9 +343,10 @@ impl qobject::Plugins {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use daw_core::plugin::PluginFormatKind;
 
     #[test]
-    fn filters_follow_the_browser_choices() {
+    fn filters_take_the_browsers_numbers() {
         use qobject::PluginKind as Qml;
         assert_eq!(filter_for("", 0, Qml::AnyPlugin), Filter::default());
         let f = filter_for("eq", 3, Qml::EffectPlugin);
@@ -422,59 +354,10 @@ mod tests {
         assert_eq!(f.format, Some(PluginFormatKind::Lv2));
         assert_eq!(f.kind, Some(PluginKind::Effect));
         let f = filter_for("", 1, Qml::InstrumentPlugin);
-        assert_eq!(f.format, Some(PluginFormatKind::Clap));
         assert_eq!(f.kind, Some(PluginKind::Instrument));
-        let odd = filter_for("", 9, Qml { repr: -1 });
-        assert_eq!((odd.format, odd.kind), (None, None));
-    }
-
-    #[test]
-    fn folders_show_the_home_folder_as_a_tilde() {
-        let home = Some(Path::new("/home/me"));
-        assert_eq!(display_folder(Path::new("/home/me/.clap"), home), "~/.clap");
-        assert_eq!(display_folder(Path::new("/home/me"), home), "~");
-        assert_eq!(
-            display_folder(Path::new("/home/meg/.clap"), home),
-            "/home/meg/.clap"
-        );
-        assert_eq!(
-            display_folder(Path::new("/usr/lib/clap"), home),
-            "/usr/lib/clap"
-        );
-        assert_eq!(
-            display_folder(Path::new("/home/me/.clap"), None),
-            "/home/me/.clap"
-        );
-    }
-
-    #[test]
-    fn the_root_folder_is_nobodys_home() {
-        assert_eq!(
-            home_folder(Some("/home/me".into())),
-            Some(PathBuf::from("/home/me"))
-        );
-        for none in [Some("/".into()), Some("".into()), None] {
-            assert_eq!(home_folder(none), None);
-        }
-    }
-
-    #[test]
-    fn missing_folders_are_shown_only_in_the_home_folder() {
-        let folders = ["/home/me/.lv2", "/usr/lib/lv2", "/usr/lib64/lv2"].map(PathBuf::from);
-        let exists = |p: &Path| p == Path::new("/usr/lib/lv2");
-        assert_eq!(
-            shown_folders(&folders, Some(Path::new("/home/me")), exists),
-            ["~/.lv2", "/usr/lib/lv2"]
-        );
-        assert_eq!(shown_folders(&folders, None, exists), ["/usr/lib/lv2"]);
-    }
-
-    #[test]
-    fn formats_are_numbered_from_one() {
-        assert_eq!(format_at(1), Some(PluginFormatKind::Clap));
-        assert_eq!(format_at(3), Some(PluginFormatKind::Lv2));
-        for none in [0, 4, -1, i32::MIN] {
-            assert_eq!(format_at(none), None);
+        for odd in [9, -1, i32::MIN] {
+            let f = filter_for("", odd, Qml { repr: -1 });
+            assert_eq!((f.format, f.kind), (None, None));
         }
     }
 }

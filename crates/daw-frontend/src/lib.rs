@@ -25,6 +25,7 @@ pub mod lanes;
 pub mod message;
 pub mod mixer;
 mod paths;
+pub mod plugin_browser;
 mod recording;
 pub mod recovery;
 pub mod session_mixer;
