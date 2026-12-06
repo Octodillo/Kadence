@@ -612,6 +612,8 @@ Item {
             // A track in front moves the clip's strip a row on; the Mixer
             // resets its rows, and the strip must survive that.
             test.stripRow = roll.stripRow;
+            const first = Mixer.get(0);
+            check(Mixer.rowOf(first.stripId) === 0, "a strip's id finds its row");
             Tracks.add(Tracks.InstrumentTrack, "Strip Test");
             for (let i = 0; i < Tracks.count; i++) {
                 if (Tracks.get(i).name === "Strip Test") {
@@ -619,6 +621,12 @@ Item {
                     break;
                 }
             }
+            // What Add Effect's plugin browser relies on: the id still
+            // finds the strip after its row changed.
+            Mixer.sync();
+            const moved = Mixer.rowOf(first.stripId);
+            check(moved > 0 && Mixer.get(moved).name === first.name, "a strip's id follows it to its new row");
+            check(Mixer.rowOf("") === -1 && Mixer.rowOf("1") === -1, "no row for an id that is no strip's");
             // Dragging the velocity lane's edge up makes it taller, but
             // never so tall the notes lose their last three rows.
             const velocity = window.pageStack.currentItem.velocitySize;

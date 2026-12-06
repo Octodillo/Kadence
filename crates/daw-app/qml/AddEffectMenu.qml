@@ -27,10 +27,14 @@ QQC2.Menu {
         icon.name: "preferences-plugin"
         text: i18nc("@action:inmenu", "Browse Plugins…")
         onTriggered: {
-            // The strip may move while the browser is open.
-            const row = menu.row;
+            // The strip's row may change while the browser is open (a
+            // track added, removed or moved); its id does not.
+            const strip = Mixer.get(menu.row).stripId;
             applicationWindow().browsePlugins(Plugins.EffectPlugin, (format, pluginId, name) => {
-                Mixer.addPluginInsert(row, format, pluginId, name);
+                Mixer.sync();
+                const row = Mixer.rowOf(strip);
+                if (row >= 0)
+                    Mixer.addPluginInsert(row, format, pluginId, name);
             });
         }
     }
