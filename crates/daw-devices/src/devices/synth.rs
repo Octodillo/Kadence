@@ -7,7 +7,7 @@ use daw_core::event::{NoteId, ParamId};
 use daw_core::node::{Node, PortLayout, ProcessContext};
 
 use crate::dsp::{Adsr, DEVICE_FLOOR_DB, Smoother, Svf, SvfMode, Waveform, device_gain, key_to_hz};
-use crate::events::{Note, Segmented, output, process_segmented};
+use crate::events::{Note, Segmented, output, process_segmented, releases};
 use crate::param::{ParamSpec, ParamStore, ParamUnit};
 use crate::voices::{self, VoicePool};
 use crate::{DeviceCategory, DeviceInfo, impl_device};
@@ -247,6 +247,20 @@ struct Voice {
     filter: Svf,
 }
 
+impl Voice {
+    /// Whether a new note `id` on `key` plays on this voice, so that its envelopes continue
+    /// smoothly, instead of on a voice of its own.
+    ///
+    /// It does when the voice is on that key and nothing holds it any more, or when the two
+    /// notes could not be told apart at a note off anyway ([`releases`]): the same note again, or
+    /// a note without an id (raw MIDI), which is the key itself. A voice held by another note
+    /// is left alone: a live note and a clip note on one key each end at their own note off.
+    fn takes_over(&self, key: u8, id: NoteId) -> bool {
+        self.key == key
+            && (self.amp_env.is_releasing() || releases(Some(key), id, self.key, self.id))
+    }
+}
+
 impl voices::Stealable for Voice {
     fn is_releasing(&self) -> bool {
         self.amp_env.is_releasing()
@@ -310,8 +324,7 @@ impl Synth {
     fn note_on(&mut self, key: u8, velocity: f32, id: NoteId) {
         let sens = self.params.get_f32(VELOCITY);
         let limit = self.polyphony();
-        // Retriggering a held key reuses its voice so envelopes continue smoothly.
-        let (v, retriggered) = self.voices.start_or_reuse(limit, |v| v.key == key);
+        let (v, retriggered) = self.voices.start_or_reuse(limit, |v| v.takes_over(key, id));
         if !retriggered {
             v.phase2 = 0.25;
         }
@@ -325,7 +338,7 @@ impl Synth {
 
     fn note_off(&mut self, key: Option<u8>, id: NoteId) {
         for v in self.voices.iter_playing_mut() {
-            if crate::events::releases(key, id, v.key, v.id) {
+            if releases(key, id, v.key, v.id) {
                 v.amp_env.gate_off();
                 v.filter_env.gate_off();
             }
@@ -487,11 +500,51 @@ mod tests {
         assert_eq!(s.active_voices(), MAX_POLYPHONY);
     }
 
+    fn held(s: &Synth) -> Vec<NoteId> {
+        let mut ids: Vec<NoteId> = s
+            .voices
+            .iter_playing()
+            .filter(|v| !v.amp_env.is_releasing())
+            .map(|v| v.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     #[test]
-    fn retrigger_reuses_voice() {
+    fn two_notes_on_one_key_each_end_at_their_own_note_off() {
+        // A clip note is sounding when the same key is played live, and the other way round.
+        for (first, second) in [(1, 2), (2, 1)] {
+            let mut s = Synth::new();
+            s.note_on(60, 1.0, first);
+            s.note_on(60, 1.0, second);
+            assert_eq!(held(&s), [1, 2]);
+            s.note_off(Some(60), second);
+            assert_eq!(held(&s), [first], "the first note is still held");
+            s.note_off(Some(60), first);
+            assert!(held(&s).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_note_that_ends_with_the_held_one_shares_its_voice() {
+        // The same note again, and a note without an id before or after one with an id: one
+        // note off ends both, so they are one voice.
+        for (first, second) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let mut s = Synth::new();
+            s.note_on(60, 1.0, first);
+            s.note_on(60, 1.0, second);
+            assert_eq!(s.active_voices(), 1, "{first} then {second}");
+        }
+    }
+
+    #[test]
+    fn a_key_struck_again_after_its_note_ended_continues_on_its_voice() {
         let mut s = Synth::new();
-        s.note_on(60, 1.0, -1);
-        s.note_on(60, 1.0, -1);
+        s.note_on(60, 1.0, 1);
+        s.note_off(Some(60), 1);
+        s.note_on(60, 1.0, 2);
         assert_eq!(s.active_voices(), 1);
+        assert_eq!(held(&s), [2]);
     }
 }
