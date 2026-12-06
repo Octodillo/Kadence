@@ -612,6 +612,9 @@ impl AppMixer {
 
     /// Puts `choice` in an instrument track's instrument slot.
     pub fn set_instrument(&mut self, id: StripId, choice: &InstrumentChoice) {
+        // Before the old instrument goes: what its editor changed and the
+        // document has not recorded yet would be lost with it.
+        state::with(|s| s.flush_plugin_changes());
         self.report(|m, d, _| m.set_instrument(d, id, choice));
     }
 
@@ -1386,20 +1389,46 @@ mod tests {
         let shown = strip(&r, "Drums").sends;
         assert_eq!((shown[0].level_db, shown[1].level_db), (0.0, -6.0));
 
-        // A touched fader's held value shows on its own row only.
+        // Touch writing: the take is the second send's, its row alone shows
+        // the hand, and the lane it writes is that send's.
+        r.mixer
+            .set_write(&mut r.doc, Some(&mut r.session), true)
+            .unwrap();
+        r.session.play().unwrap();
+        r.run(40);
+        let drums = r.id("Drums");
         r.touch("Drums", Control::Send(second), true);
-        r.set("Drums", Control::Send(second), -12.0);
+        for step in 0..10 {
+            r.set("Drums", Control::Send(second), -12.0 - step as f64);
+            r.run(4);
+            r.tick();
+        }
+        assert!(r.mixer.recording_control(drums, Control::Send(second)));
+        assert!(!r.mixer.recording_control(drums, Control::Send(first)));
         let shown = strip(&r, "Drums").sends;
-        assert_eq!((shown[0].level_db, shown[1].level_db), (0.0, -12.0));
-        r.touch("Drums", Control::Send(second), false);
+        assert_eq!((shown[0].level_db, shown[1].level_db), (0.0, -21.0));
+        assert_eq!(
+            r.track("Drums").sends[1].level_db,
+            -6.0,
+            "static value untouched"
+        );
 
+        // Removing the send while its take runs writes the take first, to
+        // that send's lane; the lane goes with the send, and comes back
+        // with it on undo.
         r.mixer
             .remove_send(&mut r.doc, Some(&mut r.session), second)
             .unwrap();
         r.sync();
-        let left = r.track("Drums").sends.clone();
-        assert_eq!(left.len(), 1);
-        assert_eq!(left[0].id, first);
+        let track = r.track("Drums");
+        assert_eq!(track.sends.len(), 1);
+        assert_eq!(track.sends[0].id, first);
+        assert!(track.automation.is_empty());
+        r.doc.undo().unwrap();
+        let track = r.track("Drums");
+        assert_eq!(track.sends.len(), 2);
+        let targets: Vec<_> = track.automation.iter().map(|l| l.target).collect();
+        assert_eq!(targets, [AutomationTarget::SendLevel { send: second }]);
     }
 
     #[test]

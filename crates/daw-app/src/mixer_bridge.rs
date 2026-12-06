@@ -349,15 +349,14 @@ impl qobject::Mixer {
         }
     }
 
-    /// The strip at `row` and the id of the send in its row `send`.
-    fn send_at(&self, row: i32, send: i32) -> Option<(StripId, SendId)> {
+    /// The id of the send in row `send` of the strip at `row`.
+    fn send_at(&self, row: i32, send: i32) -> Option<SendId> {
         let strip = self.strips.get(usize::try_from(row).ok()?)?;
-        let send = strip.sends.get(usize::try_from(send).ok()?)?.id;
-        Some((strip.id, send))
+        Some(strip.sends.get(usize::try_from(send).ok()?)?.id)
     }
 
     fn set_send_level(mut self: Pin<&mut Self>, row: i32, send: i32, db: f64) {
-        if let Some((id, send)) = self.send_at(row, send) {
+        if let (Some(id), Some(send)) = (self.strip_id(row), self.send_at(row, send)) {
             self.as_mut().rust_mut().mixer.set_send_level(id, send, db);
             self.reload();
         }
@@ -377,14 +376,14 @@ impl qobject::Mixer {
     }
 
     fn remove_send(mut self: Pin<&mut Self>, row: i32, send: i32) {
-        if let Some((_, send)) = self.send_at(row, send) {
+        if let Some(send) = self.send_at(row, send) {
             self.as_mut().rust_mut().mixer.remove_send(send);
             self.reload();
         }
     }
 
     fn set_send_pre_fader(mut self: Pin<&mut Self>, row: i32, send: i32, pre_fader: bool) {
-        if let Some((_, send)) = self.send_at(row, send) {
+        if let Some(send) = self.send_at(row, send) {
             self.as_mut()
                 .rust_mut()
                 .mixer
@@ -501,7 +500,7 @@ impl qobject::Mixer {
         let control = match control {
             Qml::VolumeControl => Control::Volume,
             Qml::PanControl => Control::Pan,
-            Qml::SendControl => Control::Send(self.send_at(row, send)?.1),
+            Qml::SendControl => Control::Send(self.send_at(row, send)?),
             _ => return None,
         };
         Some((strip.id, control))

@@ -519,7 +519,9 @@ impl AppState {
             AutomationTarget::Volume => Control::Volume,
             AutomationTarget::Pan => Control::Pan,
             AutomationTarget::SendLevel { send } => {
-                t.sends.iter().find(|s| s.id == send)?;
+                if t.sends.iter().all(|s| s.id != send) {
+                    return None;
+                }
                 Control::Send(send)
             }
             AutomationTarget::DeviceParam { device, param } => Control::Param { device, param },
