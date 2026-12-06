@@ -1,5 +1,6 @@
 //! `MidiPlayer::process` must not allocate or free, including when it picks
-//! up a new sequence, chases notes, retriggers and captures input.
+//! up a new sequence, chases notes, retriggers, passes live notes on and
+//! captures input. Neither must `ReleaseNotes::process`.
 
 mod support;
 
@@ -41,15 +42,27 @@ fn violations_playing(capacity: usize, seq: &impl Fn(i64) -> Sequence) -> (u32, 
     rig.limit_output(capacity);
     rig.handle.set_sequence(seq(0)).unwrap();
     rig.handle.set_armed(true);
-    let input = [Event {
-        frame: 1,
-        kind: EventKind::NoteOn {
-            channel: 0,
-            key: 60,
-            velocity: 1.0,
-            note_id: -1,
-        },
-    }];
+    let live = |frame, kind| Event { frame, kind };
+    let on = |key| EventKind::NoteOn {
+        channel: 0,
+        key,
+        velocity: 1.0,
+        note_id: -1,
+    };
+    // A key that is struck again while down, and one that goes up.
+    let input = [
+        live(1, on(60)),
+        live(2, on(61)),
+        live(
+            3,
+            EventKind::NoteOff {
+                channel: 0,
+                key: Some(61),
+                velocity: 0.0,
+                note_id: -1,
+            },
+        ),
+    ];
     let mut total = 0;
     let mut pos = 0;
     for round in 0..200 {
@@ -71,9 +84,41 @@ fn violations_playing(capacity: usize, seq: &impl Fn(i64) -> Sequence) -> (u32, 
         if round % 7 == 0 {
             pos = (round * 1234) % 15_000;
         }
+        // The live notes are ended for the track's input moving.
+        if round % 11 == 0 {
+            rig.handle.end_live();
+        }
         let playing = round % 23 != 0;
         total += allocations_in(|| rig.block_into(pos, 128, playing, &input));
         pos += 128;
     }
     (total, rig.handle.take_event_overflows())
+}
+
+#[test]
+fn releasing_notes_never_allocates() {
+    use daw_core::event::EventList;
+    use daw_core::node::{Node, ProcessContext, TransportState};
+
+    let (mut node, handle) = daw_midi::release::release_notes();
+    let events_in = EventList::with_capacity(0);
+    // Too small for every channel at once, so some blocks find it full.
+    let mut events_out = EventList::with_capacity(6);
+    let transport = TransportState::default();
+    let mut allocations = 0;
+    for _ in 0..8 {
+        events_out.clear();
+        let mut audio_out: [&mut [f32]; 0] = [];
+        let mut ctx = ProcessContext {
+            frames: 64,
+            transport: &transport,
+            audio_in: &[],
+            audio_out: &mut audio_out,
+            events_in: &events_in,
+            events_out: &mut events_out,
+        };
+        allocations += allocations_in(|| node.process(&mut ctx));
+    }
+    assert!(handle.is_done());
+    assert_eq!(allocations, 0);
 }

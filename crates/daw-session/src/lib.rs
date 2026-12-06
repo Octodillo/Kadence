@@ -225,6 +225,11 @@ pub(crate) struct Built {
     pub device_meters: HashMap<DeviceId, Arc<PeakMeter>>,
     /// MIDI players of instrument tracks.
     pub midi: HashMap<TrackId, daw_midi::player::PlayerHandle>,
+    /// The device each instrument track's notes go to.
+    pub note_targets: HashMap<TrackId, DeviceId>,
+    /// Devices that had a track's notes before, each with the node this
+    /// graph has to end the notes it holds. See `build::Builder::send_notes`.
+    pub note_releases: Vec<(TrackId, DeviceId, daw_midi::release::ReleaseHandle)>,
     /// The clips each MIDI player's sequence was last compiled from.
     pub midi_clips: HashMap<TrackId, Vec<Arc<daw_model::Clip>>>,
     /// Input taps of audio tracks.

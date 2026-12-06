@@ -23,6 +23,7 @@ use daw_model::{
 
 use daw_midi::model::compile_track;
 use daw_midi::player::midi_player;
+use daw_midi::release::release_notes;
 
 use crate::Warning;
 use crate::capture::input_tap;
@@ -451,31 +452,18 @@ impl<'a> Builder<'a> {
         // An instrument track's MIDI player feeds a device events, not
         // audio, so it stays out of the audio chain.
         let midi = (track.kind == TrackKind::Instrument).then(|| self.midi_player(track));
-        let mut takes_notes = None;
+        let mut nodes = Vec::with_capacity(track.devices.len());
         for d in &track.devices {
             let id = self.device(d);
-            if takes_notes.is_none() && self.ports(id).event_in {
-                takes_notes = Some(id);
-            }
+            nodes.push((d.id, id));
             // A switched-off device stays in the graph, so it keeps its
             // state, but audio goes around it.
             if d.enabled {
                 self.pass_through(&mut signal, id, &d.name);
             }
         }
-        // Notes go to the first device that takes events (one that takes
-        // none, a fixed utility effect, would have the engine refuse the
-        // graph), even when it is switched off: switching the instrument
-        // off silences it, and it still gets the note-offs of notes that
-        // were sounding.
-        match (midi, takes_notes) {
-            (Some(player), Some(device)) => self.g.connect_events(player, device),
-            (Some(_), None) if !track.devices.is_empty() => {
-                self.session.warnings.push(Warning::NotesUnplayed {
-                    track: track.name.clone(),
-                });
-            }
-            _ => {}
+        if let Some(player) = midi {
+            self.send_notes(track, player, &nodes);
         }
         let pre_fader = track.sends.iter().any(|s| s.pre_fader).then(|| {
             let stage = self.pre_fader_stage(track);
@@ -495,6 +483,62 @@ impl<'a> Builder<'a> {
                 pre_fader,
             },
         );
+    }
+
+    /// Connects an instrument track's MIDI player to the device that
+    /// plays its notes, one of `devices` (the track's, in chain order).
+    ///
+    /// That is the first device that takes events (one that takes none, a
+    /// fixed utility effect, would have the engine refuse the graph), even
+    /// when it is switched off: switching the instrument off silences it,
+    /// and it still gets the note-offs of notes that were sounding. The
+    /// front end keeps the instrument first in the chain.
+    ///
+    /// When another device is first from this graph on, the one that had
+    /// the notes would never hear the end of those it holds, so a
+    /// [`ReleaseNotes`](daw_midi::release::ReleaseNotes) node tells it.
+    /// The notes themselves do not move: what sounds is ended, not started
+    /// again on the new device.
+    fn send_notes(&mut self, track: &Track, player: NodeId, devices: &[(DeviceId, NodeId)]) {
+        let taking: Vec<(DeviceId, NodeId)> = devices
+            .iter()
+            .copied()
+            .filter(|&(_, node)| self.ports(node).event_in)
+            .collect();
+        let Some(&(device, node)) = taking.first() else {
+            if !devices.is_empty() {
+                self.session.warnings.push(Warning::NotesUnplayed {
+                    track: track.name.clone(),
+                });
+            }
+            return;
+        };
+        self.g.connect_events(player, node);
+        self.built.note_targets.insert(track.id, device);
+        // Besides the device that had the notes until now: one that lost
+        // them to an earlier graph, if that graph was replaced before its
+        // release node ran.
+        let before = self.old.note_targets.get(&track.id).copied();
+        let unreleased = self
+            .old
+            .note_releases
+            .iter()
+            .filter(|(t, _, release)| *t == track.id && !release.is_done())
+            .map(|&(_, d, _)| d);
+        let mut lost: Vec<DeviceId> = unreleased.chain(before).filter(|&d| d != device).collect();
+        lost.sort_unstable();
+        lost.dedup();
+        // Only a device that still takes events: the engine refuses an
+        // event edge into one that does not (a plugin whose ports changed).
+        for (id, old) in taking {
+            if lost.contains(&id) {
+                let (node, handle) = release_notes();
+                let name = format!("{} note release", track.name);
+                let node = self.g.add_device(name, Box::new(node));
+                self.g.connect_events(node, old);
+                self.built.note_releases.push((track.id, id, handle));
+            }
+        }
     }
 
     fn ports(&self, id: NodeId) -> PortLayout {
