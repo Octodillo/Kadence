@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 
 use daw_core::event::{Event, EventKind, EventList};
+use daw_core::time::TickTime;
 use daw_engine::{EngineConfig, EngineProcessor};
-use daw_model::commands::{AddDevice, AddTrack, SetTrack, TrackField};
+use daw_model::commands::{AddDevice, AddTrack, MoveDevice, SetTrack, TrackField};
 use daw_model::{Device, DeviceSource, Document, MidiInput, Project, Track, TrackId, TrackKind};
 use daw_session::{Session, SessionConfig};
 
@@ -287,33 +288,69 @@ impl Rig {
     }
 }
 
-/// An effect takes events too (its parameters), but the notes are the
-/// instrument's: one put in front of it must not get them in its place.
+/// The notes go to the first device that takes events. One put in front
+/// of the device that had them takes them over, and that device, which
+/// would never hear the end of what it holds, is told to end it.
 #[test]
-fn an_effect_in_front_of_the_instrument_leaves_it_its_notes() {
+fn a_device_that_loses_the_notes_is_told_to_end_them() {
+    for kind in ["daw.eq", "daw.synth"] {
+        let (mut rig, t) = Rig::new(1);
+        rig.hold_a_note();
+        rig.insert_first(t[0], kind);
+        assert!(
+            rig.after_a_while() < HEARD,
+            "{kind}: the held note was ended"
+        );
+        // The key going up changes nothing any more, and new notes go to
+        // the new first device.
+        rig.let_the_note_go();
+        assert_eq!(rig.play_note(0, 0) > HEARD, kind == "daw.synth", "{kind}");
+    }
+}
+
+/// When the notes go back to the device that had them first, the one in
+/// between is the one to release.
+#[test]
+fn the_notes_going_back_release_the_device_in_between() {
     let (mut rig, t) = Rig::new(1);
+    rig.insert_first(t[0], "daw.synth");
+    let between = rig.doc.snapshot().track(t[0]).unwrap().devices[0].id;
     rig.hold_a_note();
-    rig.insert_first(t[0], "daw.eq");
-    assert!(rig.after_a_while() > HEARD, "the held note plays on");
-    rig.let_the_note_go();
-    assert!(
-        rig.after_a_while() < HEARD,
-        "the instrument heard the note end"
-    );
-    // New notes still reach it.
+    rig.doc.execute(MoveDevice::new(between, 1)).unwrap();
+    rig.sync();
+    assert!(rig.after_a_while() < HEARD, "the held note was ended");
     assert!(rig.play_note(0, 0) > HEARD);
 }
 
-/// The notes move to an instrument put in front of the first one, which
-/// would never hear the end of what it holds.
+/// A graph the engine could not take is built again from what is running,
+/// and still has the old device end its notes.
 #[test]
-fn an_instrument_that_loses_the_notes_is_told_to_end_them() {
+fn a_refused_graph_still_releases_the_notes_when_it_is_sent_again() {
     let (mut rig, t) = Rig::new(1);
     rig.hold_a_note();
-    rig.insert_first(t[0], "daw.synth");
+    // Fill the engine's command queue, so it has no room for a graph.
+    for _ in 0..EngineConfig::default().command_capacity {
+        rig.session.locate(TickTime(0)).unwrap();
+    }
+    let device = Device::new(
+        "Synth 2",
+        DeviceSource::Builtin {
+            kind: "daw.synth".into(),
+        },
+    );
+    rig.doc
+        .execute(AddDevice {
+            track: t[0],
+            index: 0,
+            device,
+        })
+        .unwrap();
+    assert!(rig.session.sync(&rig.doc.snapshot()).is_err(), "refused");
+    assert!(rig.run(&[&EventList::with_capacity(0)]) > HEARD);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let report = rig.session.tick();
+    assert!(report.error.is_none(), "{:?}", report.error);
     assert!(rig.after_a_while() < HEARD, "the held note was ended");
-    // The new first instrument plays from here on.
-    assert!(rig.play_note(0, 0) > HEARD);
 }
 
 /// The graph that moved the notes may be replaced before the engine ran

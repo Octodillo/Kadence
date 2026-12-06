@@ -49,6 +49,9 @@ use crate::sequence::{SeqNote, Sequence};
 /// soonest is stopped early.
 pub const MAX_ACTIVE: usize = 256;
 
+/// MIDI channels.
+pub(crate) const CHANNELS: u8 = 16;
+
 /// Sequences waiting to be picked up by the audio thread.
 const SEQUENCE_QUEUE: usize = 8;
 
@@ -165,7 +168,7 @@ pub fn midi_player(capture_capacity: usize) -> (MidiPlayer, PlayerHandle) {
         live_ids: Box::new([[-1; 128]; 16]),
         pedal: 0,
         captured: [0; 16],
-        owed: Owed::default(),
+        owed: Owed::new(),
         chase_again: false,
         preview_seen: 0,
         previewing: None,
@@ -299,7 +302,7 @@ pub struct MidiPlayer {
     /// channel.
     live: [u128; 16],
     /// The note id each live note went out with, by channel and key; see
-    /// [`MidiPlayer::own_live_note`].
+    /// [`MidiPlayer::pass_input`].
     live_ids: Box<[[NoteId; 128]; 16]>,
     /// Channels whose sustain pedal live input holds down.
     pedal: u16,
@@ -397,8 +400,13 @@ fn key_off(channel: u8, key: u8, note_id: NoteId) -> EventKind {
     }
 }
 
+/// The note id after `note_id`: never negative, which would mean none.
+fn next_id(note_id: NoteId) -> NoteId {
+    note_id.wrapping_add(1) & NoteId::MAX
+}
+
 /// The sustain pedal of `channel` going up.
-fn pedal_up(channel: u8) -> EventKind {
+pub(crate) fn pedal_up(channel: u8) -> EventKind {
     EventKind::Midi([0xB0 | channel, 64, 0])
 }
 
@@ -416,18 +424,33 @@ fn push(out: &mut EventList, shared: &Shared, frame: u32, kind: EventKind) -> bo
 /// go out first thing in the next block, so a full list delays the end of
 /// a note but never leaves it sounding.
 ///
-/// Only the key is kept, so the late note-off ends whatever sounds on it:
-/// when a preview and a sequence note share a key and the preview's end
-/// was owed, the sequence note ends with it.
-#[derive(Debug, Default)]
+/// A key is owed one note-off, with the note id of the note it ends. When
+/// two notes on a key are owed their ends (a preview and a sequence note,
+/// say), the one note-off has no id and ends whatever sounds on the key.
+#[derive(Debug)]
 struct Owed {
     /// One bit per key, per channel, like `MidiPlayer::live`.
     notes: [u128; 16],
+    /// The note id each owed note-off goes out with, by channel and key.
+    ids: Box<[[NoteId; 128]; 16]>,
     /// One bit per channel, like `MidiPlayer::pedal`.
     pedals: u16,
 }
 
+/// Where a channel and key are in a per-channel, per-key table.
+fn slot(channel: u8, key: u8) -> (usize, usize) {
+    (usize::from(channel & 0x0F), usize::from(key & 0x7F))
+}
+
 impl Owed {
+    fn new() -> Self {
+        Self {
+            notes: [0; 16],
+            ids: Box::new([[-1; 128]; 16]),
+            pedals: 0,
+        }
+    }
+
     /// Sends the note-off on `key`, or owes it when `out` is full.
     fn note_off(
         &mut self,
@@ -438,8 +461,17 @@ impl Owed {
         note_id: NoteId,
     ) {
         if !push(out, shared, frame, key_off(channel, key, note_id)) {
-            self.notes[usize::from(channel & 0x0F)] |= 1 << (key & 0x7F);
+            self.owe(channel, key, note_id);
         }
+    }
+
+    /// Owes the note-off of the note `note_id` on `key`.
+    fn owe(&mut self, channel: u8, key: u8, note_id: NoteId) {
+        let (c, k) = slot(channel, key);
+        let bit = 1 << k;
+        let another = self.notes[c] & bit != 0 && self.ids[c][k] != note_id;
+        self.ids[c][k] = if another { -1 } else { note_id };
+        self.notes[c] |= bit;
     }
 
     /// Lifts the sustain pedal of `channel`, or owes that when `out` is
@@ -455,7 +487,7 @@ impl Owed {
         if self.pedals == 0 && self.notes.iter().all(|&keys| keys == 0) {
             return;
         }
-        for channel in 0..16u8 {
+        for channel in 0..CHANNELS {
             let pedal = 1 << channel;
             if self.pedals & pedal != 0 && out.push(event(pedal_up(channel))).is_ok() {
                 self.pedals &= !pedal;
@@ -466,7 +498,8 @@ impl Owed {
             }
             for key in 0..128u8 {
                 let bit = 1 << key;
-                if *keys & bit != 0 && out.push(event(key_off(channel, key, -1))).is_ok() {
+                let note_id = self.ids[usize::from(channel)][usize::from(key)];
+                if *keys & bit != 0 && out.push(event(key_off(channel, key, note_id))).is_ok() {
                     *keys &= !bit;
                 }
             }
@@ -506,10 +539,11 @@ impl MidiPlayer {
     fn close_live(&mut self, gate: &InputGate, out: &mut EventList) {
         let (owed, shared, ids) = (&mut self.owed, &*self.shared, &self.live_ids);
         close_held(&mut self.live, gate, |channel, key| {
-            let note_id = ids[usize::from(channel)][usize::from(key)];
+            let (c, k) = slot(channel, key);
+            let note_id = ids[c][k];
             owed.note_off(out, shared, 0, (channel, key), note_id);
         });
-        for channel in 0..16u8 {
+        for channel in 0..CHANNELS {
             let bit = 1 << channel;
             if self.pedal & bit != 0 && !channel_open(gate, channel) {
                 owed.lift_pedal(out, shared, channel);
@@ -519,6 +553,13 @@ impl MidiPlayer {
     }
 
     /// Passes on the live input `gate` lets through.
+    ///
+    /// A live note that comes without a note id goes out with one of the
+    /// player's, and its end with the same id: a note-off without an id
+    /// ends whatever sounds on its key in an instrument that goes by ids,
+    /// so the end of a live note would cut a clip's note on the same key
+    /// short. (An instrument with one voice per key, like the built-in
+    /// synth, still plays both notes on that one voice.)
     fn pass_input(&mut self, gate: &InputGate, input: &EventList, out: &mut EventList) {
         for e in input.iter() {
             let (live, pedal) = (self.live, self.pedal);
@@ -526,49 +567,67 @@ impl MidiPlayer {
                 continue;
             }
             let kind = self.own_live_note(&live, e.kind);
-            if !push(out, &self.shared, e.frame, kind) {
-                // The instrument never heard this event: what it would
-                // have released is still down there.
-                for (owed, (before, now)) in
-                    self.owed.notes.iter_mut().zip(live.iter().zip(&self.live))
-                {
-                    *owed |= before & !now;
+            let started = match kind {
+                EventKind::NoteOn {
+                    channel,
+                    key,
+                    note_id,
+                    ..
+                } => Some((channel, key, note_id)),
+                _ => None,
+            };
+            if let Some((channel, key, _)) = started {
+                let (c, k) = slot(channel, key);
+                // A key that is down already (on another keyboard, say)
+                // has one id to end by: its first note ends here.
+                if live[c] & 1 << k != 0 {
+                    let old = self.live_ids[c][k];
+                    self.owed
+                        .note_off(out, &self.shared, e.frame, (channel, key), old);
                 }
-                self.owed.pedals |= pedal & !self.pedal;
             }
+            if push(out, &self.shared, e.frame, kind) {
+                if let Some((channel, key, note_id)) = started {
+                    let (c, k) = slot(channel, key);
+                    self.live_ids[c][k] = note_id;
+                    if note_id == self.next_note_id {
+                        self.next_note_id = next_id(note_id);
+                    }
+                }
+                continue;
+            }
+            // The instrument never heard this event: what it would have
+            // released is still down there.
+            for channel in 0..CHANNELS {
+                let c = usize::from(channel);
+                let released = live[c] & !self.live[c];
+                for key in (0..128u8).filter(|key| released & 1 << key != 0) {
+                    self.owed
+                        .owe(channel, key, self.live_ids[c][usize::from(key)]);
+                }
+            }
+            self.owed.pedals |= pedal & !self.pedal;
         }
     }
 
-    /// Gives a live note that has no note id one of the player's, and the
-    /// end of that note the same id. A note-off without an id ends whatever
-    /// sounds on its key in an instrument that goes by ids, so the end of a
-    /// live note would cut a clip's note on the same key short.
-    ///
-    /// `held` is the live notes down before this event. A note-off for a
-    /// key not among them goes on as it came.
-    fn own_live_note(&mut self, held: &[u128; 16], kind: EventKind) -> EventKind {
-        let slot = |channel: u8, key: u8| (usize::from(channel & 0x0F), usize::from(key & 0x7F));
+    /// A live note event as it goes out: a note without a note id with the
+    /// player's next one, and the end of such a note with the id it went
+    /// out with. `held` is the live notes down before this event; a
+    /// note-off for a key not among them goes on as it came, as does a note
+    /// that has an id.
+    fn own_live_note(&self, held: &[u128; 16], kind: EventKind) -> EventKind {
         match kind {
             EventKind::NoteOn {
                 channel,
                 key,
                 velocity,
                 note_id,
-            } => {
-                let note_id = if note_id < 0 {
-                    self.fresh_note_id()
-                } else {
-                    note_id
-                };
-                let (c, k) = slot(channel, key);
-                self.live_ids[c][k] = note_id;
-                EventKind::NoteOn {
-                    channel,
-                    key,
-                    velocity,
-                    note_id,
-                }
-            }
+            } if note_id < 0 => EventKind::NoteOn {
+                channel,
+                key,
+                velocity,
+                note_id: self.next_note_id,
+            },
             EventKind::NoteOff {
                 channel,
                 key: Some(key),
@@ -576,27 +635,20 @@ impl MidiPlayer {
                 note_id,
             } if note_id < 0 => {
                 let (c, k) = slot(channel, key);
-                let note_id = if held[c] & 1 << k != 0 {
-                    self.live_ids[c][k]
-                } else {
-                    note_id
-                };
+                let was_down = held[c] & 1 << k != 0;
                 EventKind::NoteOff {
                     channel,
                     key: Some(key),
                     velocity,
-                    note_id,
+                    note_id: if was_down {
+                        self.live_ids[c][k]
+                    } else {
+                        note_id
+                    },
                 }
             }
             kind => kind,
         }
-    }
-
-    /// The next unused note id.
-    fn fresh_note_id(&mut self) -> NoteId {
-        let note_id = self.next_note_id;
-        self.next_note_id = note_id.wrapping_add(1) & NoteId::MAX;
-        note_id
     }
 
     /// Follows a new preview request: ends the old note, starts the new.
@@ -641,7 +693,11 @@ impl MidiPlayer {
             velocity,
             note_id,
         };
-        push(out, &self.shared, frame, kind).then(|| self.fresh_note_id())
+        if !push(out, &self.shared, frame, kind) {
+            return None;
+        }
+        self.next_note_id = next_id(note_id);
+        Some(note_id)
     }
 
     /// Starts `n`, ending the note already on its key. `false` when `out`
@@ -911,7 +967,7 @@ impl Node for MidiPlayer {
 
     fn reset(&mut self) {
         self.active.clear();
-        self.owed = Owed::default();
+        self.owed = Owed::new();
         self.chase_again = false;
         // The instrument is reset too; a later request starts afresh.
         self.previewing = None;

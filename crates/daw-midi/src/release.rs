@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use daw_core::event::{Event, EventKind, EventList};
 use daw_core::node::{Node, PortLayout, ProcessContext};
 
-const CHANNELS: u8 = 16;
+use crate::player::{CHANNELS, pedal_up};
 
 /// Sends a wildcard note-off and a sustain-pedal lift on every channel,
 /// at the start of its first block. A channel whose two events the output
@@ -61,7 +61,7 @@ impl ReleaseNotes {
                 velocity: 0.0,
                 note_id: -1,
             },
-            EventKind::Midi([0xB0 | channel, 64, 0]),
+            pedal_up(channel),
         ];
         kinds
             .into_iter()

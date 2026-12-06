@@ -488,22 +488,24 @@ impl<'a> Builder<'a> {
     /// Connects an instrument track's MIDI player to the device that
     /// plays its notes, one of `devices` (the track's, in chain order).
     ///
-    /// That is the first instrument: a device that takes events and no
-    /// audio. Effects take events too (their parameters), and one in front
-    /// of the instrument must not get the notes in its place. A track with
-    /// no instrument sends them to the first device that takes events (one
-    /// that takes none, a fixed utility effect, would have the engine
-    /// refuse the graph). A switched-off device counts like any other:
-    /// switching the instrument off silences it, and it still gets the
-    /// note-offs of notes that were sounding.
+    /// That is the first device that takes events (one that takes none, a
+    /// fixed utility effect, would have the engine refuse the graph), even
+    /// when it is switched off: switching the instrument off silences it,
+    /// and it still gets the note-offs of notes that were sounding. The
+    /// front end keeps the instrument first in the chain.
+    ///
+    /// When another device is first from this graph on, the one that had
+    /// the notes would never hear the end of those it holds, so a
+    /// [`ReleaseNotes`](daw_midi::release::ReleaseNotes) node tells it.
+    /// The notes themselves do not move: what sounds is ended, not started
+    /// again on the new device.
     fn send_notes(&mut self, track: &Track, player: NodeId, devices: &[(DeviceId, NodeId)]) {
-        let taking = |audio: bool| {
-            devices.iter().copied().find(|&(_, node)| {
-                let ports = self.ports(node);
-                ports.event_in && (audio || ports.audio_in == 0)
-            })
-        };
-        let Some((device, node)) = taking(false).or_else(|| taking(true)) else {
+        let taking: Vec<(DeviceId, NodeId)> = devices
+            .iter()
+            .copied()
+            .filter(|&(_, node)| self.ports(node).event_in)
+            .collect();
+        let Some(&(device, node)) = taking.first() else {
             if !devices.is_empty() {
                 self.session.warnings.push(Warning::NotesUnplayed {
                     track: track.name.clone(),
@@ -513,10 +515,9 @@ impl<'a> Builder<'a> {
         };
         self.g.connect_events(player, node);
         self.built.note_targets.insert(track.id, device);
-        // The device that had the notes until now would never hear the end
-        // of the ones it holds, so a node tells it. Neither would a device
-        // that lost them to an earlier graph, if that graph was replaced
-        // before its node ran.
+        // Besides the device that had the notes until now: one that lost
+        // them to an earlier graph, if that graph was replaced before its
+        // release node ran.
         let before = self.old.note_targets.get(&track.id).copied();
         let unreleased = self
             .old
@@ -524,11 +525,13 @@ impl<'a> Builder<'a> {
             .iter()
             .filter(|(t, _, release)| *t == track.id && !release.is_done())
             .map(|&(_, d, _)| d);
-        let mut owed: Vec<DeviceId> = unreleased.chain(before).filter(|&d| d != device).collect();
-        owed.sort_unstable();
-        owed.dedup();
-        for (id, old) in devices.iter().copied() {
-            if owed.contains(&id) && self.ports(old).event_in {
+        let mut lost: Vec<DeviceId> = unreleased.chain(before).filter(|&d| d != device).collect();
+        lost.sort_unstable();
+        lost.dedup();
+        // Only a device that still takes events: the engine refuses an
+        // event edge into one that does not (a plugin whose ports changed).
+        for (id, old) in taking {
+            if lost.contains(&id) {
                 let (node, handle) = release_notes();
                 let name = format!("{} note release", track.name);
                 let node = self.g.add_device(name, Box::new(node));

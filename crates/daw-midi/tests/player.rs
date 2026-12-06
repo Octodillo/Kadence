@@ -819,3 +819,63 @@ fn live_note_events_the_player_cannot_pair_go_on_as_they_came() {
         [77, 77]
     );
 }
+
+#[test]
+fn a_key_struck_again_while_down_ends_its_first_note() {
+    let ids = |out: &[(i64, EventKind)]| out.iter().map(|(_, k)| id_of(k)).collect::<Vec<_>>();
+    // Two keyboards on one key, say: each note-on has its own note-off,
+    // so no note is left without one whatever comes after.
+    let mut rig = Rig::new();
+    let first = rig.block(0, 64, false, &[live(on(0, 60))]);
+    let again = rig.block(64, 64, false, &[live(on(0, 60))]);
+    assert_eq!(simple(&again), [(64, 60, false), (64, 60, true)]);
+    assert_eq!(id_of(&again[0].1), id_of(&first[0].1));
+    let second = id_of(&again[1].1);
+    assert_ne!(second, id_of(&first[0].1));
+    // The gate closing ends the one note still down.
+    rig.handle.end_live();
+    let out = rig.block(128, 64, false, &[]);
+    assert_eq!(simple(&out), [(128, 60, false)]);
+    assert_eq!(ids(&out), [second]);
+
+    // One key going up ends it as well; the other finds nothing to end
+    // and goes on as it came.
+    let mut rig = Rig::new();
+    rig.block(0, 64, false, &[live(on(0, 60)), live(on(0, 60))]);
+    let up = [live(off(0, Some(60))), live(off(0, Some(60)))];
+    let out = rig.block(64, 64, false, &up);
+    assert_eq!(ids(&out), [1, -1]);
+}
+
+#[test]
+fn a_live_note_on_that_does_not_fit_is_not_the_note_its_key_ends() {
+    let mut rig = Rig::new();
+    let first = rig.block(0, 64, false, &[live(on(0, 60))]);
+    // Room for the end of the first note only: the instrument never
+    // hears the second.
+    rig.limit_output(1);
+    let out = rig.block(64, 64, false, &[live(on(0, 60))]);
+    assert_eq!(simple(&out), [(64, 60, false)]);
+    assert_eq!(id_of(&out[0].1), id_of(&first[0].1));
+    // The id it would have had goes to the next note.
+    rig.limit_output(8);
+    let out = rig.block(128, 64, false, &[live(on(0, 62))]);
+    assert_eq!(id_of(&out[0].1), 1);
+}
+
+#[test]
+fn an_owed_live_note_off_keeps_its_id() {
+    let mut rig = Rig::with(vec![note(10, 1000, 60, 1)]);
+    let out = rig.block(0, 64, true, &[live(on(0, 60))]);
+    let (live_id, clip_id) = (id_of(&out[0].1), id_of(&out[1].1));
+    // No room for the key going up.
+    rig.limit_output(0);
+    assert!(
+        rig.block(64, 64, true, &[live(off(0, Some(60)))])
+            .is_empty()
+    );
+    rig.limit_output(8);
+    let out = rig.block(128, 64, true, &[]);
+    assert_eq!(simple(&out), [(128, 60, false)]);
+    assert_eq!(id_of(&out[0].1), live_id, "not the clip's note {clip_id}");
+}
