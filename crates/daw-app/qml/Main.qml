@@ -662,16 +662,36 @@ Kirigami.ApplicationWindow {
         return pluginBrowser;
     }
 
-    // Opens the plugin browser to add an effect to the Mixer's strip with
-    // the `stripId` role `strip`. The strip's row may change while the
-    // browser is open (a track added, removed or moved), so the row is
-    // looked up when the user picks; nothing is added if the strip is gone.
-    function browseEffectPlugins(strip: string): var {
-        return browsePlugins(Plugins.EffectPlugin, (format, pluginId, name) => {
+    // Opens the plugin browser on `kind` for the Mixer's strip with the
+    // `stripId` role `strip`; `pick(row, format, pluginId, name)` runs with
+    // the strip's row when the user chooses a plugin. That row may not be
+    // the one the strip had when the browser opened (a track added, removed
+    // or moved meanwhile); nothing runs if the strip is gone.
+    function browsePluginsForStrip(kind: int, strip: string, pick: var): var {
+        return browsePlugins(kind, (format, pluginId, name) => {
             Mixer.sync();
             const row = Mixer.rowOf(strip);
             if (row >= 0) {
-                Mixer.addPluginInsert(row, format, pluginId, name);
+                pick(row, format, pluginId, name);
+            }
+        });
+    }
+
+    // Opens the plugin browser to add an effect to the strip `strip`.
+    function browseEffectPlugins(strip: string): var {
+        return browsePluginsForStrip(Plugins.EffectPlugin, strip, (row, format, pluginId, name) => {
+            Mixer.addPluginInsert(row, format, pluginId, name);
+        });
+    }
+
+    // Opens the plugin browser to choose the instrument of the strip `strip`.
+    function browseInstrumentPlugins(strip: string): var {
+        return browsePluginsForStrip(Plugins.InstrumentPlugin, strip, (row, format, pluginId) => {
+            // The browser and this list come from the same scan.
+            Instruments.refresh();
+            const choice = Instruments.rowOf(format, pluginId);
+            if (choice >= 0) {
+                Mixer.setInstrument(row, choice, Instruments.revision);
             }
         });
     }

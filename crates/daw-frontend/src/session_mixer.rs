@@ -127,12 +127,9 @@ fn find(project: &Project, id: StripId) -> Option<&Arc<Track>> {
     project.all_tracks().find(|t| strip_id(t.id) == id)
 }
 
-fn send_to(track: &Track, target: StripId) -> Option<SendId> {
-    track
-        .sends
-        .iter()
-        .find(|s| strip_id(s.target) == target)
-        .map(|s| s.id)
+/// Whether the track has a send to the strip `target`.
+fn sends_to(track: &Track, target: StripId) -> bool {
+    track.sends.iter().any(|s| strip_id(s.target) == target)
 }
 
 fn insert_info(d: &Device, session: Option<&Session>) -> InsertInfo {
@@ -217,19 +214,17 @@ impl SessionMixer {
                 sends: t
                     .sends
                     .iter()
-                    .map(|s| {
-                        let target = strip_id(s.target);
-                        SendInfo {
-                            target,
-                            target_name: project
-                                .track(s.target)
-                                .map(|x| x.name.clone())
-                                .unwrap_or_default(),
-                            level_db: held(t.id, Control::Send(target))
-                                .unwrap_or(s.level_db)
-                                .max(FADER_FLOOR_DB),
-                            pre_fader: s.pre_fader,
-                        }
+                    .map(|s| SendInfo {
+                        id: s.id,
+                        target: strip_id(s.target),
+                        target_name: project
+                            .track(s.target)
+                            .map(|x| x.name.clone())
+                            .unwrap_or_default(),
+                        level_db: held(t.id, Control::Send(s.id))
+                            .unwrap_or(s.level_db)
+                            .max(FADER_FLOOR_DB),
+                        pre_fader: s.pre_fader,
                     })
                     .collect(),
                 output: match t.output {
@@ -264,7 +259,7 @@ impl SessionMixer {
         let (Some(track), Some(bus)) = (find(project, id), find(project, target)) else {
             return false;
         };
-        if bus.kind != TrackKind::Bus || send_to(track, target).is_some() {
+        if bus.kind != TrackKind::Bus || sends_to(track, target) {
             return false;
         }
         let command = AddSend {
@@ -276,39 +271,33 @@ impl SessionMixer {
         added
     }
 
-    /// Removes the strip's send to `target` and its automation. A take
-    /// running on it is written first.
+    /// Removes the send and its automation. A take running on it is
+    /// written first.
     pub fn remove_send(
         &mut self,
         doc: &mut Document,
         session: Option<&mut Session>,
-        id: StripId,
-        target: StripId,
+        send: SendId,
     ) -> Result<(), Message> {
-        let Some(track) = find(doc.project(), id) else {
+        let Some((track, _)) = doc.project().send_location(send) else {
             return Ok(());
         };
-        let Some(send) = send_to(track, target) else {
-            return Ok(());
-        };
-        let track = track.id;
-        let result = self.end_control(doc, session, track, Control::Send(target));
+        let result = self.end_control(doc, session, track, Control::Send(send));
         let r = doc.execute(RemoveSend::new(send));
         doc.seal();
         result.and(r.map(|_| ()).map_err(Message::from))
     }
 
-    /// Taps the strip's send to `target` before or after the fader.
+    /// Taps the send before or after the fader.
     pub fn set_send_pre_fader(
         &mut self,
         doc: &mut Document,
-        id: StripId,
-        target: StripId,
+        send: SendId,
         pre_fader: bool,
     ) -> Result<(), Message> {
-        let Some(send) = find(doc.project(), id).and_then(|t| send_to(t, target)) else {
+        if doc.project().send_location(send).is_none() {
             return Ok(());
-        };
+        }
         let r = doc.execute(SetSend {
             id: send,
             field: SendField::PreFader(pre_fader),
@@ -365,10 +354,10 @@ impl SessionMixer {
             Control::Volume => Box::new(SetTrack::new(track.id, TrackField::VolumeDb(value))),
             Control::Pan if track.kind == TrackKind::Master => return Ok(()),
             Control::Pan => Box::new(SetTrack::new(track.id, TrackField::Pan(value))),
-            Control::Send(target) => {
-                let Some(send) = send_to(&track, target) else {
+            Control::Send(send) => {
+                if track.sends.iter().all(|s| s.id != send) {
                     return Ok(());
-                };
+                }
                 Box::new(SetSend {
                     id: send,
                     field: SendField::LevelDb(value),
@@ -573,8 +562,8 @@ impl AppMixer {
         self.report(|m, d, _| m.set_soloed(d, id, soloed));
     }
 
-    pub fn set_send_level(&mut self, id: StripId, target: StripId, db: f64) {
-        self.report(|m, d, s| m.set(d, s, id, Control::Send(target), db));
+    pub fn set_send_level(&mut self, id: StripId, send: SendId, db: f64) {
+        self.report(|m, d, s| m.set(d, s, id, Control::Send(send), db));
     }
 
     /// Adds a send to bus `target`, at 0 dB after the fader.
@@ -582,12 +571,12 @@ impl AppMixer {
         self.edit(|m, d, _| m.add_send(d, id, target))
     }
 
-    pub fn remove_send(&mut self, id: StripId, target: StripId) {
-        self.report(|m, d, s| m.remove_send(d, s, id, target));
+    pub fn remove_send(&mut self, send: SendId) {
+        self.report(|m, d, s| m.remove_send(d, s, send));
     }
 
-    pub fn set_send_pre_fader(&mut self, id: StripId, target: StripId, pre_fader: bool) {
-        self.report(|m, d, _| m.set_send_pre_fader(d, id, target, pre_fader));
+    pub fn set_send_pre_fader(&mut self, send: SendId, pre_fader: bool) {
+        self.report(|m, d, _| m.set_send_pre_fader(d, send, pre_fader));
     }
 
     /// Routes the strip's output to `target`, a bus or the master.
@@ -623,6 +612,9 @@ impl AppMixer {
 
     /// Puts `choice` in an instrument track's instrument slot.
     pub fn set_instrument(&mut self, id: StripId, choice: &InstrumentChoice) {
+        // Before the old instrument goes: what its editor changed and the
+        // document has not recorded yet would be lost with it.
+        state::with(|s| s.flush_plugin_changes());
         self.report(|m, d, _| m.set_instrument(d, id, choice));
     }
 
@@ -809,8 +801,8 @@ mod tests {
             FADER_FLOOR_DB
         );
         r.set("Drums", Control::Pan, 0.5);
-        let reverb = r.id("Reverb");
-        r.set("Drums", Control::Send(reverb), -6.0);
+        let send = r.track("Drums").sends[0].id;
+        r.set("Drums", Control::Send(send), -6.0);
         assert_eq!(r.track("Drums").sends[0].level_db, -6.0);
         // A fader drag is one undo step.
         r.doc.undo().unwrap();
@@ -1362,6 +1354,83 @@ mod tests {
         r
     }
 
+    /// The model allows two sends from a track to one bus (a project made
+    /// elsewhere may have them); each row's controls act on its own send.
+    #[test]
+    fn a_second_send_to_the_same_bus_has_its_own_controls() {
+        let mut r = rig();
+        let (drums, reverb) = (r.track("Drums").id, r.track("Reverb").id);
+        r.doc
+            .execute(AddSend {
+                track: drums,
+                send: Send::new(reverb),
+            })
+            .unwrap();
+        r.doc.seal();
+        r.sync();
+        let sends = strip(&r, "Drums").sends;
+        assert_eq!(sends.len(), 2);
+        assert_eq!(sends[0].target, sends[1].target);
+        let (first, second) = (sends[0].id, sends[1].id);
+
+        r.set("Drums", Control::Send(second), -6.0);
+        r.mixer
+            .set_send_pre_fader(&mut r.doc, second, true)
+            .unwrap();
+        let track = r.track("Drums");
+        assert_eq!(
+            (track.sends[0].level_db, track.sends[0].pre_fader),
+            (0.0, false)
+        );
+        assert_eq!(
+            (track.sends[1].level_db, track.sends[1].pre_fader),
+            (-6.0, true)
+        );
+        let shown = strip(&r, "Drums").sends;
+        assert_eq!((shown[0].level_db, shown[1].level_db), (0.0, -6.0));
+
+        // Touch writing: the take is the second send's, its row alone shows
+        // the hand, and the lane it writes is that send's.
+        r.mixer
+            .set_write(&mut r.doc, Some(&mut r.session), true)
+            .unwrap();
+        r.session.play().unwrap();
+        r.run(40);
+        let drums = r.id("Drums");
+        r.touch("Drums", Control::Send(second), true);
+        for step in 0..10 {
+            r.set("Drums", Control::Send(second), -12.0 - step as f64);
+            r.run(4);
+            r.tick();
+        }
+        assert!(r.mixer.recording_control(drums, Control::Send(second)));
+        assert!(!r.mixer.recording_control(drums, Control::Send(first)));
+        let shown = strip(&r, "Drums").sends;
+        assert_eq!((shown[0].level_db, shown[1].level_db), (0.0, -21.0));
+        assert_eq!(
+            r.track("Drums").sends[1].level_db,
+            -6.0,
+            "static value untouched"
+        );
+
+        // Removing the send while its take runs writes the take first, to
+        // that send's lane; the lane goes with the send, and comes back
+        // with it on undo.
+        r.mixer
+            .remove_send(&mut r.doc, Some(&mut r.session), second)
+            .unwrap();
+        r.sync();
+        let track = r.track("Drums");
+        assert_eq!(track.sends.len(), 1);
+        assert_eq!(track.sends[0].id, first);
+        assert!(track.automation.is_empty());
+        r.doc.undo().unwrap();
+        let track = r.track("Drums");
+        assert_eq!(track.sends.len(), 2);
+        let targets: Vec<_> = track.automation.iter().map(|l| l.target).collect();
+        assert_eq!(targets, [AutomationTarget::SendLevel { send: second }]);
+    }
+
     #[test]
     fn sends_are_added_tapped_and_removed_as_commands() {
         let mut r = two_buses();
@@ -1382,12 +1451,11 @@ mod tests {
         assert!(!s.sends[0].pre_fader);
         assert_eq!(names(&s.send_choices), ["Reverb"]);
 
-        r.mixer
-            .set_send_pre_fader(&mut r.doc, keys, delay, true)
-            .unwrap();
+        let send = s.sends[0].id;
+        r.mixer.set_send_pre_fader(&mut r.doc, send, true).unwrap();
         assert!(r.track("Keys").sends[0].pre_fader);
         r.mixer
-            .remove_send(&mut r.doc, Some(&mut r.session), keys, delay)
+            .remove_send(&mut r.doc, Some(&mut r.session), send)
             .unwrap();
         r.sync();
         assert!(r.track("Keys").sends.is_empty());

@@ -247,6 +247,7 @@ Column {
                 instrument: row.instrument
                 currentChoice: row.instrumentChoice
                 onChosen: (choice, revision) => Tracks.setInstrument(header.index, choice, revision)
+                onBrowseRequested: applicationWindow().browseInstrumentPlugins(Mixer.get(row.strip).stripId)
                 onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(header.index))
             }
 

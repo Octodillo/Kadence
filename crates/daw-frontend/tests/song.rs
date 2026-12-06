@@ -797,9 +797,7 @@ fn make_save_reload_and_render_a_song() {
 
     // Tapped before the fader, the send no longer follows the volume lane
     // down 12 dB: the second chord's tail is four times as loud.
-    mixer
-        .set_send_pre_fader(&mut doc, strip(keys), strip(bus), true)
-        .unwrap();
+    mixer.set_send_pre_fader(&mut doc, keys_send, true).unwrap();
     let pre = render(&mut doc);
     doc.undo().unwrap();
     let ratio = rms(&pre, 12.5, 15.5) / tail;

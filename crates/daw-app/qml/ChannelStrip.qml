@@ -13,6 +13,7 @@ StripFrame {
     id: strip
 
     required property int index
+    required property string stripId
     required property string name
     // A Mixer.StripKind.
     required property int kind
@@ -86,6 +87,7 @@ StripFrame {
                 instrument: strip.instrument
                 currentChoice: strip.instrumentChoice
                 onChosen: (choice, revision) => Mixer.setInstrument(strip.index, choice, revision)
+                onBrowseRequested: applicationWindow().browseInstrumentPlugins(strip.stripId)
                 onSettingsRequested: DevicePanel.open(Mixer.instrumentDevice(strip.index))
             }
 
