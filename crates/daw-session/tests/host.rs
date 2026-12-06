@@ -201,6 +201,37 @@ fn an_unplugged_device_keeps_its_port_name_when_picked_again() {
     assert!(linked(&system, "keys:out", "Kadence:out"));
 }
 
+/// PipeWire refuses a port's name for a moment after a port of that name
+/// was removed; the source must not stay without a port for that.
+#[test]
+fn a_source_refused_a_port_gets_one_at_a_later_refresh() {
+    let (mut host, system) = host();
+    system.refuse_midi_inputs(2);
+    let failed = host.set_midi_inputs(&["keys:out".into(), "seq:out".into()]);
+    let failed: Vec<_> = failed.into_iter().map(|(source, _)| source).collect();
+    assert_eq!(failed, ["keys:out", "seq:out"]);
+    assert!(host.midi_inputs().is_empty());
+    assert!(!host.session().wants_sync());
+
+    assert!(host.refresh_midi(), "the sources got their ports");
+    assert_eq!(
+        host.midi_inputs(),
+        [("keys:out".into(), true), ("seq:out".into(), true)]
+    );
+    assert!(linked(&system, "keys:out", "Kadence:out"));
+    assert!(linked(&system, "seq:out", "Kadence:seq out"));
+    assert_eq!(host.session().midi_sources().len(), 2);
+    assert!(host.session().wants_sync(), "tracks can hear them now");
+    assert!(!host.refresh_midi(), "nothing changed since");
+
+    // A source that is not there now gets its port all the same, to be
+    // connected when it comes.
+    system.refuse_midi_inputs(1);
+    assert_eq!(host.set_midi_inputs(&["pads:out".into()]).len(), 1);
+    assert!(host.refresh_midi());
+    assert_eq!(host.midi_inputs(), [("pads:out".into(), false)]);
+}
+
 /// Polls until `host` reports `health`, as the app's timer would.
 fn wait_for_health(host: &AudioHost, health: HostHealth) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

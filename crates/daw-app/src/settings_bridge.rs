@@ -154,6 +154,7 @@ impl qobject::AppSettings {
         let rows = state::with(AppState::poll_midi_sources);
         // Compared as shown: see `poll_midi_sources`.
         if self.midi_source_names != string_list(rows.iter().map(|r| r.name.as_str()))
+            || self.midi_source_used != list(rows.iter().map(|r| r.used))
             || self.midi_source_present != list(rows.iter().map(|r| r.present))
         {
             self.as_mut().sync_midi();

@@ -100,6 +100,8 @@ struct Faults {
     callback_panic: AtomicBool,
     /// The rate the server switches to, in Hz; 0 for none.
     new_rate: AtomicU32,
+    /// How many more `add_midi_input` calls the server refuses.
+    refused_midi_inputs: AtomicU32,
 }
 
 /// The pretend system around a [`DummyBackend`]: other clients' ports, to
@@ -152,6 +154,13 @@ impl DummySystem {
     /// switched its rate for good.
     pub fn run_at(&self, rate: u32) {
         self.world().rate = Some(rate);
+    }
+
+    /// The pretend server refuses the next `count` MIDI input ports
+    /// ([`AudioBackend::add_midi_input`] fails with [`BackendError::Port`]),
+    /// as PipeWire does for a moment with the name of a port just removed.
+    pub fn refuse_midi_inputs(&self, count: u32) {
+        self.faults.refused_midi_inputs.store(count, Relaxed);
     }
 
     /// Whether the pretend server is there: not [`shut_down`](Self::shut_down).
@@ -626,6 +635,12 @@ impl AudioBackend for DummyBackend {
         let me = self.cfg()?.client_name.clone();
         let full = format!("{me}:{name}");
         if name.is_empty() || name.contains(':') || self.port(&full).is_ok() {
+            return Err(BackendError::Port(name.into()));
+        }
+        // Only this call counts them down.
+        let refused = self.faults.refused_midi_inputs.load(Relaxed);
+        if refused > 0 {
+            self.faults.refused_midi_inputs.store(refused - 1, Relaxed);
             return Err(BackendError::Port(name.into()));
         }
         let control = self.extra_control.as_mut().ok_or(BackendError::NotOpen)?;
