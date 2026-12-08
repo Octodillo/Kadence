@@ -184,7 +184,7 @@ Item {
             act: () => {
                 check(TestHelper.loadDemoProject(), "load the demo project");
                 window.pageActions[2].trigger();
-                check(TestHelper.openFirstMidiClip(), "open the demo's MIDI clip");
+                check(TestHelper.openFirstNotes(), "show the demo's notes");
             }
         },
         {

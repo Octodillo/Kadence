@@ -66,8 +66,6 @@ Kirigami.ApplicationWindow {
         item: root.activeFocusItem
         list: root.globalDrawer.contentItem
     }
-    // For the pages' own arrow-key shortcuts.
-    readonly property bool controlHasArrowKeys: keyFocus.arrows
 
     // Shared by every page: Play and Record on the toolbars, the rest in
     // the drawer.
@@ -478,12 +476,14 @@ Kirigami.ApplicationWindow {
         id: editPage
         visible: false
         transportActions: [root.playAction, root.recordAction]
+        onInstrumentWanted: arrangePage.addTrack(Tracks.InstrumentTrack)
     }
 
-    // Double-clicking a clip in the arrange view opens it in the editor.
+    // Double-clicking an instrument's row in the arrange view shows its
+    // notes there in the editor.
     Connections {
         target: arrangePage.view
-        function onClipActivated() { root.showPage(editPage, editAction); }
+        function onNotesOpened() { root.showPage(editPage, editAction); }
     }
 
     Component {

@@ -49,12 +49,13 @@ pub mod self_test {
         #[qinvokable]
         fn remove_temp_files(self: &TestHelper);
 
-        /// Open the first MIDI clip in the piano roll, as a double-click on
-        /// it in the arrange view would. Returns false if there is none.
+        /// Shows the first instrument that has notes in the piano roll, at
+        /// its first note, as a double-click there in the arrange view
+        /// would. Returns false if no instrument has notes.
         #[qinvokable]
-        fn open_first_midi_clip(self: &TestHelper) -> bool;
+        fn open_first_notes(self: &TestHelper) -> bool;
 
-        /// How many notes the piano roll's clip has.
+        /// How many notes the piano roll's instrument has.
         #[qinvokable]
         fn piano_note_count(self: &TestHelper) -> i32;
 
@@ -151,26 +152,21 @@ impl self_test::TestHelper {
         daw_frontend::demo::remove_temp_files();
     }
 
-    fn open_first_midi_clip(&self) -> bool {
+    fn open_first_notes(&self) -> bool {
         daw_frontend::state::with(|s| {
-            let clip = s
+            let first = s
                 .doc
                 .project()
                 .tracks
                 .iter()
-                .flat_map(|t| t.clips.iter())
-                .find(|c| matches!(c.content, daw_model::ClipContent::Midi(_)))
-                .map(|c| c.id);
-            match clip {
-                Some(id) => {
-                    s.apply(daw_arrange::Outcome {
-                        open_clip: Some(id),
-                        ..Default::default()
-                    });
-                    true
-                }
-                None => false,
+                .find_map(|t| Some((t.id, t.notes.first()?.start)));
+            if let Some(open_notes) = first {
+                s.apply(daw_arrange::Outcome {
+                    open_notes: Some(open_notes),
+                    ..Default::default()
+                });
             }
+            first.is_some()
         })
     }
 
@@ -247,7 +243,7 @@ fn test_dir(name: &str) -> std::path::PathBuf {
 
 fn files_test() -> Result<std::path::PathBuf, String> {
     use daw_core::time::{SampleTime, TickTime};
-    use daw_model::{AudioClip, Clip, ClipContent, Document, Project, Track, TrackKind};
+    use daw_model::{Clip, Document, Project, Track, TrackKind};
 
     let dir = test_dir("files");
     let err = |e: &dyn std::fmt::Display| e.to_string();

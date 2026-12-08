@@ -519,10 +519,7 @@ Kirigami.Page {
                             // That is the saved height already.
                             saveTrackHeight.stop();
                         }
-                        setDefaultNames(
-                            i18nc("@label default name of a new MIDI clip", "MIDI clip"),
-                            i18nc("@label default name of audio from a file without a name", "Audio"),
-                            i18nc("@label default name of a recorded MIDI clip", "Recording"));
+                        setDefaultNames(i18nc("@label default name of audio from a file without a name", "Audio"));
                         refresh();
                     }
 
@@ -710,10 +707,9 @@ Kirigami.Page {
         QQC2.MenuItem { action: page.editActions[0] }
         QQC2.MenuItem { action: page.editActions[1] }
         QQC2.MenuItem { action: page.editActions[2] }
-        QQC2.MenuSeparator { visible: Arrangement.audioSelected }
+        QQC2.MenuSeparator {}
         QQC2.Menu {
             title: i18nc("@title:menu", "Fade Shape")
-            enabled: Arrangement.audioSelected
             QQC2.MenuItem {
                 text: i18nc("@action:inmenu fade shape", "Linear")
                 onTriggered: Arrangement.setFadeShape(Arrangement.LinearFade)
@@ -729,13 +725,11 @@ Kirigami.Page {
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Remove Fades")
-            enabled: Arrangement.audioSelected
             onTriggered: Arrangement.removeFades()
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Reset Clip Gain")
             icon.name: "edit-reset"
-            enabled: Arrangement.audioSelected
             onTriggered: Arrangement.resetClipGain()
         }
     }

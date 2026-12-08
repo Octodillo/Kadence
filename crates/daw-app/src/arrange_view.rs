@@ -90,15 +90,10 @@ pub mod qobject {
         fn double_click(self: Pin<&mut ArrangeView>, x: f64, y: f64, modifiers: i32);
         #[qinvokable]
         fn cancel_drag(self: Pin<&mut ArrangeView>);
-        /// Names for a new MIDI clip, for audio from a file without a name
-        /// and for a recorded clip, in the user's language.
+        /// The name for audio from a file without a name, in the user's
+        /// language.
         #[qinvokable]
-        fn set_default_names(
-            self: Pin<&mut ArrangeView>,
-            midi_clip: &QString,
-            audio: &QString,
-            recording: &QString,
-        );
+        fn set_default_names(self: Pin<&mut ArrangeView>, audio: &QString);
         #[qinvokable]
         fn hover(self: Pin<&mut ArrangeView>, x: f64, y: f64);
         /// Pixel deltas, positive when the content should move right/down.
@@ -159,9 +154,10 @@ pub mod qobject {
         /// when over a point (it is then selected).
         #[qsignal]
         fn automation_menu_requested(self: Pin<&mut ArrangeView>, x: f64, y: f64, on_point: bool);
-        /// A clip was double-clicked: open it in the editor.
+        /// An instrument's row was double-clicked: the piano roll shows
+        /// its notes there, so show the roll.
         #[qsignal]
-        fn clip_activated(self: Pin<&mut ArrangeView>);
+        fn notes_opened(self: Pin<&mut ArrangeView>);
     }
 
     unsafe extern "RustQt" {
@@ -310,6 +306,7 @@ impl qobject::ArrangeView {
             s.arrange.lane_height = lane_height.max(1.0);
             let project = s.doc.project().clone();
             s.arrange.resize(&project, w, h);
+            s.share_position();
             let a = &s.arrange;
             (
                 a.view.scroll_x,
@@ -351,7 +348,7 @@ impl qobject::ArrangeView {
     /// Applies an outcome, then redraws and tells QML.
     fn after(mut self: Pin<&mut Self>, out: daw_arrange::Outcome) {
         let menu = out.context_menu;
-        let open = out.open_clip.is_some();
+        let open = out.open_notes.is_some();
         let any = out.document || out.view || out.locate.is_some() || out.set_loop.is_some();
         let gain = state::with(|s| {
             s.apply(out);
@@ -365,7 +362,7 @@ impl qobject::ArrangeView {
             self.as_mut().refresh();
         }
         if open {
-            self.as_mut().clip_activated();
+            self.as_mut().notes_opened();
         }
         if let Some(hit) = menu {
             let (px, py) = self.rust().last_press;
@@ -410,17 +407,10 @@ impl qobject::ArrangeView {
         self.input(Input::DoubleClick(pointer(x, y, 1, modifiers)));
     }
 
-    fn set_default_names(
-        self: Pin<&mut Self>,
-        midi_clip: &QString,
-        audio: &QString,
-        recording: &QString,
-    ) {
+    fn set_default_names(self: Pin<&mut Self>, audio: &QString) {
         state::with(|s| {
             s.arrange.names = daw_arrange::DefaultNames {
-                midi_clip: midi_clip.to_string(),
                 audio: audio.to_string(),
-                recording: recording.to_string(),
             };
         });
     }

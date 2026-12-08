@@ -182,10 +182,8 @@ impl PianoRoll {
     /// Mutes the selected notes, or, when every one of them is muted
     /// already, lets them play again.
     pub fn toggle_mute(&mut self, doc: &mut Document) -> Outcome {
-        let (label, mute) = match self.selection_muted(doc.project()) {
-            Some(true) => ("Unmute Notes", false),
-            _ => ("Mute Notes", true),
-        };
+        let mute = self.selection_muted(doc.project()) != Some(true);
+        let label = if mute { "Mute Notes" } else { "Unmute Notes" };
         self.edit_selected(doc, label, |_, n| edit::set_muted(n, mute))
     }
 

@@ -46,8 +46,6 @@ QtObject {
         case Project.EditRefused:
             return i18nc("@info %1 is a technical message which may be in English",
                          "This is a bug in Kadence; please report it (%1).", m.detail);
-        case Project.NoteOutsideClip:
-            return i18nc("@info", "Notes must start inside the clip.");
         case Project.LaneNotDescribed:
             return i18nc("@info", "The range of this parameter is not known while its plugin is not loaded, so its automation cannot be edited.");
         case Project.EngineRefused:

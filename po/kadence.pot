@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-08 04:44+0000\n"
+"POT-Creation-Date: 2026-12-08 08:38+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -173,18 +173,8 @@ msgid "Select Next Track"
 msgstr ""
 
 #: crates/daw-app/qml/ArrangePage.qml
-msgctxt "@label default name of a new MIDI clip"
-msgid "MIDI clip"
-msgstr ""
-
-#: crates/daw-app/qml/ArrangePage.qml
 msgctxt "@label default name of audio from a file without a name"
 msgid "Audio"
-msgstr ""
-
-#: crates/daw-app/qml/ArrangePage.qml
-msgctxt "@label default name of a recorded MIDI clip"
-msgid "Recording"
 msgstr ""
 
 #: crates/daw-app/qml/ArrangePage.qml
@@ -1416,6 +1406,11 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Mute Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Mute Track"
 msgstr ""
 
@@ -1566,17 +1561,32 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Unmute Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Write Automation"
 msgstr ""
 
-#: crates/daw-app/qml/EditPage.qml
-msgctxt "@title %1 is a clip name"
+#: crates/daw-app/qml/EditPage.qml crates/daw-app/qml/SelfTest.qml
+msgctxt "@title %1 is the name of an instrument track"
 msgid "Edit — %1"
 msgstr ""
 
-#: crates/daw-app/qml/EditPage.qml crates/daw-app/qml/SelfTest.qml
+#: crates/daw-app/qml/EditPage.qml
 msgctxt "@title"
 msgid "Edit"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
+msgctxt "@label:listbox"
+msgid "Instrument"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
+msgctxt "@info:tooltip"
+msgid "The instrument whose notes show"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
@@ -1645,13 +1655,23 @@ msgid "Reverse"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
+msgctxt "@action:inmenu"
+msgid "Unmute Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
+msgctxt "@action:inmenu"
+msgid "Mute Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
 msgctxt "@action:button"
 msgid "Track Strip"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
 msgctxt "@info:tooltip"
-msgid "Show the mixer strip of the clip's track beside the notes"
+msgid "Show the mixer strip of the instrument beside the notes"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
@@ -1672,7 +1692,7 @@ msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
 msgctxt "@info:tooltip"
-msgid "Show the automation lanes of the clip's track under the notes"
+msgid "Show the automation lanes of the instrument under the notes"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
@@ -1692,12 +1712,17 @@ msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
 msgctxt "@info:placeholder"
-msgid "No clip selected"
+msgid "No instrument yet"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
 msgctxt "@info:placeholder"
-msgid "Double-click a MIDI clip in the Arrange view to edit its notes here."
+msgid "Notes belong to an instrument track. Add one to write notes here."
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
+msgctxt "@action:button"
+msgid "Add Instrument Track"
 msgstr ""
 
 #: crates/daw-app/qml/EngineErrorText.qml
@@ -2662,11 +2687,6 @@ msgstr ""
 #: crates/daw-app/qml/ProjectMessageText.qml
 msgctxt "@info %1 is a technical message which may be in English"
 msgid "This is a bug in Kadence; please report it (%1)."
-msgstr ""
-
-#: crates/daw-app/qml/ProjectMessageText.qml
-msgctxt "@info"
-msgid "Notes must start inside the clip."
 msgstr ""
 
 #: crates/daw-app/qml/ProjectMessageText.qml

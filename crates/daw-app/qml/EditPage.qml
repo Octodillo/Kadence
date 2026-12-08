@@ -6,8 +6,10 @@ import org.kde.kirigami as Kirigami
 
 import io.github.octodillo.daw
 
-// The Edit page: the piano roll for the MIDI clip opened from the arrange
-// view (double-click a clip). All editing goes through PianoRoll.
+// The Edit page: the piano roll with one instrument's notes along the whole
+// song. The instrument is the selected track's, chosen in the header here
+// or by double-clicking its row in the arrange view. All editing goes
+// through PianoRoll.
 Kirigami.Page {
     id: page
 
@@ -17,6 +19,9 @@ Kirigami.Page {
 
     property list<Kirigami.Action> transportActions
 
+    // The placeholder's button was pressed: notes need an instrument track.
+    signal instrumentWanted()
+
     // The velocity lane's height, dragged at its upper edge. The lane gets
     // less when the window is too short to leave the notes three rows.
     readonly property LayoutSize velocitySize: LayoutSize {
@@ -25,7 +30,7 @@ Kirigami.Page {
         minimumUnits: 2
         maximumUnits: 20
     }
-    // The clip's track's channel strip, at the right; its width and box
+    // The instrument's channel strip, at the right; its width and box
     // height are its own, not the Mix page's.
     readonly property LayoutSize stripWidth: LayoutSize {
         key: "EditStripWidth"
@@ -42,13 +47,42 @@ Kirigami.Page {
     readonly property bool stripShown: AppSettings.editStripShown
     readonly property bool lanesShown: AppSettings.editLanesShown
     readonly property alias roll: roll
-    // Up and Down belong to a focused fader or combo box before they
-    // transpose (see Main.qml).
-    readonly property bool arrowKeysFree: !applicationWindow().controlHasArrowKeys
+    // A focused fader or combo box has the arrow keys before they
+    // transpose, and a combo box the letters (see KeyFocus).
+    readonly property KeyFocus keys: applicationWindow().keyFocus
+    readonly property bool arrowKeysFree: !keys.arrows
+    // The instrument tracks, as { row, name } with the row in Tracks.
+    property var instruments: []
     readonly property alias trackStrip: trackStrip
 
-    title: roll.hasClip ? i18nc("@title %1 is a clip name", "Edit — %1", roll.clipName)
-                        : i18nc("@title", "Edit")
+    title: roll.hasInstrument ? i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName)
+                              : i18nc("@title", "Edit")
+    titleDelegate: Row {
+        spacing: Kirigami.Units.largeSpacing
+
+        Kirigami.Heading {
+            anchors.verticalCenter: parent.verticalCenter
+            level: 1
+            text: i18nc("@title", "Edit")
+            textFormat: Text.PlainText
+        }
+        QQC2.ComboBox {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: roll.hasInstrument
+            model: page.instruments
+            textRole: "name"
+            currentIndex: page.instruments.findIndex(i => i.row === roll.trackIndex)
+            // The roll shows the selected track's notes.
+            onActivated: (index) => {
+                Arrangement.selectTrack(page.instruments[index].row);
+                pointer.forceActiveFocus();
+            }
+            Accessible.name: i18nc("@label:listbox", "Instrument")
+            QQC2.ToolTip.text: i18nc("@info:tooltip", "The instrument whose notes show")
+            QQC2.ToolTip.visible: hovered && !popup.visible
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+    }
     padding: 0
 
     Kirigami.Theme.colorSet: Kirigami.Theme.View
@@ -58,14 +92,14 @@ Kirigami.Page {
         Kirigami.Action {
             text: i18nc("@action:button", "Quantize")
             icon.name: "snap-nodes-cusp"
-            shortcut: "Q"
+            shortcut: page.keys.letters ? "" : "Q"
             enabled: page.visible && roll.hasSelection
             tooltip: i18nc("@info:tooltip", "Move the selected notes onto the grid")
             onTriggered: roll.quantize(1.0, false)
         },
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Quantize Starts and Ends")
-            shortcut: "Shift+Q"
+            shortcut: page.keys.letters ? "" : "Shift+Q"
             enabled: page.visible && roll.hasSelection
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: roll.quantize(1.0, true)
@@ -141,6 +175,15 @@ Kirigami.Page {
             onTriggered: roll.reverse()
         },
         Kirigami.Action {
+            text: roll.selectionMuted ? i18nc("@action:inmenu", "Unmute Notes")
+                                      : i18nc("@action:inmenu", "Mute Notes")
+            icon.name: "audio-volume-muted"
+            shortcut: page.keys.letters ? "" : "M"
+            enabled: page.visible && roll.hasSelection
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: roll.toggleMute()
+        },
+        Kirigami.Action {
             separator: true
             displayHint: Kirigami.DisplayHint.AlwaysHide
         },
@@ -172,7 +215,7 @@ Kirigami.Page {
             text: i18nc("@action:inmenu", "Select All")
             icon.name: "edit-select-all"
             shortcut: StandardKey.SelectAll
-            enabled: page.visible && roll.hasClip
+            enabled: page.visible && roll.hasInstrument
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: roll.selectAll()
         },
@@ -202,7 +245,7 @@ Kirigami.Page {
             checkable: true
             checked: page.stripShown
             enabled: page.visible
-            tooltip: i18nc("@info:tooltip", "Show the mixer strip of the clip's track beside the notes")
+            tooltip: i18nc("@info:tooltip", "Show the mixer strip of the instrument beside the notes")
             onToggled: {
                 AppSettings.chooseEditStripShown(checked);
                 // Toggling replaced the binding; follow the setting again.
@@ -228,7 +271,7 @@ Kirigami.Page {
             checkable: true
             checked: page.lanesShown
             enabled: page.visible
-            tooltip: i18nc("@info:tooltip", "Show the automation lanes of the clip's track under the notes")
+            tooltip: i18nc("@info:tooltip", "Show the automation lanes of the instrument under the notes")
             onToggled: {
                 AppSettings.chooseEditLanesShown(checked);
                 // Toggling replaced the binding; follow the setting again.
@@ -278,17 +321,33 @@ Kirigami.Page {
         page.editActions[21],
         page.editActions[22],
         page.editActions[23],
-        page.editActions[24]
+        page.editActions[24],
+        page.editActions[25]
     ]
 
     // The strip's row follows the project, so while the strip is on
     // screen the Mixer's rows must too, before the roll says which row is
-    // the clip's track. Hidden, the Mixer catches up when shown.
+    // the instrument's. Hidden, the Mixer catches up when shown.
     function refresh(): void {
         if (page.visible && page.stripShown) {
             Mixer.sync();
         }
         roll.refresh();
+        page.listInstruments();
+    }
+    function listInstruments(): void {
+        Tracks.sync();
+        const found = [];
+        for (let row = 0; row < Tracks.count; row++) {
+            const track = Tracks.get(row);
+            if (track.kind === Tracks.InstrumentTrack) {
+                found.push({ row: row, name: track.name });
+            }
+        }
+        // The same list again would only reset the chooser.
+        if (JSON.stringify(found) !== JSON.stringify(page.instruments)) {
+            page.instruments = found;
+        }
     }
     onStripShownChanged: page.refresh()
     Connections {
@@ -371,10 +430,11 @@ Kirigami.Page {
         }
 
         CanvasPointer {
+            id: pointer
             anchors.fill: roll
             canvas: roll
             holds: (x, y) => roll.hasMenuAt(x, y)
-            enabled: page.visible && roll.hasClip
+            enabled: page.visible && roll.hasInstrument
 
             onDoubleClicked: (m) => {
                 if (m.button === Qt.LeftButton) {
@@ -405,7 +465,7 @@ Kirigami.Page {
         // Between the notes and the velocity lane: drag it to resize the
         // lane (up is taller), double-click for the default.
         SplitHandle {
-            visible: roll.hasClip
+            visible: roll.hasInstrument
             enabled: page.visible
             // The roll draws the lane's edge itself.
             lineVisible: false
@@ -426,11 +486,11 @@ Kirigami.Page {
             y: roll.y + roll.height - roll.lanesHeight
             width: roll.keyboardWidth
             height: roll.lanesHeight
-            visible: roll.hasClip && roll.lanesHeight > 0
+            visible: roll.hasInstrument && roll.lanesHeight > 0
             clip: true
 
             Repeater {
-                model: roll.hasClip ? roll.lanes : []
+                model: roll.hasInstrument ? roll.lanes : []
 
                 QQC2.Label {
                     // One lane, as the `lanes` role of Tracks describes it.
@@ -460,7 +520,7 @@ Kirigami.Page {
         // Two-finger zoom on touch screens.
         PinchHandler {
             target: null
-            enabled: page.visible && roll.hasClip
+            enabled: page.visible && roll.hasInstrument
             property real last: 1
             onActiveChanged: last = 1
             onActiveScaleChanged: {
@@ -472,10 +532,15 @@ Kirigami.Page {
         Kirigami.PlaceholderMessage {
             anchors.centerIn: roll
             width: roll.width - Kirigami.Units.gridUnit * 4
-            visible: !roll.hasClip
+            visible: !roll.hasInstrument
             icon.name: "audio-midi"
-            text: i18nc("@info:placeholder", "No clip selected")
-            explanation: i18nc("@info:placeholder", "Double-click a MIDI clip in the Arrange view to edit its notes here.")
+            text: i18nc("@info:placeholder", "No instrument yet")
+            explanation: i18nc("@info:placeholder", "Notes belong to an instrument track. Add one to write notes here.")
+            helpfulAction: Kirigami.Action {
+                text: i18nc("@action:button", "Add Instrument Track")
+                icon.name: "list-add"
+                onTriggered: page.instrumentWanted()
+            }
         }
 
         QQC2.ScrollBar {
@@ -487,7 +552,7 @@ Kirigami.Page {
             }
             orientation: Qt.Horizontal
             policy: QQC2.ScrollBar.AlwaysOn
-            visible: roll.hasClip
+            visible: roll.hasInstrument
             // Scroll a generous 64 bars past the left edge.
             readonly property real span: Math.max(roll.width, roll.scrollX + roll.width * 4)
             size: Math.min(1, roll.width / span)
@@ -506,7 +571,7 @@ Kirigami.Page {
             }
             orientation: Qt.Vertical
             policy: QQC2.ScrollBar.AsNeeded
-            visible: roll.hasClip
+            visible: roll.hasInstrument
             readonly property real rows: Math.max(1, roll.height - roll.rulerHeight - roll.velocityHeight - roll.lanesHeight)
             size: roll.contentHeight > rows ? rows / roll.contentHeight : 1
             position: roll.contentHeight > 0 ? roll.scrollY / roll.contentHeight : 0
@@ -527,8 +592,9 @@ Kirigami.Page {
         QQC2.MenuItem { action: page.editActions[4] }
         QQC2.MenuItem { action: page.editActions[5] }
         QQC2.MenuItem { action: page.editActions[8] }
+        QQC2.MenuItem { action: page.editActions[13] }
         QQC2.MenuSeparator {}
-        QQC2.MenuItem { action: page.editActions[16] }
         QQC2.MenuItem { action: page.editActions[17] }
+        QQC2.MenuItem { action: page.editActions[18] }
     }
 }
