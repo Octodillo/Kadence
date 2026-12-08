@@ -24,6 +24,7 @@ impl EditNote for Note {
             key: self.key,
             channel: self.channel,
             velocity: self.velocity,
+            muted: self.muted,
         }
     }
 
@@ -33,6 +34,7 @@ impl EditNote for Note {
         self.key = d.key;
         self.channel = d.channel;
         self.velocity = d.velocity;
+        self.muted = d.muted;
     }
 }
 

@@ -357,6 +357,11 @@ pub fn scale_velocity<N: EditNote>(notes: &mut [N], factor: f64) {
     update(notes, |d| d.velocity = clamp_velocity(d.velocity * factor));
 }
 
+/// Mutes the notes, or lets them play again.
+pub fn set_muted<N: EditNote>(notes: &mut [N], muted: bool) {
+    update(notes, |d| d.muted = muted);
+}
+
 // ---------------------------------------------------------------------------
 // Humanize
 

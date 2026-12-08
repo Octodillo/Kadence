@@ -4,10 +4,9 @@ use daw_arrange::{Button, Env, Input, Outcome, PointShape, Pointer, Prim, Snap, 
 use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
 use daw_midi::NoteData;
 use daw_midi::model::new_note;
-use daw_model::commands::{AddClip, AddLane, AddTrack};
+use daw_model::commands::{AddLane, AddTrack};
 use daw_model::{
-    AutomationLane, AutomationPoint, AutomationTarget, Clip, ClipContent, Document, LaneId,
-    MidiClip, Project, Track, TrackKind,
+    AutomationLane, AutomationPoint, AutomationTarget, Document, LaneId, Project, Track, TrackKind,
 };
 use daw_pianoroll::{Area, PianoRoll};
 
@@ -21,22 +20,14 @@ struct Rig {
 }
 
 impl Rig {
-    /// A clip with one note on a track with a pan lane and a volume lane,
+    /// An instrument track with one note, a pan lane and a volume lane,
     /// tick 0 at the keyboard's edge, snapping off.
     fn new() -> Self {
         let mut doc = Document::new(Project::new("t"));
-        let track = Track::new(TrackKind::Instrument, "keys");
+        let mut track = Track::new(TrackKind::Instrument, "keys");
+        track.notes = vec![new_note(NoteData::new(0, Q, 60, 0.8))];
         let tid = track.id;
         doc.execute(AddTrack::new(0, track)).unwrap();
-        let note = new_note(NoteData::new(0, Q, 60, 0.8));
-        let clip = Clip::new(
-            "part",
-            TickTime(0),
-            TickTime(4 * Q),
-            ClipContent::Midi(MidiClip { notes: vec![note] }),
-        );
-        let cid = clip.id;
-        doc.execute(AddClip::new(tid, clip)).unwrap();
         let pan = AutomationLane::new(AutomationTarget::Pan);
         let id = pan.id;
         doc.execute(AddLane {
@@ -53,7 +44,7 @@ impl Rig {
         let mut pr = PianoRoll::new();
         pr.snap = Snap::Off;
         pr.resize(800.0, 600.0);
-        pr.open(doc.project(), cid);
+        pr.open(doc.project(), tid, TickTime(0));
         pr.sync(doc.project());
         pr.view.scroll_x = 0.0;
         Self {

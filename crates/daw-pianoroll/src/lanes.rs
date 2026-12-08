@@ -1,6 +1,6 @@
 //! Automation lanes under the piano roll.
 //!
-//! The open clip's track's lanes show in rows under the velocity lane, one
+//! The current instrument's lanes show in rows under the velocity lane, one
 //! row per lane in the track's order, while [`PianoRoll::lanes_shown`] is
 //! on. They are edited the same way as under the track in the arrange
 //! view, by the shared [`LaneEditor`](daw_arrange::LaneEditor): the piano
@@ -28,7 +28,7 @@ impl PianoRoll {
     // -----------------------------------------------------------------------
     // Geometry
 
-    /// Lanes on the open clip's track, as of the last
+    /// Lanes on the current instrument, as of the last
     /// [`sync`](Self::sync).
     pub fn lane_count(&self) -> usize {
         self.lane_count
@@ -61,7 +61,7 @@ impl PianoRoll {
         )
     }
 
-    /// The row of the open clip's track's lane `index`.
+    /// The row of the current instrument's lane `index`.
     pub fn lane_rect(&self, index: usize) -> Rect {
         let r = self.lanes_rect();
         Rect::new(
@@ -72,12 +72,12 @@ impl PianoRoll {
         )
     }
 
-    /// The track whose lanes show: the open clip's.
+    /// The track whose lanes show: the current instrument's.
     pub(crate) fn lane_track<'a>(&self, project: &'a Project) -> Option<&'a Track> {
         project.track(self.track(project)?).map(|t| &**t)
     }
 
-    /// The open clip's track's row in the project, which names it to the
+    /// The current instrument's row in the project, which names it to the
     /// app.
     pub fn track_row(&self, project: &Project) -> Option<usize> {
         let track = self.track(project)?;
@@ -136,7 +136,7 @@ impl PianoRoll {
     }
 
     /// Drops a point selection on a lane that no longer shows (hidden, or
-    /// not on the open clip's track), so Delete can't remove points no one
+    /// not on the current instrument), so Delete can't remove points no one
     /// sees.
     pub(crate) fn forget_hidden_points(&mut self, project: &Project) {
         if let Some(lane) = self.lanes.selected_lane()

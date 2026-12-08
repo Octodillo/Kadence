@@ -36,25 +36,14 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         }
     }
 
-    // Where new notes cannot go is dimmed.
-    if let Some(l) = current {
-        let x0 = n.x + pr.view.tick_to_x(l.origin);
-        let x1 = n.x + pr.view.tick_to_x(l.end());
-        let shade = pal.text.with_alpha(0.06);
-        s.rect(Rect::new(n.x, n.y, (x0 - n.x).max(0.0), n.h), shade);
-        s.rect(
-            Rect::new(x1.max(n.x), n.y, (n.right() - x1).max(0.0), n.h),
-            shade,
-        );
-    }
-
     let timeline = pr.timeline(&meter);
     timeline.grid_lines(&mut s, n.y, vel.bottom());
 
-    // Notes, layer over layer, selected ones in the highlight colour.
-    // Velocity sets opacity.
+    // Notes, layer over layer, selected ones in the highlight colour and
+    // muted ones greyed. Velocity sets opacity.
+    let shown = pr.view.visible(n.w);
     for l in &layers {
-        for note in l.notes {
+        for note in l.starting_before(shown.end) {
             let d = l.in_song(note);
             if !rows.contains(&d.key) {
                 continue;
@@ -67,12 +56,15 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
             }
             let r = Rect::new(r.x, r.y + 0.5, r.w.max(2.0), r.h - 1.0);
             let selected = pr.selection.contains(&note.id);
-            let base = if selected {
-                pal.highlight
-            } else {
-                pal.highlight.mix(pal.text, 0.35)
+            let base = match (selected, d.muted) {
+                (true, _) => pal.highlight,
+                (false, true) => pal.disabled_text,
+                (false, false) => pal.highlight.mix(pal.text, 0.35),
             };
-            let fill = pal.background.mix(base, 0.45 + 0.55 * d.velocity);
+            let strength = if d.muted { 0.25 } else { 1.0 };
+            let fill = pal
+                .background
+                .mix(base, (0.45 + 0.55 * d.velocity) * strength);
             let stroke = if selected {
                 pal.text
             } else {
@@ -138,7 +130,7 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         s.push(Prim::PushClip(vel));
         for (l, note) in layers
             .iter()
-            .flat_map(|l| l.notes.iter().map(move |n| (l, n)))
+            .flat_map(|l| l.starting_before(shown.end).iter().map(move |n| (l, n)))
         {
             let d = l.in_song(note);
             let x = n.x + v.note_rect(&d).x;
@@ -147,10 +139,10 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
             }
             let top = top + lane.velocity_to_y(d.velocity);
             let selected = pr.selection.contains(&note.id);
-            let c = if selected {
-                pal.highlight
-            } else {
-                pal.text.with_alpha(0.55)
+            let c = match (selected, d.muted) {
+                (true, _) => pal.highlight,
+                (false, true) => pal.disabled_text.with_alpha(0.55),
+                (false, false) => pal.text.with_alpha(0.55),
             };
             s.vline(x + 0.5, top, vel.bottom(), c, 2.0);
             s.rect(Rect::new(x - 2.0, top - 2.0, 5.0, 5.0), c);

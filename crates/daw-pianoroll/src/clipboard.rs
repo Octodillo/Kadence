@@ -1,18 +1,18 @@
-//! Copy, cut and paste in the piano roll: the notes of the open clip, and
-//! the automation points of the lanes under them.
+//! Copy, cut and paste in the piano roll: the notes shown, and the
+//! automation points of the lanes under them.
 //!
 //! As in the arrange view (see `daw_arrange::clipboard`), the front end
 //! keeps the [`Clipboard`] between a copy and a paste, the selected points
 //! come before the selected notes, and each of these is one undo step.
 //! Pasted notes start at a time on the project's timeline, usually the
-//! playhead, which must be inside the open clip.
+//! playhead, and go to the current instrument.
 
 use daw_arrange::Outcome;
 use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome};
 use daw_core::time::TickTime;
 use daw_midi::model as glue;
 use daw_model::clipboard::{Clipboard, Content};
-use daw_model::{Document, Note, Project};
+use daw_model::{Document, Project};
 
 use crate::PianoRoll;
 use crate::layer::{Layer, Placed};
@@ -56,8 +56,8 @@ impl PianoRoll {
     ) -> Result<(), PasteRefusal> {
         match clipboard.content() {
             Content::Clips(_) => return Err(PasteRefusal::NotForThisView),
-            Content::Notes(notes) => {
-                self.note_place(project, notes, at)?;
+            Content::Notes(_) => {
+                self.note_place(project)?;
             }
             Content::Points(_) => {
                 self.lanes
@@ -68,12 +68,11 @@ impl PianoRoll {
     }
 
     /// Pastes `clipboard` with its earliest item at `at` on the timeline
-    /// (the playhead) and selects what was pasted: notes into the open
-    /// clip, points onto the lane last worked on. Notes that would start
-    /// after the clip's end are left out, as none can be drawn there;
-    /// notes land beside any already there, as drawn ones do. The
-    /// outcome's `locate` is where a paste that follows this one belongs:
-    /// the end of the pasted notes, or of the clip if they ring past it.
+    /// (the playhead) and selects what was pasted: notes onto the current
+    /// instrument, points onto the lane last worked on. Notes land beside
+    /// any already there, as drawn ones do. The outcome's `locate` is
+    /// where a paste that follows this one belongs: the end of the pasted
+    /// notes.
     pub fn paste(
         &mut self,
         doc: &mut Document,
@@ -85,13 +84,13 @@ impl PianoRoll {
         match clipboard.content() {
             Content::Clips(_) => Err(PasteRefusal::NotForThisView),
             Content::Notes(notes) => {
-                let (home, fitting, rel) = self.note_place(doc.project(), notes, at)?;
-                let (origin, length) = (home.origin, home.length);
-                let end = fitting.iter().map(|n| n.start.0 + n.length.0).max();
-                let next = (rel.0.saturating_add(end.unwrap_or(0))).min(length.0);
-                let (edit, ids) = glue::paste_notes(home.home, fitting, rel).unzip();
+                let home = self.note_place(doc.project())?;
+                let end = notes.iter().map(|n| n.start.0 + n.length.0).max();
+                let next = at.0.saturating_add(end.unwrap_or(0));
+                let rel = home.home_time(at);
+                let (edit, ids) = glue::paste_notes(home.home, notes, rel).unzip();
                 let o = self.add_notes(doc, edit, ids.unwrap_or_default());
-                let o = paste_outcome(o, TickTime(origin.0 + next))?;
+                let o = paste_outcome(o, TickTime(next))?;
                 // Notes and points aren't selected together.
                 self.lanes.clear_selection();
                 Ok(o)
@@ -111,22 +110,8 @@ impl PianoRoll {
         }
     }
 
-    /// Where notes pasted at `at` on the timeline go: the layer that takes
-    /// new notes, those of `notes` that start inside its home, and `at` as
-    /// a time in that home.
-    fn note_place<'p, 'a>(
-        &self,
-        project: &'p Project,
-        notes: &'a [Note],
-        at: TickTime,
-    ) -> Result<(Layer<'p>, &'a [Note], TickTime), PasteRefusal> {
-        let home = self.current(project).ok_or(PasteRefusal::NoClipOpen)?;
-        let rel = home.home_time(at);
-        if !(0..home.length.0).contains(&rel.0) {
-            return Err(PasteRefusal::OutsideClip);
-        }
-        // Sorted by start, and the first starts at 0, so at least it fits.
-        let fitting = notes.partition_point(|n| n.start.0 < home.length.0 - rel.0);
-        Ok((home, &notes[..fitting], rel))
+    /// Where pasted notes go: the layer that takes new notes.
+    fn note_place<'p>(&self, project: &'p Project) -> Result<Layer<'p>, PasteRefusal> {
+        self.current(project).ok_or(PasteRefusal::NoInstrument)
     }
 }

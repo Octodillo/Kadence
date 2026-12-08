@@ -92,20 +92,23 @@ impl PianoRoll {
         self.grid_view().visible_keys(self.notes_rect().h)
     }
 
-    /// Scrolls to the start of the layer that takes new notes and fits the
-    /// key range of every layer's notes, shrinking the rows if they do not
+    /// Scrolls to the song position a fit is pending for and fits the key
+    /// range of every layer's notes, shrinking the rows if they do not
     /// fit. Waits for a size if there is none yet.
     pub(crate) fn fit(&mut self, project: &Project) {
-        let Some(current) = self.current(project) else {
-            self.fit_pending = false;
+        let Some(at) = self.fit_pending else {
             return;
         };
+        let layers = self.layers(project);
+        if layers.is_empty() {
+            self.fit_pending = None;
+            return;
+        }
         let h = self.notes_rect().h;
         if !self.sized || h <= 0.0 || self.width <= self.keyboard_width {
             return;
         }
-        self.fit_pending = false;
-        let layers = self.layers(project);
+        self.fit_pending = None;
         let keys = layers.iter().flat_map(|l| l.notes).map(|n| n.key);
         let (lo, hi) = match (keys.clone().min(), keys.max()) {
             (Some(lo), Some(hi)) => (f64::from(lo), f64::from(hi)),
@@ -116,8 +119,8 @@ impl PianoRoll {
         self.key_height = DEFAULT_KEY_HEIGHT
             .min(h / needed)
             .clamp(MIN_KEY_HEIGHT, MAX_KEY_HEIGHT);
-        // A little room before the start.
-        self.view.scroll_x = (current.origin.0 as f64 * self.view.px_per_tick() - 16.0).max(0.0);
+        // A little room before it.
+        self.view.scroll_x = (at.0 as f64 * self.view.px_per_tick() - 16.0).max(0.0);
         let center = (lo + hi) / 2.0;
         let rows = h / self.key_height;
         self.scroll_y = ((127.5 - center) - rows / 2.0) * self.key_height;
@@ -132,11 +135,9 @@ impl PianoRoll {
         self.clamp_scroll();
     }
 
-    /// Finishes fitting a clip that was opened before the item had a size.
+    /// Finishes a fit that was asked for before the item had a size.
     pub fn fit_if_pending(&mut self, project: &Project) {
-        if self.fit_pending {
-            self.fit(project);
-        }
+        self.fit(project);
     }
 
     /// Mouse wheel or touchpad scroll, as in the arrange view: Ctrl zooms

@@ -2,7 +2,8 @@
 //!
 //! The roll's grid, ruler and pointer work in song ticks. Notes are stored
 //! timed from their home's start, so a [`Layer`] pairs one home's notes
-//! with where that home sits in the song. Drawing and hit-testing go over
+//! with where that home sits in the song (a track's own notes are timed
+//! from the start of the song). Drawing and hit-testing go over
 //! every layer, bottom first; edits become commands on each note's own home.
 //!
 //! Two views of a note are used, each for what it is true of. Where a note
@@ -18,7 +19,7 @@ use daw_core::time::TickTime;
 use daw_midi::edit::Snap;
 use daw_midi::grid::{Grid, Meter};
 use daw_midi::{EditNote, NoteData};
-use daw_model::{Clip, ClipContent, Note, NoteHome, NoteUid, TrackId};
+use daw_model::{Note, NoteHome, NoteUid, Track, TrackId};
 
 /// One home's notes, placed on the song timeline.
 #[derive(Copy, Clone, Debug)]
@@ -28,25 +29,20 @@ pub(crate) struct Layer<'a> {
     pub track: TrackId,
     /// The song position the home's notes are timed from.
     pub origin: TickTime,
-    /// How long the home is: its notes start within `0..length`.
-    pub length: TickTime,
     /// The stored notes, timed from `origin`.
     pub notes: &'a [Note],
 }
 
 impl<'a> Layer<'a> {
-    /// The layer of a MIDI clip on `track`; `None` for an audio clip.
-    pub fn of_clip(track: TrackId, clip: &'a Clip) -> Option<Self> {
-        match &clip.content {
-            ClipContent::Midi(m) => Some(Self {
-                home: NoteHome::Clip(clip.id),
-                track,
-                origin: clip.start,
-                length: clip.length,
-                notes: &m.notes,
-            }),
-            ClipContent::Audio(_) => None,
-        }
+    /// The layer of an instrument track's own notes, which are timed from
+    /// the start of the song; `None` for a track that holds no notes.
+    pub fn of_track(track: &'a Track) -> Option<Self> {
+        track.kind.takes_notes().then_some(Self {
+            home: NoteHome::Track(track.id),
+            track: track.id,
+            origin: TickTime(0),
+            notes: &track.notes,
+        })
     }
 
     /// A stored note's data at its song position.
@@ -65,14 +61,16 @@ impl<'a> Layer<'a> {
         TickTime(t.0 - self.origin.0)
     }
 
-    /// The song position the home ends at.
-    pub fn end(&self) -> TickTime {
-        TickTime(self.origin.0 + self.length.0)
-    }
-
     /// The grid as the home's notes see it.
     pub fn snap<'g>(&self, grid: &'g Grid, meter: &'g Meter) -> Snap<'g> {
         Snap::new(grid, meter, self.origin)
+    }
+
+    /// The stored notes that start before the song position `t`: a home
+    /// keeps its notes sorted by start, so the rest come after it too.
+    pub fn starting_before(&self, t: TickTime) -> &'a [Note] {
+        let before = self.home_time(t);
+        &self.notes[..self.notes.partition_point(|n| n.start < before)]
     }
 
     pub fn note(&self, id: NoteUid) -> Option<&'a Note> {
@@ -170,17 +168,14 @@ pub(crate) fn homes(notes: &[Placed]) -> Vec<NoteHome> {
 #[cfg(test)]
 mod tests {
     use daw_core::time::PPQ;
-    use daw_model::MidiClip;
+    use daw_model::TrackKind;
 
     use super::*;
 
-    fn clip(start: i64, notes: Vec<Note>) -> Clip {
-        Clip::new(
-            "part",
-            TickTime(start),
-            TickTime(4 * PPQ),
-            ClipContent::Midi(MidiClip { notes }),
-        )
+    fn track(notes: Vec<Note>) -> Track {
+        let mut track = Track::new(TrackKind::Instrument, "keys");
+        track.notes = notes;
+        track
     }
 
     fn note(start: i64, key: u8) -> Note {
@@ -188,34 +183,30 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_places_its_notes_in_the_song() {
-        let c = clip(PPQ, vec![note(0, 60), note(50, 62)]);
-        let layer = Layer::of_clip(TrackId::new(), &c).unwrap();
+    fn a_track_layer_holds_its_notes_at_their_song_positions() {
+        let t = track(vec![note(PPQ, 60), note(PPQ + 50, 62)]);
+        let layer = Layer::of_track(&t).unwrap();
         let starts: Vec<i64> = layer.song_notes().map(|d| d.start.0).collect();
         assert_eq!(starts, [PPQ, PPQ + 50]);
-        assert_eq!(layer.home_time(TickTime(PPQ + 50)), TickTime(50));
-        assert_eq!(layer.end(), TickTime(5 * PPQ));
-        assert_eq!(layer.ids(|n| n.key == 62), [c_notes(&c)[1].id]);
+        assert_eq!(layer.home_time(TickTime(PPQ + 50)), TickTime(PPQ + 50));
+        assert_eq!(layer.ids(|n| n.key == 62), [t.notes[1].id]);
+        assert_eq!(layer.starting_before(TickTime(PPQ + 50)).len(), 1);
+        assert_eq!(layer.starting_before(TickTime(PPQ + 51)).len(), 2);
+        assert!(Layer::of_track(&Track::new(TrackKind::Audio, "vocals")).is_none());
     }
 
-    fn c_notes(c: &Clip) -> &[Note] {
-        match &c.content {
-            ClipContent::Midi(m) => &m.notes,
-            ClipContent::Audio(_) => &[],
+    /// A layer whose home starts later in the song, as a region's will.
+    fn layer_at(origin: i64, t: &Track) -> Layer<'_> {
+        Layer {
+            origin: TickTime(origin),
+            ..Layer::of_track(t).unwrap()
         }
     }
 
     #[test]
     fn a_placed_note_is_edited_in_song_time_and_kept_as_stored() {
-        let (a, b) = (
-            clip(PPQ, vec![note(10, 60)]),
-            clip(8 * PPQ, vec![note(20, 72)]),
-        );
-        let track = TrackId::new();
-        let layers = [
-            Layer::of_clip(track, &a).unwrap(),
-            Layer::of_clip(track, &b).unwrap(),
-        ];
+        let (a, b) = (track(vec![note(10, 60)]), track(vec![note(20, 72)]));
+        let layers = [layer_at(PPQ, &a), layer_at(8 * PPQ, &b)];
         let mut notes = placed(&layers, |_| true);
         assert_eq!(notes[1].data().start, TickTime(8 * PPQ + 20));
 
@@ -227,8 +218,8 @@ mod tests {
         assert_eq!(notes[1].clone().into_song_note().start.0, 9 * PPQ + 20);
 
         assert_eq!(homes(&notes), [layers[0].home, layers[1].home]);
-        assert_eq!(stored_in(&notes, layers[0].home), [c_notes(&a)[0].clone()]);
-        let id = c_notes(&b)[0].id;
+        assert_eq!(stored_in(&notes, layers[0].home), [a.notes[0].clone()]);
+        let id = b.notes[0].id;
         assert_eq!(
             find(&layers, id).map(|(l, n)| (l.home, n.key)),
             Some((layers[1].home, 72))

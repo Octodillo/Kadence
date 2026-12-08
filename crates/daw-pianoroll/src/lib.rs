@@ -1,7 +1,8 @@
 //! The piano roll, without a toolkit.
 //!
-//! [`PianoRoll`] holds the editor state for one MIDI clip (zoom, scroll,
-//! selection, the gesture in progress), turns pointer input and menu actions
+//! [`PianoRoll`] holds the editor state for the notes of the song (zoom,
+//! scroll, selection, the gesture in progress, the instrument that takes
+//! new notes), turns pointer input and menu actions
 //! into `daw-model` commands on a [`Document`], and produces a
 //! [`Scene`] that a front end paints, the same display list the arrange view
 //! uses.
@@ -14,8 +15,8 @@
 //! bottom.
 //!
 //! The grid and the pointer work in song ticks. The notes shown are a list
-//! of layers (see `layer.rs`), each one home's notes placed in the song; for now
-//! there is one, the open clip's.
+//! of layers (see `layer.rs`), each one home's notes placed in the song; for
+//! now there is one, the current instrument's, along the whole song.
 //!
 //! Gestures, with the same modifiers as the arrange view:
 //! - click a note to select only it, Ctrl+click toggles it, Shift+click
@@ -28,8 +29,8 @@
 //!   double-click a note to delete it;
 //! - click a key to select every note on it (Shift adds, Ctrl toggles);
 //! - drag in the velocity lane to draw velocities;
-//! - edit the clip's track's automation lanes under it, as in the arrange
-//!   view (see [`lanes`]);
+//! - edit the current instrument's automation lanes under its notes, as
+//!   in the arrange view (see [`lanes`]);
 //! - click the ruler to move the playhead.
 //!
 //! Pressing a key or a note, holding a new note, and dragging a note up or
@@ -52,11 +53,12 @@ use daw_arrange::{
     Env, Input, LaneEditor, Outcome, Palette, ParamCatalog, Reach, Scene, Snap, Surface,
     TimelineView,
 };
+use daw_core::time::TickTime;
 use daw_midi::grid::{Grid, Meter};
 use daw_midi::model as glue;
 use daw_midi::player::Preview;
 use daw_midi::{EditNote, NoteData};
-use daw_model::{Clip, ClipContent, ClipId, Document, Note, NoteHome, NoteUid, Project, TrackId};
+use daw_model::{Document, Note, NoteHome, NoteUid, Project, Track, TrackId};
 
 use crate::gestures::Gesture;
 use crate::layer::{Layer, Placed};
@@ -64,7 +66,7 @@ use crate::layer::{Layer, Placed};
 /// Smallest and largest key row height in logical pixels.
 pub const MIN_KEY_HEIGHT: f64 = 6.0;
 pub const MAX_KEY_HEIGHT: f64 = 48.0;
-/// Row height a clip opens at when its notes fit.
+/// Row height the roll opens at when the notes fit.
 pub const DEFAULT_KEY_HEIGHT: f64 = 14.0;
 
 /// Which part of the item a point is in.
@@ -82,8 +84,10 @@ pub enum Area {
 /// The piano roll's state. See the crate docs.
 #[derive(Clone, Debug)]
 pub struct PianoRoll {
-    /// The clip being edited.
-    pub clip: Option<ClipId>,
+    /// The current instrument: the instrument track whose notes show and
+    /// that takes new notes. [`sync`](Self::sync) moves it to another
+    /// when it is gone.
+    pub instrument: Option<TrackId>,
     pub view: TimelineView,
     /// Pixels from the top of key 127's row to the top of the note grid.
     pub scroll_y: f64,
@@ -96,8 +100,8 @@ pub struct PianoRoll {
     pub palette: Palette,
     pub snap: Snap,
     pub selection: BTreeSet<NoteUid>,
-    /// Notes of a take being recorded into the open clip, drawn over
-    /// the clip's own notes. Set by the front end.
+    /// Notes of a take being recorded onto the current instrument, drawn
+    /// over its own notes. Set by the front end.
     pub live: Vec<NoteData>,
     /// How far the pointer in use reaches for note ends and automation
     /// points: set it for a finger before its press.
@@ -116,7 +120,7 @@ pub struct PianoRoll {
     pub params: Option<Arc<dyn ParamCatalog>>,
     /// The selected points and the drag on the lanes.
     pub lanes: LaneEditor,
-    /// Lanes on the open clip's track, as of the last [`sync`](Self::sync).
+    /// Lanes on the current instrument, as of the last [`sync`](Self::sync).
     lane_count: usize,
     /// A right press on a lane asked for the point menu; `true` on a point.
     lane_menu_requested: Option<bool>,
@@ -124,8 +128,9 @@ pub struct PianoRoll {
     /// The note the pointer is sounding, if any.
     audition: Option<Preview>,
     menu_requested: bool,
-    /// Fit the view to the clip's notes once the item has a size.
-    fit_pending: bool,
+    /// Fit the view to the notes once the item has a size, with this song
+    /// position at the left.
+    fit_pending: Option<TickTime>,
     /// Whether `resize` has given the real item size yet.
     sized: bool,
 }
@@ -154,7 +159,7 @@ fn outcome_document() -> Outcome {
 impl PianoRoll {
     pub fn new() -> Self {
         Self {
-            clip: None,
+            instrument: None,
             view: TimelineView {
                 px_per_beat: 96.0,
                 scroll_x: 0.0,
@@ -180,7 +185,7 @@ impl PianoRoll {
             lane_menu_requested: None,
             gesture: None,
             audition: None,
-            fit_pending: false,
+            fit_pending: None,
             sized: false,
             live: Vec::new(),
             reach: Reach::MOUSE,
@@ -188,23 +193,21 @@ impl PianoRoll {
         }
     }
 
-    /// The open clip and its track, while it exists.
-    fn open_clip<'a>(&self, project: &'a Project) -> Option<(TrackId, &'a Clip)> {
-        let (track, index) = project.clip_location(self.clip?)?;
-        Some((track, project.track(track)?.clips.get(index)?))
+    /// The current instrument's track, while it exists.
+    fn instrument_track<'a>(&self, project: &'a Project) -> Option<&'a Track> {
+        let track = project.track(self.instrument?)?;
+        track.kind.takes_notes().then_some(&**track)
     }
 
-    /// The note layers, bottom first: for now the open clip's, while it is
-    /// a MIDI clip.
+    /// The note layers, bottom first: for now the current instrument's.
     pub(crate) fn layers<'a>(&self, project: &'a Project) -> Vec<Layer<'a>> {
-        let open = self.open_clip(project);
-        let layer = open.and_then(|(track, clip)| Layer::of_clip(track, clip));
+        let layer = self.instrument_track(project).and_then(Layer::of_track);
         layer.into_iter().collect()
     }
 
     /// The one of `layers` that new notes go to.
     pub(crate) fn current_of<'l, 'a>(&self, layers: &'l [Layer<'a>]) -> Option<&'l Layer<'a>> {
-        let home = NoteHome::Clip(self.clip?);
+        let home = NoteHome::Track(self.instrument?);
         layers.iter().find(|l| l.home == home)
     }
 
@@ -213,32 +216,40 @@ impl PianoRoll {
         self.current_of(&self.layers(project)).copied()
     }
 
-    /// Whether a MIDI clip is open and still exists.
-    pub fn has_clip(&self, project: &Project) -> bool {
-        self.current(project).is_some()
-    }
-
-    /// The open clip's name, for the page title.
-    pub fn clip_name(&self, project: &Project) -> Option<String> {
-        let (_, clip) = self.open_clip(project)?;
-        matches!(clip.content, ClipContent::Midi(_)).then(|| clip.name.clone())
-    }
-
-    /// The track of the open clip, while it is a MIDI clip that exists.
+    /// The current instrument's track, while there is one: the track that
+    /// plays the notes drawn here, and whose automation lanes show.
     pub fn track(&self, project: &Project) -> Option<TrackId> {
         self.current(project).map(|l| l.track)
     }
 
-    /// Opens `clip` for editing, scrolled to its start and its notes.
-    pub fn open(&mut self, project: &Project, clip: ClipId) {
-        self.clip = Some(clip);
+    /// The current instrument's name, for the page title.
+    pub fn instrument_name(&self, project: &Project) -> Option<String> {
+        self.instrument_track(project).map(|t| t.name.clone())
+    }
+
+    /// Makes `track` the current instrument, keeping the view where it is.
+    /// The selection goes: it was of another instrument's notes. Does
+    /// nothing for a track that holds no notes, or the current one.
+    pub fn show(&mut self, project: &Project, track: TrackId) {
+        let takes_notes = project.track(track).is_some_and(|t| t.kind.takes_notes());
+        if !takes_notes || self.instrument == Some(track) {
+            return;
+        }
+        self.instrument = Some(track);
         self.selection.clear();
         self.lanes.clear_selection();
         self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
         self.gesture = None;
         self.audition = None;
         self.live.clear();
-        self.fit_pending = true;
+    }
+
+    /// Opens the notes of the instrument `track` for editing: makes it the
+    /// current instrument, puts the song position `at` at the left and
+    /// fits the keys to the notes.
+    pub fn open(&mut self, project: &Project, track: TrackId, at: TickTime) {
+        self.show(project, track);
+        self.fit_pending = Some(at);
         self.fit(project);
     }
 
@@ -251,11 +262,21 @@ impl PianoRoll {
         self.snap.grid(self.view.px_per_tick())
     }
 
-    /// Drops selected IDs whose notes are gone (after an undo, a glue or a
-    /// deleted clip) and points whose lane changed, and counts the lane
-    /// rows. The front end calls it before reading the selection or the
-    /// layout.
+    /// Brings the state in line with `project`: when the current
+    /// instrument is gone (or there was none) the first instrument track
+    /// takes its place; selected IDs whose notes are gone (after an undo, a
+    /// glue or a deleted track) and points whose lane changed are dropped;
+    /// and the lane rows are counted. The front end calls it before reading
+    /// the selection or the layout.
     pub fn sync(&mut self, project: &Project) {
+        if self.instrument_track(project).is_none() {
+            let first = project.tracks.iter().find(|t| t.kind.takes_notes());
+            self.instrument = None;
+            match first {
+                Some(track) => self.show(project, track.id),
+                None => self.selection.clear(),
+            }
+        }
         if !self.selection.is_empty() {
             let ids = layer::note_ids(&self.layers(project));
             self.selection.retain(|s| ids.contains(s));
@@ -271,8 +292,8 @@ impl PianoRoll {
         layer::placed(&self.layers(project), |n| self.selection.contains(&n.id))
     }
 
-    /// The stored notes of the layer that takes new notes (the open clip's,
-    /// timed from its start), for tests and the front end.
+    /// The stored notes of the layer that takes new notes (the current
+    /// instrument's, at their song positions), for tests and the front end.
     pub fn notes<'a>(&self, project: &'a Project) -> &'a [Note] {
         self.current(project).map_or(&[], |l| l.notes)
     }

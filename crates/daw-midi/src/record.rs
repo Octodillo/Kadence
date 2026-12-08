@@ -248,6 +248,7 @@ pub fn take_notes(
                 key: n.key.min(127),
                 channel: n.channel.min(15),
                 velocity: n.velocity.clamp(0.0, 1.0) as f64,
+                muted: false,
             })
         })
         .collect()

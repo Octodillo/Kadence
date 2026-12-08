@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Rect, Refusal};
+use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Rect};
 use daw_core::time::TickTime;
 use daw_midi::EditNote;
 use daw_midi::edit::Snap as NoteSnap;
@@ -562,8 +562,8 @@ impl PianoRoll {
             self.new_length,
             self.new_velocity,
         );
-        let Some(note) = note.map(glue::new_note).filter(|n| n.start < target.length) else {
-            return Outcome::refused(Refusal::NoteOutsideClip);
+        let Some(note) = note.map(glue::new_note) else {
+            return Outcome::default();
         };
         // A bare `AddNotes`, which takes in the resize that may follow, so
         // the note and its length are one undo step.

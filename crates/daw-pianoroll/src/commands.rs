@@ -179,6 +179,22 @@ impl PianoRoll {
         })
     }
 
+    /// Mutes the selected notes, or, when every one of them is muted
+    /// already, lets them play again.
+    pub fn toggle_mute(&mut self, doc: &mut Document) -> Outcome {
+        let (label, mute) = match self.selection_muted(doc.project()) {
+            Some(true) => ("Unmute Notes", false),
+            _ => ("Mute Notes", true),
+        };
+        self.edit_selected(doc, label, |_, n| edit::set_muted(n, mute))
+    }
+
+    /// Whether every selected note is muted; `None` with no note selected.
+    pub fn selection_muted(&self, project: &Project) -> Option<bool> {
+        let selected = self.selected_in_song(project);
+        (!selected.is_empty()).then(|| selected.iter().all(|p| p.note.muted))
+    }
+
     pub fn legato(&mut self, doc: &mut Document) -> Outcome {
         self.edit_selected(doc, "Legato", |_, n| edit::legato(n))
     }

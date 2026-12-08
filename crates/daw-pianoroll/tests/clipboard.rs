@@ -1,16 +1,17 @@
-//! Copy, cut and paste in the piano roll: notes of the open clip and
-//! points of the lanes under them.
+//! Copy, cut and paste in the piano roll: notes of the current instrument
+//! and points of the lanes under them.
 
 use daw_arrange::{Outcome, PasteRefusal, Snap};
+use daw_core::time::SampleTime;
 use daw_core::time::{PPQ, TickTime};
 use daw_midi::NoteData;
 use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::clipboard::{Clipboard, Content};
-use daw_model::commands::{AddClip, AddLane, AddTrack};
+use daw_model::commands::{AddLane, AddTrack};
 use daw_model::{
-    AutomationLane, AutomationPoint, AutomationTarget, Clip, ClipContent, ClipId, Document, LaneId,
-    MidiClip, Note, NoteUid, Project, Track, TrackKind,
+    AutomationLane, AutomationPoint, AutomationTarget, Clip, Document, LaneId, Note, NoteUid,
+    Project, Track, TrackId, TrackKind,
 };
 use daw_pianoroll::PianoRoll;
 
@@ -19,33 +20,29 @@ const Q: i64 = PPQ;
 struct Rig {
     doc: Document,
     pr: PianoRoll,
-    /// The open clip, from beat 1 for four beats, and one after it.
-    clip: ClipId,
-    next: ClipId,
+    /// The current instrument, and another without notes.
+    keys: TrackId,
+    next: TrackId,
     pan: LaneId,
 }
 
 impl Rig {
-    /// The open clip holds `notes`; its track has a pan lane with `points`.
-    /// Sixteenth-note snapping.
+    /// The current instrument holds `notes`, timed from beat 1 of the song
+    /// as the tests count; it has a pan lane with `points`. Sixteenth-note
+    /// snapping.
     fn new(notes: &[NoteData], points: &[(i64, f64)]) -> Self {
         let mut doc = Document::new(Project::new("t"));
-        let track = Track::new(TrackKind::Instrument, "keys");
-        let tid = track.id;
-        doc.execute(AddTrack::new(0, track)).unwrap();
-        let mut ids = Vec::new();
-        for (start, notes) in [(Q, notes), (8 * Q, &[][..])] {
-            let mut notes: Vec<Note> = notes.iter().copied().map(new_note).collect();
-            notes.sort_by_key(|n| (n.start, n.key, n.id));
-            let clip = Clip::new(
-                "part",
-                TickTime(start),
-                TickTime(4 * Q),
-                ClipContent::Midi(MidiClip { notes }),
-            );
-            ids.push(clip.id);
-            doc.execute(AddClip::new(tid, clip)).unwrap();
+        let mut notes: Vec<Note> = notes.iter().copied().map(new_note).collect();
+        notes.sort_by_key(|n| (n.start, n.key, n.id));
+        for n in &mut notes {
+            n.start.0 += Q;
         }
+        let mut keys = Track::new(TrackKind::Instrument, "keys");
+        keys.notes = notes;
+        let next = Track::new(TrackKind::Instrument, "bass");
+        let (tid, next_id) = (keys.id, next.id);
+        doc.execute(AddTrack::new(0, keys)).unwrap();
+        doc.execute(AddTrack::new(1, next)).unwrap();
         let mut lane = AutomationLane::new(AutomationTarget::Pan);
         lane.points = points
             .iter()
@@ -57,30 +54,26 @@ impl Rig {
         let mut pr = PianoRoll::new();
         pr.snap = Snap::Fixed(Grid::note(16));
         pr.resize(800.0, 600.0);
-        pr.open(doc.project(), ids[0]);
+        pr.open(doc.project(), tid, TickTime(Q));
         pr.sync(doc.project());
         Self {
             doc,
             pr,
-            clip: ids[0],
-            next: ids[1],
+            keys: tid,
+            next: next_id,
             pan,
         }
     }
 
-    /// The notes of `clip` as (start, length, key), in the clip's order.
-    fn notes_of(&self, clip: ClipId) -> Vec<(i64, i64, u8)> {
-        let ClipContent::Midi(m) = &self.doc.project().clip(clip).unwrap().content else {
-            panic!("a MIDI clip");
-        };
-        m.notes
-            .iter()
-            .map(|n| (n.start.0, n.length.0, n.key))
-            .collect()
+    /// The notes of `track` as (start, length, key), in stored order, with
+    /// the start counted from beat 1.
+    fn notes_of(&self, track: TrackId) -> Vec<(i64, i64, u8)> {
+        let notes = self.doc.project().track(track).unwrap().notes.iter();
+        notes.map(|n| (n.start.0 - Q, n.length.0, n.key)).collect()
     }
 
     fn notes(&self) -> Vec<(i64, i64, u8)> {
-        self.notes_of(self.clip)
+        self.notes_of(self.keys)
     }
 
     fn ids(&self) -> Vec<NoteUid> {
@@ -118,7 +111,7 @@ fn two_notes() -> [NoteData; 2] {
 }
 
 #[test]
-fn copied_notes_paste_at_the_playhead_inside_the_clip() {
+fn copied_notes_paste_at_the_playhead() {
     let mut r = Rig::new(&two_notes(), &[]);
     r.select_all();
     let originals = r.ids();
@@ -161,36 +154,23 @@ fn copied_notes_paste_at_the_playhead_inside_the_clip() {
 }
 
 #[test]
-fn notes_paste_into_another_clip_and_through_the_system_clipboard() {
+fn notes_paste_onto_another_instrument_and_through_the_system_clipboard() {
     let mut r = Rig::new(&two_notes(), &[]);
     r.select_all();
     let copied = r.pr.copy(r.doc.project()).unwrap();
     let clipboard = Clipboard::from_json(&copied.to_json(None)).unwrap();
     assert_eq!(clipboard, copied);
 
-    r.pr.open(r.doc.project(), r.next);
-    // The other clip starts at beat 8.
-    r.paste(&clipboard, 9 * Q).unwrap();
-    assert_eq!(r.notes_of(r.next), [(Q, Q / 2, 60), (Q + Q / 2, Q / 4, 64)]);
-    assert_eq!(r.notes_of(r.clip).len(), 2);
+    r.pr.show(r.doc.project(), r.next);
+    // Far along the song: the lane has no end.
+    r.paste(&clipboard, 400 * Q).unwrap();
+    let at = 399 * Q;
+    assert_eq!(
+        r.notes_of(r.next),
+        [(at, Q / 2, 60), (at + Q / 2, Q / 4, 64)]
+    );
+    assert_eq!(r.notes_of(r.keys).len(), 2);
     r.doc.project().validate().unwrap();
-}
-
-#[test]
-fn notes_that_would_start_after_the_clip_are_left_out() {
-    let mut r = Rig::new(&two_notes(), &[]);
-    r.select_all();
-    let clipboard = r.pr.copy(r.doc.project()).unwrap();
-    // A quarter beat before the clip's end: only the first note starts
-    // inside (and may ring past the end, as a drawn note may).
-    let at = Q + 4 * Q - Q / 4;
-    let o = r.paste(&clipboard, at).unwrap();
-    assert_eq!(r.notes().len(), 3);
-    assert_eq!(r.notes()[2], (4 * Q - Q / 4, Q / 2, 60));
-    assert_eq!(r.pr.selection.len(), 1);
-    // The playhead stops at the clip's end, where nothing more fits.
-    assert_eq!(o.locate, Some(TickTime(5 * Q)));
-    assert_eq!(r.paste(&clipboard, 5 * Q), Err(PasteRefusal::OutsideClip));
 }
 
 #[test]
@@ -216,28 +196,26 @@ fn pasting_again_where_the_playhead_went_follows_on() {
 }
 
 #[test]
-fn notes_need_an_open_clip_under_the_playhead() {
+fn notes_need_an_instrument_and_a_place_in_the_song() {
     let mut r = Rig::new(&two_notes(), &[]);
     r.select_all();
     let clipboard = r.pr.copy(r.doc.project()).unwrap();
     let before = r.doc.project().clone();
     let steps = r.doc.history().undo_len();
 
-    // Before the clip, at its end and after it.
-    for at in [0, Q - 1, 5 * Q, 9 * Q] {
-        assert_eq!(
-            r.pr.can_paste(r.doc.project(), &clipboard, TickTime(at)),
-            Err(PasteRefusal::OutsideClip)
-        );
-        assert_eq!(r.paste(&clipboard, at), Err(PasteRefusal::OutsideClip));
-    }
+    // Before the start of the song.
+    assert_eq!(
+        r.pr.can_paste(r.doc.project(), &clipboard, TickTime(-1)),
+        Err(PasteRefusal::BeforeStart)
+    );
+    assert_eq!(r.paste(&clipboard, -1), Err(PasteRefusal::BeforeStart));
     // Clips belong in the arrange view.
-    let clip = (**r.doc.project().clip(r.clip).unwrap()).clone();
+    let clip = Clip::new("take", TickTime(0), TickTime(Q), "take.wav", SampleTime(0));
     let clips = Clipboard::clips([(0, clip)]).unwrap();
     assert_eq!(r.paste(&clips, 2 * Q), Err(PasteRefusal::NotForThisView));
 
-    r.pr.clip = None;
-    assert_eq!(r.paste(&clipboard, 2 * Q), Err(PasteRefusal::NoClipOpen));
+    r.pr.instrument = None;
+    assert_eq!(r.paste(&clipboard, 2 * Q), Err(PasteRefusal::NoInstrument));
     assert_eq!(r.pr.copy(r.doc.project()), None);
 
     assert_eq!(*r.doc.project(), before);
