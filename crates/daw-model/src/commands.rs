@@ -23,6 +23,7 @@ use crate::error::ModelError;
 use crate::id::{ClipId, DeviceId, LaneId, NoteUid, SendId, TrackId};
 use crate::model::*;
 use crate::model::{check_finite, check_points, check_tick, invalid};
+use crate::notes::{self, NoteHome};
 
 /// Fails if any of `ids` is already used anywhere in the project.
 fn check_ids_free(project: &Project, ids: &[Uuid]) -> Result<(), ModelError> {
@@ -815,31 +816,13 @@ impl Command for SetClip {
 // ---------------------------------------------------------------------------
 // Notes
 
-fn midi_mut(project: &mut Project, clip: ClipId) -> Result<&mut MidiClip, ModelError> {
-    match &mut project.clip_mut(clip)?.content {
-        ClipContent::Midi(m) => Ok(m),
-        ClipContent::Audio(_) => Err(invalid("not a MIDI clip")),
-    }
-}
-
-fn midi(project: &Project, clip: ClipId) -> Result<&MidiClip, ModelError> {
-    match &project
-        .clip(clip)
-        .ok_or(ModelError::ClipNotFound(clip))?
-        .content
-    {
-        ClipContent::Midi(m) => Ok(m),
-        ClipContent::Audio(_) => Err(invalid("not a MIDI clip")),
-    }
-}
-
-/// Adds notes to a MIDI clip. Edits of only those notes that follow in the
+/// Adds notes to their home. Edits of only those notes that follow in the
 /// same gesture (drawing a note and dragging it to length) merge into it,
 /// so undo takes the notes away in one step and redo brings them back as
 /// they ended up.
 #[derive(Debug)]
 pub struct AddNotes {
-    pub clip: ClipId,
+    pub home: NoteHome,
     pub notes: Vec<Note>,
 }
 
@@ -854,55 +837,55 @@ impl Command for AddNotes {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
-        midi(project, self.clip)?;
+        project.notes(self.home)?;
         for n in &self.notes {
             n.check()?;
         }
         let ids: Vec<Uuid> = self.notes.iter().map(|n| n.id.0).collect();
         check_ids_free(project, &ids)?;
-        let m = midi_mut(project, self.clip)?;
-        m.notes.extend(self.notes.iter().cloned());
-        m.sort();
-        Ok(ChangeSet::one(Change::Clip(self.clip)))
+        let stored = project.notes_mut(self.home)?;
+        stored.extend(self.notes.iter().cloned());
+        notes::sort(stored);
+        Ok(ChangeSet::one(self.home.change()))
     }
 
     fn revert(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         let ids: HashSet<NoteUid> = self.notes.iter().map(|n| n.id).collect();
-        let m = midi_mut(project, self.clip)?;
-        let present: HashSet<NoteUid> = m.notes.iter().map(|n| n.id).collect();
+        let stored = project.notes_mut(self.home)?;
+        let present: HashSet<NoteUid> = stored.iter().map(|n| n.id).collect();
         if let Some(missing) = ids.iter().find(|id| !present.contains(id)) {
             return Err(ModelError::NoteNotFound(*missing));
         }
         // Taken as they are now, which is how redo adds them again: merged
         // edits changed them since they were added.
-        let (mine, others) = mem::take(&mut m.notes)
+        let (mine, others) = mem::take(stored)
             .into_iter()
             .partition(|n| ids.contains(&n.id));
-        m.notes = others;
+        *stored = others;
         self.notes = mine;
-        Ok(ChangeSet::one(Change::Clip(self.clip)))
+        Ok(ChangeSet::one(self.home.change()))
     }
 
     fn merge(&mut self, next: &dyn Command) -> bool {
         next.downcast_ref::<EditNotes>().is_some_and(|edit| {
             let mine: HashSet<NoteUid> = self.notes.iter().map(|n| n.id).collect();
-            edit.clip == self.clip && edit.notes.iter().all(|n| mine.contains(&n.id))
+            edit.home == self.home && edit.notes.iter().all(|n| mine.contains(&n.id))
         })
     }
 }
 
-/// Removes notes from a MIDI clip.
+/// Removes notes from their home.
 #[derive(Debug)]
 pub struct RemoveNotes {
-    pub clip: ClipId,
+    pub home: NoteHome,
     pub ids: Vec<NoteUid>,
     removed: Vec<Note>,
 }
 
 impl RemoveNotes {
-    pub fn new(clip: ClipId, ids: Vec<NoteUid>) -> Self {
+    pub fn new(home: NoteHome, ids: Vec<NoteUid>) -> Self {
         Self {
-            clip,
+            home,
             ids,
             removed: Vec::new(),
         }
@@ -921,24 +904,24 @@ impl Command for RemoveNotes {
 
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         let ids: HashSet<NoteUid> = self.ids.iter().copied().collect();
-        let m = midi(project, self.clip)?;
-        if let Some(missing) = ids.iter().find(|id| !m.notes.iter().any(|n| n.id == **id)) {
+        let stored = project.notes(self.home)?;
+        if let Some(missing) = ids.iter().find(|id| !stored.iter().any(|n| n.id == **id)) {
             return Err(ModelError::NoteNotFound(*missing));
         }
-        let m = midi_mut(project, self.clip)?;
-        let (removed, kept) = mem::take(&mut m.notes)
+        let stored = project.notes_mut(self.home)?;
+        let (removed, kept) = mem::take(stored)
             .into_iter()
             .partition(|n| ids.contains(&n.id));
-        m.notes = kept;
+        *stored = kept;
         self.removed = removed;
-        Ok(ChangeSet::one(Change::Clip(self.clip)))
+        Ok(ChangeSet::one(self.home.change()))
     }
 
     fn revert(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
-        let m = midi_mut(project, self.clip)?;
-        m.notes.append(&mut self.removed);
-        m.sort();
-        Ok(ChangeSet::one(Change::Clip(self.clip)))
+        let stored = project.notes_mut(self.home)?;
+        stored.append(&mut self.removed);
+        notes::sort(stored);
+        Ok(ChangeSet::one(self.home.change()))
     }
 }
 
@@ -947,25 +930,25 @@ impl Command for RemoveNotes {
 /// merge.
 #[derive(Debug)]
 pub struct EditNotes {
-    pub clip: ClipId,
+    pub home: NoteHome,
     pub notes: Vec<Note>,
 }
 
 impl EditNotes {
     fn swap(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
-        let m = midi_mut(project, self.clip)?;
+        let stored = project.notes_mut(self.home)?;
         let index: HashMap<NoteUid, usize> =
-            m.notes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+            stored.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
         for new in &self.notes {
             if !index.contains_key(&new.id) {
                 return Err(ModelError::NoteNotFound(new.id));
             }
         }
         for new in &mut self.notes {
-            mem::swap(&mut m.notes[index[&new.id]], new);
+            mem::swap(&mut stored[index[&new.id]], new);
         }
-        m.sort();
-        Ok(ChangeSet::one(Change::Clip(self.clip)))
+        notes::sort(stored);
+        Ok(ChangeSet::one(self.home.change()))
     }
 }
 
@@ -980,11 +963,7 @@ impl Command for EditNotes {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
-        let existing: HashSet<NoteUid> = midi(project, self.clip)?
-            .notes
-            .iter()
-            .map(|n| n.id)
-            .collect();
+        let existing: HashSet<NoteUid> = project.notes(self.home)?.iter().map(|n| n.id).collect();
         let mut seen = HashSet::new();
         for n in &self.notes {
             n.check()?;
@@ -992,7 +971,7 @@ impl Command for EditNotes {
                 return Err(invalid("a note is listed twice"));
             }
             if !existing.contains(&n.id) {
-                // Checked before `swap` so a failed edit doesn't copy a clip
+                // Checked before `swap` so a failed edit doesn't copy a home
                 // that a snapshot shares.
                 return Err(ModelError::NoteNotFound(n.id));
             }
@@ -1006,7 +985,7 @@ impl Command for EditNotes {
 
     fn merge(&mut self, next: &dyn Command) -> bool {
         next.downcast_ref::<Self>().is_some_and(|n| {
-            if n.clip != self.clip || n.notes.len() != self.notes.len() {
+            if n.home != self.home || n.notes.len() != self.notes.len() {
                 return false;
             }
             let mine: HashSet<NoteUid> = self.notes.iter().map(|x| x.id).collect();

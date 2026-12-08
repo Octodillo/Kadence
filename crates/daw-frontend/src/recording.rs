@@ -17,11 +17,13 @@
 use std::path::PathBuf;
 
 use daw_core::time::{SegmentTempoMap, TempoMap, TickTime};
-use daw_midi::model::{meter, midi_clip, new_note, take_command, tempo_map};
+use daw_midi::model::{meter, new_note, take_command, tempo_map};
 use daw_midi::record::{RecordedNote, Recorder, to_clip_notes};
 
 use daw_model::commands::AddClip;
-use daw_model::{Clip, ClipContent, ClipId, Command, MidiClip, Project, TrackId, TrackKind};
+use daw_model::{
+    Clip, ClipContent, ClipId, Command, MidiClip, NoteHome, Project, TrackId, TrackKind,
+};
 use daw_session::record::{AudioTakes, TakeProblem, armed_audio_tracks};
 
 use crate::message::{Message, RecordProblem};
@@ -122,7 +124,7 @@ fn target(state: &AppState) -> Option<(TrackId, Option<ClipId>)> {
     let open = state
         .piano
         .clip
-        .filter(|&c| midi_clip(project, c).is_some())
+        .filter(|&c| project.notes(NoteHome::Clip(c)).is_ok())
         .and_then(|c| Some((project.clip_location(c)?.0, project.clip(c)?)))
         .filter(|&(track, _)| is_instrument(track));
     if let Some((track, clip)) = open
@@ -451,7 +453,7 @@ fn take_into(
         Some(clip) => {
             let range = clip.start..TickTime(clip.start.0 + clip.length.0);
             let notes = to_clip_notes(take, tempo, sample_rate, range);
-            take_command(clip.id, notes)
+            take_command(NoteHome::Clip(clip.id), notes)
         }
         None => {
             let (start, end) = take_span(project, take, tempo, sample_rate);
@@ -511,6 +513,10 @@ mod tests {
         SampleTime((b * SR / 2.0) as i64)
     }
 
+    fn notes_in(doc: &Document, clip: ClipId) -> &[daw_model::Note] {
+        doc.project().notes(NoteHome::Clip(clip)).unwrap()
+    }
+
     fn note(from: f64, to: f64, key: u8) -> RecordedNote {
         RecordedNote {
             start: beat(from),
@@ -550,7 +556,7 @@ mod tests {
             (clip.start, clip.length),
             (TickTime(4 * PPQ), TickTime(4 * PPQ))
         );
-        let notes = &midi_clip(doc.project(), clip.id).unwrap().notes;
+        let notes = notes_in(&doc, clip.id);
         let got: Vec<_> = notes
             .iter()
             .map(|n| (n.start.0, n.length.0, n.key))
@@ -585,12 +591,7 @@ mod tests {
         let take = [note(1.0, 2.0, 60)];
         let cmd = take_into(doc.project(), &rec, &take).unwrap();
         doc.execute_boxed(cmd).unwrap();
-        let keys: Vec<u8> = midi_clip(doc.project(), clip_id)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.key)
-            .collect();
+        let keys: Vec<u8> = notes_in(&doc, clip_id).iter().map(|n| n.key).collect();
         assert_eq!(keys, [48, 60]);
         assert_eq!(doc.history().undo_label().as_deref(), Some("Record Notes"));
         doc.undo().unwrap();
@@ -602,10 +603,7 @@ mod tests {
         doc.execute_boxed(cmd).unwrap();
         let clips = &doc.project().track(track).unwrap().clips;
         assert_eq!(clips.len(), 2);
-        assert_eq!(midi_clip(doc.project(), clip_id).unwrap().notes.len(), 1);
-        assert_eq!(
-            midi_clip(doc.project(), clips[1].id).unwrap().notes.len(),
-            2
-        );
+        assert_eq!(notes_in(&doc, clip_id).len(), 1);
+        assert_eq!(notes_in(&doc, clips[1].id).len(), 2);
     }
 }

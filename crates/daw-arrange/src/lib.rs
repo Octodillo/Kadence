@@ -34,7 +34,7 @@ use daw_midi::grid::Meter;
 use daw_model::commands::{AddClip, AddTrack, Batch, ClipField, MoveClip, SetClip};
 use daw_model::{
     AudioClip, Clip, ClipContent, ClipId, Command, Document, Fade, FadeShape, LaneId, MidiClip,
-    ModelError, Project, Track, TrackId, TrackKind,
+    ModelError, NoteHome, Project, Track, TrackId, TrackKind,
 };
 
 pub use automation::{LaneScale, ParamCatalog, PointShape};
@@ -1657,7 +1657,10 @@ impl Arrange {
                     .map(|n| n.id)
                     .collect();
                 if !moved.is_empty() {
-                    items.push(Box::new(daw_model::commands::RemoveNotes::new(c.id, moved)));
+                    items.push(Box::new(daw_model::commands::RemoveNotes::new(
+                        NoteHome::Clip(c.id),
+                        moved,
+                    )));
                 }
             }
             if let ClipContent::Audio(a) = &c.content {

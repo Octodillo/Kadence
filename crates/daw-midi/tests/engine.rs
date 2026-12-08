@@ -1,11 +1,11 @@
 //! A MIDI part played through the real engine into the built-in synth.
 
 use daw_core::node::Node;
-use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
+use daw_core::time::{PPQ, SegmentTempoMap};
 use daw_engine::{GraphDesc, RenderOptions, render};
 use daw_midi::note::NoteData;
 use daw_midi::player::midi_player;
-use daw_midi::sequence::{ClipNotes, compile};
+use daw_midi::sequence::compile;
 
 fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
@@ -13,15 +13,11 @@ fn rms(x: &[f32]) -> f32 {
 
 #[test]
 fn clip_plays_through_the_synth() {
-    // 120 bpm at 48 kHz: one beat is 24,000 samples. One note on beat 2
-    // (of a clip that starts on beat 1), half a beat long.
+    // 120 bpm at 48 kHz: one beat is 24,000 samples. One note on beat 3,
+    // half a beat long.
     let tempo = SegmentTempoMap::new(120.0);
     let seq = compile(
-        [ClipNotes {
-            start: TickTime(PPQ),
-            length: TickTime(4 * PPQ),
-            notes: vec![(1, NoteData::new(PPQ, PPQ / 2, 69, 1.0))],
-        }],
+        [(1, NoteData::new(2 * PPQ, PPQ / 2, 69, 1.0))],
         &tempo,
         48_000.0,
     );

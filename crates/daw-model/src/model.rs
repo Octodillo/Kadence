@@ -782,7 +782,7 @@ impl Clip {
                 for n in &m.notes {
                     n.check()?;
                 }
-                if !m.notes.is_sorted_by_key(MidiClip::sort_key) {
+                if !m.notes.is_sorted_by_key(crate::notes::sort_key) {
                     return Err(invalid("notes must be sorted"));
                 }
             }
@@ -904,17 +904,8 @@ impl FadeShape {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MidiClip {
     /// Sorted by start, then key. Note times are relative to the clip start.
+    /// Commands reach them through [`NoteHome::Clip`](crate::NoteHome).
     pub notes: Vec<Note>,
-}
-
-impl MidiClip {
-    pub(crate) fn sort(&mut self) {
-        self.notes.sort_by_key(Self::sort_key);
-    }
-
-    pub(crate) fn sort_key(n: &Note) -> (TickTime, u8, NoteUid) {
-        (n.start, n.key, n.id)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
