@@ -6,13 +6,13 @@ use daw_core::event::EventList;
 use daw_core::time::{PPQ, SampleTime, TickTime};
 use daw_engine::EngineConfig;
 use daw_media::{AudioData, FileFormat, FlacBits, WavFormat, decode_file, write_wav};
-use daw_model::commands::{AddClip, AddDevice, AddLane, AddTrack};
+use daw_model::commands::{AddClip, AddDevice, AddLane, AddNotes, AddTrack};
 use daw_model::{
-    AudioClip, AutomationLane, AutomationPoint, AutomationTarget, Clip, ClipContent, Device,
-    DeviceSource, Document, MidiClip, Note, Project, ProjectSnapshot, Track, TrackKind,
+    AutomationLane, AutomationPoint, AutomationTarget, Clip, Device, DeviceSource, Document, Note,
+    NoteHome, Project, ProjectSnapshot, Track, TrackKind,
 };
 use daw_session::export::{
-    ExportError, ExportJob, ExportSettings, Progress, RenderSettings, export, render, song_end,
+    ExportError, ExportJob, ExportSettings, Progress, RenderSettings, export, render,
 };
 use daw_session::{Session, SessionConfig};
 
@@ -45,18 +45,14 @@ fn song(dir: &Path) -> Document {
     let audio = Track::new(TrackKind::Audio, "Audio");
     let audio_id = audio.id;
     doc.execute(AddTrack::new(0, audio)).unwrap();
-    let clip = |file: &str, start: i64, beats: i64, offset: i64| {
-        Clip::new(
+    let clip = |file: &str, start: i64, beats: i64, offset: i64| Clip {
+        gain_db: -3.0,
+        ..Clip::new(
             file,
             TickTime(start * PPQ),
             TickTime(beats * PPQ),
-            ClipContent::Audio(AudioClip {
-                source: file.into(),
-                offset: SampleTime(offset),
-                gain_db: -3.0,
-                fade_in: Default::default(),
-                fade_out: Default::default(),
-            }),
+            file,
+            SampleTime(offset),
         )
     };
     doc.execute(AddClip::new(audio_id, clip("short.wav", 0, 2, 0)))
@@ -109,25 +105,15 @@ fn song(dir: &Path) -> Document {
         ),
     })
     .unwrap();
-    let mut notes = MidiClip::default();
-    for (i, key) in [60u8, 64, 67, 72, 67, 64].into_iter().enumerate() {
-        notes.notes.push(Note::new(
-            TickTime(i as i64 * PPQ / 2),
-            TickTime(PPQ / 2),
-            key,
-            0.8,
-        ));
-    }
-    doc.execute(AddClip::new(
-        keys_id,
-        Clip::new(
-            "notes",
-            TickTime(PPQ),
-            TickTime(4 * PPQ),
-            ClipContent::Midi(notes),
-        ),
-    ))
-    .unwrap();
+    let notes = [60u8, 64, 67, 72, 67, 64].into_iter().enumerate();
+    let notes = notes
+        .map(|(i, key)| {
+            let start = TickTime(PPQ + i as i64 * PPQ / 2);
+            Note::new(start, TickTime(PPQ / 2), key, 0.8)
+        })
+        .collect();
+    let home = NoteHome::Track(keys_id);
+    doc.execute(AddNotes { home, notes }).unwrap();
     doc
 }
 
@@ -208,7 +194,7 @@ fn whole_song_export_matches_playback() {
     let dir = tempfile::tempdir().unwrap();
     let mut doc = song(dir.path());
     let snap = doc.snapshot();
-    let end = song_end(&snap);
+    let end = snap.content_end();
     assert_eq!(end, TickTime(7 * PPQ), "the long clip ends last");
     let frames = 7 * BEAT;
     let expected = playback(&snap, dir.path(), TickTime(0), frames);
@@ -444,7 +430,7 @@ fn bad_settings_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut doc = Document::new(Project::new("empty"));
     let snap = doc.snapshot();
-    assert_eq!(song_end(&snap), TickTime(0));
+    assert_eq!(snap.content_end(), TickTime(0));
     let run = |s: RenderSettings| render(&snap, None, None, &s, &Progress::default(), |_| Ok(()));
     assert!(matches!(
         run(settings(0, 0, 1.0)),

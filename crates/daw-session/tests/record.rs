@@ -15,8 +15,7 @@ use daw_engine::EngineConfig;
 use daw_media::{AudioData, WavFormat, decode_file, write_wav};
 use daw_model::commands::{AddClip, AddTrack, RemoveTrack, SetTrack, TrackField};
 use daw_model::{
-    AudioClip, AudioInput, Clip, ClipContent, Document, InputChannels, Monitoring, Project, Track,
-    TrackId, TrackKind,
+    AudioInput, Clip, Document, InputChannels, Monitoring, Project, Track, TrackId, TrackKind,
 };
 use daw_session::record::AudioTakes;
 use daw_session::{Session, SessionConfig};
@@ -104,7 +103,8 @@ fn rig_on<B: AudioBackend>(mut backend: B, max_frames: u32) -> Rig<B> {
         "source",
         TickTime(PPQ),
         TickTime(4 * PPQ),
-        ClipContent::Audio(AudioClip::new("source.wav", SampleTime(0))),
+        "source.wav",
+        SampleTime(0),
     );
     doc.execute(AddClip::new(player_id, clip)).unwrap();
     let mic = Track::new(TrackKind::Audio, "Mic");
@@ -161,13 +161,10 @@ fn wait_past(session: &Session, samples: i64) {
 fn impulses_on<B: AudioBackend>(rig: &Rig<B>, track: TrackId) -> Vec<(i64, f32)> {
     let project = rig.doc.project();
     let clip = &project.track(track).unwrap().clips[0];
-    let ClipContent::Audio(a) = &clip.content else {
-        panic!("not an audio clip");
-    };
-    let path = if a.source.is_absolute() {
-        a.source.clone()
+    let path = if clip.source.is_absolute() {
+        clip.source.clone()
     } else {
-        rig.dir.path().join(&a.source)
+        rig.dir.path().join(&clip.source)
     };
     let data = decode_file(&path).unwrap();
     assert_eq!(data.channels.len(), 1, "a mono input makes a mono take");
@@ -179,9 +176,9 @@ fn impulses_on<B: AudioBackend>(rig: &Rig<B>, track: TrackId) -> Vec<(i64, f32)>
     data.channels[0]
         .iter()
         .enumerate()
-        .skip(a.offset.0 as usize)
+        .skip(clip.offset.0 as usize)
         .filter(|(_, v)| v.abs() > 0.05)
-        .map(|(i, &v)| (start + i as i64 - a.offset.0, v))
+        .map(|(i, &v)| (start + i as i64 - clip.offset.0, v))
         .filter(|&(t, _)| t < end)
         .collect()
 }
@@ -265,9 +262,7 @@ fn record_and_check_with(latency: Latency, during: impl FnOnce(&mut Rig)) {
 
     let clips = &rig.doc.project().track(rig.mic).unwrap().clips;
     assert_eq!(clips.len(), 1);
-    let ClipContent::Audio(a) = &clips[0].content else {
-        panic!()
-    };
+    let a = &clips[0];
     assert!(rig.dir.path().join(&a.source).exists());
 
     // The source plays impulse i at beat + IMPULSES[i].0; the take must

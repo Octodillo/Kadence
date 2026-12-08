@@ -13,6 +13,7 @@ My Song/                      bundle directory
   audio/                      recorded and imported audio, plus peak caches
   backups/                    the 10 versions before the current one
     My Song-0001761766000123.kadence
+    My Song-before-v5.kadence the file as an older Kadence left it (see History)
 ```
 
 - The project file is named after the bundle directory when the bundle is
@@ -70,7 +71,7 @@ My Song/                      bundle directory
   `Document::open_discarding_autosave`. The open document therefore always owns
   its bundle's autosave. In a bundle that cannot be written, discarding
   still opens the saved version and the autosave stays to be offered again.
-- `AudioClip.source` paths are relative to the bundle root (for example
+- `Clip.source` paths are relative to the bundle root (for example
   `audio/take1.wav`), always with `/` separators. Absolute paths are allowed
   for files left outside the bundle. `Bundle::import_audio` copies a file
   into `audio/` under a name that doesn't clash, and leaves nothing there if
@@ -108,8 +109,8 @@ UTF-8 JSON, pretty-printed so that projects diff well in version control.
   never written; commands reject them.
 - Every object (track, clip, note, device, send, automation lane) has a UUID
   `id` that is unique within the project and stable across saves.
-- Enums are tagged: `{"type": "audio", ...}` for clip content, devices and
-  automation targets; plain strings for track kinds; `"master"` or
+- Enums are tagged: `{"type": "builtin", ...}` for devices and automation
+  targets; plain strings for track kinds; `"master"` or
   `{"bus": "<track id>"}` for outputs.
 
 ### Project
@@ -144,25 +145,30 @@ denominator a power of two.
 | `audio_input` | `{channels, monitor}` | optional; audio tracks only. `channels` is `{"mono": n}` or `{"stereo": n}` (inputs `n`, `n+1`), counted from 0, default `{"mono": 0}`; `monitor` is `"off"` (default) or `"auto"` |
 | `midi_input` | `{device, channel}`  | live MIDI an instrument track takes: `device` is a source port name (`client:port`) or `null` for all; `channel` is 0–15 or `null` for all. Default: all |
 | `output`     | `"master"` or `{"bus": id}` | target must be a bus; no loops          |
-| `clips`      | Clip[]               | sorted by `start`; audio clips on audio tracks, MIDI clips on instrument tracks |
+| `clips`      | Clip[]               | audio tracks only; sorted by `start`           |
+| `notes`      | Note[]               | instrument tracks only; sorted by `(start, key, id)` |
 | `devices`    | Device[]             | processing order                               |
 | `sends`      | Send[]               |                                                |
 | `automation` | AutomationLane[]     | at most one lane per target                    |
 
 ### Clip
 
-`{id, name, start, length, muted, content}`, with `start >= 0` and
-`length > 0`. `content` is one of:
+A stretch of an audio file on an audio track:
+`{id, name, start, length, muted, source, offset, gain_db, fade_in, fade_out}`,
+with `start >= 0` and `length > 0`. `source` is the file's path, `offset` the
+sample in the file where playback starts. A Fade is `{length, shape}`:
+`length` in ticks (0 is no fade, never negative) and `shape` one of `linear`,
+`equal_power` (quarter sine) or `s_curve` (raised cosine). Both default to no
+fade. If the two lengths add up to more than the clip (after a trim), playback
+shortens both in proportion.
 
-- `{"type": "audio", "source": path, "offset": samples, "gain_db": number,
-  "fade_in": Fade, "fade_out": Fade}`. A Fade is `{length, shape}`: `length`
-  in ticks (0 is no fade, never negative) and `shape` one of `linear`,
-  `equal_power` (quarter sine) or `s_curve` (raised cosine). Both default to
-  no fade. If the two lengths add up to more than the clip (after a trim),
-  playback shortens both in proportion.
-- `{"type": "midi", "notes": Note[]}`. Notes are
-  `{id, start, length, channel, key, velocity}` with times relative to the clip
-  start, sorted by `(start, key, id)`.
+### Note
+
+`{id, start, length, channel, key, velocity, muted}`. `start` is the note's
+position in the song, in ticks, and never negative. An instrument track's
+notes are one endless lane: nothing groups them, and they may overlap.
+`muted` is written only when true; a muted note is kept and shown but not
+played.
 
 ### Device
 
@@ -191,7 +197,8 @@ strictly increasing in tick. `curve` bends the segment to the next point
 ## Validation
 
 `from_json` checks the whole tree after parsing (`Project::validate`): unique
-IDs, valid ranges, sorted lists, clip and track kinds matching, routing targets
+IDs, valid ranges, sorted lists, clips only on audio tracks and notes only on
+instrument tracks, routing targets
 existing and loop-free, automation targets on their own track. A file that
 fails is rejected rather than half-loaded.
 
@@ -222,3 +229,4 @@ fails is rejected rather than half-loaded.
 | 2       | Default names are no longer saved in English: a project name of `"Untitled"` and a master named `"Master"` become `""`, and the UI words them in the user's language. |
 | 3       | Audio clips get `fade_in` and `fade_out`. Missing fades mean no fade, so version 2 files load unchanged. Tracks later gained `armed` and `audio_input` without a version of their own, so a version 3 file may or may not hold them; missing means not armed and the first input, mono, monitoring off. |
 | 4       | Instrument tracks gain `midi_input` (`device`: a source port name or `null` for every input; `channel`: 0–15 or `null` for every channel). Missing means every input, so version 3 files load unchanged. |
+| 5       | Notes live on the instrument track at song positions (`Track.notes`) and can be `muted`; a clip is audio only, with the fields of the old `content` directly in it. MIDI clips are gone: each one's notes move to the track at the clip's start plus their own, without the notes the clip's end left unheard and cut where the clip cut them, and a muted clip's notes become muted notes. Clip names and edges are lost, so the first save of an older file also keeps it as `backups/<name>-before-v5.kadence`, which is never rotated out. |

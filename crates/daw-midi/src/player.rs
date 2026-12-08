@@ -1,4 +1,4 @@
-//! The MIDI clip player: a real-time [`Node`] that plays a [`Sequence`].
+//! The note player: a real-time [`Node`] that plays a [`Sequence`].
 //!
 //! The player sits between a track's event input and its instrument. It
 //! passes input events straight through (so live playing and monitoring
@@ -557,7 +557,7 @@ impl MidiPlayer {
     /// A live note that comes without a note id goes out with one of the
     /// player's, and its end with the same id: a note-off without an id
     /// ends whatever sounds on its key in an instrument that goes by ids,
-    /// so the end of a live note would cut a clip's note on the same key
+    /// so the end of a live note would cut a track's note on the same key
     /// short.
     fn pass_input(&mut self, gate: &InputGate, input: &EventList, out: &mut EventList) {
         for e in input.iter() {

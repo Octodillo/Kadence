@@ -40,8 +40,6 @@ pub mod qobject {
         #[qml_singleton]
         /// Clips or automation points are selected.
         #[qproperty(bool, has_selection)]
-        /// The selection holds an audio clip (for clip gain and fades).
-        #[qproperty(bool, audio_selected)]
         /// The selected track's row in `Tracks`, or -1.
         #[qproperty(i32, selected_track)]
         type Arrangement = super::ArrangementRust;
@@ -100,7 +98,6 @@ pub mod qobject {
 #[derive(Default)]
 pub struct ArrangementRust {
     has_selection: bool,
-    audio_selected: bool,
     selected_track: i32,
     /// The view revision the properties were last copied at.
     seen: Option<u64>,
@@ -115,7 +112,7 @@ impl cxx_qt::Initialize for qobject::Arrangement {
 impl qobject::Arrangement {
     fn sync(mut self: Pin<&mut Self>) {
         let seen = self.seen;
-        let Some((revision, has_selection, audio_selected, selected)) = state::with(|s| {
+        let Some((revision, has_selection, selected)) = state::with(|s| {
             (seen != Some(s.view_revision)).then(|| {
                 let p = s.doc.project();
                 let a = &s.arrange;
@@ -126,7 +123,6 @@ impl qobject::Arrangement {
                 (
                     s.view_revision,
                     a.clips_selected(p) || a.lanes.points_selected(p),
-                    a.audio_selected(p),
                     selected,
                 )
             })
@@ -135,7 +131,6 @@ impl qobject::Arrangement {
         };
         self.as_mut().rust_mut().seen = Some(revision);
         self.as_mut().set_has_selection(has_selection);
-        self.as_mut().set_audio_selected(audio_selected);
         self.set_selected_track(selected);
     }
 

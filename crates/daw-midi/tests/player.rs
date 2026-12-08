@@ -238,7 +238,7 @@ fn polyphony_is_capped() {
 #[test]
 fn recording_round_trip() {
     use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
-    use daw_midi::record::{Recorder, to_clip_notes};
+    use daw_midi::record::{Recorder, take_notes};
 
     let ev = |frame, kind| Event { frame, kind };
     let on = |key| EventKind::NoteOn {
@@ -278,7 +278,7 @@ fn recording_round_trip() {
         ]
     );
     let tempo = SegmentTempoMap::new(120.0);
-    let notes = to_clip_notes(&take, &tempo, 48_000.0, TickTime(PPQ)..TickTime(2 * PPQ));
+    let notes = take_notes(&take, &tempo, 48_000.0, TickTime(PPQ)..TickTime(2 * PPQ));
     assert_eq!(notes[3].end().0, PPQ);
     assert!(notes.iter().all(|n| n.is_valid()));
 }
@@ -776,21 +776,21 @@ fn id_of(kind: &EventKind) -> i32 {
 }
 
 #[test]
-fn a_live_note_ends_by_its_own_id_and_leaves_a_clip_note_on_its_key() {
+fn a_live_note_ends_by_its_own_id_and_leaves_a_track_note_on_its_key() {
     let mut rig = Rig::with(vec![note(10, 1000, 60, 1)]);
     let out = rig.block(0, 64, true, &[live(on(0, 60))]);
     assert_eq!(simple(&out), [(0, 60, true), (10, 60, true)]);
-    let (live_id, clip_id) = (id_of(&out[0].1), id_of(&out[1].1));
-    assert!(live_id >= 0 && clip_id >= 0 && live_id != clip_id);
+    let (live_id, track_id) = (id_of(&out[0].1), id_of(&out[1].1));
+    assert!(live_id >= 0 && track_id >= 0 && live_id != track_id);
     // The key going up names the live note: an instrument that goes by
-    // note ids keeps the clip's note sounding.
+    // note ids keeps the track's note sounding.
     let out = rig.block(64, 64, true, &[live(off(0, Some(60)))]);
     assert_eq!(simple(&out), [(64, 60, false)]);
     assert_eq!(id_of(&out[0].1), live_id);
-    // The clip's note still ends with its own id.
+    // The track's note still ends with its own id.
     let out = rig.block(128, 64, false, &[]);
     assert_eq!(simple(&out), [(128, 60, false)]);
-    assert_eq!(id_of(&out[0].1), clip_id);
+    assert_eq!(id_of(&out[0].1), track_id);
 }
 
 #[test]
@@ -867,7 +867,7 @@ fn a_live_note_on_that_does_not_fit_is_not_the_note_its_key_ends() {
 fn an_owed_live_note_off_keeps_its_id() {
     let mut rig = Rig::with(vec![note(10, 1000, 60, 1)]);
     let out = rig.block(0, 64, true, &[live(on(0, 60))]);
-    let (live_id, clip_id) = (id_of(&out[0].1), id_of(&out[1].1));
+    let (live_id, track_id) = (id_of(&out[0].1), id_of(&out[1].1));
     // No room for the key going up.
     rig.limit_output(0);
     assert!(
@@ -877,5 +877,5 @@ fn an_owed_live_note_off_keeps_its_id() {
     rig.limit_output(8);
     let out = rig.block(128, 64, true, &[]);
     assert_eq!(simple(&out), [(128, 60, false)]);
-    assert_eq!(id_of(&out[0].1), live_id, "not the clip's note {clip_id}");
+    assert_eq!(id_of(&out[0].1), live_id, "not the track's note {track_id}");
 }

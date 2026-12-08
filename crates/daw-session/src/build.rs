@@ -17,8 +17,8 @@ use daw_engine::mixer::SoloState;
 use daw_engine::nodes::Strip;
 use daw_engine::{GraphDesc, NodeId, NodeKey, NodeKind, NodeMeter};
 use daw_model::{
-    AutomationTarget, ClipContent, Device, DeviceId, DeviceSource, LaneId, Project,
-    ProjectSnapshot, SendId, StateBlob, Track, TrackId, TrackKind, TrackOutput,
+    AutomationTarget, Device, DeviceId, DeviceSource, LaneId, Project, ProjectSnapshot, SendId,
+    StateBlob, Track, TrackId, TrackKind, TrackOutput,
 };
 
 use daw_midi::model::compile_track;
@@ -295,7 +295,7 @@ impl Build {
         back(&taken.players, &mut built.players, &mut old.players);
         back(&taken.players, &mut built.clips, &mut old.clips);
         back(&taken.midi, &mut built.midi, &mut old.midi);
-        back(&taken.midi, &mut built.midi_clips, &mut old.midi_clips);
+        back(&taken.midi, &mut built.midi_notes, &mut old.midi_notes);
         back(&taken.taps, &mut built.taps, &mut old.taps);
         for device in taken.fresh {
             if let Some(live) = plugins.live_mut(device) {
@@ -704,8 +704,8 @@ impl<'a> Builder<'a> {
         let id = match reused {
             Some((id, handle)) => {
                 self.built.midi.insert(track.id, handle);
-                if let Some(c) = self.old.midi_clips.remove(&track.id) {
-                    self.built.midi_clips.insert(track.id, c);
+                if let Some(notes) = self.old.midi_notes.remove(&track.id) {
+                    self.built.midi_notes.insert(track.id, notes);
                 }
                 id
             }
@@ -715,7 +715,7 @@ impl<'a> Builder<'a> {
                 let seq = compile_track(track, &self.session.tempo, rate);
                 // A fresh queue has room for the first sequence.
                 let _ = handle.set_sequence(seq);
-                self.built.midi_clips.insert(track.id, track.clips.clone());
+                self.built.midi_notes.insert(track.id, track.notes.clone());
                 self.built.midi.insert(track.id, handle);
                 let name = format!("{} notes", track.name);
                 self.add(NodeKind::Device, name, Box::new(node), key)
@@ -1172,13 +1172,10 @@ pub(crate) fn clip_set(session: &mut Session, track: &Track, handle: &PlayerHand
     // Where each clip of the set ends in its file, in the file's frames.
     let mut file_ends: Vec<i64> = Vec::new();
     for c in &track.clips {
-        let ClipContent::Audio(a) = &c.content else {
-            continue;
-        };
         if c.muted {
             continue;
         }
-        let path = session.media.resolve(&a.source);
+        let path = session.media.resolve(&c.source);
         let engine_rate = session.sample_rate();
         let mut file_rate = engine_rate;
         let (loaded, stamp) = session.media.get(&path);
@@ -1217,14 +1214,14 @@ pub(crate) fn clip_set(session: &mut Session, track: &Track, handle: &PlayerHand
         // Fades are in ticks, so they follow tempo changes like the clip.
         let fade_in = session
             .ticks_to_samples(TickTime(
-                c.start.0.saturating_add(a.fade_in.length.0).min(end_tick),
+                c.start.0.saturating_add(c.fade_in.length.0).min(end_tick),
             ))
             .0
             - start;
         let fade_out = end
             - session
                 .ticks_to_samples(TickTime(
-                    end_tick.saturating_sub(a.fade_out.length.0).max(c.start.0),
+                    end_tick.saturating_sub(c.fade_out.length.0).max(c.start.0),
                 ))
                 .0;
         let (fade_in, fade_out) = daw_model::fit_fades(fade_in, fade_out, end - start);
@@ -1235,22 +1232,22 @@ pub(crate) fn clip_set(session: &mut Session, track: &Track, handle: &PlayerHand
             start,
             end,
             // The model keeps the offset in the file's own frames.
-            file_start: file_to_engine_frames(a.offset.0, file_rate, engine_rate),
+            file_start: file_to_engine_frames(c.offset.0, file_rate, engine_rate),
             fade_in: true,
             fade_out: true,
-            user_fade_in: (fade_in, a.fade_in.shape),
-            user_fade_out: (fade_out, a.fade_out.shape),
-            gain: level::db_to_gain(a.gain_db) as f32,
+            user_fade_in: (fade_in, c.fade_in.shape),
+            user_fade_out: (fade_out, c.fade_out.shape),
+            gain: level::db_to_gain(c.gain_db) as f32,
             path,
             source,
         };
         // Where the file is when the clip ends, in its own frames, as a
         // split works out the offset of its right half.
-        let file_end = a.offset.0 + engine_to_file_frames(end - start, file_rate, engine_rate);
+        let file_end = c.offset.0 + engine_to_file_frames(end - start, file_rate, engine_rate);
         // At another rate each part's length is rounded on its own, so the
         // parts of a file cut more than once can be a frame out.
         let slack = i64::from(file_rate != engine_rate);
-        join_contiguous(&mut set.clips, &file_ends, &mut clip, a.offset.0, slack);
+        join_contiguous(&mut set.clips, &file_ends, &mut clip, c.offset.0, slack);
         file_ends.push(file_end);
         set.clips.push(clip);
     }

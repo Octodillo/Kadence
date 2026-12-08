@@ -35,7 +35,7 @@ impl PianoRoll {
                     Ok(_) => outcome_document(),
                     Err(e) => Outcome::refused(Refusal::Edit(e)),
                 };
-                self.sync(doc.project());
+                self.sync(doc.project(), None);
                 out
             }
         }
@@ -177,6 +177,20 @@ impl PianoRoll {
         self.edit_selected(doc, "Scale Velocity", |_, n| {
             edit::scale_velocity(n, factor)
         })
+    }
+
+    /// Mutes the selected notes, or, when every one of them is muted
+    /// already, lets them play again.
+    pub fn toggle_mute(&mut self, doc: &mut Document) -> Outcome {
+        let mute = self.selection_muted(doc.project()) != Some(true);
+        let label = if mute { "Mute Notes" } else { "Unmute Notes" };
+        self.edit_selected(doc, label, |_, n| edit::set_muted(n, mute))
+    }
+
+    /// Whether every selected note is muted; `None` with no note selected.
+    pub fn selection_muted(&self, project: &Project) -> Option<bool> {
+        let selected = self.selected_in_song(project);
+        (!selected.is_empty()).then(|| selected.iter().all(|p| p.note.muted))
     }
 
     pub fn legato(&mut self, doc: &mut Document) -> Outcome {

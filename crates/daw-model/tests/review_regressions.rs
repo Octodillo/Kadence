@@ -250,24 +250,16 @@ fn open_refuses_while_a_crash_autosave_is_pending() {
 }
 
 #[test]
-fn failed_note_edit_does_not_copy_shared_clip() {
+fn failed_note_edit_does_not_copy_shared_track() {
     let mut p = Project::new("N");
     let mut t = Track::new(TrackKind::Instrument, "I");
-    let mut m = MidiClip::default();
-    m.notes.push(Note::new(
+    std::sync::Arc::make_mut(&mut t.notes).push(Note::new(
         daw_core::time::TickTime(0),
         daw_core::time::TickTime(10),
         60,
         0.5,
     ));
-    let clip = Clip::new(
-        "c",
-        daw_core::time::TickTime(0),
-        daw_core::time::TickTime(100),
-        ClipContent::Midi(m),
-    );
-    let clip_id = clip.id;
-    t.clips.push(clip.into());
+    let track_id = t.id;
     p.tracks.push(t.into());
     let mut doc = Document::new(p);
     let snap = doc.snapshot();
@@ -279,7 +271,7 @@ fn failed_note_edit_does_not_copy_shared_clip() {
     );
     assert!(
         doc.execute(EditNotes {
-            home: daw_model::NoteHome::Clip(clip_id),
+            home: daw_model::NoteHome::Track(track_id),
             notes: vec![stale],
         })
         .is_err()
@@ -748,7 +740,8 @@ fn audio_clip_at(start: i64, length: i64) -> Clip {
         "c",
         daw_core::time::TickTime(start),
         daw_core::time::TickTime(length),
-        ClipContent::Audio(AudioClip::new("audio/a.wav", daw_core::time::SampleTime(0))),
+        "audio/a.wav",
+        daw_core::time::SampleTime(0),
     )
 }
 
@@ -774,13 +767,11 @@ fn a_project_file_with_times_out_of_range_does_not_load() {
     let midi = Track::new(TrackKind::Instrument, "I");
     let midi_id = midi.id;
     h.execute(&mut p, Box::new(AddTrack::new(1, midi))).unwrap();
-    let mut notes = MidiClip::default();
-    notes
-        .notes
-        .push(Note::new(TickTime(0), TickTime(10), 60, 1.0));
-    let clip = Clip::new("m", TickTime(0), TickTime(960), ClipContent::Midi(notes));
-    h.execute(&mut p, Box::new(AddClip::new(midi_id, clip)))
-        .unwrap();
+    let notes = AddNotes {
+        home: NoteHome::Track(midi_id),
+        notes: vec![Note::new(TickTime(0), TickTime(10), 60, 1.0)],
+    };
+    h.execute(&mut p, Box::new(notes)).unwrap();
     let mut lane = AutomationLane::new(AutomationTarget::Volume);
     lane.points.push(AutomationPoint::new(TickTime(0), 0.0));
     h.execute(&mut p, Box::new(AddLane { track: id, lane }))
@@ -789,18 +780,15 @@ fn a_project_file_with_times_out_of_range_does_not_load() {
 
     let over = MAX_PROJECT_TICK.0 + 1;
     let audio = "/project/tracks/0/clips/0";
-    let note = "/project/tracks/1/clips/0/content/notes/0";
+    let note = "/project/tracks/1/notes/0";
     let cases = [
         (format!("{audio}/start"), json!(i64::MAX)),
         (format!("{audio}/length"), json!(i64::MAX)),
         (format!("{audio}/start"), json!(over)),
         (format!("{audio}/length"), json!(over)),
-        (
-            format!("{audio}/content/offset"),
-            json!(MAX_AUDIO_OFFSET.0 + 1),
-        ),
-        (format!("{audio}/content/source"), json!("")),
-        (format!("{audio}/content/fade_in/length"), json!(over)),
+        (format!("{audio}/offset"), json!(MAX_AUDIO_OFFSET.0 + 1)),
+        (format!("{audio}/source"), json!("")),
+        (format!("{audio}/fade_in/length"), json!(over)),
         (format!("{note}/start"), json!(over)),
         (format!("{note}/length"), json!(over)),
         (

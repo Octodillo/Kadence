@@ -6,8 +6,8 @@ use daw_midi::edit::Quantize;
 use daw_midi::grid::Grid;
 use daw_midi::model::{compile_track, new_note};
 use daw_midi::{EditNote, NoteData};
-use daw_model::commands::{AddClip, AddTrack};
-use daw_model::{Clip, ClipContent, ClipId, Document, MidiClip, Note, Project, Track, TrackKind};
+use daw_model::commands::{AddTrack, RemoveTrack};
+use daw_model::{Document, Note, Project, Track, TrackId, TrackKind};
 use daw_pianoroll::{Accidentals, Area, PianoRoll, note_name};
 
 const Q: i64 = PPQ;
@@ -15,32 +15,29 @@ const Q: i64 = PPQ;
 struct Rig {
     doc: Document,
     pr: PianoRoll,
-    clip: ClipId,
+    track: TrackId,
     tempo: SegmentTempoMap,
 }
 
 impl Rig {
-    /// A clip from beat 1 (tick 960) four beats long, 96 px per beat,
-    /// sixteenth-note snapping.
+    /// An instrument track with `notes`, 96 px per beat, sixteenth-note
+    /// snapping. The tests count time from beat 1 of the song (tick 960),
+    /// where `notes` are put, so a gesture can start left of them.
     fn new(mut notes: Vec<Note>) -> Self {
         notes.sort_by_key(|n| (n.start, n.key, n.id));
+        for n in &mut notes {
+            n.start.0 += Q;
+        }
         let mut doc = Document::new(Project::new("t"));
-        let track = Track::new(TrackKind::Instrument, "keys");
+        let mut track = Track::new(TrackKind::Instrument, "keys");
+        track.notes = notes.into();
         let tid = track.id;
         doc.execute(AddTrack::new(0, track)).unwrap();
-        let clip = Clip::new(
-            "part",
-            TickTime(Q),
-            TickTime(4 * Q),
-            ClipContent::Midi(MidiClip { notes }),
-        );
-        let cid = clip.id;
-        doc.execute(AddClip::new(tid, clip)).unwrap();
         doc.seal();
         let mut pr = PianoRoll::new();
         pr.snap = Snap::Fixed(Grid::note(16));
         pr.resize(800.0, 600.0);
-        pr.open(doc.project(), cid);
+        pr.open(doc.project(), tid, TickTime(0));
         // Put tick 0 at the left edge and key 72 at the top for easy maths,
         // at the default row height whatever opening fitted.
         pr.key_height = PianoRoll::new().key_height;
@@ -49,7 +46,7 @@ impl Rig {
         Self {
             doc,
             pr,
-            clip: cid,
+            track: tid,
             tempo: SegmentTempoMap::new(120.0),
         }
     }
@@ -64,7 +61,7 @@ impl Rig {
         }
     }
 
-    /// Item x for a clip-relative tick.
+    /// Item x for a time counted from beat 1.
     fn x(&self, t: i64) -> f64 {
         self.pr.keyboard_width + self.pr.view.tick_to_x(TickTime(Q + t))
     }
@@ -75,12 +72,14 @@ impl Rig {
             + self.pr.key_height / 2.0
     }
 
+    /// The instrument's notes, timed from beat 1.
     fn notes(&self) -> Vec<NoteData> {
-        self.pr
-            .notes(self.doc.project())
-            .iter()
-            .map(|n| n.data())
-            .collect()
+        let notes = self.pr.notes(self.doc.project()).iter();
+        let from_beat_1 = |n: &Note| NoteData {
+            start: TickTime(n.start.0 - Q),
+            ..n.data()
+        };
+        notes.map(from_beat_1).collect()
     }
 
     fn press(&mut self, x: f64, y: f64) {
@@ -164,7 +163,7 @@ fn a_finger_scrolls_from_the_empty_grid_and_edits_everywhere_else() {
 #[test]
 fn double_click_adds_and_deletes_notes() {
     let mut r = Rig::new(vec![]);
-    // A quarter-beat and a bit into the clip, on key 64.
+    // A quarter-beat and a bit into the song, on key 64.
     let (x, y) = (r.x(Q / 4 + 30), r.y(64));
     r.pr.double_click(&mut r.doc, Pointer::left(x, y));
     assert_eq!(r.notes(), [NoteData::new(Q / 4, Q / 4, 64, 0.8)]);
@@ -173,10 +172,11 @@ fn double_click_adds_and_deletes_notes() {
     assert!(r.notes().is_empty());
     r.doc.undo().unwrap();
     assert_eq!(r.notes().len(), 1);
-    // Outside the clip is refused.
-    let p = Pointer::left(r.x(5 * Q), y);
+    // The lane has no end: a note goes anywhere along the song.
+    let p = Pointer::left(r.x(6 * Q), y);
     let out = r.pr.double_click(&mut r.doc, p);
-    assert!(out.error.is_some());
+    assert!(out.document && out.error.is_none(), "{out:?}");
+    assert_eq!(r.notes()[1].start, TickTime(6 * Q));
 }
 
 #[test]
@@ -690,15 +690,69 @@ fn wheel_scrolls_and_zooms() {
 }
 
 #[test]
-fn deleted_clip_closes_the_editor() {
+fn a_deleted_instrument_gives_way_to_the_next_one() {
     let mut r = Rig::new(vec![n(0, Q, 60)]);
-    assert!(r.pr.has_clip(r.doc.project()));
-    r.doc
-        .execute(daw_model::commands::RemoveClip::new(r.clip))
-        .unwrap();
-    assert!(!r.pr.has_clip(r.doc.project()));
+    r.pr.select_all(r.doc.project());
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
+    let other = Track::new(TrackKind::Instrument, "bass");
+    let other_id = other.id;
+    r.doc.execute(AddTrack::new(1, other)).unwrap();
+    r.doc.execute(RemoveTrack::new(r.track)).unwrap();
+    r.pr.sync(r.doc.project(), None);
+    assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
+    assert_eq!(
+        r.pr.instrument_name(r.doc.project()).as_deref(),
+        Some("bass")
+    );
+    assert!(r.pr.selection.is_empty(), "its notes are not selected");
+
+    // With no instrument left there is nothing to edit, and nothing breaks.
+    r.doc.execute(RemoveTrack::new(other_id)).unwrap();
+    r.pr.sync(r.doc.project(), None);
+    assert_eq!(r.pr.track(r.doc.project()), None);
     assert!(r.pr.notes(r.doc.project()).is_empty());
+    let (x, y) = (r.x(Q), r.y(60));
+    let out = r.pr.double_click(&mut r.doc, Pointer::left(x, y));
+    assert!(!out.document);
     let _ = r.pr.scene(r.doc.project(), &r.env());
+
+    // Undo brings the instrument back, and the roll takes it up again.
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
+}
+
+#[test]
+fn showing_another_instrument_keeps_the_view_and_drops_the_selection() {
+    let mut r = Rig::new(vec![n(0, Q, 60)]);
+    let mut other = Track::new(TrackKind::Instrument, "bass");
+    other.notes = vec![n(3 * Q, Q, 36)].into();
+    let other_id = other.id;
+    r.doc.execute(AddTrack::new(1, other)).unwrap();
+    let audio = Track::new(TrackKind::Audio, "vocals");
+    let audio_id = audio.id;
+    r.doc.execute(AddTrack::new(2, audio)).unwrap();
+    r.pr.select_all(r.doc.project());
+    r.pr.view.scroll_x = 123.0;
+    let scroll_y = r.pr.scroll_y;
+
+    r.pr.show(r.doc.project(), other_id);
+    assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
+    assert_eq!(r.notes(), [n(2 * Q, Q, 36).data()]);
+    assert!(r.pr.selection.is_empty());
+    assert_eq!((r.pr.view.scroll_x, r.pr.scroll_y), (123.0, scroll_y));
+    // A track without notes cannot be shown.
+    r.pr.show(r.doc.project(), audio_id);
+    assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
+
+    // The roll follows the track selected in the app while that is an
+    // instrument, and stays where it is while it is not.
+    r.pr.sync(r.doc.project(), Some(r.track));
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
+    r.pr.sync(r.doc.project(), Some(audio_id));
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
+    r.pr.sync(r.doc.project(), None);
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
 }
 
 #[test]
@@ -723,7 +777,7 @@ fn undo_then_delete_ignores_notes_that_are_gone() {
     let out = r.pr.delete_selection(&mut r.doc);
     assert!(out.error.is_none(), "{:?}", out.error);
     assert_eq!(r.notes().len(), 1);
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
     assert!(r.pr.selection.is_empty());
 }
 
@@ -740,12 +794,12 @@ fn clicking_the_drawn_stem_top_keeps_the_velocity() {
 }
 
 #[test]
-fn opening_a_clip_shows_all_its_notes() {
+fn opening_an_instrument_shows_its_notes_at_the_bar_asked_for() {
     let notes = vec![n(0, Q, 48), n(Q, Q, 60), n(2 * Q, Q, 84)];
     let r = Rig::new(notes.clone());
     let mut pr = PianoRoll::new();
     // Opened before the item has a size, as the Edit page does.
-    pr.open(r.doc.project(), r.clip);
+    pr.open(r.doc.project(), r.track, TickTime(40 * Q));
     pr.fit_if_pending(r.doc.project());
     pr.resize(800.0, 400.0);
     pr.fit_if_pending(r.doc.project());
@@ -753,17 +807,13 @@ fn opening_a_clip_shows_all_its_notes() {
     for key in [48, 60, 84] {
         assert!(visible.contains(&key), "{key} not in {visible:?}");
     }
-}
-
-#[test]
-fn double_click_before_the_clip_is_refused() {
-    let mut r = Rig::new(vec![]);
-    // Half a beat before the clip start, in the dimmed part.
-    let p = Pointer::left(r.x(-Q / 2), r.y(64));
-    let out = r.pr.double_click(&mut r.doc, p);
-    assert!(out.error.is_some());
-    assert!(r.notes().is_empty());
-    assert!(r.pr.selection.is_empty());
+    // The bar is at the left, with a little room before it.
+    let x = pr.view.tick_to_x(TickTime(40 * Q));
+    assert!((x - 16.0).abs() < 1e-6, "{x}");
+    // A later resize or scroll is not undone by another fit.
+    pr.view.scroll_x = 0.0;
+    pr.fit_if_pending(r.doc.project());
+    assert_eq!(pr.view.scroll_x, 0.0);
 }
 
 #[test]
@@ -812,10 +862,10 @@ fn notes_sit_on_the_grid_at_any_scroll_and_zoom() {
 
 #[test]
 fn a_take_being_recorded_is_drawn_where_it_will_sound() {
-    // The live notes are timed from the clip's start (beat 1), like the
-    // notes the take becomes.
+    // The live notes are timed in the song, like the notes the take
+    // becomes.
     let mut r = Rig::new(vec![]);
-    r.pr.live = vec![NoteData::new(Q, Q, 60, 0.8)];
+    r.pr.live = vec![NoteData::new(2 * Q, Q, 60, 0.8)];
     let scene = r.pr.scene(r.doc.project(), &r.env());
     let highlight = r.pr.palette.highlight;
     let outlined: Vec<f64> = scene
@@ -924,4 +974,52 @@ fn a_pinch_zooms_time_and_keys_about_the_fingers() {
     r.pr.pinch(f64::NAN, x, y);
     r.pr.pinch(0.0, x, y);
     assert_eq!(r.pr.view.px_per_beat, beat * 1.5);
+}
+
+#[test]
+fn muting_keeps_notes_and_silences_them() {
+    let mut r = Rig::new(vec![n(0, Q, 60), n(Q, Q, 62), n(2 * Q, Q, 64)]);
+    let played = |r: &Rig| {
+        let track = &r.doc.project().tracks[0];
+        compile_track(track, &r.tempo, 48_000.0).len()
+    };
+    let muted = |r: &Rig| -> Vec<bool> { r.notes().iter().map(|d| d.muted).collect() };
+    assert_eq!(r.pr.selection_muted(r.doc.project()), None);
+    assert!(!r.pr.toggle_mute(&mut r.doc).document, "nothing selected");
+
+    // Two of three, by a rubber band.
+    r.drag((r.x(-10), r.y(66)), (r.x(Q + 10), r.y(58)));
+    assert_eq!(r.pr.selection.len(), 2);
+    assert_eq!(r.pr.selection_muted(r.doc.project()), Some(false));
+    assert!(r.pr.toggle_mute(&mut r.doc).document);
+    assert_eq!(muted(&r), [true, true, false]);
+    assert_eq!(played(&r), 1);
+    assert_eq!(r.doc.history().undo_label().as_deref(), Some("Mute Notes"));
+    assert_eq!(r.pr.selection_muted(r.doc.project()), Some(true));
+
+    // A selection that is only partly muted is muted whole; one that is
+    // muted whole plays again.
+    r.pr.select_all(r.doc.project());
+    assert_eq!(r.pr.selection_muted(r.doc.project()), Some(false));
+    r.pr.toggle_mute(&mut r.doc);
+    assert_eq!(muted(&r), [true, true, true]);
+    r.pr.toggle_mute(&mut r.doc);
+    assert_eq!(muted(&r), [false, false, false]);
+    assert_eq!(
+        r.doc.history().undo_label().as_deref(),
+        Some("Unmute Notes")
+    );
+    assert_eq!(played(&r), 3);
+    r.doc.undo().unwrap();
+    assert_eq!(muted(&r), [true, true, true]);
+
+    // A copy of a muted note is muted too, and so is each half of a split.
+    r.pr.duplicate(&mut r.doc);
+    assert_eq!(muted(&r).len(), 6);
+    assert!(muted(&r).iter().all(|m| *m));
+    r.pr.select_all(r.doc.project());
+    r.pr.split_at(&mut r.doc, TickTime(Q + Q / 2));
+    assert_eq!(muted(&r).len(), 7);
+    assert!(muted(&r).iter().all(|m| *m));
+    assert_eq!(played(&r), 0);
 }

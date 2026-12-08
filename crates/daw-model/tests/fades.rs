@@ -6,37 +6,31 @@ use daw_model::commands::{AddClip, AddTrack, ClipField, SetClip};
 use daw_model::*;
 use serde_json::Value;
 
-fn project_with_clip(content: ClipContent) -> (Project, ClipId) {
+mod common;
+
+fn project_with(clip: Clip) -> (Project, ClipId) {
     let mut p = Project::new("Song");
-    let mut t = Track::new(
-        match content {
-            ClipContent::Audio(_) => TrackKind::Audio,
-            ClipContent::Midi(_) => TrackKind::Instrument,
-        },
-        "T",
-    );
-    let clip = Clip::new("c", TickTime(0), TickTime(3840), content);
+    let mut t = Track::new(TrackKind::Audio, "T");
     let id = clip.id;
     t.clips.push(clip.into());
     p.tracks.push(t.into());
     (p, id)
 }
 
-fn audio(p: &Project, id: ClipId) -> &AudioClip {
-    match &p.clip(id).unwrap().content {
-        ClipContent::Audio(a) => a,
-        ClipContent::Midi(_) => panic!("not audio"),
-    }
+fn clip(source: &str, offset: i64) -> Clip {
+    Clip::new("c", TickTime(0), TickTime(3840), source, SampleTime(offset))
+}
+
+fn audio(p: &Project, id: ClipId) -> &Clip {
+    p.clip(id).unwrap()
 }
 
 #[test]
 fn version_2_audio_clips_load_without_fades() {
-    let (p, id) = project_with_clip(ClipContent::Audio(AudioClip::new(
-        "audio/a.wav",
-        SampleTime(10),
-    )));
+    let (p, id) = project_with(clip("audio/a.wav", 10));
     // As version 2 wrote it: no fade fields at all.
     let mut v: Value = serde_json::from_str(&bundle::to_json(&p).unwrap()).unwrap();
+    common::as_version_4(&mut v);
     v["version"] = 2.into();
     let content = &mut v["project"]["tracks"][0]["clips"][0]["content"];
     let obj = content.as_object_mut().unwrap();
@@ -53,19 +47,19 @@ fn version_2_audio_clips_load_without_fades() {
 
 #[test]
 fn fades_round_trip_and_are_written_in_the_current_version() {
-    let (mut p, id) = project_with_clip(ClipContent::Audio(AudioClip {
+    let (mut p, id) = project_with(Clip {
         fade_in: Fade::new(TickTime(120), FadeShape::SCurve),
         fade_out: Fade::new(TickTime(960), FadeShape::EqualPower),
-        ..AudioClip::new("audio/a.wav", SampleTime(0))
-    }));
+        ..clip("audio/a.wav", 0)
+    });
     p.name = "Song".into();
     let json = bundle::to_json(&p).unwrap();
     let v: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["version"], bundle::SCHEMA_VERSION);
-    let content = &v["project"]["tracks"][0]["clips"][0]["content"];
-    assert_eq!(content["fade_in"]["length"], 120);
-    assert_eq!(content["fade_in"]["shape"], "s_curve");
-    assert_eq!(content["fade_out"]["shape"], "equal_power");
+    let clip = &v["project"]["tracks"][0]["clips"][0];
+    assert_eq!(clip["fade_in"]["length"], 120);
+    assert_eq!(clip["fade_in"]["shape"], "s_curve");
+    assert_eq!(clip["fade_out"]["shape"], "equal_power");
     let back = bundle::from_json(&json).unwrap();
     assert_eq!(back, p);
     assert_eq!(audio(&back, id).fade_out.length, TickTime(960));
@@ -73,25 +67,20 @@ fn fades_round_trip_and_are_written_in_the_current_version() {
 
 #[test]
 fn negative_fades_are_rejected() {
-    let (p, _) = project_with_clip(ClipContent::Audio(AudioClip {
+    let (p, _) = project_with(Clip {
         fade_in: Fade::new(TickTime(-1), FadeShape::Linear),
-        ..AudioClip::new("audio/a.wav", SampleTime(0))
-    }));
+        ..clip("audio/a.wav", 0)
+    });
     assert!(bundle::from_json(&bundle::to_json(&p).unwrap()).is_err());
 }
 
 #[test]
-fn fade_edits_undo_merge_and_apply_to_audio_only() {
+fn fade_edits_undo_and_merge() {
     let mut doc = Document::new(Project::new("Song"));
     let t = Track::new(TrackKind::Audio, "A");
     let tid = t.id;
     doc.execute(AddTrack::new(0, t)).unwrap();
-    let clip = Clip::new(
-        "c",
-        TickTime(0),
-        TickTime(3840),
-        ClipContent::Audio(AudioClip::new("a.wav", SampleTime(0))),
-    );
+    let clip = clip("a.wav", 0);
     let id = clip.id;
     doc.execute(AddClip::new(tid, clip)).unwrap();
     doc.seal();
@@ -130,23 +119,6 @@ fn fade_edits_undo_merge_and_apply_to_audio_only() {
             ClipField::FadeOut(Fade::new(TickTime(-5), FadeShape::Linear)),
         ))
         .is_err()
-    );
-
-    // MIDI clips have no fades.
-    let inst = Track::new(TrackKind::Instrument, "I");
-    let iid = inst.id;
-    doc.execute(AddTrack::new(1, inst)).unwrap();
-    let midi = Clip::new(
-        "m",
-        TickTime(0),
-        TickTime(960),
-        ClipContent::Midi(MidiClip::default()),
-    );
-    let mid = midi.id;
-    doc.execute(AddClip::new(iid, midi)).unwrap();
-    assert!(
-        doc.execute(SetClip::new(mid, ClipField::FadeIn(Fade::default())))
-            .is_err()
     );
 }
 

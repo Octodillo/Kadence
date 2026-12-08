@@ -101,8 +101,8 @@ impl Sequence {
 
 /// Compiles notes into one sequence, converting ticks to samples through
 /// `tempo`. `notes` are `(uid, note)` pairs at song positions, as they are
-/// heard: the caller has already left out or cut short what a clip's end
-/// silences (for the project model, `Track::heard_notes` does). A note
+/// heard: the caller has already left out what is not played (for the
+/// project model, `Track::heard_notes` does). A note
 /// with no length left in samples is dropped by [`Sequence::new`].
 pub fn compile(
     notes: impl IntoIterator<Item = (u64, NoteData)>,

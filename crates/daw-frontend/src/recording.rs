@@ -7,23 +7,22 @@
 //! the same way in the folder it lives in until then (see
 //! [`AppState::media_root`]), and saving brings them into the bundle.
 //!
-//! MIDI arms the target track's clip player and collects what it captures
-//! while playing. The take is overdubbed into the clip open in the piano
-//! roll when recording starts inside it and every note fits; otherwise it
-//! becomes a new clip spanning the bars that were played into, so nothing
-//! is lost. With nothing armed, Record records MIDI on the open clip's
-//! track, the selected track or the first instrument track.
+//! MIDI arms the target track's note player and collects what it captures
+//! while playing. The take is overdubbed onto that instrument's notes,
+//! where it was played in the song. With nothing armed, Record records
+//! MIDI on the current instrument (the one the Edit page shows), else the
+//! selected track, else the first instrument track.
 
 use std::path::PathBuf;
 
-use daw_core::time::{SegmentTempoMap, TempoMap, TickTime};
-use daw_midi::model::{meter, new_note, take_command, tempo_map};
-use daw_midi::record::{RecordedNote, Recorder, to_clip_notes};
+use std::ops::Range;
 
-use daw_model::commands::AddClip;
-use daw_model::{
-    Clip, ClipContent, ClipId, Command, MidiClip, NoteHome, Project, TrackId, TrackKind,
-};
+use daw_core::time::{SegmentTempoMap, TempoMap, TickTime};
+use daw_midi::NoteData;
+use daw_midi::model::{take_command, tempo_map};
+use daw_midi::record::{RecordedNote, Recorder, take_notes};
+
+use daw_model::{Command, MAX_PROJECT_TICK, NoteHome, Project, TrackId};
 use daw_session::record::{AudioTakes, TakeProblem, armed_audio_tracks};
 
 use crate::message::{Message, RecordProblem};
@@ -31,11 +30,8 @@ use crate::state::AppState;
 
 /// A take in progress.
 pub struct Recording {
+    /// The instrument track the take goes to.
     track: TrackId,
-    /// The clip the take goes into, if one was open on the track.
-    clip: Option<ClipId>,
-    /// The name of a new clip for the take, in the user's language.
-    name: String,
     /// Whether dropped input was reported for this take.
     dropped: bool,
     recorder: Recorder,
@@ -68,38 +64,44 @@ fn bundle_recordings_dir(bundle: &daw_model::Bundle) -> Result<PathBuf, Message>
     })
 }
 
+/// The stretch of the song an instrument's lane covers: all of it.
+const LANE: Range<TickTime> = TickTime(0)..MAX_PROJECT_TICK;
+
+impl Recording {
+    /// `take` as notes of the recording's track, timed in the song.
+    fn notes(&self, take: &[RecordedNote]) -> Vec<NoteData> {
+        take_notes(take, &self.tempo, self.sample_rate, LANE)
+    }
+
+    /// The command that adds `take` to the track's notes, where it was
+    /// played in the song; `None` when nothing of it is left to add.
+    fn command(&self, take: &[RecordedNote]) -> Option<Box<dyn Command>> {
+        take_command(NoteHome::Track(self.track), self.notes(take))
+    }
+}
+
+/// The instrument tracks a take or live MIDI may go to when the user named
+/// none by arming or recording, best first: the selected track, the
+/// current instrument (the one the Edit page shows, which is another only
+/// while the selected track is no instrument), the first instrument track.
+fn instruments_in_reach(state: &AppState) -> impl Iterator<Item = TrackId> + '_ {
+    let project = state.doc.project();
+    let is_instrument = |id: &TrackId| project.track(*id).is_some_and(|t| t.kind.takes_notes());
+    let first = project.tracks.iter().find(|t| t.kind.takes_notes());
+    let preferred = [state.arrange.selected_track, state.piano.track(project)];
+    let preferred = preferred.into_iter().flatten().filter(is_instrument);
+    preferred.chain(first.map(|t| t.id))
+}
+
 /// The instrument track that hears live MIDI while none is armed: the one
-/// recording goes to, else the selected track, else the open clip's track,
-/// else the first instrument track. Unlike [`target`] it ignores the
-/// playhead, so live input doesn't jump between tracks (cutting held
-/// notes) as playback crosses the open clip.
+/// recording goes to, else the best of [`instruments_in_reach`]. It does
+/// not depend on the playhead, so live input never jumps between tracks
+/// (cutting held notes) during playback.
 pub fn input_focus(state: &AppState) -> Option<TrackId> {
     if let Some(rec) = &state.recording {
         return Some(rec.track);
     }
-    let project = state.doc.project();
-    let is_instrument = |id: TrackId| {
-        project
-            .track(id)
-            .is_some_and(|t| t.kind == TrackKind::Instrument)
-    };
-    let open = state
-        .piano
-        .clip
-        .and_then(|c| project.clip_location(c))
-        .map(|(track, _)| track);
-    state
-        .arrange
-        .selected_track
-        .filter(|&t| is_instrument(t))
-        .or(open.filter(|&t| is_instrument(t)))
-        .or_else(|| {
-            project
-                .tracks
-                .iter()
-                .find(|t| t.kind == TrackKind::Instrument)
-                .map(|t| t.id)
-        })
+    instruments_in_reach(state).next()
 }
 
 /// Whether any audio or instrument track is armed.
@@ -107,44 +109,16 @@ fn anything_armed(project: &Project) -> bool {
     project.tracks.iter().any(|t| t.armed && t.kind.records())
 }
 
-/// The track to record MIDI on. When anything is armed, the first armed
-/// instrument track (the open clip goes with it when the playhead is in
-/// it), or none. Otherwise the open clip's track when the playhead is in
-/// that clip, else the selected track, else the open clip's track, else
-/// the first instrument track. Only instrument tracks qualify.
-fn target(state: &AppState) -> Option<(TrackId, Option<ClipId>)> {
+/// The track to record MIDI on: when anything is armed, the first armed
+/// instrument track or none; otherwise the best of
+/// [`instruments_in_reach`].
+fn target(state: &AppState) -> Option<TrackId> {
     let project = state.doc.project();
-    let armed = anything_armed(project);
-    let is_instrument = |id: TrackId| {
-        project
-            .track(id)
-            .is_some_and(|t| t.kind == TrackKind::Instrument && (t.armed || !armed))
-    };
-    let playhead = state.playhead();
-    let open = state
-        .piano
-        .clip
-        .filter(|&c| project.notes(NoteHome::Clip(c)).is_ok())
-        .and_then(|c| Some((project.clip_location(c)?.0, project.clip(c)?)))
-        .filter(|&(track, _)| is_instrument(track));
-    if let Some((track, clip)) = open
-        && (clip.start..TickTime(clip.start.0 + clip.length.0)).contains(&playhead)
-    {
-        return Some((track, Some(clip.id)));
+    if anything_armed(project) {
+        let armed = |t: &&std::sync::Arc<daw_model::Track>| t.armed && t.kind.takes_notes();
+        return project.tracks.iter().find(armed).map(|t| t.id);
     }
-    if let Some(track) = state.arrange.selected_track
-        && is_instrument(track)
-    {
-        return Some((track, None));
-    }
-    if let Some((track, _)) = open {
-        return Some((track, None));
-    }
-    project
-        .tracks
-        .iter()
-        .find(|t| is_instrument(t.id))
-        .map(|t| (t.id, None))
+    instruments_in_reach(state).next()
 }
 
 impl AppState {
@@ -163,7 +137,7 @@ impl AppState {
         let audio_armed = armed_audio_tracks(self.doc.project()).next().is_some();
         let audio = self.start_audio()?;
         let midi = match target(self) {
-            Some((track, clip)) => self.start_midi(track, clip),
+            Some(track) => self.start_midi(track),
             None if audio => Ok(()),
             // Every armed audio track failed, and each was reported.
             None if audio_armed => return Ok(()),
@@ -213,8 +187,8 @@ impl AppState {
         Ok(true)
     }
 
-    /// Arms the MIDI player of `track` for a take into `clip`, if given.
-    fn start_midi(&mut self, track: TrackId, clip: Option<ClipId>) -> Result<(), Message> {
+    /// Arms the MIDI player of `track` for a take.
+    fn start_midi(&mut self, track: TrackId) -> Result<(), Message> {
         let sample_rate = self.sample_rate();
         let tempo = tempo_map(&self.doc.project().tempo);
         let Some(session) = self.engine.session_mut() else {
@@ -228,8 +202,6 @@ impl AppState {
         player.set_armed(true);
         self.recording = Some(Recording {
             track,
-            clip,
-            name: self.arrange.names.recording.clone(),
             dropped: false,
             recorder: Recorder::new(),
             tempo,
@@ -299,29 +271,19 @@ impl AppState {
         self.show_live_take();
     }
 
-    /// Shows the take so far in the piano roll when it has a clip of the
-    /// recorded track open, held keys growing up to the playhead.
+    /// Shows the take so far in the piano roll while the recorded track is
+    /// its current instrument, held keys growing up to the playhead.
     fn show_live_take(&mut self) {
         let Some(rec) = self.recording.as_ref() else {
             return;
         };
-        let project = self.doc.project();
-        let Some(clip) = self
-            .piano
-            .clip
-            .filter(|&c| {
-                project
-                    .clip_location(c)
-                    .is_some_and(|(t, _)| t == rec.track)
-            })
-            .and_then(|c| project.clip(c))
-        else {
+        if self.piano.track(self.doc.project()) != Some(rec.track) {
             if !self.piano.live.is_empty() {
                 self.piano.live.clear();
                 self.touch();
             }
             return;
-        };
+        }
         let now = rec.tempo.ticks_to_samples(self.playhead(), rec.sample_rate);
         let mut notes = rec.recorder.notes().to_vec();
         notes.extend(
@@ -335,8 +297,7 @@ impl AppState {
                     velocity,
                 }),
         );
-        let range = clip.start..TickTime(clip.start.0 + clip.length.0);
-        let live = to_clip_notes(&notes, &rec.tempo, rec.sample_rate, range);
+        let live = rec.notes(&notes);
         if live != self.piano.live {
             self.piano.live = live;
             self.touch();
@@ -404,7 +365,7 @@ impl AppState {
         if take.is_empty() {
             return None;
         }
-        let cmd = take_into(self.doc.project(), &rec, &take);
+        let cmd = rec.command(&take);
         if cmd.is_none() {
             self.report(Message::Record(RecordProblem::NothingRecorded));
         }
@@ -434,75 +395,11 @@ impl AppState {
     }
 }
 
-/// The command that adds `take` to the project: overdubbed into the
-/// recording's clip when it has one, else as a new clip on its track.
-fn take_into(
-    project: &Project,
-    rec: &Recording,
-    take: &[RecordedNote],
-) -> Option<Box<dyn Command>> {
-    let (tempo, sample_rate) = (&rec.tempo, rec.sample_rate);
-    let in_clip = rec.clip.and_then(|c| project.clip(c)).filter(|clip| {
-        let end = clip.start.0 + clip.length.0;
-        take.iter().all(|n| {
-            tempo.samples_to_ticks(n.start, sample_rate) >= clip.start
-                && tempo.samples_to_ticks(n.end, sample_rate).0 <= end
-        })
-    });
-    match in_clip {
-        Some(clip) => {
-            let range = clip.start..TickTime(clip.start.0 + clip.length.0);
-            let notes = to_clip_notes(take, tempo, sample_rate, range);
-            take_command(NoteHome::Clip(clip.id), notes)
-        }
-        None => {
-            let (start, end) = take_span(project, take, tempo, sample_rate);
-            let mut notes: Vec<_> = to_clip_notes(take, tempo, sample_rate, start..end)
-                .into_iter()
-                .map(new_note)
-                .collect();
-            if notes.is_empty() {
-                return None;
-            }
-            notes.sort_by_key(|n| (n.start, n.key, n.id));
-            let clip = Clip::new(
-                rec.name.clone(),
-                start,
-                TickTime(end.0 - start.0),
-                ClipContent::Midi(MidiClip { notes }),
-            );
-            Some(Box::new(AddClip::new(rec.track, clip)))
-        }
-    }
-}
-
-/// Whole bars covering the take.
-fn take_span(
-    project: &Project,
-    take: &[RecordedNote],
-    tempo: &dyn TempoMap,
-    sample_rate: f64,
-) -> (TickTime, TickTime) {
-    let first = take.iter().map(|n| n.start).min().unwrap_or_default();
-    let last = take.iter().map(|n| n.end).max().unwrap_or_default();
-    let first = tempo.samples_to_ticks(first, sample_rate).max(TickTime(0));
-    let last = tempo.samples_to_ticks(last, sample_rate);
-    let m = meter(&project.tempo);
-    let start = m.bar_at(first).start;
-    let end_bar = m.bar_at(last);
-    let end = if end_bar.start == last {
-        last
-    } else {
-        end_bar.end()
-    };
-    (start, end.max(TickTime(start.0 + 1)))
-}
-
 #[cfg(test)]
 mod tests {
     use daw_core::time::{PPQ, SampleTime};
     use daw_model::commands::AddTrack;
-    use daw_model::{Document, Track};
+    use daw_model::{Document, Track, TrackKind};
 
     use super::*;
 
@@ -511,10 +408,6 @@ mod tests {
     /// At the default 120 bpm a beat is half a second.
     fn beat(b: f64) -> SampleTime {
         SampleTime((b * SR / 2.0) as i64)
-    }
-
-    fn notes_in(doc: &Document, clip: ClipId) -> &[daw_model::Note] {
-        doc.project().notes(NoteHome::Clip(clip)).unwrap()
     }
 
     fn note(from: f64, to: f64, key: u8) -> RecordedNote {
@@ -536,74 +429,51 @@ mod tests {
     }
 
     #[test]
-    fn a_take_without_a_clip_becomes_a_clip_of_whole_bars() {
+    fn a_take_lands_on_the_instruments_lane_beside_what_is_there() {
         let (mut doc, track) = doc();
+        let home = NoteHome::Track(track);
+        let existing = vec![daw_model::Note::new(TickTime(0), TickTime(PPQ), 48, 0.8)];
+        let add = daw_model::commands::AddNotes {
+            home,
+            notes: existing,
+        };
+        doc.execute(add).unwrap();
+        doc.seal();
         let rec = Recording {
             track,
-            clip: None,
-            name: "Recording".into(),
             dropped: false,
             recorder: Recorder::new(),
             tempo: SegmentTempoMap::default(),
             sample_rate: SR,
         };
-        // Beat 5 to 6.5: all inside bar 2 in 4/4.
-        let take = [note(5.0, 6.5, 60), note(5.0, 5.5, 64)];
-        let cmd = take_into(doc.project(), &rec, &take).unwrap();
-        doc.execute_boxed(cmd).unwrap();
-        let clip = &doc.project().track(track).unwrap().clips[0];
-        assert_eq!(
-            (clip.start, clip.length),
-            (TickTime(4 * PPQ), TickTime(4 * PPQ))
-        );
-        let notes = notes_in(&doc, clip.id);
+        // Far from the notes already there, and a note that began before
+        // the song did.
+        let take = [
+            note(41.0, 42.5, 60),
+            note(41.0, 41.5, 64),
+            note(-1.0, 0.5, 72),
+        ];
+        doc.execute_boxed(rec.command(&take).unwrap()).unwrap();
+        let notes = doc.project().notes(home).unwrap();
         let got: Vec<_> = notes
             .iter()
             .map(|n| (n.start.0, n.length.0, n.key))
             .collect();
-        assert_eq!(got, [(PPQ, 3 * PPQ / 2, 60), (PPQ, PPQ / 2, 64)]);
-        doc.undo().unwrap();
-        assert!(doc.project().track(track).unwrap().clips.is_empty());
-    }
-
-    #[test]
-    fn a_take_overdubs_the_open_clip() {
-        let (mut doc, track) = doc();
-        let existing = Clip::new(
-            "part",
-            TickTime(0),
-            TickTime(4 * PPQ),
-            ClipContent::Midi(MidiClip {
-                notes: vec![new_note(daw_midi::NoteData::new(0, PPQ, 48, 0.8))],
-            }),
+        assert_eq!(
+            got,
+            [
+                (0, PPQ, 48),
+                (0, PPQ / 2, 72),
+                (41 * PPQ, 3 * PPQ / 2, 60),
+                (41 * PPQ, PPQ / 2, 64),
+            ]
         );
-        let clip_id = existing.id;
-        doc.execute(AddClip::new(track, existing)).unwrap();
-        let rec = Recording {
-            track,
-            clip: Some(clip_id),
-            name: "Recording".into(),
-            dropped: false,
-            recorder: Recorder::new(),
-            tempo: SegmentTempoMap::default(),
-            sample_rate: SR,
-        };
-        let take = [note(1.0, 2.0, 60)];
-        let cmd = take_into(doc.project(), &rec, &take).unwrap();
-        doc.execute_boxed(cmd).unwrap();
-        let keys: Vec<u8> = notes_in(&doc, clip_id).iter().map(|n| n.key).collect();
-        assert_eq!(keys, [48, 60]);
+        assert!(doc.project().track(track).unwrap().clips.is_empty());
         assert_eq!(doc.history().undo_label().as_deref(), Some("Record Notes"));
         doc.undo().unwrap();
+        assert_eq!(doc.project().notes(home).unwrap().len(), 1);
 
-        // A note past the clip's end: the whole take becomes a new clip
-        // rather than losing that note.
-        let take = [note(1.0, 2.0, 60), note(5.0, 6.0, 62)];
-        let cmd = take_into(doc.project(), &rec, &take).unwrap();
-        doc.execute_boxed(cmd).unwrap();
-        let clips = &doc.project().track(track).unwrap().clips;
-        assert_eq!(clips.len(), 2);
-        assert_eq!(notes_in(&doc, clip_id).len(), 1);
-        assert_eq!(notes_in(&doc, clips[1].id).len(), 2);
+        // A take with nothing in it adds nothing.
+        assert!(rec.command(&[]).is_none());
     }
 }

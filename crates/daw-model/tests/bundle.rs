@@ -9,22 +9,25 @@ use daw_model::commands::*;
 use daw_model::*;
 use serde_json::Value;
 
+mod common;
+
 fn sample_project() -> Project {
     let mut p = Project::new("Song");
     let bus = Track::new(TrackKind::Bus, "Reverb");
     let mut audio = Track::new(TrackKind::Audio, "Vocals");
     audio.clips.push(
-        Clip::new(
-            "Take 1",
-            TickTime(960),
-            TickTime(3840),
-            ClipContent::Audio(AudioClip {
-                gain_db: -1.5,
-                fade_in: Fade::new(TickTime(240), FadeShape::EqualPower),
-                fade_out: Fade::new(TickTime(480), FadeShape::SCurve),
-                ..AudioClip::new("audio/take1.wav", SampleTime(4410))
-            }),
-        )
+        Clip {
+            gain_db: -1.5,
+            fade_in: Fade::new(TickTime(240), FadeShape::EqualPower),
+            fade_out: Fade::new(TickTime(480), FadeShape::SCurve),
+            ..Clip::new(
+                "Take 1",
+                TickTime(960),
+                TickTime(3840),
+                "audio/take1.wav",
+                SampleTime(4410),
+            )
+        }
         .into(),
     );
     let mut synth = Device::new(
@@ -64,17 +67,15 @@ fn sample_project() -> Project {
     inst.devices.push(synth);
     inst.sends.push(send);
     inst.automation.extend([lane, send_lane]);
-    let mut midi = MidiClip::default();
     for i in 0..16 {
-        midi.notes.push(Note::new(
+        std::sync::Arc::make_mut(&mut inst.notes).push(Note::new(
             TickTime(i * 240),
             TickTime(200),
             60 + (i % 12) as u8,
             0.75,
         ));
     }
-    inst.clips
-        .push(Clip::new("Riff", TickTime(0), TickTime(3840), ClipContent::Midi(midi)).into());
+    std::sync::Arc::make_mut(&mut inst.notes)[3].muted = true;
     p.tempo.tempos.push(TempoPoint {
         tick: TickTime(7680),
         bpm: 132.5,
@@ -562,6 +563,7 @@ fn migrations_run_in_order() {
 /// `project` as an older build wrote it in version 1, with the given names.
 fn v1_file(project: &Project, name: &str, master: &str) -> String {
     let mut v: Value = serde_json::from_str(&bundle::to_json(project).unwrap()).unwrap();
+    common::as_version_4(&mut v);
     v["version"] = 1.into();
     v["project"]["name"] = name.into();
     v["project"]["master"]["name"] = master.into();
@@ -628,24 +630,22 @@ fn thousand_track_project_loads_fast() {
         );
         for c in 0..4 {
             let start = TickTime(c * 3840);
-            let content = if t.kind == TrackKind::Audio {
-                ClipContent::Audio(AudioClip::new(format!("audio/{i}-{c}.wav"), SampleTime(0)))
+            if t.kind == TrackKind::Audio {
+                let source = format!("audio/{i}-{c}.wav");
+                t.clips
+                    .push(Clip::new("c", start, TickTime(3840), source, SampleTime(0)).into());
             } else {
-                let mut m = MidiClip::default();
                 for n in 0..32 {
-                    m.notes.push(Note::new(
-                        TickTime(n * 120),
+                    std::sync::Arc::make_mut(&mut t.notes).push(Note::new(
+                        TickTime(start.0 + n * 120),
                         TickTime(100),
                         36 + (n % 48) as u8,
                         0.8,
                     ));
                 }
-                m.notes.sort_by_key(|n| (n.start, n.key, n.id));
-                ClipContent::Midi(m)
-            };
-            t.clips
-                .push(Clip::new("c", start, TickTime(3840), content).into());
+            }
         }
+        std::sync::Arc::make_mut(&mut t.notes).sort_by_key(|n| (n.start, n.key, n.id));
         let mut d = Device::new(
             "Gain",
             DeviceSource::Builtin {
@@ -684,6 +684,7 @@ fn thousand_track_project_loads_fast() {
 fn older_tracks_get_default_arm_and_midi_input() {
     let mut song = sample_project();
     let mut v: Value = serde_json::from_str(&bundle::to_json(&song).unwrap()).unwrap();
+    common::as_version_4(&mut v);
     v["version"] = 2.into();
     for t in v["project"]["tracks"].as_array_mut().unwrap() {
         let t = t.as_object_mut().unwrap();
@@ -784,11 +785,27 @@ fn key_paths(value: &Value, path: &str, out: &mut std::collections::BTreeSet<Str
 /// saves, so it has to refuse the file instead.
 #[test]
 fn the_keys_of_a_project_file_are_those_of_its_schema_version() {
+    let p = project_with_every_key();
+    let json: Value = serde_json::from_str(&bundle::to_json(&p).unwrap()).unwrap();
+    let found = keys_of(&json);
+    let file = keys_file(bundle::SCHEMA_VERSION);
+    let expected = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(
+        found == expected,
+        "the keys a project file holds differ from {file}.\n\
+         A field was added, removed or renamed. Do not edit that list: raise \
+         SCHEMA_VERSION, append a migration, add a row to the History table in \
+         docs/project-format.md, and save the list below as the new version's \
+         file.\n\n{found}"
+    );
+}
+
+/// The project the keys tests look at: the sample with what it leaves
+/// empty filled in, so every key shows. The list can only hold what this
+/// project holds: a new variant that carries data (an automation target, a
+/// device source) has to be added here to be guarded.
+fn project_with_every_key() -> Project {
     let mut p = sample_project();
-    // Fill in what the sample leaves empty, so every key shows. The list
-    // can only hold what this project holds: a new variant that carries
-    // data (an automation target, a device source) has to be added here to
-    // be guarded.
     let mut tracks = p.tracks.clone();
     let bus = tracks[2].id;
     let inst = std::sync::Arc::make_mut(&mut tracks[1]);
@@ -810,24 +827,191 @@ fn the_keys_of_a_project_file_are_those_of_its_schema_version() {
     inst.automation
         .push(AutomationLane::new(AutomationTarget::Pan));
     p.tracks = tracks;
+    p
+}
 
-    let json: Value = serde_json::from_str(&bundle::to_json(&p).unwrap()).unwrap();
+fn keys_of(file: &Value) -> String {
     let mut keys = std::collections::BTreeSet::new();
-    key_paths(&json, "file", &mut keys);
-    let found: String = keys.iter().map(|k| format!("{k}\n")).collect();
+    key_paths(file, "file", &mut keys);
+    keys.iter().map(|k| format!("{k}\n")).collect()
+}
 
-    let version = bundle::SCHEMA_VERSION;
-    let file = format!(
+fn keys_file(version: u64) -> String {
+    format!(
         "{}/tests/schema/v{version}.keys",
         env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+/// The tests of older versions start from [`common::as_version_4`]; this
+/// holds it to the keys version 4 really wrote.
+#[test]
+fn the_version_4_form_the_tests_use_has_the_keys_of_version_4() {
+    let p = project_with_every_key();
+    let mut file: Value = serde_json::from_str(&bundle::to_json(&p).unwrap()).unwrap();
+    common::as_version_4(&mut file);
+    let expected = std::fs::read_to_string(keys_file(4)).unwrap();
+    assert_eq!(keys_of(&file), expected);
+}
+
+/// A version 4 instrument track with MIDI clips, as `(start, length,
+/// muted, notes)` with notes as `(start, length, key)` from the clip's
+/// start.
+type OldClip = (i64, i64, bool, &'static [(i64, i64, u8)]);
+
+fn version_4_file(clips: &[OldClip]) -> String {
+    let mut p = Project::new("Old");
+    p.tracks
+        .push(Track::new(TrackKind::Instrument, "Keys").into());
+    let mut file: Value = serde_json::from_str(&bundle::to_json(&p).unwrap()).unwrap();
+    common::as_version_4(&mut file);
+    file["version"] = 4.into();
+    let clips: Vec<Value> = clips
+        .iter()
+        .map(|&(start, length, muted, notes)| {
+            let notes: Vec<Value> = notes
+                .iter()
+                .map(|&(start, length, key)| {
+                    serde_json::json!({
+                        "id": NoteUid::new(), "start": start, "length": length,
+                        "channel": 0, "key": key, "velocity": 0.5,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "id": ClipId::new(), "name": "Verse", "start": start,
+                "length": length, "muted": muted,
+                "content": { "type": "midi", "notes": notes },
+            })
+        })
+        .collect();
+    file["project"]["tracks"][0]["clips"] = clips.into();
+    file.to_string()
+}
+
+/// `(start, length, key, muted)` of the notes on the first track.
+fn lane(p: &Project) -> Vec<(i64, i64, u8, bool)> {
+    let notes = p.tracks[0].notes.iter();
+    notes
+        .map(|n| (n.start.0, n.length.0, n.key, n.muted))
+        .collect()
+}
+
+#[test]
+fn version_4_midi_clips_become_the_notes_that_were_heard() {
+    let file = version_4_file(&[
+        // Starts at the clip's end and after it: never heard, so dropped.
+        // The note over the end is cut where the clip cut it.
+        (
+            1000,
+            500,
+            false,
+            &[(0, 100, 60), (450, 200, 62), (500, 10, 64), (900, 10, 65)],
+        ),
+        // Over the first clip: both were heard, so both stay.
+        (1200, 400, false, &[(0, 100, 60), (-10, 50, 59)]),
+        // A muted clip's notes are kept, muted.
+        (0, 2000, true, &[(1000, 100, 61)]),
+    ]);
+    let p = bundle::from_json(&file).unwrap();
+    assert_eq!(
+        lane(&p),
+        [
+            (1000, 100, 60, false),
+            (1000, 100, 61, true),
+            (1200, 100, 60, false),
+            (1450, 50, 62, false),
+        ]
     );
-    let expected = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(p.tracks[0].clips.is_empty());
+    let heard: Vec<i64> = p.tracks[0].heard_notes().map(|h| h.note.start.0).collect();
+    assert_eq!(heard, [1000, 1200, 1450]);
+    // What it becomes is a project of today.
+    assert_eq!(bundle::from_json(&bundle::to_json(&p).unwrap()).unwrap(), p);
+}
+
+#[test]
+fn a_version_4_file_is_kept_once_beside_the_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = Document::new(Project::new("Old"));
+    doc.save_as(dir.path().join("Old")).unwrap();
+    let bundle = doc.bundle().unwrap().clone();
+    let kept = bundle.unmigrated_file();
+    assert!(!kept.exists(), "a file of today needs no such copy");
+
+    let old = version_4_file(&[(0, 500, false, &[(0, 100, 60)])]);
+    std::fs::write(bundle.project_file(), &old).unwrap();
+    let mut doc = Document::open(bundle.project_file()).unwrap();
+    assert!(!kept.exists(), "opening writes nothing");
+    let id = doc.project().tracks[0].id;
+    for i in 0..BACKUPS_KEPT + 3 {
+        doc.execute(SetTrack::new(id, TrackField::Name(format!("v{i}"))))
+            .unwrap();
+        doc.save().unwrap();
+        // Never rotated out, and never replaced by a later save.
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), old);
+    }
     assert!(
-        found == expected,
-        "the keys a project file holds differ from {file}.\n\
-         A field was added, removed or renamed. Do not edit that list: raise \
-         SCHEMA_VERSION, append a migration, add a row to the History table in \
-         docs/project-format.md, and save the list below as the new version's \
-         file.\n\n{found}"
+        Bundle::open(&kept).is_err(),
+        "it is a backup, not a project"
+    );
+}
+
+/// A version 4 file could hold a MIDI clip on any track. Only an
+/// instrument track keeps notes now, so such a file is refused whole,
+/// not opened with the notes dropped.
+#[test]
+fn version_4_notes_on_a_track_that_is_no_instrument_are_refused() {
+    let old = version_4_file(&[(0, 500, false, &[(0, 100, 60)])]);
+    let mut file: Value = serde_json::from_str(&old).unwrap();
+    file["project"]["tracks"][0]["kind"] = "audio".into();
+    assert!(bundle::from_json(&file.to_string()).is_err());
+    // Without notes that were heard, there is nothing to refuse.
+    let silent = version_4_file(&[(0, 500, false, &[(500, 100, 60)])]);
+    let mut file: Value = serde_json::from_str(&silent).unwrap();
+    file["project"]["tracks"][0]["kind"] = "audio".into();
+    assert!(
+        bundle::from_json(&file.to_string()).unwrap().tracks[0]
+            .notes
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_version_4_clip_out_of_range_is_an_error_not_a_panic() {
+    let old = version_4_file(&[(i64::MAX, 500, false, &[(50, 100, 60)])]);
+    assert!(bundle::from_json(&old).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_save_of_a_version_4_file_keeps_no_copy_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Old");
+    let mut doc = Document::new(Project::new("Old"));
+    doc.save_as(&root).unwrap();
+    let bundle = doc.bundle().unwrap().clone();
+    let old = version_4_file(&[(0, 500, false, &[(0, 100, 60)])]);
+    std::fs::write(bundle.project_file(), &old).unwrap();
+    let mut doc = Document::open(bundle.project_file()).unwrap();
+    let id = doc.project().tracks[0].id;
+    doc.execute(SetTrack::new(id, TrackField::Name("v1".into())))
+        .unwrap();
+    // The project file cannot be replaced, but backups/ can be written.
+    std::fs::create_dir_all(bundle.unmigrated_file().parent().unwrap()).unwrap();
+    set_mode(&root, 0o555);
+    if ignores_permissions(&root) {
+        set_mode(&root, 0o755);
+        eprintln!("skipped: this user writes into read-only folders");
+        return;
+    }
+    assert!(doc.save().is_err());
+    set_mode(&root, 0o755);
+    assert!(!bundle.unmigrated_file().exists());
+    // The next save that works keeps it.
+    doc.save().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(bundle.unmigrated_file()).unwrap(),
+        old
     );
 }

@@ -230,8 +230,9 @@ pub(crate) struct Built {
     /// Devices that had a track's notes before, each with the node this
     /// graph has to end the notes it holds. See `build::Builder::send_notes`.
     pub note_releases: Vec<(TrackId, DeviceId, daw_midi::release::ReleaseHandle)>,
-    /// The clips each MIDI player's sequence was last compiled from.
-    pub midi_clips: HashMap<TrackId, Vec<Arc<daw_model::Clip>>>,
+    /// The notes each MIDI player's sequence was last compiled from: the
+    /// track's own list, which an edit of its notes replaces.
+    pub midi_notes: HashMap<TrackId, Arc<Vec<daw_model::Note>>>,
     /// Input taps of audio tracks.
     pub taps: HashMap<TrackId, capture::TapHandle>,
     /// The files of audio tracks' clips that could not be read, as they
@@ -487,7 +488,7 @@ impl Session {
             || self.loop_stale
             || self.sent.wants_sync(&self.controller)
             || self.built.as_ref().is_some_and(|b| {
-                b.midi.keys().any(|t| !b.midi_clips.contains_key(t))
+                b.midi.keys().any(|t| !b.midi_notes.contains_key(t))
                     || b.players.keys().any(|t| !b.clips.contains_key(t))
             })
     }
@@ -1354,7 +1355,8 @@ impl Session {
             let Some(handle) = built.midi.get_mut(&track.id) else {
                 continue;
             };
-            if !all && same_clips(built.midi_clips.get(&track.id), &track.clips) {
+            let compiled = built.midi_notes.get(&track.id);
+            if !all && compiled.is_some_and(|notes| Arc::ptr_eq(notes, &track.notes)) {
                 continue;
             }
             let seq = daw_midi::model::compile_track(track, &self.tempo, self.sample_rate());
@@ -1363,10 +1365,10 @@ impl Session {
                 self.warnings.push(Warning::NotesDropped {
                     track: track.name.clone(),
                 });
-                built.midi_clips.remove(&track.id);
+                built.midi_notes.remove(&track.id);
                 continue;
             }
-            built.midi_clips.insert(track.id, track.clips.clone());
+            built.midi_notes.insert(track.id, track.notes.clone());
         }
         for track in snapshot.all_tracks() {
             let Some(handle) = built.players.get_mut(&track.id) else {
@@ -1393,10 +1395,7 @@ impl Session {
         let keep: HashSet<PathBuf> = snapshot
             .all_tracks()
             .flat_map(|t| t.clips.iter())
-            .filter_map(|c| match &c.content {
-                daw_model::ClipContent::Audio(a) => Some(self.media.resolve(&a.source)),
-                _ => None,
-            })
+            .map(|c| self.media.resolve(&c.source))
             .collect();
         self.media.retain(&keep);
         self.built = Some(built);

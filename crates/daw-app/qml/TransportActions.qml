@@ -26,7 +26,7 @@ QtObject {
         text: Transport.recording ? i18nc("@action:button", "Stop Recording") : i18nc("@action:button", "Record")
         icon.name: "media-record"
         shortcut: actions.keys.letters ? "" : "R"
-        tooltip: i18nc("@info:tooltip", "Record onto the armed tracks; with none armed, record MIDI into the open clip or onto the selected instrument track")
+        tooltip: i18nc("@info:tooltip", "Record onto the armed tracks; with none armed, record notes onto the selected instrument track")
         displayHint: Kirigami.DisplayHint.KeepVisible
         onTriggered: Transport.toggleRecord()
     }

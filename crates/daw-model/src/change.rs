@@ -14,8 +14,10 @@ pub enum Change {
     Track(TrackId),
     /// Clips were added to or removed from a track.
     ClipList(TrackId),
-    /// A clip's properties or contents, including its notes.
+    /// A clip's properties.
     Clip(ClipId),
+    /// The notes of a track.
+    Notes(TrackId),
     /// Devices were added, removed or reordered on a track.
     DeviceList(TrackId),
     Device(DeviceId),

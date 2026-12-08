@@ -37,8 +37,8 @@ use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TempoMap, TickTime};
 use daw_midi::grid::Meter;
 use daw_model::commands::{AddClip, AddTrack, Batch, ClipField, MoveClip, SetClip};
 use daw_model::{
-    AudioClip, Clip, ClipContent, ClipId, Command, Document, Fade, FadeShape, LaneId, MidiClip,
-    ModelError, NoteHome, Project, Track, TrackId, TrackKind,
+    Clip, ClipId, Command, Document, Fade, FadeShape, LaneId, ModelError, Project, Track, TrackId,
+    TrackKind,
 };
 
 pub use automation::{LaneScale, ParamCatalog, PointShape};
@@ -236,8 +236,9 @@ pub struct Outcome {
     pub locate: Option<TickTime>,
     /// Set (or with `Some(None)`, clear) the loop range.
     pub set_loop: Option<Option<(TickTime, TickTime)>>,
-    /// The user asked to edit this clip (double click).
-    pub open_clip: Option<ClipId>,
+    /// The user asked to edit this instrument's notes, starting at this
+    /// bar (double click on its row).
+    pub open_notes: Option<(TrackId, TickTime)>,
     /// The user asked for a context menu here.
     pub context_menu: Option<Hit>,
     /// A command was refused. The front end words it for the status bar.
@@ -249,8 +250,6 @@ pub struct Outcome {
 pub enum Refusal {
     /// The model refused the edit (usually a bug; the detail is English).
     Edit(ModelError),
-    /// A note was drawn past the end of its clip.
-    NoteOutsideClip,
     /// An automation lane's points were to be edited, but nothing describes
     /// its target's range (a parameter of a plugin that is not loaded).
     LaneNotDescribed,
@@ -334,7 +333,7 @@ enum ClipDrag {
         tick: TickTime,
         start: TickTime,
         length: TickTime,
-        offset: Option<SampleTime>,
+        offset: SampleTime,
     },
     Fade {
         clip: ClipId,
@@ -365,20 +364,14 @@ impl ClipDrag {
 /// the user's language; the defaults are English.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DefaultNames {
-    /// A MIDI clip drawn on an instrument lane.
-    pub midi_clip: String,
     /// An audio clip, and its new track, when the file name has no stem.
     pub audio: String,
-    /// A MIDI clip made by recording.
-    pub recording: String,
 }
 
 impl Default for DefaultNames {
     fn default() -> Self {
         Self {
-            midi_clip: "MIDI clip".into(),
             audio: "Audio".into(),
-            recording: "Recording".into(),
         }
     }
 }
@@ -633,16 +626,10 @@ impl Arrange {
         }
     }
 
-    /// Width the timeline content needs: past the last clip, with room to
-    /// add more, and never less than the view.
+    /// Width the timeline content needs: past the end of the song, with
+    /// room to add more, and never less than the view.
     pub fn content_width(&self, project: &Project) -> f64 {
-        let end = project
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter())
-            .map(|c| c.start.0 + c.length.0)
-            .max()
-            .unwrap_or(0);
+        let end = project.content_end().0;
         let x = end as f64 * self.view.px_per_tick() + self.width;
         x.max(self.width + self.view.scroll_x)
     }
@@ -767,19 +754,17 @@ impl Arrange {
         self.drag.is_some() || self.lanes.dragging().is_some()
     }
 
-    /// The fade and gain handles of an audio clip on track row `row`, or
-    /// `None` for a MIDI clip or one too small to show them.
+    /// The fade and gain handles of a clip on track row `row`, or `None`
+    /// for one too small to show them.
     pub fn handles(&self, row: usize, clip: &Clip) -> Option<Handles> {
-        let ClipContent::Audio(a) = &clip.content else {
-            return None;
-        };
         let r = self.clip_rect(row, clip);
         let h = self.handle_px;
         if r.w < 4.0 * h || r.h < 2.0 * h {
             return None;
         }
         let ppt = self.view.px_per_tick();
-        let (fi, fo) = daw_model::fit_fades(a.fade_in.length.0, a.fade_out.length.0, clip.length.0);
+        let (fi, fo) =
+            daw_model::fit_fades(clip.fade_in.length.0, clip.fade_out.length.0, clip.length.0);
         let fade_in_x = r.x + fi as f64 * ppt;
         let fade_out_x = r.right() - fo as f64 * ppt;
         // Keep the handles inside the clip and apart from each other.
@@ -835,10 +820,7 @@ impl Arrange {
         else {
             return None;
         };
-        match &project.clip(*clip)?.content {
-            ClipContent::Audio(a) => Some(a.gain_db),
-            ClipContent::Midi(_) => None,
-        }
+        Some(project.clip(*clip)?.gain_db)
     }
 
     // -----------------------------------------------------------------------
@@ -921,29 +903,21 @@ impl Arrange {
 
     /// Zooms so the whole project fits the width.
     pub fn zoom_to_fit(&mut self, project: &Project) -> Outcome {
-        let end = project
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter())
-            .map(|c| c.start.0 + c.length.0)
-            .max()
-            .unwrap_or(16 * PPQ)
-            .max(PPQ);
+        // An empty song shows four bars of 4/4.
+        let end = match project.content_end().0 {
+            0 => 16 * PPQ,
+            end => end,
+        };
         let ppb = (self.width * 0.95) / (end as f64 / PPQ as f64);
         self.view.px_per_beat = ppb.clamp(view::MIN_PX_PER_BEAT, view::MAX_PX_PER_BEAT);
         self.view.scroll_x = 0.0;
         Outcome::view()
     }
 
-    /// Keeps the playhead visible while playing.
+    /// Keeps the playhead visible while playing (see
+    /// [`TimelineView::follow`]).
     pub fn follow(&mut self, playhead: TickTime) -> bool {
-        let before = self.view.scroll_x;
-        let x = self.view.tick_to_x(playhead);
-        if x < 0.0 || x > self.width {
-            // Page-flip like most DAWs: the playhead jumps back to the left.
-            self.view.scroll_x = (playhead.0 as f64 * self.view.px_per_tick() - 40.0).max(0.0);
-        }
-        self.view.scroll_x != before
+        self.view.follow(playhead, self.width)
     }
 
     // -----------------------------------------------------------------------
@@ -1172,30 +1146,17 @@ impl Arrange {
                 doc.seal();
                 Outcome::from_result(r)
             }
-            Hit::Clip { clip, .. } => Outcome {
-                open_clip: Some(clip),
-                ..Outcome::view()
-            },
+            // Double-clicking an instrument's row opens its notes there.
             Hit::Lane { track, tick, row } => {
                 let project = doc.project();
-                if project.tracks[row].kind != TrackKind::Instrument {
+                if !project.tracks[row].kind.takes_notes() {
                     return Outcome::default();
                 }
-                let meter = self.meter(project);
-                let bar = meter.bar_at(tick);
-                let clip = Clip::new(
-                    self.names.midi_clip.clone(),
-                    bar.start,
-                    TickTime(bar.len),
-                    ClipContent::Midi(MidiClip::default()),
-                );
-                let id = clip.id;
-                let r = doc.execute(AddClip::new(track, clip)).map(|_| ());
-                doc.seal();
-                if r.is_ok() {
-                    self.selection = BTreeSet::from([id]);
+                let bar = self.meter(project).bar_at(tick);
+                Outcome {
+                    open_notes: Some((track, bar.start)),
+                    ..Outcome::view()
                 }
-                Outcome::from_result(r)
             }
             _ => Outcome::default(),
         }
@@ -1236,16 +1197,16 @@ impl Arrange {
             // was down.
             Hit::Clip { clip, zone, .. } => project.clip(clip).and_then(|c| {
                 self.selection = BTreeSet::from([clip]);
-                match (zone, &c.content) {
-                    (Zone::Gain, ClipContent::Audio(a)) => edit(ClipDrag::Gain {
+                match zone {
+                    Zone::Gain => edit(ClipDrag::Gain {
                         clip,
                         y: start.y,
-                        db: a.gain_db,
+                        db: c.gain_db,
                     }),
-                    (Zone::FadeIn | Zone::FadeOut, ClipContent::Audio(a)) => {
+                    Zone::FadeIn | Zone::FadeOut => {
                         let (fi, fo) = daw_model::fit_fades(
-                            a.fade_in.length.0,
-                            a.fade_out.length.0,
+                            c.fade_in.length.0,
+                            c.fade_out.length.0,
                             c.length.0,
                         );
                         let out = zone == Zone::FadeOut;
@@ -1260,18 +1221,13 @@ impl Arrange {
                             grab: edge - tick.0,
                         })
                     }
-                    // Only audio clips have handles.
-                    (Zone::Gain | Zone::FadeIn | Zone::FadeOut, ClipContent::Midi(_)) => None,
-                    (Zone::Start | Zone::End | Zone::Body, content) => edit(ClipDrag::Trim {
+                    Zone::Start | Zone::End | Zone::Body => edit(ClipDrag::Trim {
                         clip,
                         zone,
                         tick,
                         start: c.start,
                         length: c.length,
-                        offset: match content {
-                            ClipContent::Audio(a) => Some(a.offset),
-                            ClipContent::Midi(_) => None,
-                        },
+                        offset: c.offset,
                     }),
                 }
             }),
@@ -1366,13 +1322,9 @@ impl Arrange {
             });
         let mut drow = target_row as i64 - row as i64;
         let fits = |d: i64| {
-            clips.iter().all(|&(id, r, _)| {
+            clips.iter().all(|&(_, r, _)| {
                 let to = r as i64 + d;
-                to >= 0
-                    && (to as usize) < rows
-                    && project
-                        .clip(id)
-                        .is_some_and(|c| project.tracks[to as usize].kind.accepts(&c.content))
+                to >= 0 && (to as usize) < rows && project.tracks[to as usize].kind.takes_clips()
             })
         };
         if !fits(drow) {
@@ -1416,15 +1368,12 @@ impl Arrange {
         grab: i64,
     ) -> Option<Box<dyn Command>> {
         let clip = project.clip(id)?;
-        let ClipContent::Audio(a) = &clip.content else {
-            return None;
-        };
         let at = self.view.x_to_tick(p.x).0 + grab;
         let end = clip.start.0 + clip.length.0;
         let (now, reach, other) = if out {
-            (a.fade_out, end - at, a.fade_in.length.0)
+            (clip.fade_out, end - at, clip.fade_in.length.0)
         } else {
-            (a.fade_in, at - clip.start.0, a.fade_out.length.0)
+            (clip.fade_in, at - clip.start.0, clip.fade_out.length.0)
         };
         let room = (clip.length.0 - other.min(clip.length.0)).max(0);
         let fade = Fade::new(TickTime(reach.clamp(0, room)), now.shape);
@@ -1448,9 +1397,7 @@ impl Arrange {
         y: f64,
         db: f64,
     ) -> Option<Box<dyn Command>> {
-        let ClipContent::Audio(a) = &project.clip(id)?.content else {
-            return None;
-        };
+        let a = project.clip(id)?;
         let per_px = if p.shift {
             FINE_GAIN_DB_PER_PX
         } else {
@@ -1475,15 +1422,12 @@ impl Arrange {
         id: ClipId,
         zone: Zone,
         tick: TickTime,
-        from: (TickTime, TickTime, Option<SampleTime>),
+        from: (TickTime, TickTime, SampleTime),
     ) -> Option<Box<dyn Command>> {
         let (start, length, offset) = from;
         let clip = project.clip(id)?;
         let file_end = self.file_end_tick(env, clip, start, offset);
-        let rate = match &clip.content {
-            ClipContent::Audio(a) => self.file_rate(env, &a.source),
-            ClipContent::Midi(_) => env.sample_rate,
-        };
+        let rate = self.file_rate(env, &clip.source);
         let meter = self.meter(project);
         let moved = TickTime(self.view.x_to_tick(p.x).0 - tick.0);
         let snap = |t: TickTime| {
@@ -1509,55 +1453,31 @@ impl Arrange {
                     .0
                     .min(end - MIN_CLIP_TICKS);
                 new_start = new_start.max(0);
-                let new_offset = match offset {
-                    Some(o) => {
-                        // Can't start before the beginning of the file.
-                        let o_engine = env.file_to_engine(o.0, rate);
-                        let earliest = env
-                            .samples_to_ticks(SampleTime(env.ticks_to_samples(start).0 - o_engine));
-                        new_start = new_start.max(earliest.0);
-                        let shift = env.ticks_to_samples(TickTime(new_start)).0
-                            - env.ticks_to_samples(start).0;
-                        Some(SampleTime((o.0 + env.engine_to_file(shift, rate)).max(0)))
-                    }
-                    None => {
-                        // Don't cut notes off the front of a MIDI clip.
-                        // Notes keep their timeline position through a trim,
-                        // so the first one's is the same all through a drag.
-                        if let ClipContent::Midi(m) = &clip.content
-                            && let Some(first) = m.notes.first()
-                        {
-                            new_start = new_start.min(clip.start.0 + first.start.0);
-                        }
-                        None
-                    }
-                };
+                // Can't start before the beginning of the file.
+                let o_engine = env.file_to_engine(offset.0, rate);
+                let earliest =
+                    env.samples_to_ticks(SampleTime(env.ticks_to_samples(start).0 - o_engine));
+                new_start = new_start.max(earliest.0);
+                let shift =
+                    env.ticks_to_samples(TickTime(new_start)).0 - env.ticks_to_samples(start).0;
+                let new_offset = SampleTime((offset.0 + env.engine_to_file(shift, rate)).max(0));
                 (TickTime(new_start), TickTime(end - new_start), new_offset)
             }
         };
-        let now = (
-            clip.start,
-            clip.length,
-            match &clip.content {
-                ClipContent::Audio(a) => Some(a.offset),
-                ClipContent::Midi(_) => None,
-            },
-        );
+        let now = (clip.start, clip.length, clip.offset);
         (to != now).then(|| Box::new(TrimClip::new(id, to.0, to.1, to.2)) as Box<dyn Command>)
     }
 
-    /// The tick where an audio clip's file runs out, if known.
+    /// The tick where the file of a clip runs out when the clip plays it
+    /// from `offset` at `start`, if known.
     fn file_end_tick(
         &mut self,
         env: &Env,
         clip: &Clip,
         start: TickTime,
-        offset: Option<SampleTime>,
+        o: SampleTime,
     ) -> Option<i64> {
-        let (ClipContent::Audio(a), Some(o)) = (&clip.content, offset) else {
-            return None;
-        };
-        let Peaks::Ready(cache) = self.peaks.get(&env.resolve(&a.source)) else {
+        let Peaks::Ready(cache) = self.peaks.get(&env.resolve(&clip.source)) else {
             return None;
         };
         let rate = f64::from(cache.sample_rate.max(1));
@@ -1662,57 +1582,27 @@ impl Arrange {
             right.id = ClipId::new();
             right.start = at;
             right.length = TickTime(c.length.0 - left_len);
-            match &mut right.content {
-                ClipContent::Audio(a) => {
-                    let shift = env.ticks_to_samples(at).0 - env.ticks_to_samples(c.start).0;
-                    let rate = self.file_rate(env, &a.source);
-                    a.offset = SampleTime(a.offset.0 + env.engine_to_file(shift, rate));
-                    // The fade-in stays with the left half and the fade-out
-                    // goes with the right one, cut short if the split is
-                    // inside it (the cut-off part is lost, as in most DAWs).
-                    let (_, fo) =
-                        daw_model::fit_fades(a.fade_in.length.0, a.fade_out.length.0, c.length.0);
-                    a.fade_in = Fade::default();
-                    a.fade_out.length = TickTime(fo.min(right.length.0));
-                }
-                ClipContent::Midi(m) => {
-                    // Notes starting in the right half move to the new clip.
-                    m.notes.retain(|n| n.start.0 >= left_len);
-                    for n in &mut m.notes {
-                        n.start.0 -= left_len;
-                        n.id = daw_model::NoteUid::new();
-                    }
-                }
+            let shift = env.ticks_to_samples(at).0 - env.ticks_to_samples(c.start).0;
+            let rate = self.file_rate(env, &c.source);
+            right.offset = SampleTime(c.offset.0 + env.engine_to_file(shift, rate));
+            // The fade-in stays with the left half and the fade-out goes
+            // with the right one, cut short if the split is inside it (the
+            // cut-off part is lost, as in most DAWs).
+            let (fi, fo) =
+                daw_model::fit_fades(c.fade_in.length.0, c.fade_out.length.0, c.length.0);
+            right.fade_in = Fade::default();
+            right.fade_out.length = TickTime(fo.min(right.length.0));
+            if fi.min(left_len) != c.fade_in.length.0 {
+                items.push(Box::new(SetClip::new(
+                    c.id,
+                    ClipField::FadeIn(Fade::new(TickTime(fi.min(left_len)), c.fade_in.shape)),
+                )));
             }
-            if let ClipContent::Midi(m) = &c.content {
-                let moved: Vec<_> = m
-                    .notes
-                    .iter()
-                    .filter(|n| n.start.0 >= left_len)
-                    .map(|n| n.id)
-                    .collect();
-                if !moved.is_empty() {
-                    items.push(Box::new(daw_model::commands::RemoveNotes::new(
-                        NoteHome::Clip(c.id),
-                        moved,
-                    )));
-                }
-            }
-            if let ClipContent::Audio(a) = &c.content {
-                let (fi, _) =
-                    daw_model::fit_fades(a.fade_in.length.0, a.fade_out.length.0, c.length.0);
-                if fi.min(left_len) != a.fade_in.length.0 {
-                    items.push(Box::new(SetClip::new(
-                        c.id,
-                        ClipField::FadeIn(Fade::new(TickTime(fi.min(left_len)), a.fade_in.shape)),
-                    )));
-                }
-                if !a.fade_out.is_none() {
-                    items.push(Box::new(SetClip::new(
-                        c.id,
-                        ClipField::FadeOut(Fade::default()),
-                    )));
-                }
+            if !c.fade_out.is_none() {
+                items.push(Box::new(SetClip::new(
+                    c.id,
+                    ClipField::FadeOut(Fade::default()),
+                )));
             }
             items.push(Box::new(SetClip::new(
                 c.id,
@@ -1729,9 +1619,9 @@ impl Arrange {
         Outcome::from_result(r)
     }
 
-    /// Sets the shape of both fades on every selected audio clip.
+    /// Sets the shape of both fades on every selected clip.
     pub fn set_fade_shape(&mut self, doc: &mut Document, shape: FadeShape) -> Outcome {
-        self.edit_selected_audio(doc, "Change Fade Shape", |a| {
+        self.edit_selected(doc, "Change Fade Shape", |a| {
             vec![
                 ClipField::FadeIn(Fade::new(a.fade_in.length, shape)),
                 ClipField::FadeOut(Fade::new(a.fade_out.length, shape)),
@@ -1739,16 +1629,16 @@ impl Arrange {
         })
     }
 
-    /// Sets every selected audio clip back to 0 dB.
+    /// Sets every selected clip back to 0 dB.
     pub fn reset_clip_gain(&mut self, doc: &mut Document) -> Outcome {
-        self.edit_selected_audio(doc, "Reset Clip Gain", |_| {
+        self.edit_selected(doc, "Reset Clip Gain", |_| {
             vec![ClipField::AudioGainDb(0.0)]
         })
     }
 
-    /// Removes both fades from every selected audio clip.
+    /// Removes both fades from every selected clip.
     pub fn remove_fades(&mut self, doc: &mut Document) -> Outcome {
-        self.edit_selected_audio(doc, "Remove Fades", |_| {
+        self.edit_selected(doc, "Remove Fades", |_| {
             vec![
                 ClipField::FadeIn(Fade::default()),
                 ClipField::FadeOut(Fade::default()),
@@ -1756,20 +1646,18 @@ impl Arrange {
         })
     }
 
-    /// One undo step setting `fields(clip)` on each selected audio clip.
-    fn edit_selected_audio(
+    /// One undo step setting `fields(clip)` on each selected clip.
+    fn edit_selected(
         &mut self,
         doc: &mut Document,
         label: &str,
-        fields: impl Fn(&AudioClip) -> Vec<ClipField>,
+        fields: impl Fn(&Clip) -> Vec<ClipField>,
     ) -> Outcome {
         self.end_drag(doc);
         let mut items: Vec<Box<dyn Command>> = Vec::new();
         for (_, c) in self.selected_clips(doc.project()) {
-            if let ClipContent::Audio(a) = &c.content {
-                for f in fields(a) {
-                    items.push(Box::new(SetClip::new(c.id, f)));
-                }
+            for f in fields(c) {
+                items.push(Box::new(SetClip::new(c.id, f)));
             }
         }
         if items.is_empty() {
@@ -1778,14 +1666,6 @@ impl Arrange {
         let r = doc.execute(Batch::new(label, items)).map(|_| ());
         doc.seal();
         Outcome::from_result(r)
-    }
-
-    /// Whether the selection holds an audio clip (for enabling clip gain and
-    /// fade actions).
-    pub fn audio_selected(&self, project: &Project) -> bool {
-        self.selected_clips(project)
-            .iter()
-            .any(|(_, c)| matches!(c.content, ClipContent::Audio(_)))
     }
 
     /// Moves the selection one grid step left (`-1`) or right (`1`).
@@ -1842,7 +1722,7 @@ impl Arrange {
             .unwrap_or_else(|| self.names.audio.clone());
         let mut items: Vec<Box<dyn Command>> = Vec::new();
         let target = match track.and_then(|t| project.track(t)) {
-            Some(t) if t.kind == TrackKind::Audio => t.id,
+            Some(t) if t.kind.takes_clips() => t.id,
             _ => {
                 let t = Track::new(TrackKind::Audio, name.clone());
                 let id = t.id;
@@ -1861,12 +1741,7 @@ impl Arrange {
                 .unwrap_or_else(|_| file.to_path_buf()),
             None => file.to_path_buf(),
         };
-        let clip = Clip::new(
-            name,
-            at,
-            length,
-            ClipContent::Audio(AudioClip::new(source, SampleTime(0))),
-        );
+        let clip = Clip::new(name, at, length, source, SampleTime(0));
         let id = clip.id;
         items.push(Box::new(AddClip::new(target, clip)));
         doc.execute(Batch::new("Import Audio", items))?;

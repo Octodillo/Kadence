@@ -477,26 +477,14 @@ mod tests {
         (peak, moved)
     }
 
-    /// A clip holding middle C for its whole bar, at the start of the song.
+    /// Middle C held for the first bar of the song.
     fn add_notes(doc: &mut Document, track: TrackId) {
         use daw_core::time::{PPQ, TickTime};
-        use daw_model::commands::AddClip;
-        use daw_model::{Clip, ClipContent, MidiClip, Note, NoteUid};
-        let note = Note {
-            id: NoteUid::new(),
-            start: TickTime(0),
-            length: TickTime(4 * PPQ),
-            channel: 0,
-            key: 60,
-            velocity: 0.8,
-        };
-        let clip = Clip::new(
-            "notes",
-            TickTime(0),
-            TickTime(4 * PPQ),
-            ClipContent::Midi(MidiClip { notes: vec![note] }),
-        );
-        doc.execute(AddClip::new(track, clip)).unwrap();
+        use daw_model::commands::AddNotes;
+        use daw_model::{Note, NoteHome};
+        let home = NoteHome::Track(track);
+        let notes = vec![Note::new(TickTime(0), TickTime(4 * PPQ), 60, 0.8)];
+        doc.execute(AddNotes { home, notes }).unwrap();
     }
 
     #[test]

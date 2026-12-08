@@ -136,10 +136,7 @@ Item {
             header.dismiss();
             check(!header.renaming && !arrange.trackActions[1].enabled && !arrange.trackActions[2].enabled,
                   "an only track has nowhere to move");
-            // Double-click the first lane: a one-bar MIDI clip appears.
-            v.doubleClick(v.width / 4, v.rulerHeight + v.trackHeight / 2, 0);
-            check(Project.canUndo && Project.undoText !== "", "clip added");
-            check(Project.undoText in editNames.names, "undo name has a translation");
+            check(Project.canUndo && Project.undoText in editNames.names, "undo name has a translation");
             // Arm it and pick a MIDI input: both undoable, both translated.
             Tracks.setArmed(0, true);
             check(Tracks.get(0).armed && Project.undoText === "Arm Track", "arm a track");
@@ -152,7 +149,6 @@ Item {
             check(Tracks.get(0).midiDevice === "" && Tracks.get(0).midiChannel === -1, "undo the MIDI input");
             Project.undo();
             check(!Tracks.get(0).armed, "undo arming");
-            Project.undo();
             Project.undo();
             check(Tracks.count === 0, "undo back to empty");
             // A failed import says why, worded in QML (checked next step).
@@ -663,27 +659,28 @@ Item {
         },
         () => {
             window.pageActions[2].trigger();
-            check(window.pageStack.currentItem.title === i18nc("@title", "Edit"), "switch to Edit");
-            check(TestHelper.openFirstMidiClip(), "open the demo's MIDI clip");
+            check(window.pageStack.currentItem.roll !== undefined, "switch to Edit");
+            check(TestHelper.openFirstNotes(), "show the demo's notes");
             window.pageStack.currentItem.roll.refresh();
         },
         () => {
             const roll = window.pageStack.currentItem.roll;
-            check(roll.hasClip, "piano roll has the clip");
-            // Beside the notes: the mixer strip of the clip's track (the
+            check(roll.hasInstrument && window.pageStack.currentItem.title === i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName),
+                  "the piano roll shows the instrument with notes");
+            // Beside the notes: the mixer strip of the instrument (the
             // demo's bus comes last, so its rows are track numbers).
             const edit = window.pageStack.currentItem;
             const strip = edit.trackStrip.strip;
             check(strip !== null && strip.index === roll.stripRow && strip.kind === Mixer.TrackStrip
-                  && strip.name === Tracks.get(roll.stripRow).name, "the Edit page shows the clip's track strip");
+                  && strip.name === Tracks.get(roll.stripRow).name, "the Edit page shows the instrument's strip");
             check(strip !== null && strip.edge === Qt.LeftEdge
                   && Math.abs(edit.trackStrip.width - edit.stripWidth.pixels) < 1, "the track strip has its own width");
-            const stripToggle = edit.editActions[21];
+            const stripToggle = edit.editActions[22];
             stripToggle.trigger();
             check(!edit.stripShown && !edit.trackStrip.shown && edit.trackStrip.width === 0, "hide the track strip");
             stripToggle.trigger();
             check(edit.stripShown && edit.trackStrip.shown, "show the track strip again");
-            // Under the velocity lane: the clip's track's automation lanes,
+            // Under the velocity lane: the instrument's automation lanes,
             // named beside them, toggled from the toolbar.
             const lanes = roll.laneCount;
             // Arming a control that has no lane for writing gives it one.
@@ -695,7 +692,7 @@ Item {
             check(roll.laneCount === lanes + 1 && roll.lanesHeight > 0
                   && roll.lanesHeight <= roll.laneCount * roll.laneHeight,
                   "the Edit page shows the track's automation lanes");
-            const lanesToggle = edit.editActions[23];
+            const lanesToggle = edit.editActions[24];
             lanesToggle.trigger();
             check(!edit.lanesShown && roll.lanesHeight === 0, "hide the automation lanes");
             lanesToggle.trigger();
@@ -703,10 +700,19 @@ Item {
             Project.undo();
             roll.refresh();
             check(roll.laneCount === lanes, "undo removes the lane");
-            // A track in front moves the clip's strip a row on; the Mixer
+            // A track in front moves the instrument's strip a row on; the Mixer
             // resets its rows, and the strip must survive that.
             test.stripRow = roll.stripRow;
             addTrackInFront("Strip Test");
+            // The roll shows the selected instrument, now the new one;
+            // the chooser in the header selects the demo's again.
+            roll.refresh();
+            check(roll.trackIndex === 0 && roll.instrumentName === "Strip Test", "a new instrument shows in the roll");
+            check(edit.instruments.length === 2 && edit.instruments[1].row === test.stripRow + 1,
+                  "the Edit page lists the instruments");
+            Arrangement.selectTrack(edit.instruments[1].row);
+            roll.refresh();
+            check(roll.trackIndex === test.stripRow + 1, "choosing an instrument shows its notes");
             // Dragging the velocity lane's edge up makes it taller, but
             // never so tall the notes lose their last three rows.
             const velocity = window.pageStack.currentItem.velocitySize;
@@ -724,7 +730,7 @@ Item {
             velocity.units = savedVelocity;
             AppSettings.setLayoutValue(velocity.key, savedVelocity);
             const notes = TestHelper.pianoNoteCount();
-            check(notes === 12, "demo clip has 12 notes");
+            check(notes === 12, "the demo's instrument has 12 notes");
             // Double-click empty space low in the grid: a note is added,
             // and dragging before letting go sets its length in the same
             // undo step.
@@ -739,7 +745,7 @@ Item {
             Project.undo();
             check(TestHelper.pianoNoteCount() === notes, "undo removes it");
             // The toolbar spells the black keys either way.
-            const flatsToggle = edit.editActions[24];
+            const flatsToggle = edit.editActions[25];
             const flats = AppSettings.flatNoteNames;
             flatsToggle.trigger();
             check(AppSettings.flatNoteNames === !flats && roll.flatNoteNames === !flats, "toggle flat note names");
@@ -759,7 +765,7 @@ Item {
             }
             test.waits = 0;
             check(edit.roll.stripRow === test.stripRow + 1,
-                  "the clip's track moved a row on (" + test.stripRow + " to " + edit.roll.stripRow + ")");
+                  "the instrument's track moved a row on (" + test.stripRow + " to " + edit.roll.stripRow + ")");
             check(strip !== null && strip.index === edit.roll.stripRow
                   && strip.name === Tracks.get(edit.roll.stripRow).name,
                   "the strip follows its track to another row (strip "

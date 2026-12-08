@@ -239,9 +239,9 @@ impl AppState {
         self.arrange.view.scroll_x = 0.0;
     }
 
-    /// Moves the playhead to the end of the last clip.
+    /// Moves the playhead to the end of the song: of its last clip or note.
     pub fn go_to_end(&mut self) {
-        self.go_to(daw_session::export::song_end(self.doc.project()));
+        self.go_to(self.doc.project().content_end());
     }
 
     /// Moves the playhead to the next bar line. While playing, a second
@@ -752,12 +752,13 @@ mod tests {
     fn edits_reach_the_engine_and_keep_clips_in_ticks() {
         let mut s = state();
         let mut doc = Document::new(Project::new("t"));
-        let mut track = Track::new(TrackKind::Instrument, "keys");
+        let mut track = Track::new(TrackKind::Audio, "take");
         track.clips.push(std::sync::Arc::new(daw_model::Clip::new(
             "c",
             TickTime(4 * PPQ),
             TickTime(PPQ),
-            daw_model::ClipContent::Midi(Default::default()),
+            "c.wav",
+            daw_core::time::SampleTime(0),
         )));
         doc.execute(daw_model::commands::AddTrack::new(0, track))
             .unwrap();

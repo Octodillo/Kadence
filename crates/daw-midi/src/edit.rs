@@ -15,12 +15,13 @@ use crate::note::{EditNote, NoteData};
 pub const MIN_LENGTH: i64 = 1;
 
 /// Lowest velocity an edit produces: MIDI velocity 1. A note at velocity 0
-/// would stay in the clip but never play (see
+/// would stay where it is but never play (see
 /// [`Sequence::new`](crate::sequence::Sequence::new)).
 pub const MIN_VELOCITY: f64 = 1.0 / 127.0;
 
-/// A grid seen from inside a clip: note times are clip-relative, grid lines
-/// are on the timeline, and `origin` is where the clip starts.
+/// A grid seen from inside a note home: note times are counted from the
+/// home's start, grid lines are on the timeline, and `origin` is where the
+/// home starts in the song (tick 0 for a track's own notes).
 #[derive(Copy, Clone, Debug)]
 pub struct Snap<'a> {
     pub grid: &'a Grid,
@@ -356,6 +357,11 @@ pub fn scale_velocity<N: EditNote>(notes: &mut [N], factor: f64) {
     update(notes, |d| d.velocity = clamp_velocity(d.velocity * factor));
 }
 
+/// Mutes the notes, or lets them play again.
+pub fn set_muted<N: EditNote>(notes: &mut [N], muted: bool) {
+    update(notes, |d| d.muted = muted);
+}
+
 // ---------------------------------------------------------------------------
 // Humanize
 
@@ -431,9 +437,9 @@ mod tests {
     }
 
     #[test]
-    fn quantize_respects_clip_origin() {
-        // The clip starts 100 ticks after a grid line, so the grid lines
-        // fall at -100, 140, 380... in clip time.
+    fn quantize_respects_the_origin() {
+        // The home starts 100 ticks after a grid line, so the grid lines
+        // fall at -100, 140, 380... in its time.
         let grid = Grid::note(16);
         let meter = Meter::default();
         let snap = Snap::new(&grid, &meter, TickTime(100));

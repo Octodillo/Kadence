@@ -61,6 +61,7 @@ QtObject {
         "Move Device": i18nc("@item:inmenu name of an edit", "Move Device"),
         "Move Track": i18nc("@item:inmenu name of an edit", "Move Track"),
         "Mute Clip": i18nc("@item:inmenu name of an edit", "Mute Clip"),
+        "Mute Notes": i18nc("@item:inmenu name of an edit", "Mute Notes"),
         "Mute Track": i18nc("@item:inmenu name of an edit", "Mute Track"),
         "Nudge": i18nc("@item:inmenu name of an edit", "Nudge"),
         "Paste Automation": i18nc("@item:inmenu name of an edit", "Paste Automation"),
@@ -91,6 +92,7 @@ QtObject {
         "Split": i18nc("@item:inmenu name of an edit", "Split"),
         "Toggle Automation": i18nc("@item:inmenu name of an edit", "Toggle Automation"),
         "Transpose": i18nc("@item:inmenu name of an edit", "Transpose"),
+        "Unmute Notes": i18nc("@item:inmenu name of an edit", "Unmute Notes"),
         "Write Automation": i18nc("@item:inmenu name of an edit", "Write Automation")
     })
 

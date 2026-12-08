@@ -142,7 +142,7 @@ impl PianoRollView {
             return None;
         }
         let (start, step) = match snap {
-            // The grid line may lie before a clip that starts off the grid.
+            // The grid line may lie before a home that starts off the grid.
             Some(s) => (s.floor(t).max(TickTime(0)), s.step_at(t)),
             None => (t, PPQ / 4),
         };
@@ -152,6 +152,7 @@ impl PianoRollView {
             key: self.y_to_key(y),
             channel: 0,
             velocity: edit::clamp_velocity(velocity),
+            muted: false,
         })
     }
 }

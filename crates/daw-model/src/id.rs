@@ -64,7 +64,7 @@ id_type!(
     LaneId
 );
 id_type!(
-    /// Identifies a note inside a MIDI clip. Not the same as
+    /// Identifies a note of an instrument track. Not the same as
     /// `daw_core::event::NoteId`, which is the per-voice ID in event streams.
     NoteUid
 );

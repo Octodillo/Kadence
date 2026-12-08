@@ -11,10 +11,7 @@ use daw_media::{AudioData, WavFormat, write_wav};
 use daw_model::commands::{
     AddClip, AddTrack, ClipField, MoveClip, SetClip, SetTempo, SetTrack, TrackField,
 };
-use daw_model::{
-    AudioClip, Clip, ClipContent, ClipId, Document, Fade, FadeShape, Project, Track, TrackId,
-    TrackKind,
-};
+use daw_model::{Clip, ClipId, Document, Fade, FadeShape, Project, Track, TrackId, TrackKind};
 use daw_session::{Session, SessionConfig, Warning, effective_mutes};
 use daw_test_support::no_alloc::assert_no_alloc;
 
@@ -91,7 +88,8 @@ impl Rig {
             "clip",
             TickTime(start_beats * PPQ),
             TickTime(length_beats * PPQ),
-            ClipContent::Audio(AudioClip::new(file, SampleTime(0))),
+            file,
+            SampleTime(0),
         );
         let id = clip.id;
         self.doc.execute(AddClip::new(self.track, clip)).unwrap();
@@ -138,7 +136,7 @@ fn memory_clip_plays_at_its_position() {
     let beat = BEAT as usize;
     assert!(
         out[..beat].iter().all(|&x| x == 0.0),
-        "silent before the clip"
+        "silent before the note"
     );
     // Past the edge fade the clip plays at full level.
     assert!((out[beat + 100] - 0.5).abs() < 1e-6, "{}", out[beat + 100]);
@@ -602,9 +600,14 @@ fn split_clip_of_a_file_at_another_rate_plays_through_the_cut() {
         shift,
         "a cut that rounds apart at the engine's rate"
     );
-    let audio = |offset| ClipContent::Audio(AudioClip::new("pad.wav", SampleTime(offset)));
-    let left = Clip::new("left", TickTime(0), at, audio(0));
-    let right = Clip::new("right", at, TickTime(2 * PPQ), audio(offset));
+    let left = Clip::new("left", TickTime(0), at, "pad.wav", SampleTime(0));
+    let right = Clip::new(
+        "right",
+        at,
+        TickTime(2 * PPQ),
+        "pad.wav",
+        SampleTime(offset),
+    );
     rig.doc.execute(AddClip::new(rig.track, left)).unwrap();
     rig.doc.execute(AddClip::new(rig.track, right)).unwrap();
     rig.sync();
@@ -649,13 +652,12 @@ fn parts_of_a_file_at_another_rate_cut_twice_play_through_the_cuts() {
         .expect("a cut where two rounded lengths are not the rounded sum");
     let mid_offset = frames(&rig, TickTime(0), a);
     let right_offset = frames(&rig, TickTime(0), b);
-    let audio = |offset| ClipContent::Audio(AudioClip::new("pad.wav", SampleTime(offset)));
     for (name, start, len, offset) in [
         ("left", TickTime(0), a, 0),
         ("mid", a, TickTime(b.0 - a.0), mid_offset),
         ("right", b, TickTime(2 * PPQ), right_offset),
     ] {
-        let clip = Clip::new(name, start, len, audio(offset));
+        let clip = Clip::new(name, start, len, "pad.wav", SampleTime(offset));
         rig.doc.execute(AddClip::new(rig.track, clip)).unwrap();
     }
     rig.sync();
@@ -733,15 +735,15 @@ fn live_params_hold_over_syncs_and_suspended_lanes_are_skipped() {
     assert!((level(&mut rig) - 0.25).abs() < 1e-3);
 }
 
-/// An instrument track with the built-in synth and one MIDI clip of a
-/// held note over beats 1 to 3.
-fn synth_rig() -> (Rig, TrackId, ClipId) {
+/// An instrument track with the built-in synth and a held note over beats
+/// 1 to 3.
+fn synth_rig() -> (Rig, TrackId) {
     instrument_rig("daw.synth")
 }
 
-/// An instrument track with the built-in instrument `kind` and one MIDI
-/// clip of a held middle C over beats 1 to 3.
-fn instrument_rig(kind: &str) -> (Rig, TrackId, ClipId) {
+/// An instrument track with the built-in instrument `kind` and a held
+/// middle C over beats 1 to 3.
+fn instrument_rig(kind: &str) -> (Rig, TrackId) {
     let mut rig = Rig::new(f64::INFINITY);
     let track = Track::new(TrackKind::Instrument, "Keys");
     let tid = track.id;
@@ -757,24 +759,15 @@ fn instrument_rig(kind: &str) -> (Rig, TrackId, ClipId) {
             device: instrument,
         })
         .unwrap();
-    let note = daw_model::Note {
-        id: daw_model::NoteUid::new(),
-        start: TickTime(0),
-        length: TickTime(2 * PPQ),
-        channel: 0,
-        key: 60,
-        velocity: 0.8,
-    };
-    let clip = Clip::new(
-        "notes",
-        TickTime(PPQ),
-        TickTime(4 * PPQ),
-        ClipContent::Midi(daw_model::MidiClip { notes: vec![note] }),
-    );
-    let cid = clip.id;
-    rig.doc.execute(AddClip::new(tid, clip)).unwrap();
+    let note = daw_model::Note::new(TickTime(PPQ), TickTime(2 * PPQ), 60, 0.8);
+    rig.doc
+        .execute(daw_model::commands::AddNotes {
+            home: daw_model::NoteHome::Track(tid),
+            notes: vec![note],
+        })
+        .unwrap();
     rig.sync();
-    (rig, tid, cid)
+    (rig, tid)
 }
 
 fn peak(s: &[f32]) -> f32 {
@@ -782,29 +775,24 @@ fn peak(s: &[f32]) -> f32 {
 }
 
 #[test]
-fn midi_clip_plays_its_notes_through_the_instrument() {
-    let (mut rig, _, _) = synth_rig();
+fn a_track_plays_its_notes_through_the_instrument() {
+    let (mut rig, _) = synth_rig();
     rig.session.play().unwrap();
     let out = rig.run(4 * BEAT as usize);
-    assert!(peak(&out[..20_000]) < 1e-4, "silent before the clip");
+    assert!(peak(&out[..20_000]) < 1e-4, "silent before the note");
     assert!(peak(&out[30_000..70_000]) > 1e-3, "the note sounds");
 }
 
 #[test]
 fn note_edits_reach_the_player_without_a_rebuild() {
-    let (mut rig, _, clip) = synth_rig();
+    let (mut rig, track) = synth_rig();
     rig.run(BLOCK);
     let swaps = rig.session.controller().graphs_swapped();
-    let mut notes = match &rig.doc.project().clip(clip).unwrap().content {
-        ClipContent::Midi(m) => m.notes.clone(),
-        _ => unreachable!(),
-    };
-    notes[0].start = TickTime(2 * PPQ);
+    let home = daw_model::NoteHome::Track(track);
+    let mut notes = rig.doc.project().notes(home).unwrap().to_vec();
+    notes[0].start = TickTime(3 * PPQ);
     rig.doc
-        .execute(daw_model::commands::EditNotes {
-            home: daw_model::NoteHome::Clip(clip),
-            notes,
-        })
+        .execute(daw_model::commands::EditNotes { home, notes })
         .unwrap();
     rig.sync();
     rig.session.play().unwrap();
@@ -818,13 +806,39 @@ fn note_edits_reach_the_player_without_a_rebuild() {
     assert!(peak(&out[74_000..]) > 1e-3, "and plays there");
 }
 
+#[test]
+fn a_muted_note_is_silent_until_it_is_unmuted() {
+    let (mut rig, track) = synth_rig();
+    let home = daw_model::NoteHome::Track(track);
+    let play = |rig: &mut Rig| {
+        rig.sync();
+        rig.session.locate(TickTime(0)).unwrap();
+        rig.session.play().unwrap();
+        let out = rig.run(4 * BEAT as usize);
+        rig.session.stop().unwrap();
+        peak(&out)
+    };
+    let set_muted = |rig: &mut Rig, muted: bool| {
+        let mut notes = rig.doc.project().notes(home).unwrap().to_vec();
+        notes[0].muted = muted;
+        rig.doc
+            .execute(daw_model::commands::EditNotes { home, notes })
+            .unwrap();
+    };
+    assert!(play(&mut rig) > 1e-3, "the note plays");
+    set_muted(&mut rig, true);
+    assert!(play(&mut rig) < 1e-4, "muted, it is silent");
+    set_muted(&mut rig, false);
+    assert!(play(&mut rig) > 1e-3, "and plays again");
+}
+
 /// Issue #178: a sampler is given its sample through its saved state, as
 /// the device panel does, with the file relative to the project. The
 /// running session picks the change up, and undo takes it back.
 #[test]
 fn a_sampler_given_a_sample_plays_it_and_undo_takes_it_back() {
     use daw_model::commands::{DeviceField, SetDevice};
-    let (mut rig, track, _) = instrument_rig("daw.sampler");
+    let (mut rig, track) = instrument_rig("daw.sampler");
     dc_file(rig.dir(), "hit.wav", 2 * BEAT as usize, 0.5);
     let device = rig.doc.project().track(track).unwrap().devices[0].id;
     let play = |rig: &mut Rig| {
@@ -890,7 +904,7 @@ fn a_sampler_given_a_sample_plays_it_and_undo_takes_it_back() {
 #[test]
 fn giving_a_sampler_a_sample_leaves_other_devices_playing() {
     use daw_model::commands::{AddDevice, DeviceField, SetDevice};
-    let (mut rig, _, _) = synth_rig();
+    let (mut rig, _) = synth_rig();
     dc_file(rig.dir(), "hit.wav", BEAT as usize, 0.5);
     let drums = Track::new(TrackKind::Instrument, "Drums");
     let drums_id = drums.id;
@@ -939,7 +953,7 @@ fn giving_a_sampler_a_sample_leaves_other_devices_playing() {
 #[test]
 fn a_sampler_takes_a_sample_already_decoded() {
     use daw_model::commands::{DeviceField, SetDevice};
-    let (mut rig, track, _) = instrument_rig("daw.sampler");
+    let (mut rig, track) = instrument_rig("daw.sampler");
     let file = dc_file(rig.dir(), "hit.wav", 2 * BEAT as usize, 0.5);
     let device = rig.doc.project().track(track).unwrap().devices[0].id;
     // Not what the file holds, to tell the two apart.
@@ -987,7 +1001,7 @@ fn a_sampler_takes_a_sample_already_decoded() {
 #[test]
 fn undo_and_redo_of_a_sample_play_the_buffer_decoded_before() {
     use daw_model::commands::{DeviceField, SetDevice};
-    let (mut rig, track, _) = instrument_rig("daw.sampler");
+    let (mut rig, track) = instrument_rig("daw.sampler");
     let file = dc_file(rig.dir(), "hit.wav", 2 * BEAT as usize, 0.5);
     let device = rig.doc.project().track(track).unwrap().devices[0].id;
     // Not what the file holds, to tell the two apart. Nothing but the
@@ -1025,7 +1039,7 @@ fn undo_and_redo_of_a_sample_play_the_buffer_decoded_before() {
 
 #[test]
 fn switching_the_instrument_off_and_on_leaves_no_hanging_note() {
-    let (mut rig, track, _) = synth_rig();
+    let (mut rig, track) = synth_rig();
     rig.session.play().unwrap();
     rig.run(2 * BEAT as usize); // Inside the held note.
     let device = rig.doc.project().track(track).unwrap().devices[0].id;
@@ -1236,7 +1250,7 @@ fn count_in_holds_playback_and_clicks() {
 
 #[test]
 fn recording_waits_for_the_count_in() {
-    let (mut rig, track, _) = synth_rig();
+    let (mut rig, track) = synth_rig();
     rig.session.midi_player(track).unwrap().set_armed(true);
     rig.session.play_with_count_in(1).unwrap();
     let note = |key| {

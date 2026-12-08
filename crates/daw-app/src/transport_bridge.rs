@@ -68,8 +68,9 @@ pub mod qobject {
         /// sounding: effect tails, held voices, plugins.
         #[qinvokable]
         fn stop_all_sound(self: Pin<&mut Transport>);
-        /// Starts recording every armed track (with none armed, MIDI on the
-        /// open clip's track, or the selected or first instrument track),
+        /// Starts recording every armed track (with none armed, notes on the
+        /// selected instrument track, else the one the Edit page shows or
+        /// the first),
         /// or stops and keeps the takes.
         #[qinvokable]
         fn toggle_record(self: Pin<&mut Transport>);

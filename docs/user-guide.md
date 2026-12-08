@@ -91,6 +91,10 @@ audio it uses, so it can be copied or backed up as one. **New Project**
 
 - Saving keeps the ten versions before it in the project's `backups`
   folder. Saving again without a change adds nothing to it.
+- A project from Kadence 0.1 had its notes in MIDI clips. Opening it puts
+  the notes that were heard onto their instrument tracks; the clips and
+  their names are gone. The first save keeps the old file as
+  `backups/NAME-before-v5.kadence`, which is never cleared away.
 - **Save As…** makes a new project folder and copies the project's audio
   into it. Choosing the open project's own file there just saves it.
 - Don't move or rename a project's folder while the project is open:
@@ -121,7 +125,8 @@ Kadence has three pages, switched from the sidebar on the left:
   never need it: the Arrange page has all of each track's controls (see
   [Controls and automation in the Arrange page](#controls-and-automation-in-the-arrange-page)).
   It is there for an overview of the whole mix.
-- **Edit** (Ctrl+3): the piano roll for the open MIDI clip.
+- **Edit** (Ctrl+3): the piano roll, with an instrument's notes along the
+  whole song.
 
 **Play**/**Stop** (Space) and **Record** (R) are on every page's toolbar,
 and **Loop** (Ctrl+L) on the Arrange page's. Under the Arrange page's
@@ -191,8 +196,8 @@ On the Arrange page, Up and Down select the track above or below, and
 4. Press **Record** (R). Press it again, or **Stop**, to finish. The
    playhead returns to where the take started, ready for another.
 
-MIDI recorded over an open MIDI clip goes into that clip; otherwise a new
-clip is made. A recorded take can be undone like any edit.
+What you play on an instrument track is added to its notes, beside those
+already there. A recorded take can be undone like any edit.
 
 Closing Kadence, or starting or opening another project, while recording
 ends the take and keeps it, so you are asked whether to save it like any
@@ -204,9 +209,11 @@ take too; **Save** in a saved project lets it run on.
 - **Import Audio…** (Ctrl+I) adds audio files at the playhead, or drop
   files from Dolphin onto the timeline. WAV, FLAC, AIFF, MP3 and Ogg Vorbis
   are read.
-- Double-click an empty spot on an instrument track to add a one-bar MIDI
-  clip.
-- Drag a clip to move it, drag its edges to trim it. Edits snap to the grid.
+- An instrument track has no clips: its notes run along the whole song,
+  and its row shows a small picture of them. Double-click the row to see
+  that place on the **Edit** page.
+- Drag an audio clip to move it, drag its edges to trim it. Edits snap to
+  the grid.
 - Right-click a clip for **Split at Playhead** (Ctrl+E), **Duplicate**
   (Ctrl+D), **Delete**, the fade shape, **Remove Fades** and **Reset Clip
   Gain**.
@@ -220,9 +227,12 @@ take too; **Save** in a saved project lets it run on.
 Scroll or drag the tempo in the transport bar to change it, or **Tap** along
 to a beat. The time signature is set next to it.
 
-## Editing MIDI
+## Editing notes
 
-Double-click a MIDI clip to open it on the **Edit** page.
+The **Edit** page shows the notes of one instrument along the whole song.
+Choose the instrument in the page's header, select its track on the Arrange
+page, or double-click its row there to go straight to that bar. Edit and
+Arrange stay at the same place in the song, each with its own zoom.
 
 - Double-click empty space to add a note; double-click a note to delete it.
   Keep the button down after the double-click to hear the new note (with
@@ -237,6 +247,8 @@ Double-click a MIDI clip to open it on the **Edit** page.
   way. **Humanize**, **Legato** and **Fix Overlaps** are in the same menu.
 - Up and Down transpose by a semitone, Shift+Up and Shift+Down by an
   octave.
+- **Mute Notes** (M) silences the selected notes without deleting them;
+  they are drawn grey. The same key lets them play again.
 - On a touch screen, a finger on the empty grid scrolls and two fingers
   zoom; a finger on a note moves it, and holding still opens the menu.
   From the keyboard, Menu or Shift+F10 opens it.

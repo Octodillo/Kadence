@@ -56,11 +56,36 @@ impl TimelineView {
     pub fn scroll_by(&mut self, dx: f64) {
         self.scroll_x = (self.scroll_x + dx).max(0.0);
     }
+
+    /// Keeps the playhead in a view `width` pixels wide while playing:
+    /// once it leaves, the view turns the page, as most DAWs do, and the
+    /// playhead is near the left again. Returns whether the view moved.
+    pub fn follow(&mut self, playhead: TickTime, width: f64) -> bool {
+        let before = self.scroll_x;
+        let x = self.tick_to_x(playhead);
+        if x < 0.0 || x > width {
+            self.scroll_x = (playhead.0 as f64 * self.px_per_tick() - 40.0).max(0.0);
+        }
+        self.scroll_x != before
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn following_turns_the_page_when_the_playhead_leaves() {
+        let mut v = TimelineView {
+            px_per_beat: 20.0,
+            scroll_x: 0.0,
+        };
+        assert!(!v.follow(TickTime(10 * PPQ), 400.0), "in view: stays");
+        assert!(v.follow(TickTime(30 * PPQ), 400.0));
+        assert_eq!(v.tick_to_x(TickTime(30 * PPQ)), 40.0);
+        assert!(v.follow(TickTime(0), 400.0), "back at the start");
+        assert_eq!(v.scroll_x, 0.0);
+    }
 
     #[test]
     fn zoom_keeps_anchor_fixed() {

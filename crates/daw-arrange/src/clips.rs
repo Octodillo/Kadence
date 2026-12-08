@@ -1,9 +1,10 @@
-//! How the arrange view draws a clip: its frame and name, and inside it
-//! an audio clip's waveform, fades and handles or a picture of the notes.
+//! What the arrange view draws on a track's row: a clip with its frame,
+//! name, waveform, fades and handles, and a picture of an instrument's
+//! notes along the whole song.
 
 use daw_core::level;
 use daw_core::time::{TempoMap, TickTime};
-use daw_model::{AudioClip, Clip, ClipContent, HeardNote, Note};
+use daw_model::{Clip, Track};
 
 use crate::scene::{Palette, Prim, Rect, Rgba, Scene};
 use crate::{Arrange, Env, Peaks};
@@ -14,6 +15,8 @@ const FADE_SEGMENTS: usize = 24;
 /// Clips shorter than this get no name header.
 const HEADER_MIN_HEIGHT: f64 = 28.0;
 const HEADER_HEIGHT: f64 = 16.0;
+/// Space above and below an instrument row's note picture.
+const NOTES_MARGIN: f64 = 4.0;
 
 /// One clip of the track in `row`, in the track's colour.
 pub(crate) fn draw_clip(
@@ -78,17 +81,11 @@ pub(crate) fn draw_clip(
         body,
         ink,
     };
-    let handles = match &clip.content {
-        ClipContent::Audio(audio) => audio_content(s, a, env, row, clip, audio, &content),
-        ClipContent::Midi(m) => {
-            note_picture(s, a, clip, &m.notes, body, ink);
-            None
-        }
-    };
+    let handles = audio(s, a, env, row, clip, &content);
     s.pop_clip();
     // The handles are drawn over the clip's edge.
-    if let Some((h, audio)) = handles {
-        draw_handles(s, &h, audio, pal, ink);
+    if let Some(h) = handles {
+        draw_handles(s, &h, clip, pal, ink);
     }
 }
 
@@ -101,58 +98,65 @@ struct Content {
     ink: Rgba,
 }
 
-/// An audio clip's waveform at the clip's gain and its fades. Returns the
+/// A clip's waveform at the clip's gain and its fades. Returns the
 /// handles to draw once the scene is no longer clipped to the clip, while
 /// they are in use.
-fn audio_content<'a>(
+fn audio(
     s: &mut Scene,
     a: &mut Arrange,
     env: &Env,
     row: usize,
     clip: &Clip,
-    audio: &'a AudioClip,
     content: &Content,
-) -> Option<(crate::Handles, &'a AudioClip)> {
-    let path = env.resolve(&audio.source);
+) -> Option<crate::Handles> {
+    let path = env.resolve(&clip.source);
     if let Peaks::Ready(cache) = a.peaks.get(&path) {
-        waveform(s, a, env, clip, audio, &cache, content);
+        waveform(s, a, env, clip, &cache, content);
     }
     let handles = a.handles(row, clip)?;
-    fades(s, content, &handles, audio, a.palette.background);
-    a.active_handles(row, clip).map(|_| (handles, audio))
+    fades(s, content, &handles, clip, a.palette.background);
+    a.active_handles(row, clip).map(|_| handles)
 }
 
-/// A small picture of the notes the clip plays. The key range is that of
-/// every note stored in the clip, so the picture keeps its scale while the
-/// clip's end is dragged over notes.
-fn note_picture(s: &mut Scene, a: &Arrange, clip: &Clip, stored: &[Note], body: Rect, ink: Rgba) {
-    let keys = stored.iter().map(|n| n.key);
+/// A small picture of the notes of the instrument track in `row`, along
+/// the whole song, in the track's colour. Muted notes are faint. The key
+/// range is that of every note of the track, so the picture keeps its
+/// scale while the view scrolls.
+pub(crate) fn note_picture(s: &mut Scene, a: &Arrange, row: usize, track: &Track, color: Rgba) {
+    let keys = track.notes.iter().map(|n| n.key);
     let (Some(lo), Some(hi)) = (keys.clone().min(), keys.max()) else {
         return;
     };
-    // At least an octave, so a few notes don't fill the clip.
+    let body = Rect::new(
+        0.0,
+        a.row_y(row) + NOTES_MARGIN,
+        a.width,
+        a.track_height - 2.0 * NOTES_MARGIN,
+    );
+    let pal = a.palette;
+    let ink = pal.text.mix(color, 0.45);
+    let faint = pal.background.mix(ink, 0.35);
+    // At least an octave, so a few notes don't fill the row.
     let span = f64::from((hi - lo).max(11) + 1);
     let lo = f64::from(lo) - (span - f64::from(hi - lo + 1)) / 2.0;
     let nh = (body.h / span).max(1.0);
-    for HeardNote { note: n, .. } in clip.heard_notes() {
-        let x0 = a.view.tick_to_x(n.start);
-        let x1 = a.view.tick_to_x(TickTime(n.start.0 + n.length.0));
-        if x1 < 0.0 || x0 > a.width {
+    let range = a.view.visible(a.width);
+    // Sorted by start: nothing after the first note past the view shows.
+    let shown = track.notes.partition_point(|n| n.start < range.end);
+    for n in &track.notes[..shown] {
+        let end = TickTime(n.start.0 + n.length.0);
+        if end <= range.start {
             continue;
         }
+        let (x0, x1) = (a.view.tick_to_x(n.start), a.view.tick_to_x(end));
         let y = body.bottom() - (f64::from(n.key) - lo + 1.0) * nh;
-        s.rect(Rect::new(x0, y, (x1 - x0).max(1.0), nh.max(1.0)), ink);
+        let fill = if n.muted { faint } else { ink };
+        s.rect(Rect::new(x0, y, (x1 - x0).max(1.0), nh.max(1.0)), fill);
     }
 }
 
 /// Fade curves over the waveform, with the faded-out part dimmed.
-fn fades(
-    s: &mut Scene,
-    content: &Content,
-    h: &crate::Handles,
-    audio: &AudioClip,
-    background: Rgba,
-) {
+fn fades(s: &mut Scene, content: &Content, h: &crate::Handles, clip: &Clip, background: Rgba) {
     let Content {
         outer: r,
         body,
@@ -161,8 +165,8 @@ fn fades(
     let dim = background.with_alpha(0.45);
     // (from x, to x, shape, rising)
     let curves = [
-        (r.x, h.fade_in_x, audio.fade_in.shape, true),
-        (h.fade_out_x, r.right(), audio.fade_out.shape, false),
+        (r.x, h.fade_in_x, clip.fade_in.shape, true),
+        (h.fade_out_x, r.right(), clip.fade_out.shape, false),
     ];
     for (x0, x1, shape, rising) in curves {
         let w = x1 - x0;
@@ -195,11 +199,11 @@ fn fades(
 /// The fade and gain handles: small squares along the clip's top edge (see
 /// [`Arrange::handles`](crate::Arrange::handles)), filled where they are set
 /// to something.
-fn draw_handles(s: &mut Scene, h: &crate::Handles, audio: &AudioClip, pal: Palette, ink: Rgba) {
+fn draw_handles(s: &mut Scene, h: &crate::Handles, clip: &Clip, pal: Palette, ink: Rgba) {
     let set = [
-        (h.fade_in, !audio.fade_in.is_none()),
-        (h.fade_out, !audio.fade_out.is_none()),
-        (h.gain, audio.gain_db != 0.0),
+        (h.fade_in, !clip.fade_in.is_none()),
+        (h.fade_out, !clip.fade_out.is_none()),
+        (h.gain, clip.gain_db != 0.0),
     ];
     for (r, active) in set {
         s.push(Prim::RoundRect {
@@ -221,13 +225,12 @@ fn waveform(
     a: &Arrange,
     env: &Env,
     clip: &Clip,
-    audio: &AudioClip,
     cache: &daw_media::PeakCache,
     content: &Content,
 ) {
     let Content { body, ink, .. } = *content;
-    let gain = level::db_to_gain(audio.gain_db) as f32;
-    let offset = audio.offset;
+    let gain = level::db_to_gain(clip.gain_db) as f32;
+    let offset = clip.offset;
     // Only the visible part of the clip.
     let x0 = body.x.max(0.0).floor();
     let x1 = body.right().min(a.width).ceil();

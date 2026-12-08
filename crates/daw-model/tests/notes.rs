@@ -1,31 +1,27 @@
 //! Note commands and how they share undo steps.
 
 use daw_core::time::TickTime;
-use daw_model::commands::{AddClip, AddNotes, EditNotes};
-use daw_model::{Clip, ClipContent, Document, MidiClip, Note, NoteHome, Project, Track, TrackKind};
+use daw_model::commands::{AddNotes, AddTrack, EditNotes};
+use daw_model::{Document, Note, NoteHome, Project, Track, TrackKind};
 
 fn note(start: i64, length: i64, key: u8) -> Note {
     Note::new(TickTime(start), TickTime(length), key, 0.8)
 }
 
-fn midi_clip(start: i64, notes: Vec<Note>) -> Clip {
-    Clip::new(
-        "part",
-        TickTime(start),
-        TickTime(1000),
-        ClipContent::Midi(MidiClip { notes }),
-    )
+/// An instrument track holding `notes`.
+fn track(notes: Vec<Note>) -> Track {
+    let mut track = Track::new(TrackKind::Instrument, "keys");
+    track.notes = notes.into();
+    track
 }
 
-/// A document with one MIDI clip holding `notes`.
-fn doc_with_clip(notes: Vec<Note>) -> (Document, NoteHome) {
+/// A document with one instrument track holding `notes`.
+fn doc_with_track(notes: Vec<Note>) -> (Document, NoteHome) {
+    let track = track(notes);
+    let home = NoteHome::Track(track.id);
     let mut project = Project::new("N");
-    let mut track = Track::new(TrackKind::Instrument, "keys");
-    let clip = midi_clip(0, notes);
-    let id = clip.id;
-    track.clips.push(clip.into());
     project.tracks.push(track.into());
-    (Document::new(project), NoteHome::Clip(id))
+    (Document::new(project), home)
 }
 
 fn notes_of(doc: &Document, home: NoteHome) -> Vec<Note> {
@@ -42,7 +38,7 @@ fn resized(n: &Note, length: i64) -> Note {
 #[test]
 fn edits_of_added_notes_join_the_step_that_added_them() {
     let old = note(0, 10, 60);
-    let (mut doc, home) = doc_with_clip(vec![old.clone()]);
+    let (mut doc, home) = doc_with_track(vec![old.clone()]);
     let (a, b) = (note(100, 10, 64), note(100, 10, 67));
     let add = AddNotes {
         home,
@@ -74,7 +70,7 @@ fn edits_of_added_notes_join_the_step_that_added_them() {
 #[test]
 fn edits_that_reach_other_notes_are_their_own_step() {
     let old = note(0, 10, 60);
-    let (mut doc, home) = doc_with_clip(vec![old.clone()]);
+    let (mut doc, home) = doc_with_track(vec![old.clone()]);
     let a = note(100, 10, 64);
     let add = AddNotes {
         home,
@@ -95,24 +91,23 @@ fn edits_that_reach_other_notes_are_their_own_step() {
 }
 
 #[test]
-fn edits_in_another_clip_are_their_own_step() {
+fn edits_on_another_track_are_their_own_step() {
     let other_note = note(0, 10, 60);
-    let (mut doc, home) = doc_with_clip(vec![]);
-    let track = doc.project().tracks[0].id;
-    let other = midi_clip(2000, vec![other_note.clone()]);
-    let other_id = other.id;
-    doc.execute(AddClip::new(track, other)).unwrap();
+    let (mut doc, home) = doc_with_track(vec![]);
+    let other = track(vec![other_note.clone()]);
+    let other_home = NoteHome::Track(other.id);
+    doc.execute(AddTrack::new(1, other)).unwrap();
     doc.seal();
 
     let notes = vec![note(100, 10, 64)];
     doc.execute(AddNotes { home, notes }).unwrap();
     let edit = EditNotes {
-        home: NoteHome::Clip(other_id),
+        home: other_home,
         notes: vec![resized(&other_note, 50)],
     };
     doc.execute(edit).unwrap();
     assert_eq!(doc.history().undo_len(), 3);
     doc.undo().unwrap();
-    assert_eq!(notes_of(&doc, NoteHome::Clip(other_id)), [other_note]);
+    assert_eq!(notes_of(&doc, other_home), [other_note]);
     assert_eq!(notes_of(&doc, home).len(), 1);
 }

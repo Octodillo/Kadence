@@ -113,13 +113,9 @@ fn clip_ids(p: &Project) -> Vec<ClipId> {
         .collect()
 }
 
-fn midi_notes(p: &Project) -> Vec<(ClipId, NoteUid)> {
+fn notes(p: &Project) -> Vec<(TrackId, NoteUid)> {
     p.all_tracks()
-        .flat_map(|t| t.clips.iter())
-        .flat_map(|c| match &c.content {
-            ClipContent::Midi(m) => m.notes.iter().map(|n| (c.id, n.id)).collect(),
-            ClipContent::Audio(_) => Vec::new(),
-        })
+        .flat_map(|t| t.notes.iter().map(|n| (t.id, n.id)))
         .collect()
 }
 
@@ -175,16 +171,14 @@ fn build(p: &Project, op: &Op) -> Option<Box<dyn Command>> {
             Box::new(SetTrack::new(pick(&tracks, i)?, TrackField::Output(out)))
         }
         Op::AddClip(i, s, l) => {
-            let t = pick(&tracks, i)?;
-            let content = if p.track(t)?.kind == TrackKind::Instrument {
-                ClipContent::Midi(MidiClip::default())
-            } else {
-                ClipContent::Audio(AudioClip::new("audio/a.wav", SampleTime(0)))
-            };
-            Box::new(AddClip::new(
-                t,
-                Clip::new("Clip", TickTime(s), TickTime(l), content),
-            ))
+            let clip = Clip::new(
+                "Clip",
+                TickTime(s),
+                TickTime(l),
+                "audio/a.wav",
+                SampleTime(0),
+            );
+            Box::new(AddClip::new(pick(&tracks, i)?, clip))
         }
         Op::RemoveClip(i) => Box::new(RemoveClip::new(pick(&clip_ids(p), i)?)),
         Op::MoveClip(i, j, s) => Box::new(MoveClip::new(
@@ -201,19 +195,19 @@ fn build(p: &Project, op: &Op) -> Option<Box<dyn Command>> {
             ClipField::AudioGainDb(v),
         )),
         Op::AddNote(i, s, l, k, v) => Box::new(AddNotes {
-            home: NoteHome::Clip(pick(&clip_ids(p), i)?),
+            home: NoteHome::Track(pick(&tracks, i)?),
             notes: vec![Note::new(TickTime(s), TickTime(l), k, v)],
         }),
         Op::RemoveNote(i) => {
-            let (clip, note) = pick(&midi_notes(p), i)?;
-            Box::new(RemoveNotes::new(NoteHome::Clip(clip), vec![note]))
+            let (track, note) = pick(&notes(p), i)?;
+            Box::new(RemoveNotes::new(NoteHome::Track(track), vec![note]))
         }
         Op::EditNote(i, s, k, v) => {
-            let (clip, id) = pick(&midi_notes(p), i)?;
+            let (track, id) = pick(&notes(p), i)?;
             let mut note = Note::new(TickTime(s), TickTime(120), k, v);
             note.id = id;
             Box::new(EditNotes {
-                home: NoteHome::Clip(clip),
+                home: NoteHome::Track(track),
                 notes: vec![note],
             })
         }
@@ -320,11 +314,18 @@ fn seed() -> Project {
     let audio_id = audio.id;
     let mut inst = Track::new(TrackKind::Instrument, "Synth");
     inst.output = TrackOutput::Bus(bus_id);
-    let mut clip = MidiClip::default();
-    clip.notes
-        .push(Note::new(TickTime(0), TickTime(480), 60, 0.8));
-    inst.clips
-        .push(Clip::new("Riff", TickTime(0), TickTime(3840), ClipContent::Midi(clip)).into());
+    std::sync::Arc::make_mut(&mut inst.notes).push(Note::new(TickTime(0), TickTime(480), 60, 0.8));
+    let mut audio = audio;
+    audio.clips.push(
+        Clip::new(
+            "Take",
+            TickTime(0),
+            TickTime(3840),
+            "audio/a.wav",
+            SampleTime(0),
+        )
+        .into(),
+    );
     doc.execute(AddTrack::new(0, bus)).unwrap();
     doc.execute(AddTrack::new(0, audio)).unwrap();
     doc.execute(AddTrack::new(1, inst)).unwrap();

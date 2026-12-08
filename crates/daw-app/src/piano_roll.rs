@@ -71,10 +71,12 @@ pub mod qobject {
         #[qproperty(f64, scroll_x)]
         #[qproperty(f64, scroll_y)]
         #[qproperty(f64, content_height)]
-        /// Whether a MIDI clip is open.
-        #[qproperty(bool, has_clip)]
-        #[qproperty(QString, clip_name)]
-        /// The `Mixer` row of the open clip's track; -1 without a clip.
+        /// Whether there is an instrument whose notes show, and its name.
+        #[qproperty(bool, has_instrument)]
+        #[qproperty(QString, instrument_name)]
+        /// Every selected note is muted (Mute Notes would unmute them).
+        #[qproperty(bool, selection_muted)]
+        /// The `Mixer` row of the instrument's track; -1 without one.
         #[qproperty(i32, strip_row)]
         #[qproperty(bool, has_selection)]
         /// Automation points are selected (Delete deletes them first).
@@ -156,6 +158,10 @@ pub mod qobject {
         fn humanize(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn reverse(self: Pin<&mut PianoRoll>);
+        /// Mutes the selected notes, or lets them play again when all of
+        /// them are muted.
+        #[qinvokable]
+        fn toggle_mute(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn duplicate(self: Pin<&mut PianoRoll>);
         #[qinvokable]
@@ -235,8 +241,9 @@ pub struct PianoRollRust {
     scroll_x: f64,
     scroll_y: f64,
     content_height: f64,
-    has_clip: bool,
-    clip_name: QString,
+    has_instrument: bool,
+    instrument_name: QString,
+    selection_muted: bool,
     strip_row: i32,
     has_selection: bool,
     has_points: bool,
@@ -272,8 +279,9 @@ impl Default for PianoRollRust {
             scroll_x: 0.0,
             scroll_y: 0.0,
             content_height: 0.0,
-            has_clip: false,
-            clip_name: QString::default(),
+            has_instrument: false,
+            instrument_name: QString::default(),
+            selection_muted: false,
             strip_row: -1,
             has_selection: false,
             has_points: false,
@@ -318,8 +326,8 @@ impl qobject::PianoRoll {
             scroll_x: f64,
             scroll_y: f64,
             content_height: f64,
-            has_clip: bool,
-            clip_name: String,
+            instrument_name: Option<String>,
+            selection_muted: bool,
             has_selection: bool,
             has_points: bool,
             strip_row: i32,
@@ -349,8 +357,9 @@ impl qobject::PianoRoll {
             s.piano.lane_height = lh;
             s.piano.accidentals = accidentals;
             s.piano.resize(w, h);
-            s.piano.sync(s.doc.project());
+            s.sync_piano();
             s.piano.fit_if_pending(s.doc.project());
+            s.share_position();
             let p = &s.piano;
             let project = s.doc.project();
             let track = p.track(project);
@@ -360,8 +369,8 @@ impl qobject::PianoRoll {
                 scroll_x: p.view.scroll_x,
                 scroll_y: p.scroll_y,
                 content_height: 128.0 * p.key_height,
-                has_clip: p.has_clip(project),
-                clip_name: p.clip_name(project).unwrap_or_default(),
+                instrument_name: p.instrument_name(project),
+                selection_muted: p.selection_muted(project) == Some(true),
                 has_selection: !p.selection.is_empty(),
                 has_points: p.lanes.points_selected(project),
                 strip_row: track
@@ -378,9 +387,12 @@ impl qobject::PianoRoll {
         self.as_mut().set_scroll_x(shown.scroll_x);
         self.as_mut().set_scroll_y(shown.scroll_y);
         self.as_mut().set_content_height(shown.content_height);
-        self.as_mut().set_has_clip(shown.has_clip);
         self.as_mut()
-            .set_clip_name(QString::from(shown.clip_name.as_str()));
+            .set_has_instrument(shown.instrument_name.is_some());
+        self.as_mut().set_instrument_name(QString::from(
+            shown.instrument_name.as_deref().unwrap_or_default(),
+        ));
+        self.as_mut().set_selection_muted(shown.selection_muted);
         self.as_mut().set_has_selection(shown.has_selection);
         self.as_mut().set_has_points(shown.has_points);
         self.as_mut().set_strip_row(shown.strip_row);
@@ -519,6 +531,10 @@ impl qobject::PianoRoll {
 
     fn nudge(self: Pin<&mut Self>, steps: i32) {
         self.act(|s| s.piano.nudge(&mut s.doc, steps));
+    }
+
+    fn toggle_mute(self: Pin<&mut Self>) {
+        self.act(|s| s.piano.toggle_mute(&mut s.doc));
     }
 
     fn set_velocity(self: Pin<&mut Self>, velocity: f64) {

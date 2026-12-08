@@ -23,11 +23,15 @@ use crate::model::Project;
 pub const FORMAT_NAME: &str = "kadence-project";
 /// The schema version this build writes. Older files are migrated on load.
 /// Bump it for every added field too, or older builds drop it when they save.
-pub const SCHEMA_VERSION: u64 = 4;
+pub const SCHEMA_VERSION: u64 = 5;
 /// File extension of the project file (matches the MIME glob `*.kadence`).
 pub const EXTENSION: &str = "kadence";
 /// How many previous saves `backups/` keeps.
 pub const BACKUPS_KEPT: usize = 10;
+
+/// The schema version whose migration drops things an older file held (the
+/// names and edges of MIDI clips), so the older file is worth keeping.
+pub const LOSSY_SINCE: u64 = 5;
 
 pub const AUDIO_DIR: &str = "audio";
 pub const BACKUPS_DIR: &str = "backups";
@@ -37,7 +41,12 @@ pub type Migration = fn(Value) -> Result<Value, FormatError>;
 
 /// `MIGRATIONS[i]` turns schema `i + 1` into `i + 2`. Append one each time
 /// `SCHEMA_VERSION` goes up.
-pub const MIGRATIONS: &[Migration] = &[v1_unname_defaults, v2_clip_fades, v3_add_track_inputs];
+pub const MIGRATIONS: &[Migration] = &[
+    v1_unname_defaults,
+    v2_clip_fades,
+    v3_add_track_inputs,
+    v4_notes_on_tracks,
+];
 
 /// Version 1 saved the English defaults "Untitled" and "Master" as names.
 /// Version 2 leaves them empty and the UI words them in the user's language.
@@ -63,6 +72,91 @@ fn v2_clip_fades(v: Value) -> Result<Value, FormatError> {
 /// Version 4 adds `midi_input` to tracks, which defaults to every input.
 fn v3_add_track_inputs(v: Value) -> Result<Value, FormatError> {
     Ok(v)
+}
+
+/// Version 5 has no MIDI clips: an instrument track holds its notes itself,
+/// at song positions, and a clip is always audio, with what was its
+/// `content` among its own fields.
+///
+/// Each MIDI clip's notes move to the track as they sounded: at the clip's
+/// start plus their own, without those the clip's end left unheard, and
+/// ending with the clip at the latest. The notes of a muted clip become
+/// muted notes. Clip names and edges are gone for good, which is why the
+/// first save of a migrated project keeps the old file (see
+/// [`Bundle::save`]).
+fn v4_notes_on_tracks(mut v: Value) -> Result<Value, FormatError> {
+    if let Some(tracks) = v.get_mut("tracks").and_then(Value::as_array_mut) {
+        for track in tracks {
+            track_notes_from_clips(track)?;
+        }
+    }
+    if let Some(master) = v.get_mut("master") {
+        track_notes_from_clips(master)?;
+    }
+    Ok(v)
+}
+
+/// The version 5 form of one version 4 track (see [`v4_notes_on_tracks`]).
+fn track_notes_from_clips(track: &mut Value) -> Result<(), FormatError> {
+    let Some(clips) = track.get_mut("clips").map(Value::take) else {
+        return Ok(());
+    };
+    let clips: Vec<Value> = serde_json::from_value(clips)?;
+    let mut audio = Vec::new();
+    let mut notes: Vec<(i64, u64, uuid::Uuid, Value)> = Vec::new();
+    for mut clip in clips {
+        let content = clip.get_mut("content").map(Value::take);
+        let Some(Value::Object(mut content)) = content else {
+            return Err(malformed("a clip has no content"));
+        };
+        if content.remove("type") != Some(Value::from("midi")) {
+            let Value::Object(fields) = &mut clip else {
+                return Err(malformed("a clip is not an object"));
+            };
+            fields.remove("content");
+            fields.append(&mut content);
+            audio.push(clip);
+            continue;
+        }
+        let start = int(&clip, "start")?;
+        let length = int(&clip, "length")?;
+        let muted = clip.get("muted").and_then(Value::as_bool).unwrap_or(false);
+        let Some(Value::Array(clip_notes)) = content.remove("notes") else {
+            return Err(malformed("a MIDI clip has no notes"));
+        };
+        for mut note in clip_notes {
+            let (at, held) = (int(&note, "start")?, int(&note, "length")?);
+            if held <= 0 || !(0..length).contains(&at) {
+                continue;
+            }
+            let id: uuid::Uuid = serde_json::from_value(note["id"].clone())?;
+            let key = note.get("key").and_then(Value::as_u64).unwrap_or(0);
+            let in_song = start
+                .checked_add(at)
+                .ok_or_else(|| malformed("a MIDI clip starts out of range"))?;
+            note["start"] = Value::from(in_song);
+            note["length"] = Value::from(held.min(length - at));
+            if muted {
+                note["muted"] = Value::from(true);
+            }
+            notes.push((in_song, key, id, note));
+        }
+    }
+    // As a track keeps them: by start, then key.
+    notes.sort_by_key(|(start, key, id, _)| (*start, *key, *id));
+    track["clips"] = Value::from(audio);
+    track["notes"] = notes.into_iter().map(|(.., note)| note).collect();
+    Ok(())
+}
+
+fn malformed(what: &str) -> FormatError {
+    FormatError::Json(serde::de::Error::custom(what))
+}
+
+/// The whole number `object` holds under `key`.
+fn int(object: &Value, key: &str) -> Result<i64, FormatError> {
+    let found = object.get(key).and_then(Value::as_i64);
+    found.ok_or_else(|| malformed(&format!("{key} is not a whole number")))
 }
 
 #[derive(Serialize)]
@@ -351,6 +445,10 @@ impl Bundle {
     /// the backups stay distinct earlier versions. Removes any autosave,
     /// since it is now older.
     ///
+    /// A file replaced for the first time since a migration that dropped
+    /// part of it (see [`LOSSY_SINCE`]) is also kept under a name of its
+    /// own, which is never rotated out.
+    ///
     /// `link` says what happens if the project file is a symlink. Pass
     /// [`Link::Follow`] only when `project` was loaded through it with
     /// [`Bundle::load`].
@@ -363,31 +461,78 @@ impl Bundle {
             // What a link points to is not a previous version of this project.
             Link::Replace => fs::symlink_metadata(&file),
         };
-        if !previous.is_ok_and(|m| m.is_file()) {
-            write_atomic(&file, &file, link, &content)?;
-        } else if fs::read(&file).is_ok_and(|saved| saved == content) {
+        // What the file holds now, if there is one (`None` inside when it
+        // cannot be read).
+        let saved = previous
+            .is_ok_and(|m| m.is_file())
+            .then(|| fs::read(&file).ok());
+        match saved {
+            None => write_atomic(&file, &file, link, &content)?,
             // Already saved.
-        } else {
-            let backups = self.backup(&file)?;
-            if let Err(e) = write_atomic(&file, &file, link, &content) {
-                // Nothing was replaced, so there is no earlier version to keep.
-                if let Some((_, unused)) = backups.last() {
-                    let _ = fs::remove_file(unused);
+            Some(Some(saved)) if saved == content => {}
+            Some(saved) => {
+                let unmigrated = self.keep_unmigrated(&file, saved.as_deref())?;
+                let backups = self.backup(&file)?;
+                if let Err(e) = write_atomic(&file, &file, link, &content) {
+                    // Nothing was replaced, so there is no earlier version
+                    // to keep.
+                    let unused = backups.last().map(|(_, backup)| backup);
+                    for unused in unused.into_iter().chain(&unmigrated) {
+                        let _ = fs::remove_file(unused);
+                    }
+                    return Err(e);
                 }
-                return Err(e);
-            }
-            // Only this project's backups rotate; ones left by a project
-            // file of another name (before a rename) are kept. One that
-            // cannot be removed is left: the project is saved.
-            let excess = backups.len().saturating_sub(BACKUPS_KEPT);
-            for (_, old) in &backups[..excess] {
-                let _ = fs::remove_file(old);
+                // Only this project's backups rotate; ones left by a project
+                // file of another name (before a rename) are kept. One that
+                // cannot be removed is left: the project is saved.
+                let excess = backups.len().saturating_sub(BACKUPS_KEPT);
+                for (_, old) in &backups[..excess] {
+                    let _ = fs::remove_file(old);
+                }
             }
         }
         // The project is saved even if the autosave cannot be removed, which
         // only means an offer to recover it later.
         let _ = self.discard_autosave();
         Ok(())
+    }
+
+    /// Keeps `file`, which holds `saved`, as `backups/<stem>-before-v<N>`
+    /// if it is of a schema older than [`LOSSY_SINCE`] and no such copy
+    /// exists yet: the save about to replace it cannot hold everything it
+    /// does. A file that does not say its version is left to the ordinary
+    /// backup. Returns the copy if this call made it.
+    fn keep_unmigrated(
+        &self,
+        file: &Path,
+        saved: Option<&[u8]>,
+    ) -> Result<Option<PathBuf>, FormatError> {
+        #[derive(Deserialize)]
+        struct Version {
+            version: u64,
+        }
+        let saved = saved.and_then(|json| serde_json::from_slice::<Version>(json).ok());
+        if saved.is_none_or(|v| v.version >= LOSSY_SINCE) {
+            return Ok(None);
+        }
+        self.ensure_dir(self.backups_dir())?;
+        let copy = self.unmigrated_file();
+        match copy_new(file, &copy) {
+            Ok(()) => Ok(Some(copy)),
+            Err(FormatError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Where the project file from before the migration to schema
+    /// [`LOSSY_SINCE`] is kept, once a save has replaced it.
+    pub fn unmigrated_file(&self) -> PathBuf {
+        self.backups_dir()
+            .join(format!("{}-before-v{LOSSY_SINCE}.{EXTENSION}", self.stem))
     }
 
     /// Copies `file` into `backups/` under the next name. Returns this
@@ -495,7 +640,7 @@ impl Bundle {
 
     /// Copies an audio file into `audio/` under a name that doesn't clash, and
     /// returns its path relative to the bundle root, for
-    /// [`crate::AudioClip::source`]. A failed copy leaves nothing behind.
+    /// [`crate::Clip::source`]. A failed copy leaves nothing behind.
     pub fn import_audio(&self, src: impl AsRef<Path>) -> Result<PathBuf, FormatError> {
         let src = src.as_ref();
         let dir = self.audio_dir_for_writing()?;
@@ -521,7 +666,7 @@ impl Bundle {
         unreachable!("some name is free")
     }
 
-    /// Resolves an [`crate::AudioClip::source`] against this bundle.
+    /// Resolves an [`crate::Clip::source`] against this bundle.
     pub fn resolve(&self, source: &Path) -> PathBuf {
         self.root.join(source)
     }

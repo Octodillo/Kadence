@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use daw_arrange::{Arrange, Env};
+use daw_arrange::{Arrange, Env, TimelineView};
 use daw_core::plugin::PluginError;
 use daw_core::time::{SegmentTempoMap, TickTime};
 use daw_devices::SampleBuffer;
@@ -35,6 +35,10 @@ pub struct AppState {
     pub arrange: Arrange,
     /// The piano roll on the Edit page.
     pub piano: PianoRoll,
+    /// The song positions at the left edge of the arrange view and of the
+    /// piano roll, in ticks, as [`share_position`](Self::share_position)
+    /// left them.
+    left_edges: (f64, f64),
     /// The instruments the instrument menus offer.
     pub instruments: crate::instrument::InstrumentChoices,
     /// The MIDI take in progress.
@@ -261,6 +265,7 @@ impl AppState {
             engine,
             arrange,
             piano,
+            left_edges: (0.0, 0.0),
             instruments: crate::instrument::InstrumentChoices::builtin(),
             recording: None,
             export: None,
@@ -888,9 +893,9 @@ impl AppState {
         if let Some(session) = self.engine.session_mut() {
             session.set_input_focus(focus);
         }
-        if self.engine.is_playing() && self.follow_playhead && !self.arrange.dragging() {
+        if self.engine.is_playing() && self.follow_playhead {
             let at = self.playhead();
-            if self.arrange.follow(at) {
+            if self.follow_in_views(at) {
                 self.touch();
             }
         }
@@ -1094,8 +1099,52 @@ impl AppState {
         f(view, &mut self.doc, &env)
     }
 
+    /// Brings the piano roll in line with the document and the selected
+    /// track (see [`PianoRoll::sync`]). Call before reading what it shows.
+    pub fn sync_piano(&mut self) {
+        let selected = self.arrange.selected_track;
+        self.piano.sync(self.doc.project(), selected);
+    }
+
+    /// Keeps the arrange view and the piano roll at the same place in the
+    /// song: whichever of them moved since the last call takes the other
+    /// along, so that both have the same song position at their left edge.
+    /// Each keeps its own zoom. Call before drawing either.
+    pub fn share_position(&mut self) {
+        let moved = |now: f64, seen: f64| (now - seen).abs() > 1e-6;
+        let (arrange, piano) = Self::left_edges_of(&self.arrange.view, &self.piano.view);
+        if moved(arrange, self.left_edges.0) {
+            self.piano.view.scroll_x = arrange * self.piano.view.px_per_tick();
+        } else if moved(piano, self.left_edges.1) {
+            self.arrange.view.scroll_x = piano * self.arrange.view.px_per_tick();
+        }
+        self.left_edges = Self::left_edges_of(&self.arrange.view, &self.piano.view);
+    }
+
+    /// The song positions, in ticks, at the left edges of the two views.
+    fn left_edges_of(arrange: &TimelineView, piano: &TimelineView) -> (f64, f64) {
+        let left = |view: &TimelineView| view.scroll_x / view.px_per_tick();
+        (left(arrange), left(piano))
+    }
+
+    /// Keeps the playhead, at `at`, in the arrange view and in the piano
+    /// roll while playing, each turning its own pages: they differ in width and zoom,
+    /// so one view's page is not the other's. Neither moves while the
+    /// pointer is held down in one of them. Returns whether a view moved.
+    fn follow_in_views(&mut self, at: TickTime) -> bool {
+        if self.arrange.dragging() || self.piano.dragging() {
+            return false;
+        }
+        // What the user scrolled since the last frame is shared first; a
+        // turned page is not, or the views would turn each other's.
+        self.share_position();
+        let (arrange, piano) = (self.arrange.follow(at), self.piano.follow(at));
+        self.left_edges = Self::left_edges_of(&self.arrange.view, &self.piano.view);
+        arrange || piano
+    }
+
     /// Plays the note the piano roll is auditioning, if any, through the
-    /// open clip's track (its MIDI player, so the track's instrument and
+    /// current instrument (its MIDI player, so the track's instrument and
     /// effects), ending the one played before. Call after piano roll input.
     pub fn sync_audition(&mut self) {
         let project = self.doc.project();
@@ -1103,10 +1152,7 @@ impl AppState {
             .piano
             .audition()
             .filter(|_| self.preview_notes)
-            .and_then(|a| {
-                let (track, _) = project.clip_location(self.piano.clip?)?;
-                Some((track, a))
-            });
+            .and_then(|a| Some((self.piano.track(project)?, a)));
         if want == self.auditioning {
             return;
         }
@@ -1130,8 +1176,10 @@ impl AppState {
 
     /// Applies what an arrange view gesture asked for.
     pub fn apply(&mut self, out: daw_arrange::Outcome) {
-        if let Some(clip) = out.open_clip {
-            self.piano.open(self.doc.project(), clip);
+        if let Some((track, at)) = out.open_notes {
+            // The roll follows the selected track, so select it too.
+            self.arrange.selected_track = Some(track);
+            self.piano.open(self.doc.project(), track, at);
         }
         if let Some(t) = out.locate {
             self.locate(t);
@@ -1532,3 +1580,5 @@ pub fn probe_audio(file: &Path) -> Result<AudioFileInfo, Message> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod view_tests;

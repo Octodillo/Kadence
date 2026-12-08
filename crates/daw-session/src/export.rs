@@ -23,7 +23,7 @@ use daw_core::event::EventList;
 use daw_core::time::TickTime;
 use daw_engine::EngineConfig;
 use daw_media::{AudioWriter, FileFormat, MediaError};
-use daw_model::{Project, ProjectSnapshot};
+use daw_model::ProjectSnapshot;
 use daw_plugin_host::{LoadCancel, SandboxConfig};
 
 use crate::player::Offline;
@@ -169,17 +169,6 @@ impl Progress {
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
-}
-
-/// Where the song ends: the end of its last clip. Zero for a song with no
-/// clips.
-pub fn song_end(project: &Project) -> TickTime {
-    project
-        .all_tracks()
-        .flat_map(|t| t.clips.iter())
-        .map(|c| TickTime(c.start.0 + c.length.0))
-        .max()
-        .unwrap_or_default()
 }
 
 /// Plays `snapshot` from `settings.start` to `settings.end` plus the tail

@@ -79,10 +79,7 @@ fn saving_as_ends_the_take_and_saves_it() {
     assert!(!s.is_recording() && !s.doc.is_modified());
     let saved = Document::open(&copy).unwrap();
     let clip = &saved.project().track(track).unwrap().clips[0];
-    let daw_model::ClipContent::Audio(audio) = &clip.content else {
-        panic!("the take is an audio clip");
-    };
-    assert!(saved.bundle().unwrap().resolve(&audio.source).is_file());
+    assert!(saved.bundle().unwrap().resolve(&clip.source).is_file());
 }
 
 // ---------------------------------------------------------------------------
@@ -96,10 +93,7 @@ fn start_session(s: &mut AppState, base: &Path) {
 /// The one audio clip's source, as the project stores it.
 fn take_source(s: &AppState, track: TrackId) -> PathBuf {
     let clip = &s.doc.project().track(track).unwrap().clips[0];
-    let daw_model::ClipContent::Audio(audio) = &clip.content else {
-        panic!("the take is an audio clip");
-    };
-    audio.source.clone()
+    clip.source.clone()
 }
 
 /// Records a short take on a new armed track and returns the track.
