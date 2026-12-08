@@ -10,8 +10,8 @@
 //!
 //! Times in a clipboard count from the earliest thing copied, so pasting
 //! puts that at the paste position and keeps the rest in step. The IDs in it
-//! are those of the originals: pasting gives every copy fresh ones (see
-//! [`renew_ids`]), since the originals are usually still in the project.
+//! are those of the originals: pasting gives every copy fresh ones, since
+//! the originals are usually still in the project.
 //!
 //! An audio clip names its file as the project it came from does, and a
 //! path relative to that project's bundle means the same file only there.
@@ -28,10 +28,7 @@ use daw_core::time::TickTime;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ModelError;
-use crate::id::{ClipId, NoteUid};
-use crate::model::{
-    AutomationPoint, AutomationTarget, Clip, ClipContent, Note, check_points, invalid,
-};
+use crate::model::{AutomationPoint, AutomationTarget, Clip, Note, check_points, invalid};
 
 /// The MIME type of [`Clipboard::to_json`] on the system clipboard.
 pub const MIME_TYPE: &str = "application/x-kadence-clipboard+json";
@@ -44,7 +41,7 @@ pub const MAX_ITEMS: usize = 1 << 16;
 const FORMAT: &str = "kadence-clipboard";
 /// Raised when the JSON changes shape. Another version is refused: both
 /// ends of a paste are usually the same build.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// A clip on the clipboard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,7 +81,7 @@ pub struct CopiedPoints {
 pub enum Content {
     /// Clips of the arrangement, in track and then time order.
     Clips(Vec<CopiedClip>),
-    /// Notes of one MIDI clip, sorted as a clip keeps them.
+    /// Notes of one instrument, sorted as a track keeps them.
     Notes(Vec<Note>),
     /// Points of one automation lane.
     Points(CopiedPoints),
@@ -195,10 +192,7 @@ impl Clipboard {
             Content::Clips(c) => c.as_slice(),
             _ => &[],
         };
-        clips.iter().filter_map(|c| match &c.clip.content {
-            ClipContent::Audio(a) => Some(a.source.as_path()),
-            ClipContent::Midi(_) => None,
-        })
+        clips.iter().map(|c| c.clip.source.as_path())
     }
 
     /// The clipboard with each of its audio clips' files named as `name`
@@ -206,9 +200,7 @@ impl Clipboard {
     pub fn map_sources(mut self, mut name: impl FnMut(&Path) -> PathBuf) -> Self {
         if let Content::Clips(clips) = &mut self.0 {
             for c in clips {
-                if let ClipContent::Audio(a) = &mut c.clip.content {
-                    a.source = name(&a.source);
-                }
+                c.clip.source = name(&c.clip.source);
             }
         }
         self
@@ -290,43 +282,25 @@ impl Clipboard {
     }
 }
 
-/// Gives `clip`, and the notes of a MIDI clip, IDs nothing else has: a copy
-/// can then go into the project that still holds the original.
-pub fn renew_ids(clip: &mut Clip) {
-    clip.id = ClipId::new();
-    if let ClipContent::Midi(m) = &mut clip.content {
-        for n in &mut m.notes {
-            n.id = NoteUid::new();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use daw_core::time::PPQ;
 
     use super::*;
-    use crate::model::{AudioClip, MidiClip};
+    use daw_core::time::SampleTime;
 
-    fn midi_clip(start: i64, notes: Vec<Note>) -> Clip {
+    fn clip(start: i64, length: i64, source: &str) -> Clip {
         Clip::new(
-            "m",
+            "a",
             TickTime(start),
-            TickTime(4 * PPQ),
-            ClipContent::Midi(MidiClip { notes }),
+            TickTime(length),
+            source,
+            SampleTime(0),
         )
     }
 
     fn audio_clip(start: i64) -> Clip {
-        Clip::new(
-            "a",
-            TickTime(start),
-            TickTime(2 * PPQ),
-            ClipContent::Audio(AudioClip::new(
-                "audio/take.wav",
-                daw_core::time::SampleTime(0),
-            )),
-        )
+        clip(start, 2 * PPQ, "audio/take.wav")
     }
 
     fn round_trip(c: &Clipboard) -> Clipboard {
@@ -335,18 +309,18 @@ mod tests {
 
     #[test]
     fn clips_count_from_the_earliest_start_and_the_top_row() {
-        let c =
-            Clipboard::clips([(4, audio_clip(9 * PPQ)), (2, midi_clip(8 * PPQ, vec![]))]).unwrap();
+        let other = clip(8 * PPQ, 4 * PPQ, "audio/other.wav");
+        let c = Clipboard::clips([(4, audio_clip(9 * PPQ)), (2, other)]).unwrap();
         let Content::Clips(items) = c.content() else {
             panic!("clips");
         };
         let placed: Vec<(usize, i64)> = items.iter().map(|c| (c.row, c.clip.start.0)).collect();
         assert_eq!(placed, [(0, 0), (2, PPQ)]);
-        // From the MIDI clip's start to the audio clip's end.
+        // From the earlier clip's start to its end, the later of the two.
         assert_eq!(c.span(), TickTime(4 * PPQ));
         assert_eq!(
             c.sources().collect::<Vec<_>>(),
-            [Path::new("audio/take.wav")]
+            [Path::new("audio/other.wav"), Path::new("audio/take.wav")]
         );
     }
 
@@ -390,13 +364,13 @@ mod tests {
 
     #[test]
     fn json_round_trips_every_kind() {
-        let note = Note::new(TickTime(10), TickTime(100), 64, 0.5);
+        let mut note = Note::new(TickTime(10), TickTime(100), 64, 0.5);
+        note.muted = true;
         let mut bent = AutomationPoint::new(TickTime(5), -6.0);
         bent.curve = 0.3;
         bent.step = true;
         for c in [
-            Clipboard::clips([(0, audio_clip(0)), (1, midi_clip(PPQ, vec![note.clone()]))])
-                .unwrap(),
+            Clipboard::clips([(0, audio_clip(0)), (1, audio_clip(PPQ))]).unwrap(),
             Clipboard::notes([note]).unwrap(),
             Clipboard::points(AutomationTarget::Volume, [(bent, 0.75)]).unwrap(),
         ] {
@@ -416,8 +390,11 @@ mod tests {
             );
         }
         // Another version is named, whatever shape its content has.
-        let newer = r#"{"format":"kadence-clipboard","version":2,"kind":"sounds","items":7}"#;
-        assert_eq!(Clipboard::from_json(newer), Err(ClipboardError::Version(2)));
+        let newer = r#"{"format":"kadence-clipboard","version":3,"kind":"sounds","items":7}"#;
+        assert_eq!(Clipboard::from_json(newer), Err(ClipboardError::Version(3)));
+        // Version 1 had MIDI clips, which nothing can take any more.
+        let older = r#"{"format":"kadence-clipboard","version":1,"kind":"notes","items":[]}"#;
+        assert_eq!(Clipboard::from_json(older), Err(ClipboardError::Version(1)));
     }
 
     /// The JSON of `c` with its first `from` replaced by `to`.
@@ -463,11 +440,11 @@ mod tests {
 
         for empty in ["clips", "notes"] {
             invalid(format!(
-                r#"{{"format":"kadence-clipboard","version":1,"kind":"{empty}","items":[]}}"#
+                r#"{{"format":"kadence-clipboard","version":2,"kind":"{empty}","items":[]}}"#
             ));
         }
         invalid(
-            r#"{"format":"kadence-clipboard","version":1,"kind":"points","items":{"target":{"type":"pan"},"points":[]}}"#
+            r#"{"format":"kadence-clipboard","version":2,"kind":"points","items":{"target":{"type":"pan"},"points":[]}}"#
                 .to_owned(),
         );
     }
@@ -486,17 +463,8 @@ mod tests {
 
     #[test]
     fn json_names_audio_files_by_their_whole_path() {
-        let outside = Clip::new(
-            "o",
-            TickTime(0),
-            TickTime(PPQ),
-            ClipContent::Audio(AudioClip::new(
-                "/samples/kick.wav",
-                daw_core::time::SampleTime(0),
-            )),
-        );
-        let c = Clipboard::clips([(0, audio_clip(0)), (1, outside), (2, midi_clip(0, vec![]))])
-            .unwrap();
+        let outside = clip(0, PPQ, "/samples/kick.wav");
+        let c = Clipboard::clips([(0, audio_clip(0)), (1, outside)]).unwrap();
         let root = Path::new("/music/song.kadence");
         let read = Clipboard::from_json(&c.to_json(Some(root))).unwrap();
         assert_eq!(
@@ -520,25 +488,5 @@ mod tests {
         let clips = Clipboard::clips([(0, audio_clip(0))]).unwrap();
         let lower = tampered(&clips, "\"row\":0", "\"row\":3");
         assert_eq!(Clipboard::from_json(&lower), Ok(clips));
-    }
-
-    #[test]
-    fn renewed_ids_are_all_new() {
-        let original = midi_clip(0, vec![Note::new(TickTime(0), TickTime(100), 64, 0.5)]);
-        let mut copy = original.clone();
-        renew_ids(&mut copy);
-        assert_ne!(copy.id, original.id);
-        let (ClipContent::Midi(a), ClipContent::Midi(b)) = (&copy.content, &original.content)
-        else {
-            panic!("midi");
-        };
-        assert_ne!(a.notes[0].id, b.notes[0].id);
-        // Nothing but the IDs changed.
-        let mut same = copy.clone();
-        same.id = original.id;
-        if let ClipContent::Midi(m) = &mut same.content {
-            m.notes[0].id = b.notes[0].id;
-        }
-        assert_eq!(same, original);
     }
 }

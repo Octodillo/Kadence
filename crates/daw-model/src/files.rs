@@ -12,7 +12,7 @@ use crate::bundle::Bundle;
 use crate::commands::{Batch, ClipField, DeviceField, SetClip, SetDevice};
 use crate::error::FormatError;
 use crate::id::{ClipId, DeviceId};
-use crate::model::{ClipContent, Device, Project, StateBlob};
+use crate::model::{Device, Project, StateBlob};
 
 /// Reads and rewrites the files named in devices' saved state, which the
 /// model cannot read itself.
@@ -97,9 +97,7 @@ pub fn audio_files(
     let mut device_uses = Vec::new();
     for track in project.all_tracks() {
         for clip in &track.clips {
-            if let ClipContent::Audio(a) = &clip.content {
-                clip_uses.push((entry(&a.source), clip.id));
-            }
+            clip_uses.push((entry(&clip.source), clip.id));
         }
     }
     for track in project.all_tracks() {
@@ -200,9 +198,7 @@ pub fn relink(
     let mut commands: Vec<Box<dyn crate::Command>> = Vec::new();
     for track in project.all_tracks() {
         for clip in &track.clips {
-            if let ClipContent::Audio(a) = &clip.content
-                && let Some(new) = new_name(&a.source)
-            {
+            if let Some(new) = new_name(&clip.source) {
                 commands.push(Box::new(SetClip::new(clip.id, ClipField::AudioSource(new))));
             }
         }

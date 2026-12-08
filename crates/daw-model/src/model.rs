@@ -508,13 +508,14 @@ pub enum TrackKind {
 }
 
 impl TrackKind {
-    /// Whether clips with this content can live on this kind of track.
-    pub fn accepts(self, content: &ClipContent) -> bool {
-        matches!(
-            (self, content),
-            (TrackKind::Audio, ClipContent::Audio(_))
-                | (TrackKind::Instrument, ClipContent::Midi(_))
-        )
+    /// Whether a track of this kind holds audio clips.
+    pub fn takes_clips(self) -> bool {
+        self == TrackKind::Audio
+    }
+
+    /// Whether a track of this kind holds notes.
+    pub fn takes_notes(self) -> bool {
+        self == TrackKind::Instrument
     }
 
     /// Whether a track of this kind can be armed and recorded onto.
@@ -630,9 +631,14 @@ pub struct Track {
     #[serde(default)]
     pub midi_input: MidiInput,
     pub output: TrackOutput,
-    /// Sorted by start tick.
+    /// The audio clips of an audio track, sorted by start tick.
     #[serde(default)]
     pub clips: Vec<Arc<Clip>>,
+    /// The notes of an instrument track, at song positions, sorted by
+    /// start, then key. Commands reach them through
+    /// [`NoteHome::Track`](crate::NoteHome).
+    #[serde(default)]
+    pub notes: Vec<Note>,
     /// Processing order: first device runs first.
     #[serde(default)]
     pub devices: Vec<Device>,
@@ -658,6 +664,7 @@ impl Track {
             audio_input: AudioInput::default(),
             output: TrackOutput::Master,
             clips: Vec::new(),
+            notes: Vec::new(),
             devices: Vec::new(),
             sends: Vec::new(),
             automation: Vec::new(),
@@ -665,8 +672,9 @@ impl Track {
     }
 
     /// Checks everything about the track that doesn't depend on other
-    /// tracks: value ranges, sorted clips that fit the track kind, and
-    /// automation lanes that target this track's own sends and devices.
+    /// tracks: value ranges, sorted clips and notes on a track of their
+    /// kind, and automation lanes that target this track's own sends and
+    /// devices.
     pub fn check(&self) -> Result<(), ModelError> {
         let bad = |msg: String| Err(ModelError::Invalid(msg));
         check_finite(self.volume_db, "volume")?;
@@ -682,11 +690,20 @@ impl Track {
         if !self.clips.is_sorted_by_key(|c| c.start) {
             return bad(format!("clips on track {} are not sorted", self.id));
         }
+        if !self.clips.is_empty() && !self.kind.takes_clips() {
+            return bad(format!("track {} can't hold clips", self.id));
+        }
         for c in &self.clips {
-            if !self.kind.accepts(&c.content) {
-                return bad(format!("clip {} doesn't fit track {}", c.id, self.id));
-            }
             c.check()?;
+        }
+        if !self.notes.is_empty() && !self.kind.takes_notes() {
+            return bad(format!("track {} can't hold notes", self.id));
+        }
+        for n in &self.notes {
+            n.check()?;
+        }
+        if !self.notes.is_sorted_by_key(crate::notes::sort_key) {
+            return bad(format!("notes on track {} are not sorted", self.id));
         }
         for d in &self.devices {
             if d.params.values().any(|v| !v.is_finite()) {
@@ -727,17 +744,11 @@ impl Track {
         self.automation.iter().find(|l| l.target == target)
     }
 
-    /// Every object ID in the track, including its clips' notes.
+    /// Every object ID in the track, including its notes'.
     pub fn ids(&self) -> impl Iterator<Item = uuid::Uuid> + '_ {
-        let clips = self.clips.iter().flat_map(|c| {
-            let notes = match &c.content {
-                ClipContent::Midi(m) => &m.notes[..],
-                ClipContent::Audio(_) => &[],
-            };
-            std::iter::once(c.id.0).chain(notes.iter().map(|n| n.id.0))
-        });
         std::iter::once(self.id.0)
-            .chain(clips)
+            .chain(self.clips.iter().map(|c| c.id.0))
+            .chain(self.notes.iter().map(|n| n.id.0))
             .chain(self.devices.iter().map(|d| d.id.0))
             .chain(self.sends.iter().map(|s| s.id.0))
             .chain(self.automation.iter().map(|l| l.id.0))
@@ -749,6 +760,7 @@ impl Track {
     }
 }
 
+/// A stretch of an audio file on an audio track's timeline.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: ClipId,
@@ -758,66 +770,9 @@ pub struct Clip {
     pub length: TickTime,
     #[serde(default)]
     pub muted: bool,
-    pub content: ClipContent,
-}
-
-impl Clip {
-    /// Checks the clip's own values: a position and a length in range, and
-    /// then a source and sound values for audio, sorted valid notes for
-    /// MIDI.
-    pub fn check(&self) -> Result<(), ModelError> {
-        check_tick(self.start, "clip start")?;
-        check_length(self.length, "clip length")?;
-        match &self.content {
-            ClipContent::Audio(a) => {
-                if a.source.as_os_str().is_empty() {
-                    return Err(invalid("audio clip needs a source file"));
-                }
-                check_finite(a.gain_db, "clip gain")?;
-                check_audio_offset(a.offset)?;
-                check_tick(a.fade_in.length, "fade length")?;
-                check_tick(a.fade_out.length, "fade length")?;
-            }
-            ClipContent::Midi(m) => {
-                for n in &m.notes {
-                    n.check()?;
-                }
-                if !m.notes.is_sorted_by_key(crate::notes::sort_key) {
-                    return Err(invalid("notes must be sorted"));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub fn new(
-        name: impl Into<String>,
-        start: TickTime,
-        length: TickTime,
-        content: ClipContent,
-    ) -> Self {
-        Self {
-            id: ClipId::new(),
-            name: name.into(),
-            start,
-            length,
-            muted: false,
-            content,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ClipContent {
-    Audio(AudioClip),
-    Midi(MidiClip),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AudioClip {
-    /// Relative to the bundle root, for example `audio/take1.wav`. Absolute
-    /// paths are allowed for files left outside the bundle.
+    /// The file it plays: relative to the bundle root, for example
+    /// `audio/take1.wav`. Absolute paths are allowed for files left outside
+    /// the bundle.
     pub source: PathBuf,
     /// Where playback starts inside the file.
     pub offset: SampleTime,
@@ -830,10 +785,36 @@ pub struct AudioClip {
     pub fade_out: Fade,
 }
 
-impl AudioClip {
+impl Clip {
+    /// Checks the clip's own values: a position and a length in range, a
+    /// source and sound values.
+    pub fn check(&self) -> Result<(), ModelError> {
+        check_tick(self.start, "clip start")?;
+        check_length(self.length, "clip length")?;
+        if self.source.as_os_str().is_empty() {
+            return Err(invalid("audio clip needs a source file"));
+        }
+        check_finite(self.gain_db, "clip gain")?;
+        check_audio_offset(self.offset)?;
+        check_tick(self.fade_in.length, "fade length")?;
+        check_tick(self.fade_out.length, "fade length")?;
+        Ok(())
+    }
+
     /// A clip playing `source` from `offset` at unity gain without fades.
-    pub fn new(source: impl Into<PathBuf>, offset: SampleTime) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        start: TickTime,
+        length: TickTime,
+        source: impl Into<PathBuf>,
+        offset: SampleTime,
+    ) -> Self {
         Self {
+            id: ClipId::new(),
+            name: name.into(),
+            start,
+            length,
+            muted: false,
             source: source.into(),
             offset,
             gain_db: 0.0,
@@ -901,13 +882,7 @@ impl FadeShape {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct MidiClip {
-    /// Sorted by start, then key. Note times are relative to the clip start.
-    /// Commands reach them through [`NoteHome::Clip`](crate::NoteHome).
-    pub notes: Vec<Note>,
-}
-
+/// A note of an instrument track.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
     pub id: NoteUid,
@@ -917,6 +892,9 @@ pub struct Note {
     pub key: u8,
     /// 0 to 1.
     pub velocity: f64,
+    /// Kept and shown, but not played.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
 }
 
 impl Note {
@@ -941,6 +919,7 @@ impl Note {
             channel: 0,
             key,
             velocity,
+            muted: false,
         }
     }
 }

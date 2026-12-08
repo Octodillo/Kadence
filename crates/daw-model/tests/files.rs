@@ -8,13 +8,7 @@ use daw_model::files::{self, AudioFile};
 use daw_model::*;
 
 fn audio_clip(source: impl Into<PathBuf>) -> std::sync::Arc<Clip> {
-    Clip::new(
-        "Take",
-        TickTime(0),
-        TickTime(960),
-        ClipContent::Audio(AudioClip::new(source, SampleTime(0))),
-    )
-    .into()
+    Clip::new("Take", TickTime(0), TickTime(960), source, SampleTime(0)).into()
 }
 
 /// A project whose audio track plays each of `sources`, once per entry.
@@ -32,10 +26,7 @@ fn sources(p: &Project) -> Vec<PathBuf> {
     p.tracks
         .iter()
         .flat_map(|t| t.clips.iter())
-        .filter_map(|c| match &c.content {
-            ClipContent::Audio(a) => Some(a.source.clone()),
-            ClipContent::Midi(_) => None,
-        })
+        .map(|c| c.source.clone())
         .collect()
 }
 

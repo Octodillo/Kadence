@@ -554,15 +554,11 @@ impl Command for AddClip {
 
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         let track = track_of(project, self.track)?;
-        if !track.kind.accepts(&self.clip.content) {
-            return Err(invalid("this kind of clip doesn't fit on this track"));
+        if !track.kind.takes_clips() {
+            return Err(invalid("only an audio track holds clips"));
         }
         self.clip.check()?;
-        let mut ids = vec![self.clip.id.0];
-        if let ClipContent::Midi(m) = &self.clip.content {
-            ids.extend(m.notes.iter().map(|n| n.id.0));
-        }
-        check_ids_free(project, &ids)?;
+        check_ids_free(project, &[self.clip.id.0])?;
         let t = project.track_mut(self.track)?;
         let i = t.clip_insert_index(self.clip.start);
         t.clips.insert(i, self.clip.clone());
@@ -655,11 +651,8 @@ impl Command for MoveClip {
             .ok_or(ModelError::ClipNotFound(self.id))?;
         let dest = track_of(project, self.track)?;
         check_tick(self.start, "clip start")?;
-        if !dest
-            .kind
-            .accepts(&project.track(from).expect("found above").clips[i].content)
-        {
-            return Err(invalid("this kind of clip doesn't fit on that track"));
+        if !dest.kind.takes_clips() {
+            return Err(invalid("only an audio track holds clips"));
         }
         let mut arc = project.track_mut(from)?.clips.remove(i);
         let old_start = mem::replace(&mut Arc::make_mut(&mut arc).start, self.start);
@@ -720,15 +713,11 @@ pub enum ClipField {
     Name(String),
     Length(TickTime),
     Muted(bool),
-    /// Audio clips only.
     AudioOffset(SampleTime),
-    /// Audio clips only.
     AudioGainDb(f64),
-    /// Audio clips only: the file it plays, as in [`AudioClip::source`].
+    /// The file it plays, as in [`Clip::source`].
     AudioSource(std::path::PathBuf),
-    /// Audio clips only.
     FadeIn(Fade),
-    /// Audio clips only.
     FadeOut(Fade),
 }
 
@@ -747,16 +736,15 @@ impl SetClip {
 
     fn swap(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         let c = project.clip_mut(self.id)?;
-        match (&mut self.field, &mut c.content) {
-            (ClipField::Name(v), _) => mem::swap(&mut c.name, v),
-            (ClipField::Length(v), _) => mem::swap(&mut c.length, v),
-            (ClipField::Muted(v), _) => mem::swap(&mut c.muted, v),
-            (ClipField::AudioOffset(v), ClipContent::Audio(a)) => mem::swap(&mut a.offset, v),
-            (ClipField::AudioGainDb(v), ClipContent::Audio(a)) => mem::swap(&mut a.gain_db, v),
-            (ClipField::AudioSource(v), ClipContent::Audio(a)) => mem::swap(&mut a.source, v),
-            (ClipField::FadeIn(v), ClipContent::Audio(a)) => mem::swap(&mut a.fade_in, v),
-            (ClipField::FadeOut(v), ClipContent::Audio(a)) => mem::swap(&mut a.fade_out, v),
-            _ => return Err(invalid("that property only applies to audio clips")),
+        match &mut self.field {
+            ClipField::Name(v) => mem::swap(&mut c.name, v),
+            ClipField::Length(v) => mem::swap(&mut c.length, v),
+            ClipField::Muted(v) => mem::swap(&mut c.muted, v),
+            ClipField::AudioOffset(v) => mem::swap(&mut c.offset, v),
+            ClipField::AudioGainDb(v) => mem::swap(&mut c.gain_db, v),
+            ClipField::AudioSource(v) => mem::swap(&mut c.source, v),
+            ClipField::FadeIn(v) => mem::swap(&mut c.fade_in, v),
+            ClipField::FadeOut(v) => mem::swap(&mut c.fade_out, v),
         }
         Ok(ChangeSet::one(Change::Clip(self.id)))
     }
@@ -778,20 +766,9 @@ impl Command for SetClip {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
-        let clip = project
+        project
             .clip(self.id)
             .ok_or(ModelError::ClipNotFound(self.id))?;
-        let audio_only = matches!(
-            self.field,
-            ClipField::AudioOffset(_)
-                | ClipField::AudioGainDb(_)
-                | ClipField::FadeIn(_)
-                | ClipField::FadeOut(_)
-                | ClipField::AudioSource(_)
-        );
-        if audio_only && !matches!(clip.content, ClipContent::Audio(_)) {
-            return Err(invalid("that property only applies to audio clips"));
-        }
         // The clip with the new value must pass the checks a loaded one
         // does; if it doesn't, the old value goes back.
         let changes = self.swap(project)?;
