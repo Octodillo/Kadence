@@ -64,6 +64,10 @@ pub mod qobject {
         #[qproperty(bool, edit_strip_shown)]
         /// The Edit page shows the clip's track's automation lanes.
         #[qproperty(bool, edit_lanes_shown)]
+        /// Stopping puts the playhead back where playback started.
+        #[qproperty(bool, return_on_stop)]
+        /// The timeline scrolls to keep the playhead in view while playing.
+        #[qproperty(bool, follow_playhead)]
         type AppSettings = super::AppSettingsRust;
 
         /// Uses `name` or stops using it, and remembers the choice.
@@ -91,6 +95,10 @@ pub mod qobject {
         fn choose_edit_strip_shown(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
         fn choose_edit_lanes_shown(self: Pin<&mut AppSettings>, on: bool);
+        #[qinvokable]
+        fn choose_return_on_stop(self: Pin<&mut AppSettings>, on: bool);
+        #[qinvokable]
+        fn choose_follow_playhead(self: Pin<&mut AppSettings>, on: bool);
 
         /// A size the user gave part of the window under `key`, or
         /// `fallback`. Sizes are in grid units, so they suit any scale.
@@ -121,6 +129,8 @@ pub struct AppSettingsRust {
     flat_note_names: bool,
     edit_strip_shown: bool,
     edit_lanes_shown: bool,
+    return_on_stop: bool,
+    follow_playhead: bool,
     general: GeneralSettings,
 }
 
@@ -194,22 +204,14 @@ impl qobject::AppSettings {
             .then(|| url.to_local_file().map(|p| p.to_string()))
             .flatten()
             .filter(|p| !p.is_empty());
-        let general = GeneralSettings {
-            project_folder: folder,
-            ..self.general.clone()
-        };
-        self.choose_general(general);
+        self.change_general(|g| g.project_folder = folder);
     }
 
     fn choose_autosave_minutes(self: Pin<&mut Self>, minutes: i32) {
         let minutes = u32::try_from(minutes)
             .unwrap_or(0)
             .min(MAX_AUTOSAVE_MINUTES);
-        let general = GeneralSettings {
-            autosave_minutes: minutes,
-            ..self.general.clone()
-        };
-        self.choose_general(general);
+        self.change_general(|g| g.autosave_minutes = minutes);
     }
 
     fn layout_value(&self, key: &QString, fallback: f64) -> f64 {
@@ -221,39 +223,34 @@ impl qobject::AppSettings {
     }
 
     fn choose_preview_notes(self: Pin<&mut Self>, on: bool) {
-        let general = GeneralSettings {
-            preview_notes: on,
-            ..self.general.clone()
-        };
-        self.choose_general(general);
+        self.change_general(|g| g.preview_notes = on);
     }
 
     fn choose_flat_note_names(self: Pin<&mut Self>, on: bool) {
-        let general = GeneralSettings {
-            flat_note_names: on,
-            ..self.general.clone()
-        };
-        self.choose_general(general);
+        self.change_general(|g| g.flat_note_names = on);
     }
 
     fn choose_edit_strip_shown(self: Pin<&mut Self>, on: bool) {
-        let general = GeneralSettings {
-            edit_strip_shown: on,
-            ..self.general.clone()
-        };
-        self.choose_general(general);
+        self.change_general(|g| g.edit_strip_shown = on);
     }
 
     fn choose_edit_lanes_shown(self: Pin<&mut Self>, on: bool) {
-        let general = GeneralSettings {
-            edit_lanes_shown: on,
-            ..self.general.clone()
-        };
-        self.choose_general(general);
+        self.change_general(|g| g.edit_lanes_shown = on);
     }
 
-    /// Saves and applies a change to the general settings.
-    fn choose_general(mut self: Pin<&mut Self>, general: GeneralSettings) {
+    fn choose_return_on_stop(self: Pin<&mut Self>, on: bool) {
+        self.change_general(|g| g.return_on_stop = on);
+    }
+
+    fn choose_follow_playhead(self: Pin<&mut Self>, on: bool) {
+        self.change_general(|g| g.follow_playhead = on);
+    }
+
+    /// Changes the general settings with `change`, then saves and applies
+    /// them.
+    fn change_general(mut self: Pin<&mut Self>, change: impl FnOnce(&mut GeneralSettings)) {
+        let mut general = self.general.clone();
+        change(&mut general);
         settings::save_general_settings(&mut KConfigStore, &general);
         self.as_mut().apply_general(general);
     }
@@ -263,12 +260,16 @@ impl qobject::AppSettings {
             s.autosave_every = (general.autosave_minutes > 0)
                 .then(|| Duration::from_secs(u64::from(general.autosave_minutes) * 60));
             s.preview_notes = general.preview_notes;
+            s.return_on_stop = general.return_on_stop;
+            s.follow_playhead = general.follow_playhead;
             s.sync_audition();
         });
         self.as_mut().set_preview_notes(general.preview_notes);
         self.as_mut().set_flat_note_names(general.flat_note_names);
         self.as_mut().set_edit_strip_shown(general.edit_strip_shown);
         self.as_mut().set_edit_lanes_shown(general.edit_lanes_shown);
+        self.as_mut().set_return_on_stop(general.return_on_stop);
+        self.as_mut().set_follow_playhead(general.follow_playhead);
         let folder = general.project_folder.clone().unwrap_or_default();
         let url = if folder.is_empty() {
             QUrl::default()

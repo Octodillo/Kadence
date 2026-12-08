@@ -22,6 +22,8 @@ Item {
     // strip whose Add Effect menu opened it.
     property bool picked: false
     property string effectStrip
+    // The sidebar's Go to Start and Go to End, between steps.
+    property var transportKeys: ({})
     // Times steps have asked to be run again.
     property int waits: 0
     // The Edit strip's row before a track is put in front of it.
@@ -406,6 +408,57 @@ Item {
             Transport.togglePlay();
             Transport.toggleLoop();
             shoot(window.title, "arrange-played");
+        },
+        () => {
+            // The audio thread reports the playhead a moment after a move.
+            if (Transport.timeText !== "0:00.0" && test.waits < 25) {
+                return false;
+            }
+            test.waits = 0;
+            check(Transport.timeText === "0:00.0", "stopping returns to where playback started");
+            // The transport's keys, through their actions in the sidebar.
+            const [toStart, toEnd, previousBar, nextBar] = Array.from(window.transport.menu.children);
+            nextBar.trigger();
+            nextBar.trigger();
+            nextBar.trigger();
+            previousBar.trigger();
+            test.transportKeys = { toStart, toEnd };
+        },
+        () => {
+            if (Transport.positionText !== "3.1" && test.waits < 25) {
+                return false;
+            }
+            test.waits = 0;
+            check(Transport.positionText === "3.1", "three bars on and one back: " + Transport.positionText);
+            test.transportKeys.toEnd.trigger();
+        },
+        () => {
+            if (Transport.positionText !== "13.1" && test.waits < 25) {
+                return false;
+            }
+            test.waits = 0;
+            check(Transport.positionText === "13.1", "the demo's twelve bars end at 13.1: " + Transport.positionText);
+            test.transportKeys.toStart.trigger();
+            // The selected track's keys.
+            const arrange = window.pageStack.currentItem;
+            const [mute, solo, arm] = Array.from(arrange.trackSwitchActions);
+            const [previousTrack, nextTrack] = Array.from(arrange.trackStepActions);
+            Arrangement.selectTrack(-1);
+            check(!mute.enabled, "no track selected: nothing to mute");
+            nextTrack.trigger();
+            nextTrack.trigger();
+            previousTrack.trigger();
+            previousTrack.trigger();
+            check(Arrangement.selectedTrack === 0 && mute.enabled, "the track keys step from the first track and stop there");
+            mute.trigger();
+            solo.trigger();
+            arm.trigger();
+            const track = Tracks.get(0);
+            check(track.muted && track.soloed && track.armed, "the keys flip the selected track's switches");
+            mute.trigger();
+            solo.trigger();
+            arm.trigger();
+            check(!Tracks.get(0).muted && !Tracks.get(0).soloed && !Tracks.get(0).armed, "and flip them back");
         },
         () => {
             // The export's notification would cover the screenshots below.

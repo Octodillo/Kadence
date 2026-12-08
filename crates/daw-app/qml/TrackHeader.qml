@@ -29,6 +29,7 @@ Column {
     required property bool muted
     required property bool soloed
     required property bool armed
+    required property bool canRecord
     required property int input
     required property bool inputStereo
     required property bool monitorAuto
@@ -48,6 +49,8 @@ Column {
     // The page's actions on the selected track, for the header's menu:
     // rename, move up, move down, delete.
     required property list<Kirigami.Action> trackActions
+    // And its switches, with their keys: mute, solo, arm.
+    required property list<Kirigami.Action> trackSwitchActions
 
     // How much each of `r` sizes in this row (the track, or the lanes down
     // to a dragged edge) changes so the edge moves `delta` with the pointer.
@@ -119,8 +122,6 @@ Column {
         width: row.width
         height: row.arrange.trackHeight
 
-        // Audio and instrument tracks record.
-        readonly property bool canRecord: row.kind === Tracks.AudioTrack || row.kind === Tracks.InstrumentTrack
         // Inputs are counted from 1 for people.
         readonly property string inputText: row.inputStereo
             ? i18nc("@item a pair of audio inputs, %1 and %2 are input numbers", "Inputs %1–%2", row.input + 1, row.input + 2)
@@ -266,7 +267,7 @@ Column {
             QQC2.ToolButton {
                 id: armButton
                 Layout.alignment: Qt.AlignVCenter
-                visible: header.canRecord
+                visible: row.canRecord
                 contentItem: Item {
                     implicitWidth: Kirigami.Units.iconSizes.smallMedium
                     implicitHeight: Kirigami.Units.iconSizes.smallMedium
@@ -396,6 +397,14 @@ Column {
                 QQC2.MenuItem { action: row.trackActions[0] }
                 QQC2.MenuItem { action: row.trackActions[1] }
                 QQC2.MenuItem { action: row.trackActions[2] }
+                QQC2.MenuSeparator {}
+                QQC2.MenuItem { action: row.trackSwitchActions[0] }
+                QQC2.MenuItem { action: row.trackSwitchActions[1] }
+                QQC2.MenuItem {
+                    action: row.trackSwitchActions[2]
+                    visible: row.canRecord
+                    height: visible ? implicitHeight : 0
+                }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {
                     text: row.expanded ? i18nc("@action:inmenu", "Hide Controls") : i18nc("@action:inmenu", "Show Controls")

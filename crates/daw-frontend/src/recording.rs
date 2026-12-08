@@ -353,7 +353,7 @@ impl AppState {
         if let Some(cmd) = self.stop_midi() {
             commands.push(cmd);
         }
-        self.engine.stop();
+        self.stop_playback();
         if let Some(mut rec) = self.audio_recording.take() {
             let root = self.media_root();
             // Port latencies settle a while after connections change; the
