@@ -28,6 +28,8 @@ Item {
     property real noteWidth
     property real rows
     property real scrolled
+    // The same in words, for a failure's message.
+    property string pinched
 
     TestEvent {
         id: events
@@ -117,7 +119,8 @@ Item {
                 for (let beyond = end + 2; beyond < end + 200; beyond += 2) {
                     free = free && !noteAt(beyond, y);
                 }
-                if (free) {
+                // Room before its end too, for a finger of a pinch.
+                if (free && end - roll.keyboardWidth > 100) {
                     note = Qt.point((x + end) / 2, y);
                     noteEnd = end + 1;
                     return true;
@@ -131,7 +134,7 @@ Item {
     // What happens, in order. A step with `act` does something. A step
     // with `expect` waits until that holds, as the app takes its own time
     // over a touch (a layout, a frame, a gesture's timer), and fails when
-    // it has not come to hold in `patience`.
+    // it has not come to hold in `patience`, with what `more` gives.
     readonly property int patience: 5000
     readonly property list<var> steps: [
         {
@@ -218,8 +221,13 @@ Item {
                 rows = roll.contentHeight;
                 scrolled = roll.scrollY;
                 noteWidth = noteEnd - noteStart(note.x, note.y);
-                const y = note.y;
+                // Both fingers on the notes, whichever row the note is in.
+                const top = roll.rulerHeight + 90;
+                const bottom = roll.height - roll.velocityHeight - roll.lanesHeight - 90;
+                const y = Math.max(top, Math.min(bottom, note.y));
                 const x = noteEnd;
+                pinched = "fingers about " + x + ", " + y + " for the note at " + note + " in a roll of "
+                    + roll.width + " x " + roll.height + ", rows from " + rows + " at " + scrolled;
                 const pinch = events.touchEvent(roll);
                 pinch.press(0, roll, x - 40, y - 40).press(1, roll, x + 40, y + 40).commit();
                 for (let apart = 50; apart <= 80; apart += 10) {
@@ -230,10 +238,12 @@ Item {
         },
         {
             what: "a pinch makes the key rows taller",
+            more: () => pinched + " to " + roll.contentHeight + " at " + roll.scrollY,
             expect: () => roll.contentHeight > rows * 1.05
         },
         {
             what: "a pinch makes the note between the fingers wider",
+            more: () => pinched + ": " + noteWidth + " to " + pinchedWidth(),
             expect: () => pinchedWidth() > noteWidth * 1.05
         },
     ]
@@ -260,7 +270,7 @@ Item {
             if (asked * timer.interval < patience) {
                 return;
             }
-            check(false, now.what);
+            check(false, now.more === undefined ? now.what : now.what + " (" + now.more() + ")");
         }
         step += 1;
         asked = 0;
