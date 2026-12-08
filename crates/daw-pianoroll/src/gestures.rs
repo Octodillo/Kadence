@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use daw_arrange::gesture::DRAG_THRESHOLD;
 use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Rect, Refusal};
 use daw_core::time::TickTime;
 use daw_midi::EditNote;
@@ -20,8 +19,6 @@ use crate::layer::{self, Placed};
 use crate::view::{Drag, DragKind, NotePart, PianoRollView};
 use crate::{Area, PianoRoll, outcome_view};
 
-/// Width of a note's resize zones.
-const EDGE_PX: f64 = 6.0;
 /// How close to a stem a velocity press must be: a target as wide as a
 /// fingertip, for touch screens too.
 const STEM_TOLERANCE: f64 = 10.0;
@@ -91,12 +88,32 @@ impl PianoRoll {
     }
 
     /// The topmost note under a point, and which part of it.
-    fn hit(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
-        let (lx, ly) = self.local(x, y);
+    fn note_under(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
         let v = self.grid_view();
-        self.layers(project).iter().rev().find_map(|l| {
-            v.hit_test(l.song_notes(), lx, ly, EDGE_PX)
-                .map(|h| (l.notes[h.index].id, h.part))
+        let (lx, ly) = self.local(x, y);
+        let layers = self.layers(project);
+        layers.iter().rev().find_map(|l| {
+            let hit = v.hit_test(l.song_notes(), lx, ly, self.reach)?;
+            Some((l.notes[hit.index].id, hit.part))
+        })
+    }
+
+    /// What a press at a point takes hold of: the note under it or, where
+    /// there is none, the note whose end is nearest among those the
+    /// pointer reaches from beside them (of equals, the topmost). Only
+    /// for taking hold: what a double click deletes or a menu is about is
+    /// the note under the pointer.
+    fn hit(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
+        let under = self.note_under(project, x, y);
+        under.or_else(|| {
+            let v = self.grid_view();
+            let (lx, ly) = self.local(x, y);
+            let layers = self.layers(project);
+            let ends = layers.iter().rev().filter_map(|l| {
+                let (hit, distance) = v.end_near(l.song_notes(), lx, ly, self.reach)?;
+                Some(((l.notes[hit.index].id, hit.part), distance))
+            });
+            ends.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(hit, _)| hit)
         })
     }
 
@@ -134,7 +151,7 @@ impl PianoRoll {
         let project = doc.project();
         if p.button == Button::Right {
             if area == Area::Notes {
-                if let Some((id, _)) = self.hit(project, p.x, p.y)
+                if let Some((id, _)) = self.note_under(project, p.x, p.y)
                     && !self.selection.contains(&id)
                 {
                     self.selection = BTreeSet::from([id]);
@@ -263,8 +280,8 @@ impl PianoRoll {
         };
         match g {
             Gesture::Pending { press, area, hit } => {
-                let moved = (p.x - press.x).hypot(p.y - press.y);
-                if moved < DRAG_THRESHOLD || area != Area::Notes {
+                let dragged = self.reach.dragged((press.x, press.y), (p.x, p.y));
+                if !dragged || area != Area::Notes {
                     return Outcome::default();
                 }
                 match hit {
@@ -523,7 +540,7 @@ impl PianoRoll {
         self.audition = None;
         let project = doc.project();
         let layers = self.layers(project);
-        if let Some((id, _)) = self.hit(project, p.x, p.y) {
+        if let Some((id, _)) = self.note_under(project, p.x, p.y) {
             self.selection.remove(&id);
             let home = layer::find(&layers, id).map(|(l, _)| l.home);
             return self.execute(doc, home.and_then(|h| glue::delete_selection(h, &[id])));

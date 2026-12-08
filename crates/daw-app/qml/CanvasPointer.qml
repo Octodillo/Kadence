@@ -11,9 +11,9 @@ import QtQuick
 // emits `menuKeyPressed`.
 //
 // The canvas provides press, motion, release, hover, cancelDrag, wheel,
-// touchPans and cursorShape (an ArrangeView or a PianoRoll; QML has no
-// type for the pair). Users add what differs: the wheel, double clicks and
-// their own keys.
+// touchPans, fingerReach, mouseReach, tapSlide and cursorShape (an
+// ArrangeView or a PianoRoll; QML has no type for the pair). Users add what
+// differs: the wheel, double clicks and their own keys.
 MouseArea {
     id: pointer
 
@@ -32,10 +32,24 @@ MouseArea {
 
     // A finger is scrolling the view.
     property bool panning: false
-    // Whether the finger has moved further than a tap.
+    // Whether the finger has slid further than one that is tapping does.
     property bool moved: false
+    // Whether the canvas was last told that a finger is pointing.
+    property bool finger: false
     property point last
     property point start
+
+    // Tells the canvas what is pointing, as it reaches further for a
+    // finger than for a mouse. A finger points only while it is down: the
+    // wheel and the hover that follow are a mouse's.
+    function pointWith(finger: bool): void {
+        if (finger) {
+            canvas.fingerReach(Screen.pixelDensity);
+        } else if (pointer.finger) {
+            canvas.mouseReach();
+        }
+        pointer.finger = finger;
+    }
 
     function holdMenu(): void {
         if (panning) {
@@ -55,6 +69,7 @@ MouseArea {
         // A second finger must be able to take the touch over for the
         // pinch; a mouse drag keeps its grab.
         preventStealing = !touchPoint.active;
+        pointWith(touchPoint.active);
         if (touchPoint.active) {
             if (holds(m.x, m.y)) {
                 hold.restart();
@@ -68,12 +83,21 @@ MouseArea {
     }
     onPositionChanged: (m) => {
         if (!pressed) {
+            // Only a mouse hovers.
+            pointWith(false);
             canvas.hover(m.x, m.y);
             return;
         }
-        if (!moved && Math.hypot(m.x - start.x, m.y - start.y) > Qt.styleHints.startDragDistance) {
-            moved = true;
+        // A finger that is going somewhere is not held still: by the time
+        // the canvas takes the slide for a drag, no menu may open over it.
+        // A tap on empty space allows for more (the view scrolls under it
+        // meanwhile, by less than the finger is wide).
+        const slid = Math.hypot(m.x - start.x, m.y - start.y);
+        if (slid > Qt.styleHints.startDragDistance) {
             hold.stop();
+        }
+        if (slid > canvas.tapSlide(Screen.pixelDensity)) {
+            moved = true;
         }
         if (panning) {
             // Follow the finger the touch began with: while a second one
@@ -102,6 +126,7 @@ MouseArea {
         } else {
             canvas.release(m.x, m.y, m.modifiers);
         }
+        pointWith(false);
         // The drag may have ended over something else, or off the canvas
         // (no exit comes after a release).
         if (containsMouse) {
@@ -123,6 +148,7 @@ MouseArea {
         hold.stop();
         panning = false;
         canvas.cancelDrag();
+        pointWith(false);
     }
 
     // Whether the press under way is a finger. Watches only: the MouseArea

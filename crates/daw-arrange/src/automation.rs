@@ -17,7 +17,7 @@ use daw_model::{
 use crate::lane_editor::{LaneFrame, LaneGrid, lane_of};
 use crate::rows::Group;
 use crate::scene::Rect;
-use crate::{Arrange, Button, Hit, Outcome, Pointer};
+use crate::{Arrange, Button, Hit, Outcome, Pointer, Reach};
 
 /// How a lane maps its target's values to heights.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -332,6 +332,7 @@ impl Arrange {
         x: f64,
         y: f64,
         tick: TickTime,
+        reach: Reach,
     ) -> Hit {
         let index = ((y - self.lane_y(row, 0)) / self.lane_height)
             .floor()
@@ -340,7 +341,10 @@ impl Arrange {
             .lane_rows(row)
             .get(index)
             .and_then(|r| r.lane_in(track));
-        let point = lane.and_then(|l| self.frame_at(track, row, index, l.target).point_at(l, x, y));
+        let point = lane.and_then(|l| {
+            self.frame_at(track, row, index, l.target)
+                .point_at(l, x, y, reach)
+        });
         Hit::Automation {
             track: track.id,
             row,

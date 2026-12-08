@@ -9,7 +9,7 @@ use std::pin::Pin;
 
 use cxx_qt_lib::QColor;
 use daw_arrange::{
-    Button, Cursor, Input, Outcome, Pointer, Prim, Rgba, Scene, Surface, scene::Align,
+    Button, Cursor, Input, Outcome, Pointer, Prim, Reach, Rgba, Scene, Surface, scene::Align,
 };
 
 use daw_frontend::state::{self, View};
@@ -251,6 +251,14 @@ pub fn touch_pans<S: Surface + View>(x: f64, y: f64) -> bool {
         let project = s.doc.project();
         S::of(&mut s.arrange, &mut s.piano).touch_pans(project, x, y)
     })
+}
+
+/// Says whether a finger or a mouse is pointing at the state's surface `S`:
+/// `finger` is the screen's pixels per millimetre under a finger, `None`
+/// for a mouse.
+pub fn set_reach<S: Surface + View>(finger: Option<f64>) {
+    let reach = finger.map_or(Reach::MOUSE, Reach::finger);
+    state::with(|s| S::of(&mut s.arrange, &mut s.piano).set_reach(reach));
 }
 
 /// Scrolls the state's surface `S` to where the item's scroll bars are.

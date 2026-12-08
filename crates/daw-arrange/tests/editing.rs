@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use daw_arrange::{Arrange, Button, Env, Hit, Pointer, Prim, Snap, Zone};
+use daw_arrange::{Arrange, Button, Env, Hit, Pointer, Prim, Reach, Snap, Zone};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::commands::{AddClip, AddTrack};
 use daw_model::{
@@ -592,4 +592,138 @@ fn deleting_a_clip_while_pressed_on_it_does_not_panic() {
         .motion(&mut r.doc, &env, Pointer::left(x + 20.0, y));
     r.arrange.release(&mut r.doc, Pointer::left(x + 20.0, y));
     assert!(r.doc.project().tracks[0].clips.is_empty());
+}
+
+#[test]
+fn a_finger_takes_a_clips_end_from_beside_it_and_a_mouse_does_not() {
+    let mut r = Rig::new();
+    let id = r.audio(0, BAR, BAR, 0);
+    let y = r.y(0);
+    // 20 px left of the clip's start.
+    let beside = (r.x(BAR) - 20.0, y);
+    assert!(matches!(
+        r.arrange.hit(r.doc.project(), beside.0, beside.1),
+        Hit::Lane { .. }
+    ));
+    // The Steam Deck's screen: 8.4 px to the millimetre, so 25 px of reach.
+    r.arrange.reach = Reach::finger(8.4);
+    assert!(matches!(
+        r.arrange.hit(r.doc.project(), beside.0, beside.1),
+        Hit::Clip { clip, zone: Zone::Start, .. } if clip == id
+    ));
+    // Too far away, and in another row: the lane as before.
+    for (x, y) in [(r.x(BAR) - 30.0, y), (beside.0, r.y(1))] {
+        assert!(matches!(
+            r.arrange.hit(r.doc.project(), x, y),
+            Hit::Lane { .. }
+        ));
+    }
+    // Inside, the end zones are 4 mm wide.
+    let inside = r.arrange.hit(r.doc.project(), r.x(BAR) + 30.0, y);
+    assert!(matches!(
+        inside,
+        Hit::Clip {
+            zone: Zone::Start,
+            ..
+        }
+    ));
+    // Dragging from beside the start trims it.
+    r.drag(beside, (beside.0 + r.x(BEAT) - r.x(0), y), false);
+    assert_eq!(r.clip(id).1.start, TickTime(BAR + BEAT));
+}
+
+#[test]
+fn a_finger_still_moves_a_selected_clip_by_its_body() {
+    let mut r = Rig::new();
+    let id = r.audio(0, BAR, BAR, 0);
+    r.arrange.reach = Reach::finger(8.4);
+    // Selected, the clip shows its fade and gain handles.
+    r.arrange.selection = [id].into();
+    let handles = r.arrange.active_handles(0, &r.clip(id).1).unwrap();
+    let zone = |x, y| match r.arrange.hit(r.doc.project(), x, y) {
+        Hit::Clip { zone, .. } => Some(zone),
+        _ => None,
+    };
+    let gain = handles.gain;
+    let (gx, gy) = (gain.x + gain.w / 2.0, gain.y + gain.h / 2.0);
+    // The handle is taken from a millimetre beside it, no further.
+    assert_eq!(zone(gx + gain.w / 2.0 + 6.0, gy), Some(Zone::Gain));
+    assert_eq!(zone(gx + 15.0, r.y(0)), Some(Zone::Body));
+    assert_eq!(zone(gx, r.y(0)), Some(Zone::Body));
+    // Most of the clip moves it or trims it.
+    let rect = r.arrange.clip_rect(0, &r.clip(id).1);
+    let (mut handle, mut all) = (0, 0);
+    for x in 0..rect.w as i32 {
+        for y in 0..rect.h as i32 {
+            let z = zone(rect.x + f64::from(x), rect.y + f64::from(y)).unwrap();
+            handle += i32::from(matches!(z, Zone::Gain | Zone::FadeIn | Zone::FadeOut));
+            all += 1;
+        }
+    }
+    assert!(handle * 6 < all, "{handle} of {all}");
+}
+
+#[test]
+fn between_two_clips_a_finger_takes_the_nearer_end() {
+    let mut r = Rig::new();
+    // A beat (32 px) apart.
+    let first = r.audio(0, 0, BAR, 0);
+    let second = r.audio(0, BAR + BEAT, BAR, 0);
+    r.arrange.reach = Reach::finger(8.4);
+    let y = r.y(0);
+    let end = |x| match r.arrange.hit(r.doc.project(), x, y) {
+        Hit::Clip { clip, zone, .. } => Some((clip, zone)),
+        _ => None,
+    };
+    assert_eq!(end(r.x(BAR) + 8.0), Some((first, Zone::End)));
+    assert_eq!(end(r.x(BAR) + 24.0), Some((second, Zone::Start)));
+}
+
+#[test]
+fn a_double_tap_and_a_menu_are_about_what_is_under_the_finger() {
+    let mut r = Rig::new();
+    let id = r.midi(BAR, BAR, &[]);
+    r.arrange.reach = Reach::finger(8.4);
+    // 20 px past the clip's end: in reach of a press.
+    let (x, y) = (r.x(2 * BAR) + 20.0, r.y(2));
+    assert!(matches!(
+        r.arrange.hit(r.doc.project(), x, y),
+        Hit::Clip { clip, zone: Zone::End, .. } if clip == id
+    ));
+    assert!(matches!(
+        r.arrange.under(r.doc.project(), x, y),
+        Hit::Lane { .. }
+    ));
+    // A long press (a right press) asks for the lane's menu and selects
+    // nothing.
+    let right = Pointer {
+        button: Button::Right,
+        ..Pointer::left(x, y)
+    };
+    let out = r.arrange.press(&mut r.doc, right);
+    assert!(matches!(out.context_menu, Some(Hit::Lane { .. })));
+    assert!(r.arrange.selection.is_empty());
+    r.arrange.release(&mut r.doc, right);
+    // A double tap makes a clip there, as on any empty lane, and does not
+    // open the neighbour.
+    let out = r.arrange.double_click(&mut r.doc, Pointer::left(x, y));
+    assert_eq!(out.open_clip, None);
+    assert_eq!(r.doc.project().tracks[2].clips.len(), 2);
+}
+
+#[test]
+fn a_tap_beside_a_clip_that_slides_a_little_trims_nothing() {
+    let mut r = Rig::new();
+    r.arrange.snap = Snap::Off;
+    let id = r.audio(0, BAR, BAR, 0);
+    let before = r.clip(id).1;
+    let y = r.y(0);
+    let beside = (r.x(BAR) - 20.0, y);
+    // A mouse's 3 px would make this slide of 5 px a drag.
+    r.arrange.reach = Reach::finger(8.4);
+    r.drag(beside, (beside.0 + 5.0, y), false);
+    assert_eq!(r.clip(id).1, before);
+    // 1.5 mm is a drag.
+    r.drag(beside, (beside.0 + 16.0, y), false);
+    assert!(r.clip(id).1.start > before.start);
 }

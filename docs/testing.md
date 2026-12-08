@@ -30,6 +30,18 @@ it as the global allocator and asserts that
 `BackendStats::rt_alloc_violations` is `Some(0)`. It is `None` when the
 allocator is missing, so forgetting it fails the test.
 
+## Scripted touches
+
+`kadence --test-script <file.qml>` (hidden from `--help`) lays the given QML
+file over the window, sets its `window` property and lets it drive the app
+and quit; the audio is not heard, as in the other test modes. It exists for
+tests that need what the app itself must not depend on:
+`crates/daw-app/tests/touch/TouchTest.qml` injects touch events with QtTest's
+`TestEvent`, and `tests/smoke.rs` runs it. The test needs the QtTest QML
+module (`qt6-declarative` on Arch, `qml6-module-qttest` on Debian and KDE
+neon). The option runs any QML it is given with the user's rights, like any
+QML file opened with `qml`; it reads nothing by itself.
+
 ## Environment switches
 
 All start with `KADENCE_`. The first four are on when set to any value, even

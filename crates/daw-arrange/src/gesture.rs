@@ -1,12 +1,10 @@
-//! What pointer gestures on a timeline share: when a press becomes a drag,
-//! and the undo step of a drag in progress.
+//! What pointer gestures on a timeline share: the undo step of a drag in
+//! progress. (When a press becomes a drag is the pointer's
+//! [`Reach`](crate::Reach).)
 
 use daw_model::{Command, Document, ModelError, Project};
 
 use crate::Outcome;
-
-/// A pointer must move this far before a press becomes a drag.
-pub const DRAG_THRESHOLD: f64 = 3.0;
 
 /// The undo step of a drag in progress.
 ///

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use daw_arrange::automation::static_value;
 use daw_arrange::{
     Arrange, Env, Group, Hit, Input, LaneScale, Outcome, ParamCatalog, PointShape, Pointer, Prim,
-    RowKind, Snap, Surface,
+    Reach, RowKind, Snap, Surface,
 };
 use daw_core::event::ParamId;
 use daw_core::level::SILENCE_DB;
@@ -1197,4 +1197,56 @@ fn lanes_of_an_undescribed_parameter_are_read_only() {
     r.arrange.relayout(r.doc.project());
     r.click(r.x(3 * BAR), r.y(0, 0, 0.5));
     assert_eq!(r.points(lane).len(), 3);
+}
+
+#[test]
+fn a_finger_takes_the_nearest_point_from_millimetres_away() {
+    let mut r = Rig::new();
+    let lane = r.add_lane(0, AutomationTarget::Pan);
+    r.click(r.x(BAR), r.y(0, 0, 0.5));
+    r.click(r.x(BAR + BEAT), r.y(0, 0, 0.5));
+    assert_eq!(r.points(lane).len(), 2);
+    // 12 px left of the first point: a mouse press there adds a point, a
+    // finger takes the first one (not the second, further away) and drags.
+    let from = (r.x(BAR) - 12.0, r.y(0, 0, 0.5));
+    let at = |r: &Rig| r.arrange.hit(r.doc.project(), from.0, from.1);
+    assert!(matches!(at(&r), Hit::Automation { point: None, .. }));
+    r.arrange.set_reach(Reach::finger(8.4));
+    assert!(matches!(at(&r), Hit::Automation { point: Some(0), .. }));
+    r.drag(from, (from.0, r.y(0, 0, 1.0)), |_| {});
+    let points = r.points(lane);
+    assert_eq!(points.len(), 2);
+    assert!((points[0].value - 1.0).abs() < 1e-9, "{}", points[0].value);
+    assert!(points[1].value.abs() < 0.02);
+}
+
+#[test]
+fn a_double_tap_near_a_point_deletes_only_the_point_under_it() {
+    let mut r = Rig::new();
+    let lane = r.add_lane(0, AutomationTarget::Pan);
+    r.click(r.x(BAR), r.y(0, 0, 0.5));
+    r.arrange.set_reach(Reach::finger(8.4));
+    // 20 px beside the point: a press takes it, a double tap and the menu
+    // do not.
+    let (x, y) = (r.x(BAR) + 20.0, r.y(0, 0, 0.5));
+    let hit = r.arrange.hit(r.doc.project(), x, y);
+    assert!(matches!(hit, Hit::Automation { point: Some(0), .. }));
+    let under = r.arrange.under(r.doc.project(), x, y);
+    assert!(matches!(under, Hit::Automation { point: None, .. }));
+    r.input(Input::DoubleClick(Pointer::left(x, y)));
+    assert_eq!(r.points(lane).len(), 1);
+    r.input(Input::DoubleClick(Pointer::left(r.x(BAR), y)));
+    assert_eq!(r.points(lane).len(), 0);
+}
+
+#[test]
+fn a_tap_on_a_point_that_slides_a_little_does_not_move_it() {
+    let mut r = Rig::new();
+    let lane = r.add_lane(0, AutomationTarget::Pan);
+    r.click(r.x(BAR), r.y(0, 0, 0.5));
+    let before = r.points(lane);
+    r.arrange.set_reach(Reach::finger(8.4));
+    let from = (r.x(BAR), r.y(0, 0, 0.5));
+    r.drag(from, (from.0, from.1 + 6.0), |_| {});
+    assert_eq!(r.points(lane), before);
 }

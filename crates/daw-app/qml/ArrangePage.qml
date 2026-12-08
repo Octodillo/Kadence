@@ -456,10 +456,15 @@ Kirigami.Page {
                     }
 
                     // A finger dragged up or down the headers scrolls the
-                    // tracks, as on the timeline.
+                    // tracks, as on the timeline. It takes the touch from
+                    // the header's buttons, so only once the finger has
+                    // slid further than it does while tapping one (Qt's
+                    // own distance is about a millimetre on a dense
+                    // screen); the tracks then catch up with the finger.
                     DragHandler {
                         target: null
                         acceptedDevices: PointerDevice.TouchScreen
+                        dragThreshold: view.tapSlide(headers.Screen.pixelDensity)
                         xAxis.enabled: false
                         property real last: 0
                         onActiveChanged: last = 0
@@ -584,7 +589,7 @@ Kirigami.Page {
                     property real last: 1
                     onActiveChanged: last = 1
                     onActiveScaleChanged: {
-                        view.pinch(activeScale / last, centroid.position.x);
+                        view.pinch(activeScale / last, centroid.position.x, centroid.position.y);
                         last = activeScale;
                     }
                 }

@@ -28,7 +28,8 @@ use daw_model::{
 };
 
 use crate::automation::{LaneScale, PointShape};
-use crate::gesture::{DRAG_THRESHOLD, DragStep};
+use crate::gesture::DragStep;
+use crate::reach::Reach;
 use crate::scene::{Palette, Prim, Rect, Rgba, Scene};
 use crate::{Button, Cursor, Outcome, Pointer, Refusal, Snap, TimelineView};
 
@@ -160,10 +161,10 @@ impl LaneFrame {
         (self.tick_x(p.tick), self.value_y(p.value))
     }
 
-    /// The point of `lane` under (`x`, `y`), if any; later points paint on
-    /// top, so they win.
-    pub fn point_at(&self, lane: &AutomationLane, x: f64, y: f64) -> Option<usize> {
-        let reach = POINT_PX / 2.0 + 2.0;
+    /// The point of `lane` nearest to (`x`, `y`) that the pointer reaches,
+    /// if any; of points as near, the later one, which paints on top.
+    pub fn point_at(&self, lane: &AutomationLane, x: f64, y: f64, reach: Reach) -> Option<usize> {
+        let reach = POINT_PX / 2.0 + 2.0 + reach.around;
         lane.points
             .iter()
             .enumerate()
@@ -498,12 +499,14 @@ impl LaneEditor {
     /// Moves the drag in progress to `p`. `frame` is that of the lane
     /// [`dragging`](Self::dragging) names, or `None` if it no longer shows,
     /// which ends the drag, as does a frame no longer editable; moved
-    /// points snap to `grid`.
+    /// points snap to `grid`. A press on a point becomes a drag once it
+    /// slides as far as `reach` says.
     pub fn drag(
         &mut self,
         doc: &mut Document,
         frame: Option<&LaneFrame>,
         grid: &LaneGrid,
+        reach: Reach,
         p: Pointer,
     ) -> Outcome {
         let Some(frame) = frame.filter(|f| f.editable()) else {
@@ -513,8 +516,8 @@ impl LaneEditor {
         let Some(mut drag) = self.drag.take() else {
             return Outcome::default();
         };
-        if let Some((x, y)) = drag.click {
-            if (p.x - x).hypot(p.y - y) < DRAG_THRESHOLD {
+        if let Some(click) = drag.click {
+            if !reach.dragged(click, (p.x, p.y)) {
                 self.drag = Some(drag);
                 return Outcome::default();
             }
@@ -970,8 +973,14 @@ mod tests {
         // Up to the top of the lane: hard right.
         let top = frame.value_y(1.0);
         assert!(
-            e.drag(&mut doc, Some(&frame), &grid, Pointer::left(x, top))
-                .document
+            e.drag(
+                &mut doc,
+                Some(&frame),
+                &grid,
+                Reach::MOUSE,
+                Pointer::left(x, top)
+            )
+            .document
         );
         assert_eq!(points(&doc, lane)[0].value, 1.0);
         assert!(e.release(&mut doc, Pointer::left(x, top)).is_some());
@@ -1009,7 +1018,7 @@ mod tests {
         p.alt = true;
         e.press(&mut doc, &stepped, &grid, p, lane, None);
         p.y -= 40.0;
-        e.drag(&mut doc, Some(&stepped), &grid, p);
+        e.drag(&mut doc, Some(&stepped), &grid, Reach::MOUSE, p);
         e.release(&mut doc, p);
         // The point menu has no shape to check, and setting one does nothing.
         e.select_point(doc.project(), lane, 0);
@@ -1029,7 +1038,7 @@ mod tests {
         let y = frame.value_y(0.0);
         e.press(&mut doc, &frame, &grid, Pointer::left(100.0, y), lane, None);
         assert_eq!(
-            e.drag(&mut doc, None, &grid, Pointer::left(150.0, y)),
+            e.drag(&mut doc, None, &grid, Reach::MOUSE, Pointer::left(150.0, y)),
             Outcome::default()
         );
         assert_eq!(e.dragging(), None);

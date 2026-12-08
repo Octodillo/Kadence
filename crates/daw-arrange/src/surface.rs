@@ -7,7 +7,7 @@
 
 use daw_model::{Document, Project};
 
-use crate::{Arrange, Env, Outcome, Pointer};
+use crate::{Arrange, Env, Outcome, Pointer, Reach};
 
 /// One piece of pointer input, in view coordinates.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -28,10 +28,12 @@ pub enum Input {
         dx: f64,
         dy: f64,
     },
-    /// A pinch: `scale` relative to the previous update, centred on `x`.
+    /// A pinch: `scale` relative to the previous update, centred on
+    /// (`x`, `y`).
     Pinch {
         scale: f64,
         x: f64,
+        y: f64,
     },
 }
 
@@ -47,6 +49,10 @@ pub trait Surface {
     /// Whether a one-finger touch drag from (`x`, `y`) should scroll the
     /// view rather than edit.
     fn touch_pans(&self, project: &Project, x: f64, y: f64) -> bool;
+
+    /// Says how far the pointer in use reaches (a mouse or a finger), for
+    /// the input that follows.
+    fn set_reach(&mut self, reach: Reach);
 }
 
 impl Surface for Arrange {
@@ -58,7 +64,7 @@ impl Surface for Arrange {
             Input::DoubleClick(p) => self.double_click(doc, p),
             Input::Cancel => self.cancel(doc),
             Input::Wheel { at, dx, dy } => self.wheel(doc.project(), at, dx, dy),
-            Input::Pinch { scale, x } => self.pinch(doc.project(), scale, x),
+            Input::Pinch { scale, x, .. } => self.pinch(doc.project(), scale, x),
         }
     }
 
@@ -69,5 +75,9 @@ impl Surface for Arrange {
 
     fn touch_pans(&self, project: &Project, x: f64, y: f64) -> bool {
         Arrange::touch_pans(self, project, x, y)
+    }
+
+    fn set_reach(&mut self, reach: Reach) {
+        self.reach = reach;
     }
 }

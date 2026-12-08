@@ -224,6 +224,26 @@ fn smoke_test_leaves_the_users_config_alone() {
     assert_eq!(rc, saved, "smoke test changed the user's kadencerc");
 }
 
+/// Fingers on the real pages: injected touches press a track header's
+/// button, drag and resize a note and pinch the piano roll (see
+/// `tests/touch/TouchTest.qml`, which says what each one guards against).
+#[test]
+fn touches_reach_buttons_and_notes() {
+    let config = tempdir("touch");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/touch/TouchTest.qml");
+    let mut cmd = kadence(&config);
+    cmd.arg("--test-script").arg(script);
+    // Only shown when the test fails: who took which touch.
+    cmd.env(
+        "QT_LOGGING_RULES",
+        "qt.quick.handler.grab=true;qt.quick.handler.active=true;qt.pointer.grab=true",
+    );
+    let output = run(cmd);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "touch test failed:\n{log}");
+    assert!(log.contains("touch test: passed"), "no pass line:\n{log}");
+}
+
 #[test]
 fn version_flag_comes_from_kaboutdata() {
     let config = tempdir("version");

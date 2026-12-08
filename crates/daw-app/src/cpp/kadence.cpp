@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 #include <QString>
 #include <QTemporaryDir>
+#include <QUrl>
 
 #include <KAboutData>
 #include <KColorScheme>
@@ -149,7 +150,13 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version)
     // The same, with every track's volume and pan lanes shown.
     QCommandLineOption benchmarkLanesOption(QStringLiteral("benchmark-lanes"));
     benchmarkLanesOption.setFlags(QCommandLineOption::HiddenFromHelp);
-    parser.addOptions({colorSchemeOption, smokeTestOption, screenshotOption, benchmarkOption, benchmarkLanesOption});
+    // A QML file laid over the window, which drives the app and quits: tests
+    // that need what the app must not depend on (injected touches).
+    QCommandLineOption testScriptOption(QStringLiteral("test-script"));
+    testScriptOption.setValueName(QStringLiteral("file"));
+    testScriptOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOptions({colorSchemeOption, smokeTestOption, screenshotOption, benchmarkOption, benchmarkLanesOption,
+                       testScriptOption});
     parser.process(app);
     about.processCommandLine(&parser);
 
@@ -165,6 +172,8 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version)
         useQuietAudio("screenshots");
     } else if (benchmark) {
         useQuietAudio("benchmark");
+    } else if (parser.isSet(testScriptOption)) {
+        useQuietAudio("test-script");
     }
 
     QQmlApplicationEngine engine;
@@ -182,6 +191,9 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version)
         {QStringLiteral("benchmark"), benchmark},
         {QStringLiteral("benchmarkLanes"), parser.isSet(benchmarkLanesOption)},
         {QStringLiteral("screenshotDir"), screenshotDir},
+        {QStringLiteral("testScript"), parser.isSet(testScriptOption)
+                                           ? QUrl::fromLocalFile(QDir().absoluteFilePath(parser.value(testScriptOption)))
+                                           : QUrl()},
     });
     engine.loadFromModule("io.github.octodillo.daw", "Main");
     if (engine.rootObjects().isEmpty()) {
