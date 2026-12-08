@@ -29,6 +29,7 @@ Column {
     required property bool muted
     required property bool soloed
     required property bool armed
+    required property bool canRecord
     required property int input
     required property bool inputStereo
     required property bool monitorAuto
@@ -121,8 +122,6 @@ Column {
         width: row.width
         height: row.arrange.trackHeight
 
-        // Audio and instrument tracks record.
-        readonly property bool canRecord: row.kind === Tracks.AudioTrack || row.kind === Tracks.InstrumentTrack
         // Inputs are counted from 1 for people.
         readonly property string inputText: row.inputStereo
             ? i18nc("@item a pair of audio inputs, %1 and %2 are input numbers", "Inputs %1–%2", row.input + 1, row.input + 2)
@@ -268,7 +267,7 @@ Column {
             QQC2.ToolButton {
                 id: armButton
                 Layout.alignment: Qt.AlignVCenter
-                visible: header.canRecord
+                visible: row.canRecord
                 contentItem: Item {
                     implicitWidth: Kirigami.Units.iconSizes.smallMedium
                     implicitHeight: Kirigami.Units.iconSizes.smallMedium
@@ -403,7 +402,7 @@ Column {
                 QQC2.MenuItem { action: row.trackSwitchActions[1] }
                 QQC2.MenuItem {
                     action: row.trackSwitchActions[2]
-                    visible: header.canRecord
+                    visible: row.canRecord
                     height: visible ? implicitHeight : 0
                 }
                 QQC2.MenuSeparator {}

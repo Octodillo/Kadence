@@ -47,11 +47,6 @@ impl TrackKind {
             Self::Bus => ModelKind::Bus,
         }
     }
-
-    /// Whether tracks of this kind can be armed and record takes.
-    pub fn records(self) -> bool {
-        matches!(self, Self::Audio | Self::Instrument)
-    }
 }
 
 /// The instrument in an instrument track's slot.
@@ -342,9 +337,7 @@ impl AppState {
         let field = match switch {
             TrackSwitch::Mute => TrackField::Mute(!track.mute),
             TrackSwitch::Solo => TrackField::Solo(!track.solo),
-            TrackSwitch::Arm if TrackKind::of(track.kind).is_some_and(TrackKind::records) => {
-                TrackField::Armed(!track.armed)
-            }
+            TrackSwitch::Arm if track.kind.records() => TrackField::Armed(!track.armed),
             TrackSwitch::Arm => return,
         };
         self.set_track_field(row, field);

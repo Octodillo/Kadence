@@ -63,7 +63,8 @@ pub struct AppState {
     /// Stopping puts the playhead back where playback started.
     pub return_on_stop: bool,
     /// Where the playback now running started, or where the user moved the
-    /// playhead since. `None` while stopped.
+    /// playhead since. Only means something while playing: a stop takes
+    /// it, and whatever is left of a play that never started is ignored.
     pub(crate) play_from: Option<TickTime>,
     /// Tempo map for the view when no session runs.
     fallback_tempo: SegmentTempoMap,

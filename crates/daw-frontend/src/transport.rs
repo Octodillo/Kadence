@@ -244,7 +244,9 @@ impl AppState {
         self.go_to(daw_session::export::song_end(self.doc.project()));
     }
 
-    /// Moves the playhead to the next bar line.
+    /// Moves the playhead to the next bar line. While playing, a second
+    /// press within the audio block of the first still starts from where
+    /// the audio thread last was, and so goes to the same line.
     pub fn next_bar(&mut self) {
         let meter = self.arrange.meter(self.doc.project());
         let bar = meter.bar_at(self.playhead());
@@ -571,15 +573,15 @@ mod tests {
     }
 
     #[test]
-    fn stopping_stays_put_with_return_on_stop_off() {
+    fn stopping_leaves_the_view_alone_with_return_on_stop_off() {
         let mut s = state();
         s.return_on_stop = false;
         s.arrange.resize(s.doc.project(), 800.0, 400.0);
         s.toggle_play();
         s.arrange.view.scroll_x = 5000.0;
         s.toggle_play();
-        // Nothing sent the playhead anywhere, and the view stays.
-        assert_eq!(s.play_from, None);
+        // Returning would have scrolled the start into view (see the
+        // next test).
         assert_eq!(s.arrange.view.scroll_x, 5000.0);
     }
 
@@ -818,6 +820,7 @@ mod tests {
             count_in_bars: 1,
             ..ClickSettings::default()
         });
+        s.locate(TickTime(4 * PPQ));
         s.start_recording().unwrap();
         assert!(s.is_recording() && s.engine.is_playing());
         // The silent backend runs in real time: the count-in (two seconds at
@@ -828,7 +831,7 @@ mod tests {
         }
         assert!(s.is_counting_in());
         std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(s.playhead(), TickTime(0));
+        assert_eq!(s.playhead(), TickTime(4 * PPQ));
         s.poll_recording();
         assert!(s.is_recording(), "still recording during the count-in");
         s.stop_recording();
@@ -836,5 +839,7 @@ mod tests {
             !s.engine.is_playing(),
             "stopping the take stops the count-in"
         );
+        // Ready for the next take, where this one started.
+        assert_eq!((s.playhead(), s.play_from), (TickTime(4 * PPQ), None));
     }
 }

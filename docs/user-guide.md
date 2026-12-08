@@ -139,7 +139,7 @@ page:
 | **Next Bar** | . | |
 | **Stop All Sound** | Shift+Space | **Stop** lets reverb and delay tails ring out; this cuts them off. |
 | **Metronome** | C | |
-| **Follow Playhead** | Ctrl+Shift+F | Whether the timeline scrolls along while playing. |
+| **Follow Playhead** | Shift+F | Whether the timeline scrolls along while playing. |
 
 **Stop** puts the playhead back where playback started, so the next take
 starts from the same place; if you moved the playhead while playing, it

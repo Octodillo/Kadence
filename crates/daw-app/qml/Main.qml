@@ -60,6 +60,7 @@ Kirigami.ApplicationWindow {
     // Which keys the focused control wants for itself (see KeyFocus).
     readonly property KeyFocus keyFocus: KeyFocus {
         item: root.activeFocusItem
+        list: root.globalDrawer.contentItem
     }
     // For the pages' own arrow-key shortcuts.
     readonly property bool controlHasArrowKeys: keyFocus.arrows

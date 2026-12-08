@@ -200,6 +200,8 @@ model_roles!(
         Muted => "muted",
         Soloed => "soloed",
         Armed => "armed",
+        /// Whether it can be armed: a bus does not record.
+        CanRecord => "canRecord",
         /// The first hardware input an audio track records, from 0.
         Input => "input",
         /// Whether it records a stereo pair from that input on.
@@ -309,6 +311,7 @@ fn value(t: &TrackRow, role: Role) -> QVariant {
         Role::Muted => QVariant::from(&t.muted),
         Role::Soloed => QVariant::from(&t.soloed),
         Role::Armed => QVariant::from(&t.armed),
+        Role::CanRecord => QVariant::from(&t.kind.model().records()),
         Role::Input => QVariant::from(&i32::from(t.audio_input.channels.first())),
         Role::InputStereo => QVariant::from(&matches!(
             t.audio_input.channels,

@@ -89,7 +89,7 @@ QtObject {
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Follow Playhead")
             icon.name: "go-jump"
-            shortcut: "Ctrl+Shift+F"
+            shortcut: actions.keys.letters ? "" : "Shift+F"
             tooltip: i18nc("@info:tooltip", "Scroll the timeline to keep the playhead in view while playing")
             checkable: true
             checked: AppSettings.followPlayhead

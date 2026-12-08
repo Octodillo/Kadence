@@ -237,30 +237,49 @@ Kirigami.Page {
     // and stepping through the tracks. On this page only: it is the one
     // that shows which track is selected.
     readonly property KeyFocus keys: applicationWindow().keyFocus
+    // The selected track's row as Tracks has it now, or null.
+    readonly property var selectedInfo: Project.revision >= 0 && page.trackSelected ? Tracks.get(Arrangement.selectedTrack) : null
     readonly property list<Kirigami.Action> trackSwitchActions: [
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Mute Track")
             icon.name: "audio-volume-muted"
             shortcut: page.keys.letters ? "" : "M"
             enabled: page.visible && page.trackSelected
+            checkable: true
+            checked: page.selectedInfo?.muted ?? false
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: Tracks.toggleSelectedMuted()
+            onTriggered: {
+                Tracks.toggleSelectedMuted();
+                // Toggling replaced the binding; follow the track again.
+                checked = Qt.binding(() => page.selectedInfo?.muted ?? false);
+            }
         },
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Solo Track")
             icon.name: "audio-headphones"
             shortcut: page.keys.letters ? "" : "S"
             enabled: page.visible && page.trackSelected
+            checkable: true
+            checked: page.selectedInfo?.soloed ?? false
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: Tracks.toggleSelectedSoloed()
+            onTriggered: {
+                Tracks.toggleSelectedSoloed();
+                checked = Qt.binding(() => page.selectedInfo?.soloed ?? false);
+            }
         },
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Arm Track for Recording")
             icon.name: "media-record"
             shortcut: page.keys.letters ? "" : "Shift+R"
-            enabled: page.visible && page.trackSelected
+            // A bus does not record.
+            enabled: page.visible && (page.selectedInfo?.canRecord ?? false)
+            checkable: true
+            checked: page.selectedInfo?.armed ?? false
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: Tracks.toggleSelectedArmed()
+            onTriggered: {
+                Tracks.toggleSelectedArmed();
+                checked = Qt.binding(() => page.selectedInfo?.armed ?? false);
+            }
         }
     ]
     readonly property list<Kirigami.Action> trackStepActions: [
