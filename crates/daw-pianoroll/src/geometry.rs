@@ -158,14 +158,17 @@ impl PianoRoll {
     }
 
     /// A pinch gesture: `scale` relative to the previous update, centred on
-    /// (`x`, `y`). It zooms time and the keys together, so what is between
-    /// the fingers stays between them.
+    /// (`x`, `y`). Over the notes it zooms time and the keys together, so
+    /// what is between the fingers stays between them; over the ruler and
+    /// the lanes below the notes, which have no keys, only time.
     pub fn pinch(&mut self, scale: f64, x: f64, y: f64) -> Outcome {
         if !scale.is_finite() || scale <= 0.0 {
             return Outcome::default();
         }
         self.view.zoom_at(scale, x - self.keyboard_width);
-        self.zoom_keys(scale, y);
+        if matches!(self.area(x, y), Area::Notes | Area::Keyboard) {
+            self.zoom_keys(scale, y);
+        }
         self.clamp_scroll();
         outcome_view()
     }

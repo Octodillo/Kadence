@@ -172,6 +172,8 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version)
         useQuietAudio("screenshots");
     } else if (benchmark) {
         useQuietAudio("benchmark");
+    } else if (parser.isSet(testScriptOption)) {
+        useQuietAudio("test-script");
     }
 
     QQmlApplicationEngine engine;

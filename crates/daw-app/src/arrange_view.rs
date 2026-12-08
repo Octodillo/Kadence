@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QUrl};
-use daw_arrange::{Arrange, Hit, Input};
+use daw_arrange::{Arrange, Hit, Input, Reach};
 
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
 use daw_frontend::message::{Context, Message};
@@ -114,6 +114,10 @@ pub mod qobject {
         /// A mouse is pointing from now on.
         #[qinvokable]
         fn mouse_reach(self: Pin<&mut ArrangeView>);
+        /// How far, in pixels, a fingertip may slide and still be tapping,
+        /// on a screen with this many pixels to the millimetre.
+        #[qinvokable]
+        fn tap_slide(self: &ArrangeView, pixels_per_millimetre: f64) -> f64;
         /// Makes every track row `height` pixels tall (clamped), keeping
         /// the spot at view-y `anchor_y` in place: dragging a track
         /// header's lower edge, anchored at that row's top.
@@ -454,6 +458,10 @@ impl qobject::ArrangeView {
 
     fn mouse_reach(self: Pin<&mut Self>) {
         paint::set_reach::<Arrange>(None);
+    }
+
+    fn tap_slide(&self, pixels_per_millimetre: f64) -> f64 {
+        Reach::tap_slide(pixels_per_millimetre)
     }
 
     fn resize_tracks(self: Pin<&mut Self>, height: f64, anchor_y: f64) {

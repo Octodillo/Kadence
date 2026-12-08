@@ -14,7 +14,7 @@
 use daw_arrange::automation::{static_value, target_scale};
 use daw_arrange::lane_editor::lane_of;
 use daw_arrange::{
-    Button, Cursor, LaneFrame, LaneGrid, Outcome, PointShape, Pointer, Prim, Rect, Scene,
+    Button, Cursor, LaneFrame, LaneGrid, Outcome, PointShape, Pointer, Prim, Reach, Rect, Scene,
     track_color,
 };
 use daw_model::{Document, LaneId, Project, Track};
@@ -121,6 +121,7 @@ impl PianoRoll {
         project: &Project,
         x: f64,
         y: f64,
+        reach: Reach,
     ) -> Option<(LaneId, LaneFrame, Option<usize>)> {
         let track = self.lane_track(project)?;
         let r = self.lanes_rect();
@@ -130,7 +131,7 @@ impl PianoRoll {
         let index = ((y - r.y) / self.lane_row_height()).floor() as usize;
         let lane = track.automation.get(index)?;
         let frame = self.frame_at(track, index)?;
-        let point = frame.point_at(lane, x, y, self.reach);
+        let point = frame.point_at(lane, x, y, reach);
         Some((lane.id, frame, point))
     }
 
@@ -150,7 +151,7 @@ impl PianoRoll {
 
     /// The pointer shape over the lane rows.
     pub(crate) fn lane_cursor(&self, project: &Project, x: f64, y: f64) -> Cursor {
-        self.lane_at(project, x, y)
+        self.lane_at(project, x, y, self.reach)
             .map_or(Cursor::Arrow, |(_, frame, point)| {
                 frame.cursor(point.is_some())
             })
@@ -165,7 +166,12 @@ impl PianoRoll {
             self.selection.clear();
         }
         let project = doc.project();
-        let Some((lane, frame, point)) = self.lane_at(project, p.x, p.y) else {
+        // The point menu is about the point under the pointer.
+        let reach = match p.button {
+            Button::Right => self.reach.exact(),
+            _ => self.reach,
+        };
+        let Some((lane, frame, point)) = self.lane_at(project, p.x, p.y, reach) else {
             self.lanes.clear_selection();
             return outcome_view();
         };
@@ -183,13 +189,13 @@ impl PianoRoll {
         let project = doc.project();
         let frame = self.lane_frame(project, lane);
         let grid = self.lane_grid(project);
-        Some(self.lanes.drag(doc, frame.as_ref(), &grid, p))
+        Some(self.lanes.drag(doc, frame.as_ref(), &grid, self.reach, p))
     }
 
     /// A double click on the lane rows deletes the point under it.
     pub(crate) fn double_click_lane(&mut self, doc: &mut Document, p: Pointer) -> Outcome {
         self.lanes.end_drag(doc);
-        match self.lane_at(doc.project(), p.x, p.y) {
+        match self.lane_at(doc.project(), p.x, p.y, self.reach.exact()) {
             Some((lane, frame, Some(index))) => self.lanes.delete_point(doc, &frame, lane, index),
             _ => Outcome::default(),
         }

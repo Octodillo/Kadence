@@ -75,39 +75,40 @@ impl PianoRollView {
         I: IntoIterator<Item = NoteData>,
         I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
     {
-        self.hit_by(notes, y, |left, right| {
-            reach.part_inside(x, left, right, 1.0 / 3.0)
-        })
-    }
-
-    /// The note whose end the pointer reaches from just outside it, in the
-    /// note's row: for where [`hit_test`](Self::hit_test) finds no note.
-    pub fn end_near<I>(&self, notes: I, x: f64, y: f64, reach: Reach) -> Option<Hit>
-    where
-        I: IntoIterator<Item = NoteData>,
-        I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
-    {
-        self.hit_by(notes, y, |left, right| reach.end_outside(x, left, right))
-    }
-
-    /// The topmost note in the row at `y` for which `part` names a part,
-    /// given the note's left and right edge.
-    fn hit_by<I>(
-        &self,
-        notes: I,
-        y: f64,
-        part: impl Fn(f64, f64) -> Option<NotePart>,
-    ) -> Option<Hit>
-    where
-        I: IntoIterator<Item = NoteData>,
-        I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
-    {
-        notes.into_iter().enumerate().rev().find_map(|(index, n)| {
-            let r = self.note_rect(&n);
-            let in_row = y >= r.y && y < r.y + r.h;
-            let part = part(r.x, r.x + r.w).filter(|_| in_row)?;
+        self.in_row(notes, y).find_map(|(index, left, right)| {
+            let part = reach.part_inside(x, left, right, 1.0 / 3.0)?;
             Some(Hit { index, part })
         })
+    }
+
+    /// The note whose end is nearest to the pointer, of those whose end it
+    /// reaches from just outside in the note's row (of equals, the one on
+    /// top), and how far away that end is: for where
+    /// [`hit_test`](Self::hit_test) finds no note.
+    pub fn end_near<I>(&self, notes: I, x: f64, y: f64, reach: Reach) -> Option<(Hit, f64)>
+    where
+        I: IntoIterator<Item = NoteData>,
+        I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+    {
+        let ends = self.in_row(notes, y).filter_map(|(index, left, right)| {
+            let (part, distance) = reach.end_outside(x, left, right)?;
+            Some((Hit { index, part }, distance))
+        });
+        ends.min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// The notes in the row at `y`, topmost first: each one's index and
+    /// its left and right edge.
+    fn in_row<I>(&self, notes: I, y: f64) -> impl Iterator<Item = (usize, f64, f64)>
+    where
+        I: IntoIterator<Item = NoteData>,
+        I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+    {
+        let rects = notes.into_iter().map(|n| self.note_rect(&n)).enumerate();
+        rects
+            .rev()
+            .filter(move |(_, r)| y >= r.y && y < r.y + r.h)
+            .map(|(index, r)| (index, r.x, r.x + r.w))
     }
 
     /// Indices of the notes a rubber band touches.
@@ -385,10 +386,7 @@ mod tests {
     #[test]
     fn hit_test_parts_and_order() {
         let v = view();
-        let reach = Reach {
-            edge: 5.0,
-            around: 0.0,
-        };
+        let reach = Reach::MOUSE;
         // Both notes start on beat 2, x = 96.
         let notes = [
             NoteData::new(Q, Q, 60, 1.0),
@@ -423,6 +421,32 @@ mod tests {
         assert_eq!(v.hit_test(notes, 150.0, 665.0, reach), None);
         let band = Rect::spanning(200.0, 600.0, 150.0, 700.0);
         assert_eq!(v.notes_in_rect(notes, &band), [0]);
+    }
+
+    #[test]
+    fn between_two_notes_a_finger_takes_the_nearer_end() {
+        let v = view();
+        let finger = Reach::finger(8.4);
+        // One ends at x = 96, the next starts at x = 128.
+        let notes = [
+            NoteData::new(0, Q, 60, 1.0),
+            NoteData::new(Q + Q / 3, Q, 60, 1.0),
+        ];
+        let end = |x| v.end_near(notes, x, 675.0, finger).map(|(hit, _)| hit);
+        let first_end = Hit {
+            index: 0,
+            part: NotePart::End,
+        };
+        let second_start = Hit {
+            index: 1,
+            part: NotePart::Start,
+        };
+        assert_eq!(end(104.0), Some(first_end));
+        assert_eq!(end(120.0), Some(second_start));
+        // In the middle, the one on top.
+        assert_eq!(end(112.0), Some(second_start));
+        assert_eq!(v.end_near(notes, 104.0, 675.0, Reach::MOUSE), None);
+        assert_eq!(v.end_near(notes, 104.0, 665.0, finger), None);
     }
 
     #[test]

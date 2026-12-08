@@ -99,7 +99,7 @@ impl Rect {
     }
 
     /// The rectangle with `by` more on every side.
-    pub fn grown(&self, by: f64) -> Rect {
+    pub(crate) fn grown(&self, by: f64) -> Rect {
         Rect::new(
             self.x - by,
             self.y - by,
@@ -109,7 +109,7 @@ impl Rect {
     }
 
     /// How far (`x`, `y`) is from the rectangle's middle.
-    pub fn distance_to(&self, x: f64, y: f64) -> f64 {
+    pub(crate) fn distance_to(&self, x: f64, y: f64) -> f64 {
         (self.x + self.w / 2.0 - x).hypot(self.y + self.h / 2.0 - y)
     }
 

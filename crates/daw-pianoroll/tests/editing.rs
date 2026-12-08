@@ -872,7 +872,42 @@ fn a_double_tap_beside_a_note_adds_one_and_deletes_none() {
     r.press(x, y);
     r.pr.double_click(&mut r.doc, Pointer::left(x, y));
     r.pr.release(&mut r.doc, Pointer::left(x, y));
-    assert_eq!(r.notes().len(), 2);
+    let notes = r.notes();
+    assert_eq!(notes.len(), 2);
+    // The note beside it is as it was; the first tap selected it (a press
+    // takes its end from there) and the new note is not it.
+    assert_eq!(notes[0], n(0, Q, 60).data());
+    assert!(notes[1].start.0 >= Q);
+}
+
+#[test]
+fn a_tap_beside_a_note_that_slides_a_little_resizes_nothing() {
+    let mut r = Rig::new(vec![n(0, Q, 60)]);
+    r.pr.reach = Reach::finger(8.4);
+    r.pr.snap = Snap::Off;
+    let beside = (r.x(Q) + 15.0, r.y(60));
+    r.drag(beside, (beside.0 + 5.0, beside.1));
+    assert_eq!(r.notes()[0].length.0, Q);
+    // A short note is all body to a finger: it moves from anywhere on it.
+    let mut r = Rig::new(vec![n(0, Q / 4, 60)]);
+    r.pr.reach = Reach::finger(8.4);
+    r.drag((r.x(Q / 4) - 2.0, r.y(60)), (r.x(Q + Q / 4) - 2.0, r.y(60)));
+    let note = r.notes()[0];
+    assert_eq!((note.start.0, note.length.0), (Q, Q / 4));
+}
+
+#[test]
+fn a_pinch_off_the_notes_zooms_only_time() {
+    let mut r = Rig::new(vec![n(0, Q, 60)]);
+    let (beat, key) = (r.pr.view.px_per_beat, r.pr.key_height);
+    let x = r.x(Q);
+    // On the ruler, and on the velocity lane under the notes.
+    for y in [r.pr.ruler_height / 2.0, r.pr.notes_rect().bottom() + 4.0] {
+        assert!(matches!(r.pr.area(x, y), Area::Ruler | Area::Velocity));
+        r.pr.pinch(1.25, x, y);
+    }
+    assert_eq!(r.pr.view.px_per_beat, beat * 1.25 * 1.25);
+    assert_eq!(r.pr.key_height, key);
 }
 
 #[test]

@@ -6,8 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use daw_arrange::gesture::DRAG_THRESHOLD;
-use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Reach, Rect, Refusal};
+use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Rect, Refusal};
 use daw_core::time::TickTime;
 use daw_midi::EditNote;
 use daw_midi::edit::Snap as NoteSnap;
@@ -16,8 +15,8 @@ use daw_midi::player::Preview;
 use daw_model::commands::AddNotes;
 use daw_model::{Document, Note, NoteUid, Project};
 
-use crate::layer::{self, Layer, Placed};
-use crate::view::{Drag, DragKind, Hit, NotePart, PianoRollView};
+use crate::layer::{self, Placed};
+use crate::view::{Drag, DragKind, NotePart, PianoRollView};
 use crate::{Area, PianoRoll, outcome_view};
 
 /// How close to a stem a velocity press must be: a target as wide as a
@@ -90,36 +89,32 @@ impl PianoRoll {
 
     /// The topmost note under a point, and which part of it.
     fn note_under(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
-        self.find_note(project, |v, l, reach| {
-            let (lx, ly) = self.local(x, y);
-            v.hit_test(l.song_notes(), lx, ly, reach)
+        let v = self.grid_view();
+        let (lx, ly) = self.local(x, y);
+        let layers = self.layers(project);
+        layers.iter().rev().find_map(|l| {
+            let hit = v.hit_test(l.song_notes(), lx, ly, self.reach)?;
+            Some((l.notes[hit.index].id, hit.part))
         })
     }
 
     /// What a press at a point takes hold of: the note under it or, where
-    /// there is none, the note whose end the pointer reaches from beside
-    /// it. Only for taking hold: what a double click deletes or a menu is
-    /// about is the note under the pointer.
+    /// there is none, the note whose end is nearest among those the
+    /// pointer reaches from beside them (of equals, the topmost). Only
+    /// for taking hold: what a double click deletes or a menu is about is
+    /// the note under the pointer.
     fn hit(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
         let under = self.note_under(project, x, y);
         under.or_else(|| {
-            self.find_note(project, |v, l, reach| {
-                let (lx, ly) = self.local(x, y);
-                v.end_near(l.song_notes(), lx, ly, reach)
-            })
+            let v = self.grid_view();
+            let (lx, ly) = self.local(x, y);
+            let layers = self.layers(project);
+            let ends = layers.iter().rev().filter_map(|l| {
+                let (hit, distance) = v.end_near(l.song_notes(), lx, ly, self.reach)?;
+                Some(((l.notes[hit.index].id, hit.part), distance))
+            });
+            ends.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(hit, _)| hit)
         })
-    }
-
-    /// The first note `find` gives, looking from the top layer down.
-    fn find_note(
-        &self,
-        project: &Project,
-        find: impl Fn(&PianoRollView, &Layer, Reach) -> Option<Hit>,
-    ) -> Option<(NoteUid, NotePart)> {
-        let v = self.grid_view();
-        let layers = self.layers(project);
-        let found = |l: &Layer| find(&v, l, self.reach).map(|h| (l.notes[h.index].id, h.part));
-        layers.iter().rev().find_map(found)
     }
 
     /// The pointer shape for a position.
@@ -285,8 +280,8 @@ impl PianoRoll {
         };
         match g {
             Gesture::Pending { press, area, hit } => {
-                let moved = (p.x - press.x).hypot(p.y - press.y);
-                if moved < DRAG_THRESHOLD || area != Area::Notes {
+                let dragged = self.reach.dragged((press.x, press.y), (p.x, p.y));
+                if !dragged || area != Area::Notes {
                     return Outcome::default();
                 }
                 match hit {

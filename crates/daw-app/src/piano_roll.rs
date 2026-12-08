@@ -11,7 +11,7 @@ use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QVariant};
-use daw_arrange::Input;
+use daw_arrange::{Input, Reach};
 use daw_midi::edit::{Quantize, QuantizeEnds};
 use daw_pianoroll::{Accidentals, PianoRoll as Roll};
 
@@ -120,6 +120,10 @@ pub mod qobject {
         /// A mouse is pointing from now on.
         #[qinvokable]
         fn mouse_reach(self: Pin<&mut PianoRoll>);
+        /// How far, in pixels, a fingertip may slide and still be tapping,
+        /// on a screen with this many pixels to the millimetre.
+        #[qinvokable]
+        fn tap_slide(self: &PianoRoll, pixels_per_millimetre: f64) -> f64;
         /// Whether a one-finger touch drag from here should scroll the view
         /// instead of editing (see `PianoRoll::touch_pans`).
         #[qinvokable]
@@ -481,6 +485,10 @@ impl qobject::PianoRoll {
 
     fn mouse_reach(self: Pin<&mut Self>) {
         paint::set_reach::<Roll>(None);
+    }
+
+    fn tap_slide(&self, pixels_per_millimetre: f64) -> f64 {
+        Reach::tap_slide(pixels_per_millimetre)
     }
 
     fn scroll_to(self: Pin<&mut Self>, x: f64, y: f64) {

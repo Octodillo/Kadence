@@ -35,9 +35,7 @@ pub fn build() -> Result<Document, String> {
     // Numbered, so tests building it at once don't share a directory.
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir()
-        .join(format!("kadence-demo-{}-{n}", std::process::id()))
-        .join("Demo");
+    let dir = temp_root().join(format!("demo-{n}")).join("Demo");
     let _ = std::fs::remove_dir_all(&dir);
     let audio = dir.join("audio");
     std::fs::create_dir_all(&audio).map_err(|e| e.to_string())?;
@@ -143,9 +141,7 @@ pub fn build() -> Result<Document, String> {
 /// one-beat clips each, all playing one short tone. With `lanes`, each
 /// track also gets volume and pan lanes with a point at each clip's start.
 pub fn stress(tracks: usize, clips: usize, lanes: bool) -> Result<Document, String> {
-    let dir = std::env::temp_dir()
-        .join(format!("kadence-benchmark-{}", std::process::id()))
-        .join("Stress");
+    let dir = temp_root().join("benchmark").join("Stress");
     let _ = std::fs::remove_dir_all(&dir);
     let audio = dir.join("audio");
     std::fs::create_dir_all(&audio).map_err(|e| e.to_string())?;
@@ -209,13 +205,13 @@ fn stress_lanes(starts: &[TickTime]) -> Vec<AutomationLane> {
     ]
 }
 
+/// The directory this process keeps the projects of [`build`] and
+/// [`stress`] in.
+fn temp_root() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("kadence-demo-{}", std::process::id()))
+}
+
 /// Removes what [`build`] and [`stress`] wrote.
 pub fn remove_temp_files() {
-    let pid = std::process::id();
-    for name in [
-        format!("kadence-demo-{pid}"),
-        format!("kadence-benchmark-{pid}"),
-    ] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(name));
-    }
+    let _ = std::fs::remove_dir_all(temp_root());
 }

@@ -21,7 +21,7 @@ mod draw;
 pub mod gesture;
 pub mod lane_editor;
 pub mod peaks;
-pub mod reach;
+mod reach;
 pub mod rows;
 pub mod scene;
 pub mod snap;
@@ -45,7 +45,6 @@ pub use automation::{LaneScale, ParamCatalog, PointShape};
 pub use clipboard::{Cut, PasteRefusal};
 pub use colors::{track_color, track_colors};
 use commands::TrimClip;
-use gesture::DRAG_THRESHOLD;
 pub use gesture::DragStep;
 pub use lane_editor::{LaneEditor, LaneFrame, LaneGrid};
 pub use peaks::{PeakPool, Peaks};
@@ -659,8 +658,20 @@ impl Arrange {
         )
     }
 
-    /// What is under `(x, y)`.
+    /// What a press at `(x, y)` takes hold of: what is under it or, as far
+    /// as the pointer [reaches](Reach), the end of a clip or the automation
+    /// point beside it.
     pub fn hit(&self, project: &Project, x: f64, y: f64) -> Hit {
+        self.hit_within(project, x, y, self.reach)
+    }
+
+    /// What is under `(x, y)` and nothing beside it: what a double click
+    /// or a context menu is about.
+    pub fn under(&self, project: &Project, x: f64, y: f64) -> Hit {
+        self.hit_within(project, x, y, self.reach.exact())
+    }
+
+    fn hit_within(&self, project: &Project, x: f64, y: f64, reach: Reach) -> Hit {
         let tick = self.view.x_to_tick(x).max(TickTime(0));
         if y < self.ruler_height {
             return Hit::Ruler(tick);
@@ -670,7 +681,7 @@ impl Arrange {
         };
         let track = &project.tracks[row];
         if y >= self.row_y(row) + self.track_height {
-            return self.lane_hit(track, row, x, y, tick);
+            return self.lane_hit(track, row, x, y, tick, reach);
         }
         let over = |clip: &Clip, zone: Zone| Hit::Clip {
             track: track.id,
@@ -678,12 +689,14 @@ impl Arrange {
             clip: clip.id,
             zone,
         };
-        // Later clips paint over earlier ones, so look from the end.
-        for clip in track.clips.iter().rev() {
-            let r = self.clip_rect(row, clip);
-            if !r.contains(x, y) {
-                continue;
-            }
+        let rects = || {
+            // Later clips paint over earlier ones, so look from the end.
+            let clips = track.clips.iter().rev();
+            clips.map(|c| (c, self.clip_rect(row, c)))
+        };
+        if let Some((clip, r)) = rects().find(|(_, r)| r.contains(x, y)) {
+            // A handle lies in the clip's body, which is wanted too: it
+            // grows by a third of what a thing with room around it does.
             let handle = self.active_handles(row, clip).and_then(|h| {
                 [
                     (h.fade_in, Zone::FadeIn),
@@ -691,20 +704,20 @@ impl Arrange {
                     (h.gain, Zone::Gain),
                 ]
                 .into_iter()
-                .filter(|(r, _)| r.grown(self.reach.around).contains(x, y))
+                .filter(|(r, _)| r.grown(reach.around / 3.0).contains(x, y))
                 .min_by(|a, b| a.0.distance_to(x, y).total_cmp(&b.0.distance_to(x, y)))
                 .map(|(_, z)| z)
             });
-            let part = self.reach.part_inside(x, r.x, r.right(), 0.25);
+            let part = reach.part_inside(x, r.x, r.right(), 0.25);
             return over(clip, handle.or(part.map(Zone::from)).unwrap_or(Zone::Body));
         }
-        // Beside a clip, as far as the pointer reaches: its nearest end.
-        for clip in track.clips.iter().rev() {
-            let r = self.clip_rect(row, clip);
-            let end = self.reach.end_outside(x, r.x, r.right());
-            if let Some(end) = end.filter(|_| y >= r.y && y < r.bottom()) {
-                return over(clip, end.into());
-            }
+        // Beside clips, as far as the pointer reaches: the nearest end.
+        let beside = rects()
+            .filter(|(_, r)| y >= r.y && y < r.bottom())
+            .filter_map(|(clip, r)| Some((clip, reach.end_outside(x, r.x, r.right())?)))
+            .min_by(|(_, a), (_, b)| a.1.total_cmp(&b.1));
+        if let Some((clip, (end, _))) = beside {
+            return over(clip, end.into());
         }
         Hit::Lane {
             track: track.id,
@@ -941,7 +954,11 @@ impl Arrange {
         self.end_drag(doc);
         self.relayout(doc.project());
         let project = doc.project();
-        let hit = self.hit(project, p.x, p.y);
+        // A context menu is about what is under the pointer.
+        let hit = match p.button {
+            Button::Right => self.under(project, p.x, p.y),
+            _ => self.hit(project, p.x, p.y),
+        };
         if let Hit::Automation { .. } = hit {
             return self.press_lane(doc, p, hit);
         }
@@ -1012,7 +1029,7 @@ impl Arrange {
             self.relayout(doc.project());
             let frame = self.lane_frame(doc.project(), lane);
             let grid = self.lane_grid(doc.project());
-            return self.lanes.drag(doc, frame.as_ref(), &grid, p);
+            return self.lanes.drag(doc, frame.as_ref(), &grid, self.reach, p);
         }
         let Some(drag) = self.drag.clone() else {
             return Outcome::default();
@@ -1020,7 +1037,7 @@ impl Arrange {
         self.relayout(doc.project());
         match drag {
             Drag::Pending { start, hit } => {
-                if (p.x - start.x).hypot(p.y - start.y) < DRAG_THRESHOLD {
+                if !self.reach.dragged((start.x, start.y), (p.x, p.y)) {
                     return Outcome::default();
                 }
                 self.begin_drag(doc, start, hit);
@@ -1130,7 +1147,7 @@ impl Arrange {
     pub fn double_click(&mut self, doc: &mut Document, p: Pointer) -> Outcome {
         self.end_drag(doc);
         self.relayout(doc.project());
-        match self.hit(doc.project(), p.x, p.y) {
+        match self.under(doc.project(), p.x, p.y) {
             // Double-clicking an automation point deletes it.
             Hit::Automation {
                 lane: Some(lane),

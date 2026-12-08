@@ -14,14 +14,20 @@ Item {
     // The application window, set by the loader.
     property var window
     property int step: 0
+    // How often the step under way was asked whether it holds.
+    property int asked: 0
     property int failures: 0
+    readonly property Item arrange: window.pageStack.currentItem
     property Item roll
     property Item mute
     // A note of the demo's clip: a point inside it, and its right end.
     property point note
     property real noteEnd
-    // The height of all key rows before a pinch.
+    // Before a pinch: the note's width, the height of all key rows and
+    // how far down the rows are scrolled.
+    property real noteWidth
     property real rows
+    property real scrolled
 
     TestEvent {
         id: events
@@ -55,10 +61,44 @@ Item {
         return found;
     }
 
-    // Whether a note is at (x, y) of the roll, as a mouse sees it.
+    // The first track header's Mute button, once it is laid out.
+    function findMute(): bool {
+        const text = i18nc("@action:button", "Mute");
+        const buttons = find(arrange.trackHeaders, i => i.checkable === true && i.text === text && i.visible);
+        mute = buttons.length > 0 ? buttons[0] : null;
+        return mute !== null && mute.width > 0;
+    }
+
+    // Whether a note is at (x, y) of the roll, as a mouse sees it (no
+    // finger is down while the test looks).
     function noteAt(x: real, y: real): bool {
-        roll.mouseReach();
         return !roll.touchPans(x, y);
+    }
+
+    // Where the note at (x, y) starts.
+    function noteStart(x: real, y: real): real {
+        let start = x;
+        while (start > roll.keyboardWidth && noteAt(start - 1, y)) {
+            start -= 1;
+        }
+        return start;
+    }
+
+    // The width of the note after a pinch about its end, or 0 if it is not
+    // found. The first finger scrolls the view a little before the second
+    // makes it a pinch, so the note is looked for: in its row, which the
+    // scroll position and the rows' height give, and by its end, the only
+    // one near where it was (there is room after it, and the note itself
+    // before it).
+    function pinchedWidth(): real {
+        const row = (note.y + scrolled - roll.rulerHeight) * roll.contentHeight / rows;
+        const y = row - roll.scrollY + roll.rulerHeight;
+        for (let x = noteEnd - 50; x < noteEnd + 50; ++x) {
+            if (noteAt(x, y) && !noteAt(x + 1, y)) {
+                return x + 1 - noteStart(x, y);
+            }
+        }
+        return 0;
     }
 
     // Finds a note of the open clip with empty space after it.
@@ -88,95 +128,165 @@ Item {
         return false;
     }
 
+    // What happens, in order. A step with `act` does something. A step
+    // with `expect` waits until that holds, as the app takes its own time
+    // over a touch (a layout, a frame, a gesture's timer), and fails when
+    // it has not come to hold in `patience`.
+    readonly property int patience: 5000
     readonly property list<var> steps: [
-        () => {
-            check(TestHelper.loadDemoProject(), "load the demo project");
+        {
+            act: () => check(TestHelper.loadStressProject(40, 2, false), "load a project with many tracks")
         },
-        () => {
+        {
+            what: "find a Mute button, on more tracks than fit",
+            expect: () => findMute() && arrange.view.contentHeight > arrange.view.height
+        },
+        {
             // A tap on a track header's button, with the finger sliding a
-            // little as fingers do: more than Qt's drag distance, less than
-            // a finger's slop.
-            const buttons = find(window.pageStack.currentItem.trackHeaders,
-                                 i => i.checkable === true && i.text === "Mute" && i.visible);
-            check(buttons.length > 0, "find a Mute button");
-            mute = buttons[0];
-            const slop = Finger.slop(Screen.pixelDensity);
-            const slid = Qt.styleHints.startDragDistance + 2;
-            check(slid < slop, "a finger's slop (" + slop + ") is more than the drag distance");
-            const middle = Qt.point(mute.width / 2, mute.height / 2);
-            slide(mute, middle, Qt.point(middle.x, middle.y + slid));
-        },
-        () => {
-            check(mute.checked, "a tap that slides a little presses a track header's button");
-            // Slid well past the slop, the finger scrolls the tracks instead.
-            const middle = Qt.point(mute.width / 2, mute.height / 2);
-            slide(mute, middle, Qt.point(middle.x, middle.y + 4 * Finger.slop(Screen.pixelDensity)));
-        },
-        () => {
-            check(mute.checked, "a long slide over a button does not press it");
-            window.pageActions[2].trigger();
-            check(TestHelper.openFirstMidiClip(), "open the demo's MIDI clip");
-            window.pageStack.currentItem.roll.refresh();
-        },
-        () => {
-            roll = window.pageStack.currentItem.roll;
-            check(findNote(), "find a note with room after it");
-            // Sideways: the page row must not take the drag for a swipe.
-            slide(roll, note, Qt.point(note.x + 120, note.y));
-        },
-        () => {
-            check(noteAt(note.x + 120, note.y) && noteAt(noteEnd + 110, note.y),
-                  "a finger drags a note sideways all the way");
-            Project.undo();
-            roll.refresh();
-        },
-        () => {
-            check(findNote(), "find the note again");
-            // From just beside the note's end, where a mouse finds nothing:
-            // a finger reaches it and resizes the note.
-            const beside = noteEnd + Math.max(3, 2 * Finger.known(Screen.pixelDensity));
-            check(!noteAt(beside, note.y), "the space beside the note is empty");
-            slide(roll, Qt.point(beside, note.y), Qt.point(beside + 90, note.y));
-        },
-        () => {
-            check(noteAt(noteEnd + 60, note.y) && noteAt(note.x, note.y),
-                  "a finger beside a note's end makes the note longer");
-            Project.undo();
-            roll.refresh();
-        },
-        () => {
-            // Two fingers moving apart zoom time and the keys.
-            check(findNote(), "find the note once more");
-            test.rows = roll.contentHeight;
-            const y = note.y;
-            const x = noteEnd;
-            const pinch = events.touchEvent(roll);
-            pinch.press(0, roll, x - 40, y - 40).press(1, roll, x + 40, y + 40).commit();
-            for (let apart = 50; apart <= 80; apart += 10) {
-                events.touchEvent(roll).move(0, roll, x - apart, y - apart).move(1, roll, x + apart, y + apart).commit();
+            // little as fingers do: more than Qt's drag distance, which the
+            // headers' scrolling used to take the touch at.
+            act: () => {
+                const slid = Qt.styleHints.startDragDistance + 1;
+                const most = arrange.view.tapSlide(Screen.pixelDensity);
+                check(slid < most, "a tap may slide (" + most + ") further than the drag distance");
+                const middle = Qt.point(mute.width / 2, mute.height / 2);
+                slide(mute, middle, Qt.point(middle.x, middle.y - slid));
             }
-            events.touchEvent(roll).release(0, roll, x - 80, y - 80).release(1, roll, x + 80, y + 80).commit();
         },
-        () => {
-            check(roll.contentHeight > test.rows * 1.05, "a pinch makes the key rows taller");
-            const width = noteEnd - note.x;
-            check(findNote() && noteEnd - note.x > width * 1.05, "a pinch zooms time");
+        {
+            what: "a tap that slides a little presses a track header's button",
+            expect: () => mute.checked && arrange.view.scrollY === 0
+        },
+        {
+            // Slid well past that, the finger scrolls the tracks instead.
+            act: () => {
+                const middle = Qt.point(mute.width / 2, mute.height / 2);
+                const far = 4 * arrange.view.tapSlide(Screen.pixelDensity);
+                slide(mute, middle, Qt.point(middle.x, middle.y - far));
+            }
+        },
+        {
+            what: "a long slide over a button scrolls the tracks and leaves the button alone",
+            expect: () => arrange.view.scrollY > 0 && mute.checked
+        },
+        {
+            act: () => {
+                check(TestHelper.loadDemoProject(), "load the demo project");
+                window.pageActions[2].trigger();
+                check(TestHelper.openFirstMidiClip(), "open the demo's MIDI clip");
+            }
+        },
+        {
+            what: "find a note with room after it",
+            expect: () => {
+                roll = window.pageStack.currentItem.roll ?? null;
+                roll?.refresh();
+                return roll !== null && findNote();
+            }
+        },
+        {
+            // Sideways: the page row must not take the drag for a swipe.
+            act: () => slide(roll, note, Qt.point(note.x + 120, note.y))
+        },
+        {
+            what: "a finger drags a note sideways all the way",
+            expect: () => noteAt(note.x + 120, note.y) && noteAt(noteEnd + 110, note.y)
+        },
+        {
+            act: () => {
+                Project.undo();
+                roll.refresh();
+                check(findNote(), "find the note again");
+                // From just beside the note's end, where a mouse finds
+                // nothing: a finger reaches it and resizes the note.
+                const beside = noteEnd + 6;
+                check(!noteAt(beside, note.y), "the space beside the note is empty");
+                slide(roll, Qt.point(beside, note.y), Qt.point(beside + 90, note.y));
+            }
+        },
+        {
+            what: "a finger beside a note's end makes the note longer",
+            expect: () => noteAt(noteEnd + 60, note.y) && noteAt(note.x, note.y)
+        },
+        {
+            // Two fingers moving apart about the note's end zoom time and
+            // the keys, and the end stays between them.
+            act: () => {
+                Project.undo();
+                roll.refresh();
+                check(findNote(), "find the note once more");
+                rows = roll.contentHeight;
+                scrolled = roll.scrollY;
+                noteWidth = noteEnd - noteStart(note.x, note.y);
+                const y = note.y;
+                const x = noteEnd;
+                const pinch = events.touchEvent(roll);
+                pinch.press(0, roll, x - 40, y - 40).press(1, roll, x + 40, y + 40).commit();
+                for (let apart = 50; apart <= 80; apart += 10) {
+                    events.touchEvent(roll).move(0, roll, x - apart, y - apart).move(1, roll, x + apart, y + apart).commit();
+                }
+                events.touchEvent(roll).release(0, roll, x - 80, y - 80).release(1, roll, x + 80, y + 80).commit();
+            }
+        },
+        {
+            what: "a pinch makes the key rows taller",
+            expect: () => roll.contentHeight > rows * 1.05
+        },
+        {
+            what: "a pinch makes the note between the fingers wider",
+            expect: () => pinchedWidth() > noteWidth * 1.05
         },
     ]
 
-    Timer {
-        interval: 400
-        repeat: true
-        running: test.window !== undefined && test.window !== null
-        onTriggered: {
-            if (test.step < test.steps.length) {
-                test.steps[test.step]();
-                test.step += 1;
+    function finish(): void {
+        timer.running = false;
+        TestHelper.removeTempFiles();
+        console.log(failures === 0 ? "touch test: passed" : "touch test: failed");
+        Qt.exit(failures === 0 ? 0 : 1);
+    }
+
+    // One step: done, or (an expectation that does not hold yet) again at
+    // the next tick.
+    function advance(): void {
+        if (step >= steps.length) {
+            finish();
+            return;
+        }
+        const now = steps[step];
+        if (now.act !== undefined) {
+            now.act();
+        } else if (!now.expect()) {
+            asked += 1;
+            if (asked * timer.interval < patience) {
                 return;
             }
-            running = false;
-            console.log(test.failures === 0 ? "touch test: passed" : "touch test: failed");
-            Qt.exit(test.failures === 0 ? 0 : 1);
+            check(false, now.what);
+        }
+        step += 1;
+        asked = 0;
+    }
+
+    Timer {
+        id: timer
+        interval: 50
+        repeat: true
+        running: test.window !== undefined && test.window !== null
+        // Whether a step is under way: delivering a touch runs the event
+        // loop, and so this timer.
+        property bool busy: false
+        onTriggered: {
+            if (busy) {
+                return;
+            }
+            busy = true;
+            try {
+                test.advance();
+            } catch (error) {
+                // A step that throws must not be tried for ever.
+                test.check(false, "step " + test.step + " threw: " + error);
+                test.finish();
+            }
+            busy = false;
         }
     }
 }
