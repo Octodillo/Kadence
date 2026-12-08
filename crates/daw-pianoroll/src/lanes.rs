@@ -78,7 +78,7 @@ impl PianoRoll {
     }
 
     /// The open clip's track's row in the project, which names it to the
-    /// app and picks its colour.
+    /// app.
     pub fn track_row(&self, project: &Project) -> Option<usize> {
         let track = self.track(project)?;
         project.tracks.iter().position(|t| t.id == track)
@@ -241,13 +241,13 @@ impl PianoRoll {
 
         let pal = self.palette;
         let line = pal.background.mix(pal.text, 0.15);
-        let Some(row) = self.track_row(project) else {
+        let Some(color) = track_color(project, track.id) else {
             return;
         };
-        let color = track_color(track, row);
+        let meter = self.meter(project);
         s.rect(r, pal.background.mix(pal.text, 0.04));
         s.push(Prim::PushClip(r));
-        self.draw_grid_lines(s, &self.meter(project), r.y, r.bottom());
+        self.timeline(&meter).grid_lines(s, r.y, r.bottom());
         for (i, lane) in track.automation.iter().enumerate() {
             let Some(frame) = self.frame_at(track, i) else {
                 continue;

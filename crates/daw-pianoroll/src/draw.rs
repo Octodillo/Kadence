@@ -1,15 +1,13 @@
 //! The piano roll's display list.
 
 use daw_arrange::scene::Align;
-use daw_arrange::snap::{MIN_LINE_SPACING, adaptive_grid};
-use daw_arrange::{Env, Prim, Rect, Scene};
-use daw_midi::grid::{LineKind, Meter};
+use daw_arrange::{Env, Prim, Rect, Scene, TimeGrid};
+use daw_midi::grid::Meter;
 use daw_model::Project;
 
 use crate::{PianoRoll, is_black, note_name};
 
 const NOTE_RADIUS: f64 = 2.0;
-const LABEL_SPACING: f64 = 48.0;
 
 pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let pal = pr.palette;
@@ -50,9 +48,8 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         );
     }
 
-    let ppt = pr.view.px_per_tick();
-    let range = pr.view.visible(n.w);
-    pr.draw_grid_lines(&mut s, &meter, n.y, vel.bottom());
+    let timeline = pr.timeline(&meter);
+    timeline.grid_lines(&mut s, n.y, vel.bottom());
 
     // Notes, layer over layer, selected ones in the highlight colour.
     // Velocity sets opacity.
@@ -224,28 +221,7 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     s.rect(Rect::new(0.0, 0.0, w, rh), pal.alternate_background);
     s.hline(rh - 0.5, 0.0, w, line, 1.0);
     s.push(Prim::PushClip(Rect::new(n.x, 0.0, n.w, rh)));
-    let mut index = meter.bar_at(range.start).index;
-    let px_per_bar = meter.bar_at(range.start).len as f64 * ppt;
-    let stride = ((LABEL_SPACING / px_per_bar.max(1e-9))
-        .ceil()
-        .clamp(1.0, 1e6) as u64)
-        .next_power_of_two() as i64;
-    index -= index.rem_euclid(stride);
-    for _ in 0..512 {
-        let t = meter.bar_start(index);
-        if t >= range.end {
-            break;
-        }
-        let x = n.x + pr.view.tick_to_x(t);
-        s.vline(x.round() + 0.5, rh * 0.5, rh, pal.text.with_alpha(0.5), 1.0);
-        s.text(
-            Rect::new(x + 3.0, 0.0, LABEL_SPACING * stride as f64, rh),
-            (index + 1).to_string(),
-            pal.text,
-            false,
-        );
-        index += stride;
-    }
+    timeline.ruler_labels(&mut s, rh);
     s.push(Prim::PopClip);
 
     // Playhead.
@@ -257,26 +233,16 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
 }
 
 impl PianoRoll {
-    /// Bar, beat and step lines from `top` to `bottom`, at this zoom.
-    pub(crate) fn draw_grid_lines(&self, s: &mut Scene, meter: &Meter, top: f64, bottom: f64) {
-        let pal = self.palette;
+    /// The timeline beside the keyboard, as the notes and the lanes under
+    /// them show it.
+    pub(crate) fn timeline<'a>(&self, meter: &'a Meter) -> TimeGrid<'a> {
         let n = self.notes_rect();
-        let color = |k: LineKind| match k {
-            LineKind::Bar => pal.background.mix(pal.text, 0.25),
-            LineKind::Beat => pal.background.mix(pal.text, 0.13),
-            LineKind::Step => pal.background.mix(pal.text, 0.06),
-        };
-        let Some(grid) = adaptive_grid(self.view.px_per_tick(), MIN_LINE_SPACING) else {
-            return;
-        };
-        for l in grid.lines(self.view.visible(n.w), meter) {
-            let kind = if meter.bar_at(l.tick).start == l.tick {
-                LineKind::Bar
-            } else {
-                l.kind
-            };
-            let x = n.x + self.view.tick_to_x(l.tick).round() + 0.5;
-            s.vline(x, top, bottom, color(kind), 1.0);
+        TimeGrid {
+            view: self.view,
+            meter,
+            x: n.x,
+            width: n.w,
+            palette: self.palette,
         }
     }
 }

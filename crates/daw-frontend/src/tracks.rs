@@ -118,11 +118,9 @@ impl AppState {
     pub fn track_rows(&self) -> Vec<TrackRow> {
         let project = self.doc.project();
         let strips = session_mixer::strip_rows(project);
-        project
-            .tracks
-            .iter()
+        daw_arrange::track_colors(project)
             .enumerate()
-            .filter_map(|(row, t)| {
+            .filter_map(|(row, (t, color))| {
                 let instrument = instrument::instrument_of(t).map(|d| InstrumentRow {
                     name: d.name.clone(),
                     device: d.id.to_string(),
@@ -134,7 +132,7 @@ impl AppState {
                     selected: self.arrange.selected_track == Some(t.id),
                     name: t.name.clone(),
                     kind: TrackKind::of(t.kind)?,
-                    color: daw_arrange::track_color(t, row),
+                    color,
                     muted: t.mute,
                     soloed: t.solo,
                     armed: t.armed,

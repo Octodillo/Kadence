@@ -828,3 +828,22 @@ fn a_take_being_recorded_is_drawn_where_it_will_sound() {
         .collect();
     assert_eq!(outlined, vec![r.x(Q)]);
 }
+
+#[test]
+fn zoomed_far_out_the_grid_still_shows_bars() {
+    let mut r = Rig::new(vec![]);
+    // 1 px per beat: no beat grid fits, so every fourth bar gets a line.
+    r.pr.view.px_per_beat = 1.0;
+    let scene = r.pr.scene(r.doc.project(), &r.env());
+    let notes = r.pr.notes_rect();
+    let lines: Vec<f64> = scene
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::Line { x0, x1, y0, .. } if x0 == x1 && *y0 == notes.y => Some(*x0),
+            _ => None,
+        })
+        .collect();
+    let left = r.pr.keyboard_width + 0.5;
+    assert_eq!(lines[..3], [left, left + 16.0, left + 32.0], "{lines:?}");
+}
