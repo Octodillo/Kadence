@@ -809,3 +809,22 @@ fn notes_sit_on_the_grid_at_any_scroll_and_zoom() {
     r.press(x - 0.1, r.y(60));
     assert!(r.pr.selection.is_empty());
 }
+
+#[test]
+fn a_take_being_recorded_is_drawn_where_it_will_sound() {
+    // The live notes are timed from the clip's start (beat 1), like the
+    // notes the take becomes.
+    let mut r = Rig::new(vec![]);
+    r.pr.live = vec![NoteData::new(Q, Q, 60, 0.8)];
+    let scene = r.pr.scene(r.doc.project(), &r.env());
+    let highlight = r.pr.palette.highlight;
+    let outlined: Vec<f64> = scene
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::RoundRect { r, stroke, .. } if *stroke == highlight => Some(r.x),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outlined, vec![r.x(Q)]);
+}

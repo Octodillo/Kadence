@@ -4,10 +4,10 @@ use daw_arrange::{Outcome, Pointer, Rect};
 use daw_model::Project;
 
 use crate::view::{PianoRollView, VelocityLane};
-use crate::{
-    Area, DEFAULT_KEY_HEIGHT, MAX_KEY_HEIGHT, MIN_KEY_HEIGHT, PianoRoll, VELOCITY_INSET,
-    outcome_view,
-};
+use crate::{Area, DEFAULT_KEY_HEIGHT, MAX_KEY_HEIGHT, MIN_KEY_HEIGHT, PianoRoll, outcome_view};
+
+/// Space above the tallest velocity stem.
+const VELOCITY_INSET: f64 = 4.0;
 
 impl PianoRoll {
     /// The note grid.
@@ -74,6 +74,7 @@ impl PianoRoll {
         (x - n.x, y - n.y)
     }
 
+    /// The top of the velocity lane's drawing area and its geometry, shared
     /// by drawing and input so a click lands where the stem is drawn.
     pub(crate) fn velocity_lane(&self) -> (f64, VelocityLane) {
         let vel = self.velocity_rect();

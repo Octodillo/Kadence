@@ -201,9 +201,9 @@ impl PianoRoll {
                     None => {}
                 }
                 if let Some((id, _)) = hit
-                    && let Some(n) = layer::placed(&self.layers(project), |n| n.id == id).first()
+                    && let Some((_, n)) = layer::find(&self.layers(project), id)
                 {
-                    self.audition = Some(Self::audition_note(&n.note));
+                    self.audition = Some(Self::audition_note(n));
                 }
                 self.gesture = Some(Gesture::Pending {
                     press: p,
@@ -292,13 +292,14 @@ impl PianoRoll {
             }
             Gesture::Drawn { id } => {
                 let project = doc.project();
-                let Some(note) = layer::placed(&self.layers(project), |n| n.id == id).pop() else {
+                let layers = self.layers(project);
+                let Some((layer, note)) = layer::find(&layers, id) else {
                     return Outcome::default();
                 };
                 // The note keeps its length while the pointer is inside it,
                 // however the hand wobbles; past its end, the end follows
                 // the pointer.
-                let end = note.data().end();
+                let end = layer.in_song(note).end();
                 if self.view.x_to_tick(self.local(p.x, p.y).0) <= end {
                     return Outcome::default();
                 }
@@ -326,11 +327,14 @@ impl PianoRoll {
                 let project = doc.project();
                 let wanted: HashSet<NoteUid> = ids.iter().copied().collect();
                 let dragged = layer::placed(&self.layers(project), |n| wanted.contains(&n.id));
-                let by_id: HashMap<NoteUid, &Placed> =
-                    dragged.iter().map(|p| (p.note.id, p)).collect();
-                let Some(origin) = by_id.get(&grabbed).map(|p| p.origin) else {
+                // The grabbed note's home, or any dragged note's if it is
+                // gone.
+                let by_grabbed = dragged.iter().find(|p| p.note.id == grabbed);
+                let Some(origin) = by_grabbed.or(dragged.first()).map(|p| p.origin) else {
                     return Outcome::default();
                 };
+                let mut by_id: HashMap<NoteUid, Placed> =
+                    dragged.into_iter().map(|p| (p.note.id, p)).collect();
                 let meter = self.meter(project);
                 let grid = self.grid();
                 // The grid as the grabbed note's home sees it.
@@ -344,10 +348,10 @@ impl PianoRoll {
                 let mut before: Vec<Placed> = Vec::with_capacity(ids.len());
                 let mut after: Vec<Placed> = Vec::with_capacity(ids.len());
                 for (id, d) in ids.iter().zip(data) {
-                    if let Some(&n) = by_id.get(id) {
+                    if let Some(n) = by_id.remove(id) {
                         let mut moved = n.clone();
                         moved.note.set_data(d);
-                        before.push(n.clone());
+                        before.push(n);
                         after.push(moved);
                     }
                 }
@@ -369,6 +373,9 @@ impl PianoRoll {
                     base: base.clone(),
                 });
                 let layers = self.layers(doc.project());
+                if layers.is_empty() {
+                    return outcome_view();
+                }
                 let (ax, ay) = self.local(x0, y0);
                 let (bx, by) = self.local(p.x, p.y);
                 let band = Rect::spanning(ax, ay, bx, by);
@@ -518,10 +525,10 @@ impl PianoRoll {
         let layers = self.layers(project);
         if let Some((id, _)) = self.hit(project, p.x, p.y) {
             self.selection.remove(&id);
-            let home = layer::layer_of(&layers, id).map(|l| l.home);
+            let home = layer::find(&layers, id).map(|(l, _)| l.home);
             return self.execute(doc, home.and_then(|h| glue::delete_selection(h, &[id])));
         }
-        let Some(target) = self.current(project) else {
+        let Some(target) = self.current_of(&layers) else {
             return Outcome::default();
         };
         let meter = self.meter(project);

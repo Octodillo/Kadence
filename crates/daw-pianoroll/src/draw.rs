@@ -20,6 +20,7 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let vel = pr.velocity_rect();
     let line = pal.background.mix(pal.text, 0.15);
     let layers = pr.layers(project);
+    let current = pr.current_of(&layers);
     let v = pr.grid_view();
     let meter = pr.meter(project);
 
@@ -38,7 +39,7 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     }
 
     // Where new notes cannot go is dimmed.
-    if let Some(l) = pr.current(project) {
+    if let Some(l) = current {
         let x0 = n.x + pr.view.tick_to_x(l.origin);
         let x1 = n.x + pr.view.tick_to_x(l.end());
         let shade = pal.text.with_alpha(0.06);
@@ -103,11 +104,14 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         }
     }
     // A take being recorded, outlined in the highlight colour.
+    let live_origin = current.map_or(0, |l| l.origin.0);
     for d in &pr.live {
         if !rows.contains(&d.key) {
             continue;
         }
-        let mut r = v.note_rect(d);
+        let mut d = *d;
+        d.start.0 += live_origin;
+        let mut r = v.note_rect(&d);
         r.x += n.x;
         r.y += n.y;
         s.push(Prim::RoundRect {

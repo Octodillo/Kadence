@@ -3,8 +3,14 @@
 //! The roll's grid, ruler and pointer work in song ticks. Notes are stored
 //! timed from their home's start, so a [`Layer`] pairs one home's notes
 //! with where that home sits in the song. Drawing and hit-testing go over
-//! every layer, bottom first; edits are worked out on the stored notes and
-//! become commands on each note's own home.
+//! every layer, bottom first; edits become commands on each note's own home.
+//!
+//! Two views of a note are used, each for what it is true of. Where a note
+//! is on screen (hit tests, the rubber band, velocity stems, the span a
+//! duplicate jumps) is asked in song time, of [`Layer::in_song`] or a
+//! [`Placed`] note. What an edit may do to it (the grid it snaps to, how
+//! far left it can go) is asked of the note as stored, with the grid seen
+//! from its home ([`Layer::snap`]), because a home's start is the limit.
 
 use std::collections::HashSet;
 
@@ -136,9 +142,12 @@ pub(crate) fn note_ids(layers: &[Layer]) -> HashSet<NoteUid> {
     notes.map(|n| n.id).collect()
 }
 
-/// The layer that holds note `id`.
-pub(crate) fn layer_of<'a, 'l>(layers: &'l [Layer<'a>], id: NoteUid) -> Option<&'l Layer<'a>> {
-    layers.iter().find(|l| l.note(id).is_some())
+/// Note `id` and the layer that holds it.
+pub(crate) fn find<'a, 'l>(
+    layers: &'l [Layer<'a>],
+    id: NoteUid,
+) -> Option<(&'l Layer<'a>, &'a Note)> {
+    layers.iter().find_map(|l| Some((l, l.note(id)?)))
 }
 
 /// The stored notes of `notes` that live in `home`, in the order given.
@@ -220,7 +229,10 @@ mod tests {
         assert_eq!(homes(&notes), [layers[0].home, layers[1].home]);
         assert_eq!(stored_in(&notes, layers[0].home), [c_notes(&a)[0].clone()]);
         let id = c_notes(&b)[0].id;
-        assert_eq!(layer_of(&layers, id).map(|l| l.home), Some(layers[1].home));
+        assert_eq!(
+            find(&layers, id).map(|(l, n)| (l.home, n.key)),
+            Some((layers[1].home, 72))
+        );
         assert_eq!(note_ids(&layers).len(), 2);
     }
 }

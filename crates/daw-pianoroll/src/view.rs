@@ -113,18 +113,18 @@ impl PianoRollView {
     }
 
     /// The note a double-click makes in a home, timed as the home's notes
-    /// are: on the key at `y`, starting at the grid line at or before `at`
-    /// (the pointer's time in the home), `length` long (one grid step when
+    /// are: on the key at `y`, starting at the grid line at or before `t`
+    /// (the pointer's time in the home, the one place the view is not asked
+    /// in song ticks: `snap` and the limit at 0 are the home's), `length` long (one grid step when
     /// `None`). `None` before the home's start, where it has no notes.
     pub fn new_note(
         &self,
-        at: TickTime,
+        t: TickTime,
         y: f64,
         snap: Option<&Snap>,
         length: Option<i64>,
         velocity: f64,
     ) -> Option<NoteData> {
-        let t = at;
         if t.0 < 0 {
             return None;
         }

@@ -51,21 +51,20 @@ use std::sync::Arc;
 use daw_arrange::{
     Env, Input, LaneEditor, Outcome, Palette, ParamCatalog, Scene, Snap, Surface, TimelineView,
 };
-use daw_midi::NoteData;
+use daw_midi::grid::{Grid, Meter};
+use daw_midi::model as glue;
 use daw_midi::player::Preview;
-use daw_model::{Clip, ClipId, Document, NoteUid, Project, TrackId};
+use daw_midi::{EditNote, NoteData};
+use daw_model::{Clip, ClipContent, ClipId, Document, Note, NoteHome, NoteUid, Project, TrackId};
 
 use crate::gestures::Gesture;
-use crate::layer::Layer;
+use crate::layer::{Layer, Placed};
 
 /// Smallest and largest key row height in logical pixels.
 pub const MIN_KEY_HEIGHT: f64 = 6.0;
 pub const MAX_KEY_HEIGHT: f64 = 48.0;
 /// Row height a clip opens at when its notes fit.
 pub const DEFAULT_KEY_HEIGHT: f64 = 14.0;
-
-/// Space above the tallest velocity stem.
-const VELOCITY_INSET: f64 = 4.0;
 
 /// Which part of the item a point is in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -186,20 +185,27 @@ impl PianoRoll {
 
     /// The open clip and its track, while it exists.
     fn open_clip<'a>(&self, project: &'a Project) -> Option<(TrackId, &'a Clip)> {
-        let id = self.clip?;
-        let (track, _) = project.clip_location(id)?;
-        Some((track, project.clip(id)?))
+        let (track, index) = project.clip_location(self.clip?)?;
+        Some((track, project.track(track)?.clips.get(index)?))
     }
 
-    /// The layer new notes go to: the open clip's, while it is a MIDI clip.
-    pub(crate) fn current<'a>(&self, project: &'a Project) -> Option<Layer<'a>> {
-        let (track, clip) = self.open_clip(project)?;
-        Layer::of_clip(track, clip)
-    }
-
-    /// The note layers, bottom first.
+    /// The note layers, bottom first: for now the open clip's, while it is
+    /// a MIDI clip.
     pub(crate) fn layers<'a>(&self, project: &'a Project) -> Vec<Layer<'a>> {
-        self.current(project).into_iter().collect()
+        let open = self.open_clip(project);
+        let layer = open.and_then(|(track, clip)| Layer::of_clip(track, clip));
+        layer.into_iter().collect()
+    }
+
+    /// The one of `layers` that new notes go to.
+    pub(crate) fn current_of<'l, 'a>(&self, layers: &'l [Layer<'a>]) -> Option<&'l Layer<'a>> {
+        let home = NoteHome::Clip(self.clip?);
+        layers.iter().find(|l| l.home == home)
+    }
+
+    /// The layer new notes go to.
+    pub(crate) fn current<'a>(&self, project: &'a Project) -> Option<Layer<'a>> {
+        self.current_of(&self.layers(project)).copied()
     }
 
     /// Whether a MIDI clip is open and still exists.
@@ -209,8 +215,8 @@ impl PianoRoll {
 
     /// The open clip's name, for the page title.
     pub fn clip_name(&self, project: &Project) -> Option<String> {
-        self.current(project)?;
-        self.open_clip(project).map(|(_, c)| c.name.clone())
+        let (_, clip) = self.open_clip(project)?;
+        matches!(clip.content, ClipContent::Midi(_)).then(|| clip.name.clone())
     }
 
     /// The track of the open clip, while it is a MIDI clip that exists.
@@ -229,6 +235,47 @@ impl PianoRoll {
         self.live.clear();
         self.fit_pending = true;
         self.fit(project);
+    }
+
+    pub fn meter(&self, project: &Project) -> Meter {
+        glue::meter(&project.tempo)
+    }
+
+    /// The grid edits snap to at this zoom, if any.
+    pub fn grid(&self) -> Option<Grid> {
+        self.snap.grid(self.view.px_per_tick())
+    }
+
+    /// Drops selected IDs whose notes are gone (after an undo, a glue or a
+    /// deleted clip) and points whose lane changed, and counts the lane
+    /// rows. The front end calls it before reading the selection or the
+    /// layout.
+    pub fn sync(&mut self, project: &Project) {
+        if !self.selection.is_empty() {
+            let ids = layer::note_ids(&self.layers(project));
+            self.selection.retain(|s| ids.contains(s));
+        }
+        self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
+        self.lanes.check(project);
+        self.forget_hidden_points(project);
+        self.clamp_scroll();
+    }
+
+    /// The selected notes of every layer, placed in the song.
+    pub(crate) fn selected_in_song(&self, project: &Project) -> Vec<Placed> {
+        layer::placed(&self.layers(project), |n| self.selection.contains(&n.id))
+    }
+
+    /// The stored notes of the layer that takes new notes (the open clip's,
+    /// timed from its start), for tests and the front end.
+    pub fn notes<'a>(&self, project: &'a Project) -> &'a [Note] {
+        self.current(project).map_or(&[], |l| l.notes)
+    }
+
+    /// The selected notes' data as stored, for the front end's status line.
+    pub fn selected_data(&self, project: &Project) -> Vec<NoteData> {
+        let selected = self.selected_in_song(project);
+        selected.iter().map(|p| p.note.data()).collect()
     }
 
     /// The picture for the current state.

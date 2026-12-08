@@ -1,15 +1,15 @@
 //! Edits from menus and shortcuts, and how every edit reaches the document.
 //!
-//! An edit is worked out per [layer](crate::layer), on the notes as they
+//! An edit is worked out per layer (see `layer.rs`), on the notes as they
 //! are stored, and becomes one command on that layer's home. The commands
 //! of all layers run as a single undo step.
 
 use daw_arrange::{Outcome, Refusal};
 use daw_core::time::{PPQ, TickTime};
+use daw_midi::EditNote;
 use daw_midi::edit::{self, Quantize, Snap as NoteSnap};
-use daw_midi::grid::{Grid, Meter};
+use daw_midi::grid::Grid;
 use daw_midi::model::{self as glue, NoteEdit};
-use daw_midi::{EditNote, NoteData};
 use daw_model::commands::Batch;
 use daw_model::{Command, Document, Note, NoteUid, Project};
 
@@ -27,15 +27,6 @@ fn one_step(mut parts: Vec<Box<dyn Command>>) -> Option<Box<dyn Command>> {
 }
 
 impl PianoRoll {
-    pub fn meter(&self, project: &Project) -> Meter {
-        glue::meter(&project.tempo)
-    }
-
-    /// The grid edits snap to at this zoom, if any.
-    pub fn grid(&self) -> Option<Grid> {
-        self.snap.grid(self.view.px_per_tick())
-    }
-
     pub(crate) fn execute(&mut self, doc: &mut Document, cmd: Option<Box<dyn Command>>) -> Outcome {
         match cmd {
             None => outcome_view(),
@@ -48,21 +39,6 @@ impl PianoRoll {
                 out
             }
         }
-    }
-
-    /// Drops selected IDs whose notes are gone (after an undo, a glue or a
-    /// deleted clip) and points whose lane changed, and counts the lane
-    /// rows. The front end calls it before reading the selection or the
-    /// layout.
-    pub fn sync(&mut self, project: &Project) {
-        if !self.selection.is_empty() {
-            let ids = layer::note_ids(&self.layers(project));
-            self.selection.retain(|s| ids.contains(s));
-        }
-        self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
-        self.lanes.check(project);
-        self.forget_hidden_points(project);
-        self.clamp_scroll();
     }
 
     /// Applies one step of a drag: `after` holds the new values of the
@@ -151,6 +127,9 @@ impl PianoRoll {
     pub fn delete_selection(&mut self, doc: &mut Document) -> Outcome {
         if self.lanes.points_selected(doc.project()) {
             return self.delete_points(doc);
+        }
+        if self.layers(doc.project()).is_empty() {
+            return Outcome::default();
         }
         let out = self.per_layer(doc, |l, ids| glue::delete_selection(l.home, ids));
         self.selection.clear();
@@ -273,22 +252,5 @@ impl PianoRoll {
             self.selection = ids.into_iter().collect();
         }
         out
-    }
-
-    /// The selected notes of every layer, placed in the song.
-    pub(crate) fn selected_in_song(&self, project: &Project) -> Vec<Placed> {
-        layer::placed(&self.layers(project), |n| self.selection.contains(&n.id))
-    }
-
-    /// The stored notes of the layer that takes new notes (the open clip's,
-    /// timed from its start), for tests and the front end.
-    pub fn notes<'a>(&self, project: &'a Project) -> &'a [Note] {
-        self.current(project).map_or(&[], |l| l.notes)
-    }
-
-    /// The selected notes' data as stored, for the front end's status line.
-    pub fn selected_data(&self, project: &Project) -> Vec<NoteData> {
-        let selected = self.selected_in_song(project);
-        selected.iter().map(|p| p.note.data()).collect()
     }
 }
