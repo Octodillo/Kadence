@@ -38,7 +38,7 @@ impl Rig {
             n.start.0 += Q;
         }
         let mut keys = Track::new(TrackKind::Instrument, "keys");
-        keys.notes = notes;
+        keys.notes = notes.into();
         let next = Track::new(TrackKind::Instrument, "bass");
         let (tid, next_id) = (keys.id, next.id);
         doc.execute(AddTrack::new(0, keys)).unwrap();

@@ -5,6 +5,8 @@
 //! the notes. What is heard is a different question, answered at song
 //! positions by [`Track::heard_notes`] for playback, export and drawing.
 
+use std::sync::Arc;
+
 use daw_core::time::TickTime;
 
 use crate::change::Change;
@@ -29,7 +31,7 @@ impl NoteHome {
 }
 
 impl Project {
-    /// The notes stored in `home`, sorted by [`sort_key`].
+    /// The notes stored in `home`, sorted by start, then key.
     pub fn notes(&self, home: NoteHome) -> Result<&[Note], ModelError> {
         match home {
             NoteHome::Track(id) => {
@@ -47,7 +49,7 @@ impl Project {
             NoteHome::Track(id) => {
                 let track = self.track_mut(id)?;
                 check_holds_notes(track)?;
-                Ok(&mut track.notes)
+                Ok(Arc::make_mut(&mut track.notes))
             }
         }
     }
@@ -101,14 +103,13 @@ impl Track {
             })
     }
 
-    /// The tick after the last thing on the track's timeline: the end of
-    /// its last clip, note or automation point. 0 for an empty track.
+    /// The tick after the last clip or note on the track, muted ones
+    /// too: 0 for an empty track. Automation does not count, as a point
+    /// far along the timeline is no part of the song to export.
     pub fn content_end(&self) -> TickTime {
         let clips = self.clips.iter().map(|c| c.start.0 + c.length.0);
         let notes = self.notes.iter().map(|n| n.start.0 + n.length.0);
-        let points = self.automation.iter().flat_map(|l| l.points.last());
-        let points = points.map(|p| p.tick.0);
-        TickTime(clips.chain(notes).chain(points).max().unwrap_or(0).max(0))
+        TickTime(clips.chain(notes).max().unwrap_or(0).max(0))
     }
 }
 
@@ -143,7 +144,7 @@ mod tests {
         let mut track = Track::new(TrackKind::Instrument, "keys");
         let mut silent = note(4 * PPQ, PPQ, 72);
         silent.muted = true;
-        track.notes = vec![note(0, PPQ / 2, 48), note(PPQ + 10, 20, 50), silent];
+        track.notes = vec![note(0, PPQ / 2, 48), note(PPQ + 10, 20, 50), silent].into();
         assert_eq!(
             spans(track.heard_notes()),
             [(0, PPQ / 2, 48), (PPQ + 10, 20, 50)]
@@ -157,7 +158,7 @@ mod tests {
     fn notes_that_cannot_sound_are_not_heard() {
         // Commands refuse such notes; a heard note is safe to play anyway.
         let mut track = Track::new(TrackKind::Instrument, "keys");
-        track.notes = vec![note(-10, 20, 60), note(0, 0, 62), note(0, -5, 64)];
+        track.notes = vec![note(-10, 20, 60), note(0, 0, 62), note(0, -5, 64)].into();
         assert_eq!(spans(track.heard_notes()), []);
     }
 
@@ -181,11 +182,11 @@ mod tests {
     }
 
     #[test]
-    fn the_song_ends_with_its_last_clip_note_or_point() {
+    fn the_song_ends_with_its_last_clip_or_note() {
         let mut project = Project::new("p");
         assert_eq!(project.content_end(), TickTime(0));
         let mut keys = Track::new(TrackKind::Instrument, "keys");
-        keys.notes = vec![note(0, 8 * PPQ, 48), note(4 * PPQ, PPQ, 50)];
+        keys.notes = vec![note(0, 8 * PPQ, 48), note(4 * PPQ, PPQ, 50)].into();
         let mut voice = Track::new(TrackKind::Audio, "voice");
         let take = Clip::new(
             "take",
@@ -202,6 +203,6 @@ mod tests {
         voice.automation.push(lane);
         project.tracks.push(std::sync::Arc::new(keys));
         project.tracks.push(std::sync::Arc::new(voice));
-        assert_eq!(project.content_end(), TickTime(12 * PPQ));
+        assert_eq!(project.content_end(), TickTime(8 * PPQ), "not with a point");
     }
 }

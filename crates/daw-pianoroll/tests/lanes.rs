@@ -25,7 +25,7 @@ impl Rig {
     fn new() -> Self {
         let mut doc = Document::new(Project::new("t"));
         let mut track = Track::new(TrackKind::Instrument, "keys");
-        track.notes = vec![new_note(NoteData::new(0, Q, 60, 0.8))];
+        track.notes = vec![new_note(NoteData::new(0, Q, 60, 0.8))].into();
         let tid = track.id;
         doc.execute(AddTrack::new(0, track)).unwrap();
         let pan = AutomationLane::new(AutomationTarget::Pan);

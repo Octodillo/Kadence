@@ -757,14 +757,14 @@ impl Arrange {
     /// The fade and gain handles of a clip on track row `row`, or `None`
     /// for one too small to show them.
     pub fn handles(&self, row: usize, clip: &Clip) -> Option<Handles> {
-        let a = clip;
         let r = self.clip_rect(row, clip);
         let h = self.handle_px;
         if r.w < 4.0 * h || r.h < 2.0 * h {
             return None;
         }
         let ppt = self.view.px_per_tick();
-        let (fi, fo) = daw_model::fit_fades(a.fade_in.length.0, a.fade_out.length.0, clip.length.0);
+        let (fi, fo) =
+            daw_model::fit_fades(clip.fade_in.length.0, clip.fade_out.length.0, clip.length.0);
         let fade_in_x = r.x + fi as f64 * ppt;
         let fade_out_x = r.right() - fo as f64 * ppt;
         // Keep the handles inside the clip and apart from each other.
@@ -903,29 +903,21 @@ impl Arrange {
 
     /// Zooms so the whole project fits the width.
     pub fn zoom_to_fit(&mut self, project: &Project) -> Outcome {
-        let end = project
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter())
-            .map(|c| c.start.0 + c.length.0)
-            .max()
-            .unwrap_or(16 * PPQ)
-            .max(PPQ);
+        // An empty song shows four bars of 4/4.
+        let end = match project.content_end().0 {
+            0 => 16 * PPQ,
+            end => end,
+        };
         let ppb = (self.width * 0.95) / (end as f64 / PPQ as f64);
         self.view.px_per_beat = ppb.clamp(view::MIN_PX_PER_BEAT, view::MAX_PX_PER_BEAT);
         self.view.scroll_x = 0.0;
         Outcome::view()
     }
 
-    /// Keeps the playhead visible while playing.
+    /// Keeps the playhead visible while playing (see
+    /// [`TimelineView::follow`]).
     pub fn follow(&mut self, playhead: TickTime) -> bool {
-        let before = self.view.scroll_x;
-        let x = self.view.tick_to_x(playhead);
-        if x < 0.0 || x > self.width {
-            // Page-flip like most DAWs: the playhead jumps back to the left.
-            self.view.scroll_x = (playhead.0 as f64 * self.view.px_per_tick() - 40.0).max(0.0);
-        }
-        self.view.scroll_x != before
+        self.view.follow(playhead, self.width)
     }
 
     // -----------------------------------------------------------------------
@@ -1376,13 +1368,12 @@ impl Arrange {
         grab: i64,
     ) -> Option<Box<dyn Command>> {
         let clip = project.clip(id)?;
-        let a = clip;
         let at = self.view.x_to_tick(p.x).0 + grab;
         let end = clip.start.0 + clip.length.0;
         let (now, reach, other) = if out {
-            (a.fade_out, end - at, a.fade_in.length.0)
+            (clip.fade_out, end - at, clip.fade_in.length.0)
         } else {
-            (a.fade_in, at - clip.start.0, a.fade_out.length.0)
+            (clip.fade_in, at - clip.start.0, clip.fade_out.length.0)
         };
         let room = (clip.length.0 - other.min(clip.length.0)).max(0);
         let fade = Fade::new(TickTime(reach.clamp(0, room)), now.shape);
@@ -1731,7 +1722,7 @@ impl Arrange {
             .unwrap_or_else(|| self.names.audio.clone());
         let mut items: Vec<Box<dyn Command>> = Vec::new();
         let target = match track.and_then(|t| project.track(t)) {
-            Some(t) if t.kind == TrackKind::Audio => t.id,
+            Some(t) if t.kind.takes_clips() => t.id,
             _ => {
                 let t = Track::new(TrackKind::Audio, name.clone());
                 let id = t.id;

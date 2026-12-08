@@ -893,9 +893,9 @@ impl AppState {
         if let Some(session) = self.engine.session_mut() {
             session.set_input_focus(focus);
         }
-        if self.engine.is_playing() && self.follow_playhead && !self.arrange.dragging() {
+        if self.engine.is_playing() && self.follow_playhead {
             let at = self.playhead();
-            if self.arrange.follow(at) {
+            if self.follow_in_views(at) {
                 self.touch();
             }
         }
@@ -1111,15 +1111,36 @@ impl AppState {
     /// along, so that both have the same song position at their left edge.
     /// Each keeps its own zoom. Call before drawing either.
     pub fn share_position(&mut self) {
-        let left = |view: &TimelineView| view.scroll_x / view.px_per_tick();
         let moved = |now: f64, seen: f64| (now - seen).abs() > 1e-6;
-        let (arrange, piano) = (left(&self.arrange.view), left(&self.piano.view));
+        let (arrange, piano) = Self::left_edges_of(&self.arrange.view, &self.piano.view);
         if moved(arrange, self.left_edges.0) {
             self.piano.view.scroll_x = arrange * self.piano.view.px_per_tick();
         } else if moved(piano, self.left_edges.1) {
             self.arrange.view.scroll_x = piano * self.arrange.view.px_per_tick();
         }
-        self.left_edges = (left(&self.arrange.view), left(&self.piano.view));
+        self.left_edges = Self::left_edges_of(&self.arrange.view, &self.piano.view);
+    }
+
+    /// The song positions, in ticks, at the left edges of the two views.
+    fn left_edges_of(arrange: &TimelineView, piano: &TimelineView) -> (f64, f64) {
+        let left = |view: &TimelineView| view.scroll_x / view.px_per_tick();
+        (left(arrange), left(piano))
+    }
+
+    /// Keeps the playhead, at `at`, in the arrange view and in the piano
+    /// roll while playing, each turning its own pages: they differ in width and zoom,
+    /// so one view's page is not the other's. Neither moves while the
+    /// pointer is held down in one of them. Returns whether a view moved.
+    fn follow_in_views(&mut self, at: TickTime) -> bool {
+        if self.arrange.dragging() || self.piano.dragging() {
+            return false;
+        }
+        // What the user scrolled since the last frame is shared first; a
+        // turned page is not, or the views would turn each other's.
+        self.share_position();
+        let (arrange, piano) = (self.arrange.follow(at), self.piano.follow(at));
+        self.left_edges = Self::left_edges_of(&self.arrange.view, &self.piano.view);
+        arrange || piano
     }
 
     /// Plays the note the piano roll is auditioning, if any, through the

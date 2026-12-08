@@ -68,14 +68,14 @@ fn sample_project() -> Project {
     inst.sends.push(send);
     inst.automation.extend([lane, send_lane]);
     for i in 0..16 {
-        inst.notes.push(Note::new(
+        std::sync::Arc::make_mut(&mut inst.notes).push(Note::new(
             TickTime(i * 240),
             TickTime(200),
             60 + (i % 12) as u8,
             0.75,
         ));
     }
-    inst.notes[3].muted = true;
+    std::sync::Arc::make_mut(&mut inst.notes)[3].muted = true;
     p.tempo.tempos.push(TempoPoint {
         tick: TickTime(7680),
         bpm: 132.5,
@@ -636,7 +636,7 @@ fn thousand_track_project_loads_fast() {
                     .push(Clip::new("c", start, TickTime(3840), source, SampleTime(0)).into());
             } else {
                 for n in 0..32 {
-                    t.notes.push(Note::new(
+                    std::sync::Arc::make_mut(&mut t.notes).push(Note::new(
                         TickTime(start.0 + n * 120),
                         TickTime(100),
                         36 + (n % 48) as u8,
@@ -645,7 +645,7 @@ fn thousand_track_project_loads_fast() {
                 }
             }
         }
-        t.notes.sort_by_key(|n| (n.start, n.key, n.id));
+        std::sync::Arc::make_mut(&mut t.notes).sort_by_key(|n| (n.start, n.key, n.id));
         let mut d = Device::new(
             "Gain",
             DeviceSource::Builtin {
@@ -911,14 +911,14 @@ fn version_4_midi_clips_become_the_notes_that_were_heard() {
         // Over the first clip: both were heard, so both stay.
         (1200, 400, false, &[(0, 100, 60), (-10, 50, 59)]),
         // A muted clip's notes are kept, muted.
-        (0, 2000, true, &[(1000, 100, 60)]),
+        (0, 2000, true, &[(1000, 100, 61)]),
     ]);
     let p = bundle::from_json(&file).unwrap();
     assert_eq!(
         lane(&p),
         [
             (1000, 100, 60, false),
-            (1000, 100, 60, true),
+            (1000, 100, 61, true),
             (1200, 100, 60, false),
             (1450, 50, 62, false),
         ]
@@ -954,5 +954,64 @@ fn a_version_4_file_is_kept_once_beside_the_backups() {
     assert!(
         Bundle::open(&kept).is_err(),
         "it is a backup, not a project"
+    );
+}
+
+/// A version 4 file could hold a MIDI clip on any track. Only an
+/// instrument track keeps notes now, so such a file is refused whole,
+/// not opened with the notes dropped.
+#[test]
+fn version_4_notes_on_a_track_that_is_no_instrument_are_refused() {
+    let old = version_4_file(&[(0, 500, false, &[(0, 100, 60)])]);
+    let mut file: Value = serde_json::from_str(&old).unwrap();
+    file["project"]["tracks"][0]["kind"] = "audio".into();
+    assert!(bundle::from_json(&file.to_string()).is_err());
+    // Without notes that were heard, there is nothing to refuse.
+    let silent = version_4_file(&[(0, 500, false, &[(500, 100, 60)])]);
+    let mut file: Value = serde_json::from_str(&silent).unwrap();
+    file["project"]["tracks"][0]["kind"] = "audio".into();
+    assert!(
+        bundle::from_json(&file.to_string()).unwrap().tracks[0]
+            .notes
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_version_4_clip_out_of_range_is_an_error_not_a_panic() {
+    let old = version_4_file(&[(i64::MAX, 500, false, &[(50, 100, 60)])]);
+    assert!(bundle::from_json(&old).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_save_of_a_version_4_file_keeps_no_copy_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Old");
+    let mut doc = Document::new(Project::new("Old"));
+    doc.save_as(&root).unwrap();
+    let bundle = doc.bundle().unwrap().clone();
+    let old = version_4_file(&[(0, 500, false, &[(0, 100, 60)])]);
+    std::fs::write(bundle.project_file(), &old).unwrap();
+    let mut doc = Document::open(bundle.project_file()).unwrap();
+    let id = doc.project().tracks[0].id;
+    doc.execute(SetTrack::new(id, TrackField::Name("v1".into())))
+        .unwrap();
+    // The project file cannot be replaced, but backups/ can be written.
+    std::fs::create_dir_all(bundle.unmigrated_file().parent().unwrap()).unwrap();
+    set_mode(&root, 0o555);
+    if ignores_permissions(&root) {
+        set_mode(&root, 0o755);
+        eprintln!("skipped: this user writes into read-only folders");
+        return;
+    }
+    assert!(doc.save().is_err());
+    set_mode(&root, 0o755);
+    assert!(!bundle.unmigrated_file().exists());
+    // The next save that works keeps it.
+    doc.save().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(bundle.unmigrated_file()).unwrap(),
+        old
     );
 }

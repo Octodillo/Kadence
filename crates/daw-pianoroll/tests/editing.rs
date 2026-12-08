@@ -30,7 +30,7 @@ impl Rig {
         }
         let mut doc = Document::new(Project::new("t"));
         let mut track = Track::new(TrackKind::Instrument, "keys");
-        track.notes = notes;
+        track.notes = notes.into();
         let tid = track.id;
         doc.execute(AddTrack::new(0, track)).unwrap();
         doc.seal();
@@ -726,7 +726,7 @@ fn a_deleted_instrument_gives_way_to_the_next_one() {
 fn showing_another_instrument_keeps_the_view_and_drops_the_selection() {
     let mut r = Rig::new(vec![n(0, Q, 60)]);
     let mut other = Track::new(TrackKind::Instrument, "bass");
-    other.notes = vec![n(3 * Q, Q, 36)];
+    other.notes = vec![n(3 * Q, Q, 36)].into();
     let other_id = other.id;
     r.doc.execute(AddTrack::new(1, other)).unwrap();
     let audio = Track::new(TrackKind::Audio, "vocals");

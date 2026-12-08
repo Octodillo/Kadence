@@ -100,12 +100,13 @@ pub fn build() -> Result<Document, String> {
     keys.automation.push(pan);
     // Eighth notes from bar 5.
     let melody = [60u8, 64, 67, 72, 67, 64, 62, 65, 69, 74, 69, 65];
-    keys.notes = (melody.into_iter().enumerate())
+    let notes = (melody.into_iter().enumerate())
         .map(|(i, key)| {
             let start = TickTime(4 * BAR + i as i64 * PPQ / 2);
             Note::new(start, TickTime(PPQ / 2), key, 0.8)
         })
-        .collect();
+        .collect::<Vec<_>>();
+    keys.notes = notes.into();
     let mut reverb = Track::new(TrackKind::Bus, "Reverb");
     reverb.devices.push(Device::new(
         "Reverb",

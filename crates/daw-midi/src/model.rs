@@ -367,7 +367,7 @@ mod tests {
         notes.sort_by_key(|n| (n.start, n.key, n.id));
         let mut doc = Document::new(Project::new("test"));
         let mut track = daw_model::Track::new(TrackKind::Instrument, "keys");
-        track.notes = notes;
+        track.notes = notes.into();
         let home = NoteHome::Track(track.id);
         doc.execute(AddTrack::new(0, track)).unwrap();
         (doc, home)

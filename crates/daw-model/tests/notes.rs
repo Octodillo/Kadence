@@ -11,7 +11,7 @@ fn note(start: i64, length: i64, key: u8) -> Note {
 /// An instrument track holding `notes`.
 fn track(notes: Vec<Note>) -> Track {
     let mut track = Track::new(TrackKind::Instrument, "keys");
-    track.notes = notes;
+    track.notes = notes.into();
     track
 }
 

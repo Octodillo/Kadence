@@ -636,9 +636,11 @@ pub struct Track {
     pub clips: Vec<Arc<Clip>>,
     /// The notes of an instrument track, at song positions, sorted by
     /// start, then key. Commands reach them through
-    /// [`NoteHome::Track`](crate::NoteHome).
+    /// [`NoteHome::Track`](crate::NoteHome). Shared like the clips, so
+    /// that a copy of the track for an edit elsewhere on it, or for the
+    /// engine's snapshot, does not copy them.
     #[serde(default)]
-    pub notes: Vec<Note>,
+    pub notes: Arc<Vec<Note>>,
     /// Processing order: first device runs first.
     #[serde(default)]
     pub devices: Vec<Device>,
@@ -664,7 +666,7 @@ impl Track {
             audio_input: AudioInput::default(),
             output: TrackOutput::Master,
             clips: Vec::new(),
-            notes: Vec::new(),
+            notes: Arc::default(),
             devices: Vec::new(),
             sends: Vec::new(),
             automation: Vec::new(),
@@ -699,7 +701,7 @@ impl Track {
         if !self.notes.is_empty() && !self.kind.takes_notes() {
             return bad(format!("track {} can't hold notes", self.id));
         }
-        for n in &self.notes {
+        for n in self.notes.iter() {
             n.check()?;
         }
         if !self.notes.is_sorted_by_key(crate::notes::sort_key) {

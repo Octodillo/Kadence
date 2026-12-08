@@ -174,7 +174,7 @@ mod tests {
 
     fn track(notes: Vec<Note>) -> Track {
         let mut track = Track::new(TrackKind::Instrument, "keys");
-        track.notes = notes;
+        track.notes = notes.into();
         track
     }
 

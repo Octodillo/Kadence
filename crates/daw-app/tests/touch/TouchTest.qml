@@ -20,7 +20,7 @@ Item {
     readonly property Item arrange: window.pageStack.currentItem
     property Item roll
     property Item mute
-    // A note of the demo's clip: a point inside it, and its right end.
+    // A note of the demo's instrument: a point inside it, and its right end.
     property point note
     property real noteEnd
     // Before a pinch: the note's width, the height of all key rows and
@@ -111,7 +111,7 @@ Item {
         return 0;
     }
 
-    // Finds a note of the open clip with empty space after it.
+    // Finds a note in the roll with empty space after it.
     function findNote(): bool {
         const bottom = roll.height - roll.velocityHeight - roll.lanesHeight - 4;
         for (let y = roll.rulerHeight + 4; y < bottom; y += 3) {

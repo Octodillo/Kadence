@@ -239,7 +239,7 @@ impl AppState {
         self.arrange.view.scroll_x = 0.0;
     }
 
-    /// Moves the playhead to the end of the last clip.
+    /// Moves the playhead to the end of the song: of its last clip or note.
     pub fn go_to_end(&mut self) {
         self.go_to(self.doc.project().content_end());
     }

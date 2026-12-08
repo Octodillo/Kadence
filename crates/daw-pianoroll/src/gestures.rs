@@ -513,6 +513,12 @@ impl PianoRoll {
         self.lanes.end_drag(doc);
     }
 
+    /// Whether the pointer is held down on something here: the view must
+    /// not move under it.
+    pub fn dragging(&self) -> bool {
+        self.gesture.is_some() || self.lanes.dragging().is_some()
+    }
+
     /// Escape: ends the gesture. A drag already applied stays (one undo
     /// step), like the arrange view.
     pub fn cancel(&mut self, doc: &mut Document) -> Outcome {

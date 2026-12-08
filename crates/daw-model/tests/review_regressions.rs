@@ -253,7 +253,7 @@ fn open_refuses_while_a_crash_autosave_is_pending() {
 fn failed_note_edit_does_not_copy_shared_track() {
     let mut p = Project::new("N");
     let mut t = Track::new(TrackKind::Instrument, "I");
-    t.notes.push(Note::new(
+    std::sync::Arc::make_mut(&mut t.notes).push(Note::new(
         daw_core::time::TickTime(0),
         daw_core::time::TickTime(10),
         60,

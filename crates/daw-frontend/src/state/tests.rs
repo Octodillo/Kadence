@@ -79,8 +79,7 @@ fn saving_as_ends_the_take_and_saves_it() {
     assert!(!s.is_recording() && !s.doc.is_modified());
     let saved = Document::open(&copy).unwrap();
     let clip = &saved.project().track(track).unwrap().clips[0];
-    let audio = clip;
-    assert!(saved.bundle().unwrap().resolve(&audio.source).is_file());
+    assert!(saved.bundle().unwrap().resolve(&clip.source).is_file());
 }
 
 // ---------------------------------------------------------------------------

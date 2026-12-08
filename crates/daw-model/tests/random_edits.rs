@@ -314,8 +314,7 @@ fn seed() -> Project {
     let audio_id = audio.id;
     let mut inst = Track::new(TrackKind::Instrument, "Synth");
     inst.output = TrackOutput::Bus(bus_id);
-    inst.notes
-        .push(Note::new(TickTime(0), TickTime(480), 60, 0.8));
+    std::sync::Arc::make_mut(&mut inst.notes).push(Note::new(TickTime(0), TickTime(480), 60, 0.8));
     let mut audio = audio;
     audio.clips.push(
         Clip::new(

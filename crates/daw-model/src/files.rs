@@ -42,7 +42,7 @@ impl StateFiles for ClipsOnly {
 }
 
 /// One file that the project plays, as stored in an audio clip's
-/// [`source`](crate::AudioClip::source) or a device's saved state.
+/// [`source`](crate::Clip::source) or a device's saved state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioFile {
     /// As stored in the clips and devices.

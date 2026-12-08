@@ -91,3 +91,55 @@ fn opening_notes_from_arrange_selects_their_instrument() {
     s.sync_piano();
     assert_eq!(s.piano.track(s.doc.project()), Some(bass));
 }
+
+#[test]
+fn each_view_follows_the_playhead_by_its_own_pages() {
+    let mut s = state();
+    s.arrange.resize(&s.doc.project().clone(), 800.0, 400.0);
+    s.piano.resize(800.0, 400.0);
+    s.arrange.view.px_per_beat = 20.0;
+    s.piano.view.px_per_beat = 100.0;
+    s.share_position();
+
+    // Beat 20 is on Arrange's first page, and pages on in the roll.
+    let at = TickTime(20 * PPQ);
+    assert!(s.follow_in_views(at));
+    assert_eq!(s.arrange.view.scroll_x, 0.0, "Arrange has it in view");
+    let x = s.piano.view.tick_to_x(at);
+    assert!((0.0..100.0).contains(&x), "the roll turned its page ({x})");
+    // The roll's page is not taken for a scroll by the user.
+    s.share_position();
+    assert_eq!(s.arrange.view.scroll_x, 0.0);
+
+    // A scroll by the user is shared before the pages turn: both views
+    // go there, and come back to the playhead.
+    s.piano.view.scroll_x = 100.0 * 60.0;
+    assert!(s.follow_in_views(at));
+    assert!((0.0..800.0).contains(&s.arrange.view.tick_to_x(at)));
+    assert!((0.0..100.0).contains(&s.piano.view.tick_to_x(at)));
+}
+
+#[test]
+fn no_view_follows_while_the_pointer_is_held_in_the_roll() {
+    let mut s = state();
+    add_instrument(&mut s, "Keys");
+    s.piano.resize(800.0, 400.0);
+    s.sync_piano();
+    // Down on the keyboard strip at the left.
+    let press = daw_arrange::Pointer::left(10.0, 200.0);
+    s.with_view(|roll: &mut daw_pianoroll::PianoRoll, doc, env| roll.press(doc, env, press));
+    assert!(s.piano.dragging());
+    assert!(!s.follow_in_views(TickTime(500 * PPQ)));
+    assert_eq!(s.piano.view.scroll_x, 0.0);
+}
+
+#[test]
+fn live_notes_go_to_the_selected_instrument_before_the_roll_has_caught_up() {
+    let mut s = state();
+    let _keys = add_instrument(&mut s, "Keys");
+    let bass = add_instrument(&mut s, "Bass");
+    s.sync_piano();
+    // Selected in Arrange; the hidden Edit page has not been refreshed.
+    s.arrange.selected_track = Some(bass);
+    assert_eq!(crate::recording::input_focus(&s), Some(bass));
+}

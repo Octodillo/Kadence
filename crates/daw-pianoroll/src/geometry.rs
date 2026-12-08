@@ -1,6 +1,7 @@
 //! Where things are in the item: the layout, scrolling and zooming.
 
 use daw_arrange::{Outcome, Pointer, Rect};
+use daw_core::time::TickTime;
 use daw_model::Project;
 
 use crate::view::{PianoRollView, VelocityLane};
@@ -56,6 +57,13 @@ impl PianoRoll {
         let max = (self.content_height() - self.notes_rect().h).max(0.0);
         self.scroll_y = self.scroll_y.clamp(0.0, max);
         self.view.scroll_x = self.view.scroll_x.max(0.0);
+    }
+
+    /// Keeps the playhead over the note grid while playing (see
+    /// [`TimelineView::follow`]). Returns whether the view moved.
+    pub fn follow(&mut self, playhead: TickTime) -> bool {
+        let width = self.notes_rect().w;
+        self.view.follow(playhead, width)
     }
 
     /// The note-grid geometry, in coordinates relative to the note grid's

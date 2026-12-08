@@ -131,12 +131,15 @@ fn track_notes_from_clips(track: &mut Value) -> Result<(), FormatError> {
             }
             let id: uuid::Uuid = serde_json::from_value(note["id"].clone())?;
             let key = note.get("key").and_then(Value::as_u64).unwrap_or(0);
-            note["start"] = Value::from(start + at);
+            let in_song = start
+                .checked_add(at)
+                .ok_or_else(|| malformed("a MIDI clip starts out of range"))?;
+            note["start"] = Value::from(in_song);
             note["length"] = Value::from(held.min(length - at));
             if muted {
                 note["muted"] = Value::from(true);
             }
-            notes.push((start + at, key, id, note));
+            notes.push((in_song, key, id, note));
         }
     }
     // As a track keeps them: by start, then key.
@@ -458,26 +461,34 @@ impl Bundle {
             // What a link points to is not a previous version of this project.
             Link::Replace => fs::symlink_metadata(&file),
         };
-        if !previous.is_ok_and(|m| m.is_file()) {
-            write_atomic(&file, &file, link, &content)?;
-        } else if fs::read(&file).is_ok_and(|saved| saved == content) {
+        // What the file holds now, if there is one (`None` inside when it
+        // cannot be read).
+        let saved = previous
+            .is_ok_and(|m| m.is_file())
+            .then(|| fs::read(&file).ok());
+        match saved {
+            None => write_atomic(&file, &file, link, &content)?,
             // Already saved.
-        } else {
-            self.keep_unmigrated(&file)?;
-            let backups = self.backup(&file)?;
-            if let Err(e) = write_atomic(&file, &file, link, &content) {
-                // Nothing was replaced, so there is no earlier version to keep.
-                if let Some((_, unused)) = backups.last() {
-                    let _ = fs::remove_file(unused);
+            Some(Some(saved)) if saved == content => {}
+            Some(saved) => {
+                let unmigrated = self.keep_unmigrated(&file, saved.as_deref())?;
+                let backups = self.backup(&file)?;
+                if let Err(e) = write_atomic(&file, &file, link, &content) {
+                    // Nothing was replaced, so there is no earlier version
+                    // to keep.
+                    let unused = backups.last().map(|(_, backup)| backup);
+                    for unused in unused.into_iter().chain(&unmigrated) {
+                        let _ = fs::remove_file(unused);
+                    }
+                    return Err(e);
                 }
-                return Err(e);
-            }
-            // Only this project's backups rotate; ones left by a project
-            // file of another name (before a rename) are kept. One that
-            // cannot be removed is left: the project is saved.
-            let excess = backups.len().saturating_sub(BACKUPS_KEPT);
-            for (_, old) in &backups[..excess] {
-                let _ = fs::remove_file(old);
+                // Only this project's backups rotate; ones left by a project
+                // file of another name (before a rename) are kept. One that
+                // cannot be removed is left: the project is saved.
+                let excess = backups.len().saturating_sub(BACKUPS_KEPT);
+                for (_, old) in &backups[..excess] {
+                    let _ = fs::remove_file(old);
+                }
             }
         }
         // The project is saved even if the autosave cannot be removed, which
@@ -486,28 +497,34 @@ impl Bundle {
         Ok(())
     }
 
-    /// Keeps `file` as `backups/<stem>-before-v<N>` if it is of a schema
-    /// older than [`LOSSY_SINCE`] and no such copy exists yet: the save
-    /// about to replace it cannot hold everything it does. A file that
-    /// does not say its version is left to the ordinary backup.
-    fn keep_unmigrated(&self, file: &Path) -> Result<(), FormatError> {
+    /// Keeps `file`, which holds `saved`, as `backups/<stem>-before-v<N>`
+    /// if it is of a schema older than [`LOSSY_SINCE`] and no such copy
+    /// exists yet: the save about to replace it cannot hold everything it
+    /// does. A file that does not say its version is left to the ordinary
+    /// backup. Returns the copy if this call made it.
+    fn keep_unmigrated(
+        &self,
+        file: &Path,
+        saved: Option<&[u8]>,
+    ) -> Result<Option<PathBuf>, FormatError> {
         #[derive(Deserialize)]
         struct Version {
             version: u64,
         }
-        let saved = fs::read(file).ok();
-        let saved = saved.and_then(|json| serde_json::from_slice::<Version>(&json).ok());
+        let saved = saved.and_then(|json| serde_json::from_slice::<Version>(json).ok());
         if saved.is_none_or(|v| v.version >= LOSSY_SINCE) {
-            return Ok(());
+            return Ok(None);
         }
         self.ensure_dir(self.backups_dir())?;
-        match copy_new(file, &self.unmigrated_file()) {
+        let copy = self.unmigrated_file();
+        match copy_new(file, &copy) {
+            Ok(()) => Ok(Some(copy)),
             Err(FormatError::Io { source, .. })
                 if source.kind() == std::io::ErrorKind::AlreadyExists =>
             {
-                Ok(())
+                Ok(None)
             }
-            result => result,
+            Err(e) => Err(e),
         }
     }
 
@@ -623,7 +640,7 @@ impl Bundle {
 
     /// Copies an audio file into `audio/` under a name that doesn't clash, and
     /// returns its path relative to the bundle root, for
-    /// [`crate::AudioClip::source`]. A failed copy leaves nothing behind.
+    /// [`crate::Clip::source`]. A failed copy leaves nothing behind.
     pub fn import_audio(&self, src: impl AsRef<Path>) -> Result<PathBuf, FormatError> {
         let src = src.as_ref();
         let dir = self.audio_dir_for_writing()?;
@@ -649,7 +666,7 @@ impl Bundle {
         unreachable!("some name is free")
     }
 
-    /// Resolves an [`crate::AudioClip::source`] against this bundle.
+    /// Resolves an [`crate::Clip::source`] against this bundle.
     pub fn resolve(&self, source: &Path) -> PathBuf {
         self.root.join(source)
     }

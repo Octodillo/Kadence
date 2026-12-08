@@ -712,7 +712,7 @@ fn make_save_reload_and_render_a_song() {
         "the pan moves the pluck left (R/L {balance})"
     );
     let loud = rms(&song, 4.5, 7.0);
-    assert!(loud > 0.01, "the MIDI clip plays the synth ({loud})");
+    assert!(loud > 0.01, "the notes play the synth ({loud})");
     let tail = rms(&song, 12.5, 15.5);
 
     // The plugin halves the pluck: without it, bar 1 is twice as loud.
@@ -864,7 +864,7 @@ fn make_save_reload_and_render_a_song() {
     let swapped = render(&mut doc);
     let keys_part = rms(&swapped, 4.5, 15.5);
     assert!(keys_part < 1e-4, "an empty sampler is silent ({keys_part})");
-    // Up to the MIDI clip at beat 4 nothing changes; the synth sounds
+    // Up to the first notes at beat 4 nothing changes; the synth sounds
     // right from there.
     for c in 0..2 {
         assert_eq!(

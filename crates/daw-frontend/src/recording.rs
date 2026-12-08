@@ -81,14 +81,14 @@ impl Recording {
 }
 
 /// The instrument tracks a take or live MIDI may go to when the user named
-/// none by arming or recording, best first: the current instrument (the
-/// one the Edit page shows), the selected track, the first instrument
-/// track.
+/// none by arming or recording, best first: the selected track, the
+/// current instrument (the one the Edit page shows, which is another only
+/// while the selected track is no instrument), the first instrument track.
 fn instruments_in_reach(state: &AppState) -> impl Iterator<Item = TrackId> + '_ {
     let project = state.doc.project();
     let is_instrument = |id: &TrackId| project.track(*id).is_some_and(|t| t.kind.takes_notes());
     let first = project.tracks.iter().find(|t| t.kind.takes_notes());
-    let preferred = [state.piano.track(project), state.arrange.selected_track];
+    let preferred = [state.arrange.selected_track, state.piano.track(project)];
     let preferred = preferred.into_iter().flatten().filter(is_instrument);
     preferred.chain(first.map(|t| t.id))
 }

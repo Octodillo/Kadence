@@ -806,6 +806,32 @@ fn note_edits_reach_the_player_without_a_rebuild() {
     assert!(peak(&out[74_000..]) > 1e-3, "and plays there");
 }
 
+#[test]
+fn a_muted_note_is_silent_until_it_is_unmuted() {
+    let (mut rig, track) = synth_rig();
+    let home = daw_model::NoteHome::Track(track);
+    let play = |rig: &mut Rig| {
+        rig.sync();
+        rig.session.locate(TickTime(0)).unwrap();
+        rig.session.play().unwrap();
+        let out = rig.run(4 * BEAT as usize);
+        rig.session.stop().unwrap();
+        peak(&out)
+    };
+    let set_muted = |rig: &mut Rig, muted: bool| {
+        let mut notes = rig.doc.project().notes(home).unwrap().to_vec();
+        notes[0].muted = muted;
+        rig.doc
+            .execute(daw_model::commands::EditNotes { home, notes })
+            .unwrap();
+    };
+    assert!(play(&mut rig) > 1e-3, "the note plays");
+    set_muted(&mut rig, true);
+    assert!(play(&mut rig) < 1e-4, "muted, it is silent");
+    set_muted(&mut rig, false);
+    assert!(play(&mut rig) > 1e-3, "and plays again");
+}
+
 /// Issue #178: a sampler is given its sample through its saved state, as
 /// the device panel does, with the file relative to the project. The
 /// running session picks the change up, and undo takes it back.

@@ -230,8 +230,9 @@ pub(crate) struct Built {
     /// Devices that had a track's notes before, each with the node this
     /// graph has to end the notes it holds. See `build::Builder::send_notes`.
     pub note_releases: Vec<(TrackId, DeviceId, daw_midi::release::ReleaseHandle)>,
-    /// The notes each MIDI player's sequence was last compiled from.
-    pub midi_notes: HashMap<TrackId, Vec<daw_model::Note>>,
+    /// The notes each MIDI player's sequence was last compiled from: the
+    /// track's own list, which an edit of its notes replaces.
+    pub midi_notes: HashMap<TrackId, Arc<Vec<daw_model::Note>>>,
     /// Input taps of audio tracks.
     pub taps: HashMap<TrackId, capture::TapHandle>,
     /// The files of audio tracks' clips that could not be read, as they
@@ -1354,7 +1355,8 @@ impl Session {
             let Some(handle) = built.midi.get_mut(&track.id) else {
                 continue;
             };
-            if !all && built.midi_notes.get(&track.id) == Some(&track.notes) {
+            let compiled = built.midi_notes.get(&track.id);
+            if !all && compiled.is_some_and(|notes| Arc::ptr_eq(notes, &track.notes)) {
                 continue;
             }
             let seq = daw_midi::model::compile_track(track, &self.tempo, self.sample_rate());

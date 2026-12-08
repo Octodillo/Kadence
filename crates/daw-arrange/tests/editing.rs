@@ -396,7 +396,12 @@ fn big_project_scene_is_cheap() {
             for k in 0..16 {
                 let start = TickTime(j * BAR + k * BEAT / 4);
                 let key = 60 + (k % 12) as u8;
-                t.notes.push(Note::new(start, TickTime(BEAT / 4), key, 0.7));
+                std::sync::Arc::make_mut(&mut t.notes).push(Note::new(
+                    start,
+                    TickTime(BEAT / 4),
+                    key,
+                    0.7,
+                ));
             }
         }
         doc.execute(AddTrack::new(i, t)).unwrap();
@@ -680,6 +685,19 @@ fn a_tap_beside_a_clip_that_slides_a_little_trims_nothing() {
 /// An instrument's row shows its notes along the whole song: one small
 /// rectangle a note, inside the row, the muted ones fainter, and none for
 /// what is outside the view.
+#[test]
+fn zoom_to_fit_takes_in_the_notes() {
+    let mut r = Rig::new();
+    let home = daw_model::NoteHome::Track(r.tracks[2]);
+    let notes = vec![Note::new(TickTime(200 * BAR), TickTime(BEAT), 60, 0.8)];
+    r.doc
+        .execute(daw_model::commands::AddNotes { home, notes })
+        .unwrap();
+    r.arrange.zoom_to_fit(r.doc.project());
+    let end = r.arrange.view.tick_to_x(r.doc.project().content_end());
+    assert!(end <= r.arrange.width, "the last note is in view ({end})");
+}
+
 #[test]
 fn an_instrument_row_pictures_its_notes() {
     let mut r = Rig::new();
