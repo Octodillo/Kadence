@@ -3,8 +3,6 @@
 use daw_arrange::scene::Align;
 use daw_arrange::snap::{MIN_LINE_SPACING, adaptive_grid};
 use daw_arrange::{Env, Prim, Rect, Scene};
-use daw_core::time::TickTime;
-use daw_midi::EditNote;
 use daw_midi::grid::{LineKind, Meter};
 use daw_model::Project;
 
@@ -21,9 +19,8 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let n = pr.notes_rect();
     let vel = pr.velocity_rect();
     let line = pal.background.mix(pal.text, 0.15);
-    let clip = pr.clip(project);
-    let clip_start = clip.map_or(TickTime(0), |(c, _)| c.start);
-    let v = pr.grid_view(clip_start);
+    let layers = pr.layers(project);
+    let v = pr.grid_view();
     let meter = pr.meter(project);
 
     // Key rows: black keys darker, a stronger line under each C.
@@ -40,10 +37,10 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         }
     }
 
-    // Outside the clip is dimmed.
-    if let Some((c, _)) = clip {
-        let x0 = n.x + pr.view.tick_to_x(c.start);
-        let x1 = n.x + pr.view.tick_to_x(TickTime(c.start.0 + c.length.0));
+    // Where new notes cannot go is dimmed.
+    if let Some(l) = pr.current(project) {
+        let x0 = n.x + pr.view.tick_to_x(l.origin);
+        let x1 = n.x + pr.view.tick_to_x(l.end());
         let shade = pal.text.with_alpha(0.06);
         s.rect(Rect::new(n.x, n.y, (x0 - n.x).max(0.0), n.h), shade);
         s.rect(
@@ -56,10 +53,11 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let range = pr.view.visible(n.w);
     pr.draw_grid_lines(&mut s, &meter, n.y, vel.bottom());
 
-    // Notes, selected ones in the highlight colour. Velocity sets opacity.
-    if let Some((_, m)) = clip {
-        for note in &m.notes {
-            let d = note.data();
+    // Notes, layer over layer, selected ones in the highlight colour.
+    // Velocity sets opacity.
+    for l in &layers {
+        for note in l.notes {
+            let d = l.in_song(note);
             if !rows.contains(&d.key) {
                 continue;
             }
@@ -134,11 +132,14 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     // Velocity lane.
     s.rect(vel, pal.alternate_background);
     s.hline(vel.y + 0.5, 0.0, w, line, 1.0);
-    if let Some((_, m)) = clip {
+    if !layers.is_empty() {
         let (top, lane) = pr.velocity_lane();
         s.push(Prim::PushClip(vel));
-        for note in &m.notes {
-            let d = note.data();
+        for (l, note) in layers
+            .iter()
+            .flat_map(|l| l.notes.iter().map(move |n| (l, n)))
+        {
+            let d = l.in_song(note);
             let x = n.x + v.note_rect(&d).x;
             if x < n.x - 4.0 || x > n.right() + 4.0 {
                 continue;
@@ -273,11 +274,5 @@ impl PianoRoll {
             let x = n.x + self.view.tick_to_x(l.tick).round() + 0.5;
             s.vline(x, top, bottom, color(kind), 1.0);
         }
-    }
-
-    /// Keys with a visible row, lowest first.
-    pub fn visible_keys(&self) -> std::ops::RangeInclusive<u8> {
-        let v = self.grid_view(TickTime(0));
-        v.visible_keys(self.notes_rect().h)
     }
 }

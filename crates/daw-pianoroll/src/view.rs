@@ -9,8 +9,9 @@
 //! notes sit exactly on the lines drawn for their ticks. Keys run from 127
 //! at the top to 0 at the bottom.
 //!
-//! Note times are relative to the clip start, as in the model. The view
-//! works in timeline ticks, and `clip_start` maps between the two.
+//! The view works in song ticks: the notes it is asked about are given at
+//! their song positions (see [`layer`](crate::layer) for how stored notes
+//! get there).
 
 use daw_arrange::{Rect, TimelineView};
 use daw_core::time::{PPQ, TickTime};
@@ -27,8 +28,6 @@ pub struct PianoRollView {
     pub scroll_y: f64,
     /// Height of one key row.
     pub key_height: f64,
-    /// Where the edited clip starts on the timeline.
-    pub clip_start: TickTime,
 }
 
 /// Which part of a note the pointer is over.
@@ -48,11 +47,6 @@ pub struct Hit {
 }
 
 impl PianoRollView {
-    /// Clip-relative tick under `x`.
-    pub fn x_to_clip_tick(&self, x: f64) -> TickTime {
-        TickTime(self.time.x_to_tick(x).0 - self.clip_start.0)
-    }
-
     /// Top of `key`'s row.
     pub fn key_to_y(&self, key: u8) -> f64 {
         (127 - key.min(127)) as f64 * self.key_height - self.scroll_y
@@ -67,7 +61,7 @@ impl PianoRollView {
     /// Where a note is drawn.
     pub fn note_rect(&self, n: &NoteData) -> Rect {
         Rect::new(
-            self.time.tick_to_x(TickTime(self.clip_start.0 + n.start.0)),
+            self.time.tick_to_x(n.start),
             self.key_to_y(n.key),
             n.length.0 as f64 * self.time.px_per_tick(),
             self.key_height,
@@ -82,9 +76,13 @@ impl PianoRollView {
     /// The note under the pointer, and which part of it. Later notes are
     /// drawn on top, so they win. Edge zones are `edge_px` wide, but never
     /// more than a third of a short note.
-    pub fn hit_test<N: EditNote>(&self, notes: &[N], x: f64, y: f64, edge_px: f64) -> Option<Hit> {
-        notes.iter().enumerate().rev().find_map(|(index, n)| {
-            let r = self.note_rect(&n.data());
+    pub fn hit_test<I>(&self, notes: I, x: f64, y: f64, edge_px: f64) -> Option<Hit>
+    where
+        I: IntoIterator<Item = NoteData>,
+        I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+    {
+        notes.into_iter().enumerate().rev().find_map(|(index, n)| {
+            let r = self.note_rect(&n);
             if !r.contains(x, y) {
                 return None;
             }
@@ -101,28 +99,32 @@ impl PianoRollView {
     }
 
     /// Indices of the notes a rubber band touches.
-    pub fn notes_in_rect<N: EditNote>(&self, notes: &[N], band: &Rect) -> Vec<usize> {
+    pub fn notes_in_rect(
+        &self,
+        notes: impl IntoIterator<Item = NoteData>,
+        band: &Rect,
+    ) -> Vec<usize> {
         notes
-            .iter()
+            .into_iter()
             .enumerate()
-            .filter(|(_, n)| self.note_rect(&n.data()).intersects(band))
+            .filter(|(_, n)| self.note_rect(n).intersects(band))
             .map(|(i, _)| i)
             .collect()
     }
 
-    /// The note a click with the draw tool makes: on the clicked key,
-    /// starting at the grid line at or before the pointer, `length` long
-    /// (one grid step when `None`). `None` for a click before the clip
-    /// start, where a clip has no notes.
+    /// The note a double-click makes in a home, timed as the home's notes
+    /// are: on the key at `y`, starting at the grid line at or before `at`
+    /// (the pointer's time in the home), `length` long (one grid step when
+    /// `None`). `None` before the home's start, where it has no notes.
     pub fn new_note(
         &self,
-        x: f64,
+        at: TickTime,
         y: f64,
         snap: Option<&Snap>,
         length: Option<i64>,
         velocity: f64,
     ) -> Option<NoteData> {
-        let t = self.x_to_clip_tick(x);
+        let t = at;
         if t.0 < 0 {
             return None;
         }
@@ -285,16 +287,16 @@ impl VelocityLane {
 
     /// The stem nearest to `x`, within `tolerance_px`. Among stems at the
     /// same x (a chord), the last drawn wins.
-    pub fn hit_test<N: EditNote>(
+    pub fn hit_test(
         &self,
         view: &PianoRollView,
-        notes: &[N],
+        notes: impl IntoIterator<Item = NoteData>,
         x: f64,
         tolerance_px: f64,
     ) -> Option<usize> {
         let mut best: Option<(usize, f64)> = None;
-        for (i, n) in notes.iter().enumerate() {
-            let sx = view.note_rect(&n.data()).x;
+        for (i, n) in notes.into_iter().enumerate() {
+            let sx = view.note_rect(&n).x;
             let d = (sx - x).abs();
             if d <= tolerance_px && best.is_none_or(|(_, bd)| d <= bd) {
                 best = Some((i, d));
@@ -349,15 +351,12 @@ mod tests {
             },
             scroll_y: 0.0,
             key_height: 10.0,
-            clip_start: TickTime(Q),
         }
     }
 
     #[test]
     fn coordinates_round_trip() {
         let v = view();
-        assert_eq!(v.x_to_clip_tick(96.5), TickTime(5));
-        assert_eq!(v.x_to_clip_tick(95.5), TickTime(-5));
         assert_eq!(v.key_to_y(127), 0.0);
         assert_eq!(v.key_to_y(60), 670.0);
         assert_eq!(v.y_to_key(675.0), 60);
@@ -366,7 +365,7 @@ mod tests {
         for key in 0..=127u8 {
             assert_eq!(v.y_to_key(v.key_to_y(key) + 1.0), key);
         }
-        let r = v.note_rect(&NoteData::new(Q, Q / 2, 60, 1.0));
+        let r = v.note_rect(&NoteData::new(2 * Q, Q / 2, 60, 1.0));
         assert_eq!(r, Rect::new(192.0, 670.0, 48.0, 10.0));
         assert_eq!(v.visible_keys(100.0), 117..=127);
     }
@@ -374,40 +373,40 @@ mod tests {
     #[test]
     fn hit_test_parts_and_order() {
         let v = view();
-        // Clip-relative: both notes start at the clip start, x = 96.
+        // Both notes start on beat 2, x = 96.
         let notes = [
-            NoteData::new(0, Q, 60, 1.0),
-            NoteData::new(0, Q / 4, 60, 1.0),
+            NoteData::new(Q, Q, 60, 1.0),
+            NoteData::new(Q, Q / 4, 60, 1.0),
         ];
         // The short note (drawn last) is on top.
         assert_eq!(
-            v.hit_test(&notes, 108.0, 675.0, 5.0),
+            v.hit_test(notes, 108.0, 675.0, 5.0),
             Some(Hit {
                 index: 1,
                 part: NotePart::Body
             })
         );
         assert_eq!(
-            v.hit_test(&notes, 97.0, 675.0, 5.0).unwrap().part,
+            v.hit_test(notes, 97.0, 675.0, 5.0).unwrap().part,
             NotePart::Start
         );
         assert_eq!(
-            v.hit_test(&notes, 190.0, 675.0, 5.0),
+            v.hit_test(notes, 190.0, 675.0, 5.0),
             Some(Hit {
                 index: 0,
                 part: NotePart::End
             })
         );
         assert_eq!(
-            v.hit_test(&notes, 150.0, 675.0, 5.0),
+            v.hit_test(notes, 150.0, 675.0, 5.0),
             Some(Hit {
                 index: 0,
                 part: NotePart::Body
             })
         );
-        assert_eq!(v.hit_test(&notes, 150.0, 665.0, 5.0), None);
+        assert_eq!(v.hit_test(notes, 150.0, 665.0, 5.0), None);
         let band = Rect::spanning(200.0, 600.0, 150.0, 700.0);
-        assert_eq!(v.notes_in_rect(&notes, &band), [0]);
+        assert_eq!(v.notes_in_rect(notes, &band), [0]);
     }
 
     #[test]
@@ -415,7 +414,7 @@ mod tests {
         let v = view();
         let grid = Grid::note(16);
         let meter = Meter::default();
-        let snap = Snap::new(&grid, &meter, v.clip_start);
+        let snap = Snap::new(&grid, &meter, TickTime(Q));
         let sel = [
             NoteData::new(10, 100, 60, 1.0),
             NoteData::new(300, 100, 64, 1.0),
@@ -467,21 +466,19 @@ mod tests {
         let v = view();
         let grid = Grid::note(8);
         let meter = Meter::default();
-        let snap = Snap::new(&grid, &meter, v.clip_start);
-        let n = v.new_note(96.0 + 60.0, 675.0, Some(&snap), None, 0.7);
+        // A home that starts on beat 2.
+        let snap = Snap::new(&grid, &meter, TickTime(Q));
+        let n = v.new_note(TickTime(600), 675.0, Some(&snap), None, 0.7);
         let n = n.unwrap();
         assert_eq!((n.start.0, n.length.0, n.key), (Q / 2, Q / 2, 60));
-        // Left of the clip start there is no note to make.
-        assert_eq!(v.new_note(10.0, 675.0, Some(&snap), Some(10), 0.7), None);
-        assert_eq!(v.new_note(95.0, 675.0, None, None, 0.7), None);
-        // In a clip that starts off the grid, a click before its first
-        // grid line makes a note at the clip start.
-        let off_grid = PianoRollView {
-            clip_start: TickTime(Q + 100),
-            ..v
-        };
-        let snap = Snap::new(&grid, &meter, off_grid.clip_start);
-        let n = off_grid.new_note(96.0 + 15.0, 675.0, Some(&snap), None, 0.7);
+        // Before the home's start there is no note to make.
+        let before = TickTime(-860);
+        assert_eq!(v.new_note(before, 675.0, Some(&snap), Some(10), 0.7), None);
+        assert_eq!(v.new_note(TickTime(-10), 675.0, None, None, 0.7), None);
+        // In a home that starts off the grid, a click before its first
+        // grid line makes a note at its start.
+        let snap = Snap::new(&grid, &meter, TickTime(Q + 100));
+        let n = v.new_note(TickTime(50), 675.0, Some(&snap), None, 0.7);
         assert_eq!(n.unwrap().start.0, 0);
     }
 
@@ -492,12 +489,12 @@ mod tests {
         assert_eq!(lane.velocity_to_y(1.0), 0.0);
         assert_eq!(lane.y_to_velocity(75.0), 0.25);
         let mut notes = [
-            NoteData::new(0, 10, 60, 0.5),
             NoteData::new(Q, 10, 60, 0.5),
             NoteData::new(2 * Q, 10, 60, 0.5),
+            NoteData::new(3 * Q, 10, 60, 0.5),
         ];
-        assert_eq!(lane.hit_test(&v, &notes, 190.0, 4.0), Some(1));
-        assert_eq!(lane.hit_test(&v, &notes, 150.0, 4.0), None);
+        assert_eq!(lane.hit_test(&v, notes, 190.0, 4.0), Some(1));
+        assert_eq!(lane.hit_test(&v, notes, 150.0, 4.0), None);
         let changed = lane.draw_line(&v, &mut notes, (96.0, 100.0), (288.0, 0.0));
         assert_eq!(changed, [0, 1, 2]);
         let vel: Vec<f64> = notes.iter().map(|n| n.velocity).collect();
