@@ -752,12 +752,13 @@ mod tests {
     fn edits_reach_the_engine_and_keep_clips_in_ticks() {
         let mut s = state();
         let mut doc = Document::new(Project::new("t"));
-        let mut track = Track::new(TrackKind::Instrument, "keys");
+        let mut track = Track::new(TrackKind::Audio, "take");
         track.clips.push(std::sync::Arc::new(daw_model::Clip::new(
             "c",
             TickTime(4 * PPQ),
             TickTime(PPQ),
-            daw_model::ClipContent::Midi(Default::default()),
+            "c.wav",
+            daw_core::time::SampleTime(0),
         )));
         doc.execute(daw_model::commands::AddTrack::new(0, track))
             .unwrap();

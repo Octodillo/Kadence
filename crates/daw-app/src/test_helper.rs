@@ -265,7 +265,8 @@ fn files_test() -> Result<std::path::PathBuf, String> {
             name,
             TickTime(start),
             TickTime(daw_core::time::PPQ),
-            source, SampleTime(0),
+            source,
+            SampleTime(0),
         ))
     };
     let mut t = Track::new(TrackKind::Audio, "Drums");

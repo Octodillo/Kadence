@@ -55,7 +55,7 @@ impl Rig {
         pr.snap = Snap::Fixed(Grid::note(16));
         pr.resize(800.0, 600.0);
         pr.open(doc.project(), tid, TickTime(Q));
-        pr.sync(doc.project());
+        pr.sync(doc.project(), None);
         Self {
             doc,
             pr,
@@ -302,7 +302,7 @@ fn selected_points_come_before_the_notes() {
     r.pr.lanes_shown = true;
     // Undoing what was done on the lane leaves it the paste target.
     r.doc.undo().unwrap();
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
     assert_eq!(
         r.pr.can_paste(r.doc.project(), &clipboard, TickTime(0)),
         Ok(())

@@ -85,8 +85,8 @@ pub enum Area {
 #[derive(Clone, Debug)]
 pub struct PianoRoll {
     /// The current instrument: the instrument track whose notes show and
-    /// that takes new notes. [`sync`](Self::sync) moves it to another
-    /// when it is gone.
+    /// that takes new notes. [`sync`](Self::sync) has it follow the track
+    /// selected in the app and moves it to another when it is gone.
     pub instrument: Option<TrackId>,
     pub view: TimelineView,
     /// Pixels from the top of key 127's row to the top of the note grid.
@@ -262,13 +262,17 @@ impl PianoRoll {
         self.snap.grid(self.view.px_per_tick())
     }
 
-    /// Brings the state in line with `project`: when the current
-    /// instrument is gone (or there was none) the first instrument track
-    /// takes its place; selected IDs whose notes are gone (after an undo, a
-    /// glue or a deleted track) and points whose lane changed are dropped;
-    /// and the lane rows are counted. The front end calls it before reading
-    /// the selection or the layout.
-    pub fn sync(&mut self, project: &Project) {
+    /// Brings the state in line with `project` and the track selected in
+    /// the app: a `selected` instrument track becomes the current one, and
+    /// when the current one is gone (or there was none) the first
+    /// instrument track takes its place; selected IDs whose notes are gone
+    /// (after an undo, a glue or a deleted track) and points whose lane
+    /// changed are dropped; and the lane rows are counted. The front end
+    /// calls it before reading the selection or the layout.
+    pub fn sync(&mut self, project: &Project, selected: Option<TrackId>) {
+        if let Some(track) = selected {
+            self.show(project, track);
+        }
         if self.instrument_track(project).is_none() {
             let first = project.tracks.iter().find(|t| t.kind.takes_notes());
             self.instrument = None;

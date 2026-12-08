@@ -45,7 +45,7 @@ impl Rig {
         pr.snap = Snap::Off;
         pr.resize(800.0, 600.0);
         pr.open(doc.project(), tid, TickTime(0));
-        pr.sync(doc.project());
+        pr.sync(doc.project(), None);
         pr.view.scroll_x = 0.0;
         Self {
             doc,
@@ -163,7 +163,7 @@ fn hiding_the_lanes_drops_their_point_selection() {
     let (x, y) = r.at(Q, 0.0);
     r.click(x, y);
     r.pr.lanes_shown = false;
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
     assert!(!r.pr.lanes.points_selected(r.doc.project()));
     r.pr.delete_selection(&mut r.doc);
     assert_eq!(r.points().len(), 1);
@@ -330,7 +330,7 @@ fn lanes_of_an_undescribed_parameter_are_read_only() {
     let catalog = std::sync::Arc::new(Unloadable::default());
     catalog.set_known(true);
     r.pr.params = Some(catalog.clone());
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
 
     // While known: two points, the first selected.
     let (x2, y2) = r.at(2 * Q, 0.25);

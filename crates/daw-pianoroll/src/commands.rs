@@ -35,7 +35,7 @@ impl PianoRoll {
                     Ok(_) => outcome_document(),
                     Err(e) => Outcome::refused(Refusal::Edit(e)),
                 };
-                self.sync(doc.project());
+                self.sync(doc.project(), None);
                 out
             }
         }

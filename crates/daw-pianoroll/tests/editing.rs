@@ -698,7 +698,7 @@ fn a_deleted_instrument_gives_way_to_the_next_one() {
     let other_id = other.id;
     r.doc.execute(AddTrack::new(1, other)).unwrap();
     r.doc.execute(RemoveTrack::new(r.track)).unwrap();
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
     assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
     assert_eq!(
         r.pr.instrument_name(r.doc.project()).as_deref(),
@@ -708,7 +708,7 @@ fn a_deleted_instrument_gives_way_to_the_next_one() {
 
     // With no instrument left there is nothing to edit, and nothing breaks.
     r.doc.execute(RemoveTrack::new(other_id)).unwrap();
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
     assert_eq!(r.pr.track(r.doc.project()), None);
     assert!(r.pr.notes(r.doc.project()).is_empty());
     let (x, y) = (r.x(Q), r.y(60));
@@ -718,7 +718,7 @@ fn a_deleted_instrument_gives_way_to_the_next_one() {
 
     // Undo brings the instrument back, and the roll takes it up again.
     r.doc.undo().unwrap();
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
     assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
 }
 
@@ -744,6 +744,15 @@ fn showing_another_instrument_keeps_the_view_and_drops_the_selection() {
     // A track without notes cannot be shown.
     r.pr.show(r.doc.project(), audio_id);
     assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
+
+    // The roll follows the track selected in the app while that is an
+    // instrument, and stays where it is while it is not.
+    r.pr.sync(r.doc.project(), Some(r.track));
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
+    r.pr.sync(r.doc.project(), Some(audio_id));
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
+    r.pr.sync(r.doc.project(), None);
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
 }
 
 #[test]
@@ -768,7 +777,7 @@ fn undo_then_delete_ignores_notes_that_are_gone() {
     let out = r.pr.delete_selection(&mut r.doc);
     assert!(out.error.is_none(), "{:?}", out.error);
     assert_eq!(r.notes().len(), 1);
-    r.pr.sync(r.doc.project());
+    r.pr.sync(r.doc.project(), None);
     assert!(r.pr.selection.is_empty());
 }
 

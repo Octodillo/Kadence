@@ -42,9 +42,8 @@ use daw_model::commands::{
     AddClip, AddNotes, ClipField, RemoveDevice, RemoveSend, SetClip, SetTempo,
 };
 use daw_model::{
-    AudioClip, AutomationPoint, AutomationTarget, Clip, ClipContent, DeviceId, DeviceSource,
-    Document, Fade, FadeShape, LaneId, MeterPoint, MidiClip, Note, Project, SendId, TempoData,
-    TempoPoint, Track, TrackId, TrackKind,
+    AutomationPoint, AutomationTarget, Clip, DeviceId, DeviceSource, Document, Fade, FadeShape,
+    LaneId, MeterPoint, Note, Project, SendId, TempoData, TempoPoint, Track, TrackId, TrackKind,
 };
 use daw_plugin_host::{HostLauncher, SandboxConfig};
 use daw_session::export::{
@@ -62,8 +61,8 @@ const BPM: f64 = 100.0;
 const BEAT: usize = (RATE * 60.0 / BPM) as usize;
 /// Undo steps [`make_song`] makes. A drag in the device panel is one; a
 /// lane is one to add, one per point, and one for the first point's shape.
-const EDITS: usize = 23;
-/// The song's clips end after three bars of 4/4.
+const EDITS: usize = 22;
+/// The song ends with its last notes, after three bars of 4/4.
 const SONG_END_BEATS: usize = 12;
 /// The export's tail, a fourth bar for the second chord's reverb to ring
 /// on.
@@ -186,12 +185,7 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
     let pluck = add_track(&mut doc, 0, TrackKind::Audio, "Pluck");
     let stored = doc.bundle().unwrap().import_audio(source).unwrap();
     assert!(stored.is_relative(), "{}", stored.display());
-    let clip = Clip::new(
-        "Pluck",
-        TickTime(0),
-        beats(4.0),
-        stored, SampleTime(0),
-    );
+    let clip = Clip::new("Pluck", TickTime(0), beats(4.0), stored, SampleTime(0));
     let clip_id = clip.id;
     doc.execute(AddClip::new(pluck, clip)).unwrap();
     doc.seal();
@@ -256,7 +250,7 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
         .set(&mut doc, None, strip(pluck), Control::Pan, -0.2)
         .unwrap();
 
-    // An instrument track, which starts with the synth, playing a MIDI clip.
+    // An instrument track, which starts with the synth, playing chords from beat 4.
     let keys = add_track(&mut doc, 1, TrackKind::Instrument, "Keys");
     doc.seal();
     let t = doc.project().track(keys).unwrap();
@@ -265,22 +259,15 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
         Some(&builtin_source(instrument::DEFAULT_INSTRUMENT)),
         "a new instrument track has the synth"
     );
-    let midi = Clip::new(
-        "Chords",
-        beats(4.0),
-        beats(8.0),
-        ClipContent::Midi(MidiClip::default()),
-    );
-    let midi_id = midi.id;
-    doc.execute(AddClip::new(keys, midi)).unwrap();
-    doc.seal();
     // The same C major chord in each bar, so the two can be compared.
     let notes = [0.0, 4.0]
         .into_iter()
-        .flat_map(|start| [60, 64, 67].map(|key| Note::new(beats(start), beats(3.5), key, 0.8)))
+        .flat_map(|start| {
+            [60, 64, 67].map(|key| Note::new(beats(4.0 + start), beats(4.0), key, 0.8))
+        })
         .collect();
     doc.execute(AddNotes {
-        home: daw_model::NoteHome::Clip(midi_id),
+        home: daw_model::NoteHome::Track(keys),
         notes,
     })
     .unwrap();
@@ -471,7 +458,7 @@ fn render_settings(doc: &Document) -> RenderSettings {
     assert_eq!(
         end,
         beats(SONG_END_BEATS as f64),
-        "the song ends with its last clip"
+        "the song ends with its last notes"
     );
     RenderSettings {
         start: TickTime(0),
@@ -891,10 +878,9 @@ fn make_save_reload_and_render_a_song() {
             "the keys start at beat 4"
         );
     }
-    let pluck_source = match &doc.project().track(pluck_track).unwrap().clips[0].content {
-        ClipContent::Audio(a) => a.source.clone(),
-        _ => unreachable!("the pluck track plays audio"),
-    };
+    let pluck_source = doc.project().track(pluck_track).unwrap().clips[0]
+        .source
+        .clone();
     panel.open(doc.project().track(keys).unwrap().devices[0].id);
     panel.load_sample(&mut doc, &pluck_source).unwrap();
     let sampled = render(&mut doc);

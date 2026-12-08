@@ -6,8 +6,8 @@ use std::sync::Arc;
 use daw_core::time::{PPQ, SampleTime, TickTime};
 use daw_media::{AudioData, WavFormat, write_wav};
 use daw_model::{
-    AudioClip, AutomationLane, AutomationPoint, AutomationTarget, Clip, ClipContent, Color, Device,
-    DeviceSource, Document, Fade, FadeShape, MidiClip, Note, Project, Send, Track, TrackKind,
+    AutomationLane, AutomationPoint, AutomationTarget, Clip, Color, Device, DeviceSource, Document,
+    Fade, FadeShape, Note, Project, Send, Track, TrackKind,
 };
 
 const RATE: u32 = 48_000;
@@ -50,7 +50,8 @@ pub fn build() -> Result<Document, String> {
             name,
             TickTime(start * BAR),
             TickTime(bars * BAR),
-            format!("audio/{file}"), SampleTime(offset),
+            format!("audio/{file}"),
+            SampleTime(offset),
         ))
     };
     let mut drums = Track::new(TrackKind::Audio, "Bass");
@@ -77,11 +78,10 @@ pub fn build() -> Result<Document, String> {
     leads.color = Some(Color(0xf6, 0x74, 0x00));
     // Faded and quieter, in view, so the screenshots show fades and clip gain.
     let mut lead = audio_clip("Lead", "lead.wav", 2, 2, 0);
-    if let ClipContent::Audio(a) = &mut Arc::make_mut(&mut lead).content {
-        a.gain_db = -4.0;
-        a.fade_in = Fade::new(TickTime(BAR / 2), FadeShape::EqualPower);
-        a.fade_out = Fade::new(TickTime(BAR), FadeShape::SCurve);
-    }
+    let faded = Arc::make_mut(&mut lead);
+    faded.gain_db = -4.0;
+    faded.fade_in = Fade::new(TickTime(BAR / 2), FadeShape::EqualPower);
+    faded.fade_out = Fade::new(TickTime(BAR), FadeShape::SCurve);
     leads.clips = vec![lead, audio_clip("Lead take 2", "lead.wav", 6, 2, 12_000)];
     let mut keys = Track::new(TrackKind::Instrument, "Keys");
     keys.color = Some(Color(0x9b, 0x59, 0xb6));
@@ -98,24 +98,14 @@ pub fn build() -> Result<Document, String> {
         AutomationPoint::new(TickTime(6 * BAR), -0.6),
     ];
     keys.automation.push(pan);
-    let mut m = MidiClip::default();
-    for (i, key) in [60u8, 64, 67, 72, 67, 64, 62, 65, 69, 74, 69, 65]
-        .into_iter()
-        .enumerate()
-    {
-        m.notes.push(Note::new(
-            TickTime(i as i64 * PPQ / 2),
-            TickTime(PPQ / 2),
-            key,
-            0.8,
-        ));
-    }
-    keys.clips = vec![Arc::new(Clip::new(
-        "Chords",
-        TickTime(4 * BAR),
-        TickTime(2 * BAR),
-        ClipContent::Midi(m),
-    ))];
+    // Eighth notes from bar 5.
+    let melody = [60u8, 64, 67, 72, 67, 64, 62, 65, 69, 74, 69, 65];
+    keys.notes = (melody.into_iter().enumerate())
+        .map(|(i, key)| {
+            let start = TickTime(4 * BAR + i as i64 * PPQ / 2);
+            Note::new(start, TickTime(PPQ / 2), key, 0.8)
+        })
+        .collect();
     let mut reverb = Track::new(TrackKind::Bus, "Reverb");
     reverb.devices.push(Device::new(
         "Reverb",
@@ -163,7 +153,8 @@ pub fn stress(tracks: usize, clips: usize, lanes: bool) -> Result<Document, Stri
                         format!("Clip {}", c + 1),
                         start,
                         TickTime(PPQ),
-                        "audio/tone.wav", SampleTime(0),
+                        "audio/tone.wav",
+                        SampleTime(0),
                     ))
                 })
                 .collect();
