@@ -141,7 +141,7 @@ impl Clipboard {
         for n in &mut notes {
             n.start.0 -= first;
         }
-        notes.sort_by_key(crate::MidiClip::sort_key);
+        crate::notes::sort(&mut notes);
         Some(Self(Content::Notes(notes)))
     }
 

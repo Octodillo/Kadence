@@ -279,7 +279,7 @@ fn failed_note_edit_does_not_copy_shared_clip() {
     );
     assert!(
         doc.execute(EditNotes {
-            clip: clip_id,
+            home: clip_id.into(),
             notes: vec![stale],
         })
         .is_err()

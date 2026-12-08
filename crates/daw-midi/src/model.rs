@@ -1,6 +1,6 @@
 //! Glue between the editing code and the project model.
 //!
-//! The piano roll edits copies of a clip's notes with the [`crate::edit`]
+//! The piano roll edits copies of a home's notes with the [`crate::edit`]
 //! operations, then turns the result into one undoable command with
 //! [`NoteEdit`]. Everything here runs off the audio thread.
 
@@ -9,12 +9,12 @@ use std::collections::{HashMap, HashSet};
 
 use daw_core::time::{SegmentTempoMap, TempoMap, TickTime, Timeline};
 use daw_model::commands::{AddNotes, Batch, EditNotes, RemoveNotes};
-use daw_model::{ClipContent, ClipId, Command, MidiClip, Note, NoteUid, Project, TempoData, Track};
+use daw_model::{Command, Note, NoteHome, NoteUid, TempoData, Track};
 
 use crate::edit;
 use crate::grid::{Meter, MeterPoint};
 use crate::note::{EditNote, NoteData};
-use crate::sequence::{ClipNotes, Sequence, compile, uid_from_u128};
+use crate::sequence::{Sequence, compile, uid_from_u128};
 
 impl EditNote for Note {
     fn data(&self) -> NoteData {
@@ -80,32 +80,15 @@ pub fn tempo_map(tempo: &TempoData) -> SegmentTempoMap {
     map
 }
 
-/// The notes of a MIDI clip in `project`, if `clip` is one.
-pub fn midi_clip(project: &Project, clip: ClipId) -> Option<&MidiClip> {
-    match &project.clip(clip)?.content {
-        ClipContent::Midi(m) => Some(m),
-        ClipContent::Audio(_) => None,
-    }
-}
-
-/// Compiles a track's unmuted MIDI clips for its player.
+/// Compiles the notes a track plays for its player.
 pub fn compile_track(track: &Track, tempo: &dyn TempoMap, sample_rate: f64) -> Sequence {
-    let clips = track
-        .clips
-        .iter()
-        .filter(|c| !c.muted)
-        .filter_map(|c| match &c.content {
-            ClipContent::Midi(m) => Some(ClipNotes {
-                start: c.start,
-                length: c.length,
-                notes: m.notes.iter().map(|n| (note_uid(n.id), n.data())),
-            }),
-            ClipContent::Audio(_) => None,
-        });
-    compile(clips, tempo, sample_rate)
+    let heard = track
+        .heard_notes()
+        .map(|h| (note_uid(h.note.id), h.note.data()));
+    compile(heard, tempo, sample_rate)
 }
 
-/// Collects removals, edits and additions to one clip's notes and builds
+/// Collects removals, edits and additions to one home's notes and builds
 /// the single undoable command for them.
 ///
 /// The command is a [`Batch`] with the given label, so it never merges
@@ -114,7 +97,7 @@ pub fn compile_track(track: &Track, tempo: &dyn TempoMap, sample_rate: f64) -> S
 /// the same drag, so the whole drag undoes in one step.
 #[derive(Debug)]
 pub struct NoteEdit {
-    clip: ClipId,
+    home: NoteHome,
     label: String,
     remove: Vec<NoteUid>,
     edit: Vec<Note>,
@@ -126,9 +109,9 @@ pub struct NoteEdit {
 }
 
 impl NoteEdit {
-    pub fn new(clip: ClipId, label: impl Into<String>) -> Self {
+    pub fn new(home: impl Into<NoteHome>, label: impl Into<String>) -> Self {
         Self {
-            clip,
+            home: home.into(),
             label: label.into(),
             remove: Vec::new(),
             edit: Vec::new(),
@@ -202,17 +185,17 @@ impl NoteEdit {
         self.edit.retain(|n| removed.binary_search(&n.id).is_err());
         let mut parts: Vec<Box<dyn Command>> = Vec::new();
         if !self.remove.is_empty() {
-            parts.push(Box::new(RemoveNotes::new(self.clip, self.remove)));
+            parts.push(Box::new(RemoveNotes::new(self.home, self.remove)));
         }
         if !self.edit.is_empty() {
             parts.push(Box::new(EditNotes {
-                clip: self.clip,
+                home: self.home,
                 notes: self.edit,
             }));
         }
         if !self.add.is_empty() {
             parts.push(Box::new(AddNotes {
-                clip: self.clip,
+                home: self.home,
                 notes: self.add,
             }));
         }
@@ -231,11 +214,11 @@ fn is_edit(c: &dyn Command) -> bool {
     c.downcast_ref::<EditNotes>().is_some()
 }
 
-/// Copies of the notes in `clip` whose IDs are in `selected`, in clip
-/// order.
-pub fn selected_notes(clip: &MidiClip, selected: &[NoteUid]) -> Vec<Note> {
+/// Copies of the `notes` whose IDs are in `selected`, in the order given
+/// (a home's notes come sorted).
+pub fn selected_notes(notes: &[Note], selected: &[NoteUid]) -> Vec<Note> {
     let selected: HashSet<NoteUid> = selected.iter().copied().collect();
-    clip.notes
+    notes
         .iter()
         .filter(|n| selected.contains(&n.id))
         .cloned()
@@ -245,35 +228,36 @@ pub fn selected_notes(clip: &MidiClip, selected: &[NoteUid]) -> Vec<Note> {
 /// Runs an in-place edit (quantize, transpose, velocity and so on) on the
 /// selected notes and returns the command, or `None` if nothing changed.
 pub fn edit_selection(
-    clip_id: ClipId,
-    clip: &MidiClip,
+    home: NoteHome,
+    notes: &[Note],
     selected: &[NoteUid],
     label: &str,
     op: impl FnOnce(&mut [Note]),
 ) -> Option<Box<dyn Command>> {
-    let before = selected_notes(clip, selected);
+    let before = selected_notes(notes, selected);
     let mut after = before.clone();
     op(&mut after);
-    NoteEdit::new(clip_id, label)
+    NoteEdit::new(home, label)
         .changed(&before, &after)
         .into_command()
 }
 
 /// Deletes the selected notes.
-pub fn delete_selection(clip_id: ClipId, selected: &[NoteUid]) -> Option<Box<dyn Command>> {
-    NoteEdit::new(clip_id, "Delete Notes")
+pub fn delete_selection(home: NoteHome, selected: &[NoteUid]) -> Option<Box<dyn Command>> {
+    NoteEdit::new(home, "Delete Notes")
         .remove_notes(selected.iter().copied())
         .into_command()
 }
 
-/// Splits every selected note that `at` (clip-relative) falls inside.
+/// Splits every selected note that `at` (counted as the home's notes are)
+/// falls inside.
 pub fn split_selection(
-    clip_id: ClipId,
-    clip: &MidiClip,
+    home: NoteHome,
+    notes: &[Note],
     selected: &[NoteUid],
     at: TickTime,
 ) -> Option<Box<dyn Command>> {
-    let before = selected_notes(clip, selected);
+    let before = selected_notes(notes, selected);
     let mut after = before.clone();
     let mut right = Vec::new();
     for n in &mut after {
@@ -282,7 +266,7 @@ pub fn split_selection(
             right.push(r);
         }
     }
-    NoteEdit::new(clip_id, "Split Notes")
+    NoteEdit::new(home, "Split Notes")
         .changed(&before, &after)
         .add_notes(right)
         .into_command()
@@ -290,18 +274,18 @@ pub fn split_selection(
 
 /// Glues touching or overlapping selected notes on the same key.
 pub fn glue_selection(
-    clip_id: ClipId,
-    clip: &MidiClip,
+    home: NoteHome,
+    notes: &[Note],
     selected: &[NoteUid],
     gap: i64,
 ) -> Option<Box<dyn Command>> {
-    let before = selected_notes(clip, selected);
+    let before = selected_notes(notes, selected);
     let plan = edit::glue(&before, gap);
     let mut after = before.clone();
     for (i, d) in &plan.keep {
         after[*i].set_data(*d);
     }
-    NoteEdit::new(clip_id, "Glue Notes")
+    NoteEdit::new(home, "Glue Notes")
         .changed(&before, &after)
         .remove_notes(plan.remove.iter().map(|&i| before[i].id))
         .into_command()
@@ -310,14 +294,14 @@ pub fn glue_selection(
 /// Cuts selected notes short where the next one on the same key starts,
 /// deleting notes left with nothing to play.
 pub fn trim_overlaps_selection(
-    clip_id: ClipId,
-    clip: &MidiClip,
+    home: NoteHome,
+    notes: &[Note],
     selected: &[NoteUid],
 ) -> Option<Box<dyn Command>> {
-    let before = selected_notes(clip, selected);
+    let before = selected_notes(notes, selected);
     let mut after = before.clone();
     let dead = edit::trim_overlaps(&mut after);
-    NoteEdit::new(clip_id, "Fix Overlaps")
+    NoteEdit::new(home, "Fix Overlaps")
         .changed(&before, &after)
         .remove_notes(dead.iter().map(|&i| before[i].id))
         .into_command()
@@ -326,28 +310,28 @@ pub fn trim_overlaps_selection(
 /// Adds copies of the selected notes `offset` ticks later. Returns the
 /// command and the copies' IDs, so the UI can select them.
 pub fn duplicate_selection(
-    clip_id: ClipId,
-    clip: &MidiClip,
+    home: NoteHome,
+    notes: &[Note],
     selected: &[NoteUid],
     offset: i64,
 ) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
-    let notes = selected_notes(clip, selected);
-    adding(NoteEdit::new(clip_id, "Duplicate Notes").add_notes(edit::duplicate(&notes, offset)))
+    let copied = selected_notes(notes, selected);
+    adding(NoteEdit::new(home, "Duplicate Notes").add_notes(edit::duplicate(&copied, offset)))
 }
 
 /// Adds copies of `notes`, which count from tick 0 as a clipboard's do,
-/// `at` ticks into the clip. Returns the command and the copies' IDs.
+/// `at` ticks into the home. Returns the command and the copies' IDs.
 pub fn paste_notes(
-    clip_id: ClipId,
+    home: NoteHome,
     notes: &[Note],
     at: TickTime,
 ) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
-    adding(NoteEdit::new(clip_id, "Paste Notes").add_notes(edit::duplicate(notes, at.0)))
+    adding(NoteEdit::new(home, "Paste Notes").add_notes(edit::duplicate(notes, at.0)))
 }
 
 /// Deletes the selected notes, as the edit a cut is.
-pub fn cut_selection(clip_id: ClipId, selected: &[NoteUid]) -> Option<Box<dyn Command>> {
-    NoteEdit::new(clip_id, "Cut Notes")
+pub fn cut_selection(home: NoteHome, selected: &[NoteUid]) -> Option<Box<dyn Command>> {
+    NoteEdit::new(home, "Cut Notes")
         .remove_notes(selected.iter().copied())
         .into_command()
 }
@@ -359,9 +343,9 @@ fn adding(edit: NoteEdit) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
 }
 
 /// Adds a recorded take (see [`to_clip_notes`](crate::record::to_clip_notes))
-/// to a clip, beside the notes it already has.
-pub fn take_command(clip_id: ClipId, take: Vec<NoteData>) -> Option<Box<dyn Command>> {
-    NoteEdit::new(clip_id, "Record Notes")
+/// to a home, beside the notes it already has.
+pub fn take_command(home: NoteHome, take: Vec<NoteData>) -> Option<Box<dyn Command>> {
+    NoteEdit::new(home, "Record Notes")
         .add_notes(take)
         .into_command()
 }
@@ -371,12 +355,12 @@ mod tests {
     use super::*;
     use daw_core::time::PPQ;
     use daw_model::commands::{AddClip, AddTrack};
-    use daw_model::{Clip, Document, TrackKind};
+    use daw_model::{Clip, ClipContent, Document, MidiClip, Project, TrackKind};
 
     use crate::edit::{Quantize, Snap};
     use crate::grid::Grid;
 
-    fn doc_with_clip(mut notes: Vec<Note>) -> (Document, ClipId) {
+    fn doc_with_clip(mut notes: Vec<Note>) -> (Document, NoteHome) {
         notes.sort_by_key(|n| (n.start, n.key, n.id));
         let mut doc = Document::new(Project::new("test"));
         let track = daw_model::Track::new(TrackKind::Instrument, "keys");
@@ -390,16 +374,15 @@ mod tests {
         );
         let cid = clip.id;
         doc.execute(AddClip::new(tid, clip)).unwrap();
-        (doc, cid)
+        (doc, NoteHome::Clip(cid))
     }
 
-    fn notes(doc: &Document, clip: ClipId) -> Vec<NoteData> {
-        midi_clip(doc.project(), clip)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.data())
-            .collect()
+    fn stored(doc: &Document, home: NoteHome) -> Vec<Note> {
+        doc.project().notes(home).unwrap().to_vec()
+    }
+
+    fn notes(doc: &Document, home: NoteHome) -> Vec<NoteData> {
+        stored(doc, home).iter().map(|n| n.data()).collect()
     }
 
     fn n(start: i64, len: i64, key: u8) -> Note {
@@ -424,64 +407,64 @@ mod tests {
         let a = n(10, 100, 60);
         let b = n(250, 100, 62);
         let ids = [a.id, b.id];
-        let (mut doc, cid) = doc_with_clip(vec![a, b]);
-        let before = notes(&doc, cid);
+        let (mut doc, home) = doc_with_clip(vec![a, b]);
+        let before = notes(&doc, home);
         let grid = Grid::note(16);
         let meter = meter(&doc.project().tempo);
         let snap = Snap::new(&grid, &meter, TickTime(PPQ));
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        let cmd = edit_selection(cid, &clip, &ids, "Quantize", |ns| {
+        let clip = stored(&doc, home);
+        let cmd = edit_selection(home, &clip, &ids, "Quantize", |ns| {
             edit::quantize(ns, &snap, Quantize::default())
         })
         .unwrap();
         doc.execute_boxed(cmd).unwrap();
-        let starts: Vec<i64> = notes(&doc, cid).iter().map(|n| n.start.0).collect();
+        let starts: Vec<i64> = notes(&doc, home).iter().map(|n| n.start.0).collect();
         assert_eq!(starts, [0, 240]);
         doc.undo().unwrap();
-        assert_eq!(notes(&doc, cid), before);
+        assert_eq!(notes(&doc, home), before);
         // Nothing to change: no command.
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        assert!(edit_selection(cid, &clip, &ids, "Nothing", |_| {}).is_none());
+        let clip = stored(&doc, home);
+        assert!(edit_selection(home, &clip, &ids, "Nothing", |_| {}).is_none());
     }
 
     #[test]
     fn drag_edits_merge_into_one_step() {
         let a = n(0, 100, 60);
-        let (mut doc, cid) = doc_with_clip(vec![a]);
+        let (mut doc, home) = doc_with_clip(vec![a]);
         for dt in [10, 10, 10] {
-            let before = midi_clip(doc.project(), cid).unwrap().notes.clone();
+            let before = stored(&doc, home);
             let mut after = before.clone();
             edit::nudge(&mut after, dt);
-            let cmd = NoteEdit::new(cid, "Move")
+            let cmd = NoteEdit::new(home, "Move")
                 .drag()
                 .changed(&before, &after)
                 .into_command()
                 .unwrap();
             doc.execute_boxed(cmd).unwrap();
         }
-        assert_eq!(notes(&doc, cid)[0].start.0, 30);
+        assert_eq!(notes(&doc, home)[0].start.0, 30);
         doc.undo().unwrap();
-        assert_eq!(notes(&doc, cid)[0].start.0, 0);
+        assert_eq!(notes(&doc, home)[0].start.0, 0);
     }
 
     #[test]
     fn separate_edits_undo_separately_with_their_label() {
         let a = n(0, 100, 60);
         let id = a.id;
-        let (mut doc, cid) = doc_with_clip(vec![a]);
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        let cmd = edit_selection(cid, &clip, &[id], "Transpose", |ns| {
+        let (mut doc, home) = doc_with_clip(vec![a]);
+        let clip = stored(&doc, home);
+        let cmd = edit_selection(home, &clip, &[id], "Transpose", |ns| {
             edit::transpose(ns, 2);
         });
         doc.execute_boxed(cmd.unwrap()).unwrap();
         assert_eq!(doc.history().undo_label().as_deref(), Some("Transpose"));
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        let cmd = edit_selection(cid, &clip, &[id], "Velocity", |ns| {
+        let clip = stored(&doc, home);
+        let cmd = edit_selection(home, &clip, &[id], "Velocity", |ns| {
             edit::set_velocity(ns, 0.3)
         });
         doc.execute_boxed(cmd.unwrap()).unwrap();
         doc.undo().unwrap();
-        let after = &notes(&doc, cid)[0];
+        let after = &notes(&doc, home)[0];
         assert_eq!((after.key, after.velocity), (62, 0.8));
     }
 
@@ -491,13 +474,13 @@ mod tests {
         a.velocity = 0.95;
         let mut b = n(200, 100, 62);
         b.velocity = 0.5;
-        let (mut doc, cid) = doc_with_clip(vec![a, b]);
-        let first = notes(&doc, cid);
+        let (mut doc, home) = doc_with_clip(vec![a, b]);
+        let first = notes(&doc, home);
         for _ in 0..3 {
-            let before = midi_clip(doc.project(), cid).unwrap().notes.clone();
+            let before = stored(&doc, home);
             let mut after = before.clone();
             edit::scale_velocity(&mut after, 1.2);
-            let cmd = NoteEdit::new(cid, "Velocity")
+            let cmd = NoteEdit::new(home, "Velocity")
                 .drag()
                 .changed(&before, &after)
                 .into_command()
@@ -505,43 +488,43 @@ mod tests {
             doc.execute_boxed(cmd).unwrap();
         }
         doc.undo().unwrap();
-        assert_eq!(notes(&doc, cid), first);
+        assert_eq!(notes(&doc, home), first);
     }
 
     #[test]
     fn split_glue_duplicate_delete() {
         let a = n(0, 200, 60);
         let id = a.id;
-        let (mut doc, cid) = doc_with_clip(vec![a]);
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        doc.execute_boxed(split_selection(cid, &clip, &[id], TickTime(50)).unwrap())
+        let (mut doc, home) = doc_with_clip(vec![a]);
+        let clip = stored(&doc, home);
+        doc.execute_boxed(split_selection(home, &clip, &[id], TickTime(50)).unwrap())
             .unwrap();
-        let spans: Vec<(i64, i64)> = notes(&doc, cid)
+        let spans: Vec<(i64, i64)> = notes(&doc, home)
             .iter()
             .map(|n| (n.start.0, n.length.0))
             .collect();
         assert_eq!(spans, [(0, 50), (50, 150)]);
 
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        let all: Vec<NoteUid> = clip.notes.iter().map(|n| n.id).collect();
-        doc.execute_boxed(glue_selection(cid, &clip, &all, 0).unwrap())
+        let clip = stored(&doc, home);
+        let all: Vec<NoteUid> = clip.iter().map(|n| n.id).collect();
+        doc.execute_boxed(glue_selection(home, &clip, &all, 0).unwrap())
             .unwrap();
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        assert_eq!(clip.notes.len(), 1);
-        assert_eq!((clip.notes[0].id, clip.notes[0].length.0), (id, 200));
+        let clip = stored(&doc, home);
+        assert_eq!(clip.len(), 1);
+        assert_eq!((clip[0].id, clip[0].length.0), (id, 200));
 
-        let (cmd, copies) = duplicate_selection(cid, &clip, &[id], 200).unwrap();
+        let (cmd, copies) = duplicate_selection(home, &clip, &[id], 200).unwrap();
         doc.execute_boxed(cmd).unwrap();
-        assert_eq!(notes(&doc, cid).len(), 2);
+        assert_eq!(notes(&doc, home).len(), 2);
         assert_eq!(copies.len(), 1);
-        doc.execute_boxed(delete_selection(cid, &copies).unwrap())
+        doc.execute_boxed(delete_selection(home, &copies).unwrap())
             .unwrap();
-        assert_eq!(notes(&doc, cid).len(), 1);
+        assert_eq!(notes(&doc, home).len(), 1);
         // Undo all four edits.
         for _ in 0..4 {
             doc.undo().unwrap();
         }
-        assert_eq!(notes(&doc, cid), [NoteData::new(0, 200, 60, 0.8)]);
+        assert_eq!(notes(&doc, home), [NoteData::new(0, 200, 60, 0.8)]);
     }
 
     #[test]
@@ -550,73 +533,74 @@ mod tests {
         let b = n(100, 100, 60);
         let c = n(100, 50, 60);
         let ids = [a.id, b.id, c.id];
-        let (mut doc, cid) = doc_with_clip(vec![a, b, c]);
-        let clip = midi_clip(doc.project(), cid).unwrap().clone();
-        doc.execute_boxed(trim_overlaps_selection(cid, &clip, &ids).unwrap())
+        let (mut doc, home) = doc_with_clip(vec![a, b, c]);
+        let clip = stored(&doc, home);
+        doc.execute_boxed(trim_overlaps_selection(home, &clip, &ids).unwrap())
             .unwrap();
-        assert_eq!(notes(&doc, cid).len(), 2);
+        assert_eq!(notes(&doc, home).len(), 2);
         assert!(
-            notes(&doc, cid)
+            notes(&doc, home)
                 .iter()
                 .all(|n| n.end().0 <= 100 || n.start.0 >= 100)
         );
 
         // A take is added to what the clip has, in one undo step.
         let take = vec![NoteData::new(120, 30, 64, 0.5)];
-        doc.execute_boxed(take_command(cid, take).unwrap()).unwrap();
-        let keys: Vec<u8> = notes(&doc, cid).iter().map(|n| n.key).collect();
+        doc.execute_boxed(take_command(home, take).unwrap())
+            .unwrap();
+        let keys: Vec<u8> = notes(&doc, home).iter().map(|n| n.key).collect();
         assert_eq!(keys, [60, 60, 64]);
         doc.undo().unwrap();
-        assert_eq!(notes(&doc, cid).len(), 2);
-        assert!(take_command(cid, Vec::new()).is_none());
+        assert_eq!(notes(&doc, home).len(), 2);
+        assert!(take_command(home, Vec::new()).is_none());
     }
 
     #[test]
     fn a_note_changed_twice_is_edited_once_with_its_last_value() {
         let (a, b) = (n(0, 100, 60), n(200, 100, 62));
-        let (mut doc, cid) = doc_with_clip(vec![a.clone(), b.clone()]);
+        let (mut doc, home) = doc_with_clip(vec![a.clone(), b.clone()]);
         let before = [a, b];
         let mut first = before.clone();
         edit::nudge(&mut first, 10);
         let mut second = before.clone();
         edit::nudge(&mut second[..1], 30);
-        let cmd = NoteEdit::new(cid, "x")
+        let cmd = NoteEdit::new(home, "x")
             .changed(&before, &first)
             .changed(&before, &second)
             .into_command()
             .unwrap();
         doc.execute_boxed(cmd).unwrap();
-        let starts: Vec<i64> = notes(&doc, cid).iter().map(|n| n.start.0).collect();
+        let starts: Vec<i64> = notes(&doc, home).iter().map(|n| n.start.0).collect();
         assert_eq!(starts, [30, 210]);
     }
 
     #[test]
     fn selected_notes_come_in_clip_order() {
-        let (doc, cid) = doc_with_clip(vec![n(0, 10, 60), n(100, 10, 62), n(200, 10, 64)]);
-        let clip = midi_clip(doc.project(), cid).unwrap();
-        let ids = [clip.notes[2].id, clip.notes[0].id, NoteUid::new()];
-        let keys: Vec<u8> = selected_notes(clip, &ids).iter().map(|n| n.key).collect();
+        let (doc, home) = doc_with_clip(vec![n(0, 10, 60), n(100, 10, 62), n(200, 10, 64)]);
+        let clip = stored(&doc, home);
+        let ids = [clip[2].id, clip[0].id, NoteUid::new()];
+        let keys: Vec<u8> = selected_notes(&clip, &ids).iter().map(|n| n.key).collect();
         assert_eq!(keys, [60, 64]);
     }
 
     #[test]
     fn edit_and_remove_of_the_same_note_only_removes() {
         let a = n(0, 100, 60);
-        let (mut doc, cid) = doc_with_clip(vec![a.clone()]);
+        let (mut doc, home) = doc_with_clip(vec![a.clone()]);
         let mut moved = a.clone();
         moved.start = TickTime(10);
-        let cmd = NoteEdit::new(cid, "x")
+        let cmd = NoteEdit::new(home, "x")
             .changed(std::slice::from_ref(&a), &[moved])
             .remove_notes([a.id])
             .into_command()
             .unwrap();
         doc.execute_boxed(cmd).unwrap();
-        assert!(notes(&doc, cid).is_empty());
+        assert!(notes(&doc, home).is_empty());
     }
 
     #[test]
     fn compile_and_tempo_from_the_model() {
-        let (mut doc, cid) = doc_with_clip(vec![n(0, PPQ, 60)]);
+        let (mut doc, home) = doc_with_clip(vec![n(0, PPQ, 60)]);
         let mut tempo = doc.project().tempo.clone();
         tempo.tempos[0].bpm = 60.0;
         let map = tempo_map(&tempo);
@@ -626,7 +610,7 @@ mod tests {
         // The clip starts on beat 2: one second at 60 bpm.
         assert_eq!(seq.notes()[0].start.0, 48_000);
         assert_eq!(seq.notes()[0].end.0, 96_000);
-        let id = midi_clip(doc.project(), cid).unwrap().notes[0].id;
+        let id = stored(&doc, home)[0].id;
         assert_eq!(seq.notes()[0].uid, note_uid(id));
         assert_eq!(meter(&tempo).bar_at(TickTime(4 * PPQ)).index, 1);
     }

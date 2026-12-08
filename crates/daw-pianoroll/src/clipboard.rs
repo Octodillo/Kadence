@@ -12,7 +12,7 @@ use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome}
 use daw_core::time::TickTime;
 use daw_midi::model as glue;
 use daw_model::clipboard::{Clipboard, Content};
-use daw_model::{Clip, Document, Note, Project};
+use daw_model::{Clip, Document, Note, NoteHome, Project};
 
 use crate::PianoRoll;
 
@@ -89,7 +89,10 @@ impl PianoRoll {
                 let (clip, fitting, rel) = self.note_place(doc.project(), notes, at)?;
                 let end = fitting.iter().map(|n| n.start.0 + n.length.0).max();
                 let next = (rel.0.saturating_add(end.unwrap_or(0))).min(clip.length.0);
-                let o = self.add_notes(doc, glue::paste_notes(clip.id, fitting, rel));
+                let o = self.add_notes(
+                    doc,
+                    glue::paste_notes(NoteHome::Clip(clip.id), fitting, rel),
+                );
                 let o = paste_outcome(o, TickTime(clip.start.0 + next))?;
                 // Notes and points aren't selected together.
                 self.lanes.clear_selection();

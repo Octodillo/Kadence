@@ -1,10 +1,10 @@
-//! Clip notes compiled to sample time for the player.
+//! Notes compiled to sample time for the player.
 //!
 //! Compiling happens off the audio thread whenever notes, clips or the tempo
 //! change. The [`MidiPlayer`](crate::player::MidiPlayer) then only compares
 //! sample positions.
 
-use daw_core::time::{SampleTime, TempoMap, TickTime};
+use daw_core::time::{SampleTime, TempoMap};
 
 use crate::edit::clamp_unit;
 use crate::note::NoteData;
@@ -99,48 +99,24 @@ impl Sequence {
     }
 }
 
-/// One clip's notes, for [`compile`].
-#[derive(Clone, Debug)]
-pub struct ClipNotes<I> {
-    /// Where the clip starts on the timeline.
-    pub start: TickTime,
-    /// Notes are cut off at the clip's end.
-    pub length: TickTime,
-    /// `(uid, note)` pairs with clip-relative times.
-    pub notes: I,
-}
-
-/// Compiles clips into one sequence, converting ticks to samples through
-/// `tempo`. Notes starting at or after their clip's end are left out, and
-/// notes running past it are cut short.
-pub fn compile<I>(
-    clips: impl IntoIterator<Item = ClipNotes<I>>,
+/// Compiles notes into one sequence, converting ticks to samples through
+/// `tempo`. `notes` are `(uid, note)` pairs at song positions, as they are
+/// heard: the caller has already left out or cut short what a clip's end
+/// silences (for the project model, `Track::heard_notes` does).
+pub fn compile(
+    notes: impl IntoIterator<Item = (u64, NoteData)>,
     tempo: &dyn TempoMap,
     sample_rate: f64,
-) -> Sequence
-where
-    I: IntoIterator<Item = (u64, NoteData)>,
-{
-    let mut out = Vec::new();
-    for clip in clips {
-        let clip_end = clip.start.0 + clip.length.0;
-        for (uid, n) in clip.notes {
-            if n.length.0 <= 0 || n.start.0 < 0 || n.start.0 >= clip.length.0 {
-                continue;
-            }
-            let start = clip.start.0 + n.start.0;
-            let end = (start + n.length.0).min(clip_end);
-            out.push(SeqNote {
-                start: tempo.ticks_to_samples(TickTime(start), sample_rate),
-                end: tempo.ticks_to_samples(TickTime(end), sample_rate),
-                key: n.key,
-                channel: n.channel,
-                velocity: clamp_unit(n.velocity) as f32,
-                uid,
-            });
-        }
-    }
-    Sequence::new(out)
+) -> Sequence {
+    let notes = notes.into_iter().map(|(uid, n)| SeqNote {
+        start: tempo.ticks_to_samples(n.start, sample_rate),
+        end: tempo.ticks_to_samples(n.end(), sample_rate),
+        key: n.key,
+        channel: n.channel,
+        velocity: clamp_unit(n.velocity) as f32,
+        uid,
+    });
+    Sequence::new(notes.collect())
 }
 
 #[cfg(test)]
@@ -149,26 +125,17 @@ mod tests {
     use daw_core::time::{PPQ, SegmentTempoMap};
 
     #[test]
-    fn compile_cuts_at_clip_end() {
+    fn compile_converts_song_ticks_to_samples() {
         // 120 bpm at 48 kHz: one beat is 24,000 samples.
         let tempo = SegmentTempoMap::new(120.0);
-        let clips = [
-            ClipNotes {
-                start: TickTime(PPQ),
-                length: TickTime(2 * PPQ),
-                notes: vec![
-                    (1, NoteData::new(0, PPQ, 60, 0.5)),
-                    (2, NoteData::new(PPQ, 4 * PPQ, 62, 0.5)),
-                    (3, NoteData::new(2 * PPQ, PPQ, 64, 0.5)),
-                ],
-            },
-            ClipNotes {
-                start: TickTime(0),
-                length: TickTime(PPQ),
-                notes: vec![(4, NoteData::new(0, PPQ / 2, 48, 1.0))],
-            },
+        let notes = [
+            (1, NoteData::new(PPQ, PPQ, 60, 0.5)),
+            (2, NoteData::new(2 * PPQ, PPQ, 62, 0.5)),
+            (4, NoteData::new(0, PPQ / 2, 48, 1.0)),
+            // No length: nothing to play.
+            (5, NoteData::new(PPQ, 0, 50, 1.0)),
         ];
-        let seq = compile(clips, &tempo, 48_000.0);
+        let seq = compile(notes, &tempo, 48_000.0);
         let got: Vec<(i64, i64, u64)> = seq
             .notes()
             .iter()
@@ -210,15 +177,11 @@ mod tests {
     fn silent_notes_are_not_played() {
         let tempo = SegmentTempoMap::new(120.0);
         let seq = compile(
-            [ClipNotes {
-                start: TickTime(0),
-                length: TickTime(PPQ),
-                notes: vec![
-                    (1, NoteData::new(0, 10, 60, 0.0)),
-                    (2, NoteData::new(0, 10, 61, f64::NAN)),
-                    (3, NoteData::new(0, 10, 62, 0.5)),
-                ],
-            }],
+            [
+                (1, NoteData::new(0, 10, 60, 0.0)),
+                (2, NoteData::new(0, 10, 61, f64::NAN)),
+                (3, NoteData::new(0, 10, 62, 0.5)),
+            ],
             &tempo,
             48_000.0,
         );

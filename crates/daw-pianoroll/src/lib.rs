@@ -53,7 +53,8 @@ use daw_midi::player::Preview;
 use daw_midi::{EditNote, NoteData};
 use daw_model::commands::AddNotes;
 use daw_model::{
-    Clip, ClipContent, ClipId, Command, Document, MidiClip, Note, NoteUid, Project, TrackId,
+    Clip, ClipContent, ClipId, Command, Document, MidiClip, Note, NoteHome, NoteUid, Project,
+    TrackId,
 };
 
 use crate::view::{Drag, DragKind, NotePart, PianoRollView, VelocityLane};
@@ -860,10 +861,10 @@ impl PianoRoll {
         let Some((c, _)) = self.clip(project) else {
             return Outcome::default();
         };
-        let clip_id = c.id;
+        let home = NoteHome::Clip(c.id);
         if let Some((id, _)) = self.hit(project, p.x, p.y) {
             self.selection.remove(&id);
-            return self.execute(doc, glue::delete_selection(clip_id, &[id]));
+            return self.execute(doc, glue::delete_selection(home, &[id]));
         }
         let meter = self.meter(project);
         let grid = self.grid();
@@ -885,7 +886,7 @@ impl PianoRoll {
         // A bare `AddNotes`, which takes in the resize that may follow, so
         // the note and its length are one undo step.
         let add = AddNotes {
-            clip: clip_id,
+            home,
             notes: vec![note.clone()],
         };
         let out = self.execute(doc, Some(Box::new(add)));
@@ -1010,7 +1011,9 @@ impl PianoRoll {
         }
     }
 
-    fn selected(&self, project: &Project) -> Option<(ClipId, MidiClip, Vec<NoteUid>, Clip)> {
+    /// The open clip as the home of its notes, copies of those notes, the
+    /// selected ones' IDs and the clip.
+    fn selected(&self, project: &Project) -> Option<(NoteHome, Vec<Note>, Vec<NoteUid>, Clip)> {
         let (c, m) = self.clip(project)?;
         let ids = note_ids(m);
         let ids: Vec<NoteUid> = self
@@ -1019,7 +1022,7 @@ impl PianoRoll {
             .copied()
             .filter(|s| ids.contains(s))
             .collect();
-        Some((c.id, m.clone(), ids, (*c).clone()))
+        Some((NoteHome::Clip(c.id), m.notes.clone(), ids, (*c).clone()))
     }
 
     /// Runs an in-place edit on the selection.
