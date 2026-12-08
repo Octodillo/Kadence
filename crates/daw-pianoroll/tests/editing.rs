@@ -809,3 +809,41 @@ fn notes_sit_on_the_grid_at_any_scroll_and_zoom() {
     r.press(x - 0.1, r.y(60));
     assert!(r.pr.selection.is_empty());
 }
+
+#[test]
+fn a_take_being_recorded_is_drawn_where_it_will_sound() {
+    // The live notes are timed from the clip's start (beat 1), like the
+    // notes the take becomes.
+    let mut r = Rig::new(vec![]);
+    r.pr.live = vec![NoteData::new(Q, Q, 60, 0.8)];
+    let scene = r.pr.scene(r.doc.project(), &r.env());
+    let highlight = r.pr.palette.highlight;
+    let outlined: Vec<f64> = scene
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::RoundRect { r, stroke, .. } if *stroke == highlight => Some(r.x),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outlined, vec![r.x(Q)]);
+}
+
+#[test]
+fn zoomed_far_out_the_grid_still_shows_bars() {
+    let mut r = Rig::new(vec![]);
+    // 1 px per beat: no beat grid fits, so every fourth bar gets a line.
+    r.pr.view.px_per_beat = 1.0;
+    let scene = r.pr.scene(r.doc.project(), &r.env());
+    let notes = r.pr.notes_rect();
+    let lines: Vec<f64> = scene
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::Line { x0, x1, y0, .. } if x0 == x1 && *y0 == notes.y => Some(*x0),
+            _ => None,
+        })
+        .collect();
+    let left = r.pr.keyboard_width + 0.5;
+    assert_eq!(lines[..3], [left, left + 16.0, left + 32.0], "{lines:?}");
+}

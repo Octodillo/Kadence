@@ -1,0 +1,173 @@
+//! Where things are in the item: the layout, scrolling and zooming.
+
+use daw_arrange::{Outcome, Pointer, Rect};
+use daw_model::Project;
+
+use crate::view::{PianoRollView, VelocityLane};
+use crate::{Area, DEFAULT_KEY_HEIGHT, MAX_KEY_HEIGHT, MIN_KEY_HEIGHT, PianoRoll, outcome_view};
+
+/// Space above the tallest velocity stem.
+const VELOCITY_INSET: f64 = 4.0;
+
+impl PianoRoll {
+    /// The note grid.
+    pub fn notes_rect(&self) -> Rect {
+        Rect::new(
+            self.keyboard_width,
+            self.ruler_height,
+            (self.width - self.keyboard_width).max(0.0),
+            (self.height - self.ruler_height - self.velocity_height - self.lanes_height()).max(0.0),
+        )
+    }
+
+    pub fn velocity_rect(&self) -> Rect {
+        let n = self.notes_rect();
+        Rect::new(
+            n.x,
+            n.bottom(),
+            n.w,
+            // The lanes keep their rows on a short item; velocity gives way.
+            self.velocity_height
+                .min(self.height - n.bottom() - self.lanes_height())
+                .max(0.0),
+        )
+    }
+
+    pub fn area(&self, x: f64, y: f64) -> Area {
+        let n = self.notes_rect();
+        let lanes = self.lanes_rect();
+        if lanes.h > 0.0 && y >= lanes.y {
+            return if x < n.x { Area::Corner } else { Area::Lanes };
+        }
+        match (x < n.x, y < n.y, y >= n.bottom()) {
+            (true, true, _) | (true, _, true) => Area::Corner,
+            (true, false, false) => Area::Keyboard,
+            (false, true, _) => Area::Ruler,
+            (false, false, true) => Area::Velocity,
+            (false, false, false) => Area::Notes,
+        }
+    }
+
+    fn content_height(&self) -> f64 {
+        128.0 * self.key_height
+    }
+
+    pub(crate) fn clamp_scroll(&mut self) {
+        let max = (self.content_height() - self.notes_rect().h).max(0.0);
+        self.scroll_y = self.scroll_y.clamp(0.0, max);
+        self.view.scroll_x = self.view.scroll_x.max(0.0);
+    }
+
+    /// The note-grid geometry, in coordinates relative to the note grid's
+    /// top-left corner.
+    pub(crate) fn grid_view(&self) -> PianoRollView {
+        PianoRollView {
+            time: self.view,
+            scroll_y: self.scroll_y,
+            key_height: self.key_height,
+        }
+    }
+
+    /// Item coordinates to note-grid coordinates.
+    pub(crate) fn local(&self, x: f64, y: f64) -> (f64, f64) {
+        let n = self.notes_rect();
+        (x - n.x, y - n.y)
+    }
+
+    /// The top of the velocity lane's drawing area and its geometry, shared
+    /// by drawing and input so a click lands where the stem is drawn.
+    pub(crate) fn velocity_lane(&self) -> (f64, VelocityLane) {
+        let vel = self.velocity_rect();
+        let inset = VELOCITY_INSET.min(vel.h);
+        (
+            vel.y + inset,
+            VelocityLane {
+                height: vel.h - inset,
+            },
+        )
+    }
+
+    /// Keys with a visible row, lowest first.
+    pub fn visible_keys(&self) -> std::ops::RangeInclusive<u8> {
+        self.grid_view().visible_keys(self.notes_rect().h)
+    }
+
+    /// Scrolls to the start of the layer that takes new notes and fits the
+    /// key range of every layer's notes, shrinking the rows if they do not
+    /// fit. Waits for a size if there is none yet.
+    pub(crate) fn fit(&mut self, project: &Project) {
+        let Some(current) = self.current(project) else {
+            self.fit_pending = false;
+            return;
+        };
+        let h = self.notes_rect().h;
+        if !self.sized || h <= 0.0 || self.width <= self.keyboard_width {
+            return;
+        }
+        self.fit_pending = false;
+        let layers = self.layers(project);
+        let keys = layers.iter().flat_map(|l| l.notes).map(|n| n.key);
+        let (lo, hi) = match (keys.clone().min(), keys.max()) {
+            (Some(lo), Some(hi)) => (f64::from(lo), f64::from(hi)),
+            _ => (60.0, 60.0),
+        };
+        // A row of room above and below.
+        let needed = hi - lo + 3.0;
+        self.key_height = DEFAULT_KEY_HEIGHT
+            .min(h / needed)
+            .clamp(MIN_KEY_HEIGHT, MAX_KEY_HEIGHT);
+        // A little room before the start.
+        self.view.scroll_x = (current.origin.0 as f64 * self.view.px_per_tick() - 16.0).max(0.0);
+        let center = (lo + hi) / 2.0;
+        let rows = h / self.key_height;
+        self.scroll_y = ((127.5 - center) - rows / 2.0) * self.key_height;
+        self.clamp_scroll();
+    }
+
+    /// Fits the view to the item size.
+    pub fn resize(&mut self, width: f64, height: f64) {
+        self.width = width.max(0.0);
+        self.height = height.max(0.0);
+        self.sized = true;
+        self.clamp_scroll();
+    }
+
+    /// Finishes fitting a clip that was opened before the item had a size.
+    pub fn fit_if_pending(&mut self, project: &Project) {
+        if self.fit_pending {
+            self.fit(project);
+        }
+    }
+
+    /// Mouse wheel or touchpad scroll, as in the arrange view: Ctrl zooms
+    /// time, Ctrl+Shift zooms keys, Shift scrolls sideways.
+    pub fn wheel(&mut self, p: Pointer, dx: f64, dy: f64) -> Outcome {
+        let ax = p.x - self.keyboard_width;
+        if p.ctrl && p.shift {
+            self.zoom_keys((dy / 240.0).exp2(), p.y);
+        } else if p.ctrl {
+            self.view.zoom_at((dy / 240.0).exp2(), ax);
+        } else if p.shift {
+            self.view.scroll_by(-(dx + dy));
+        } else {
+            self.view.scroll_by(-dx);
+            self.scroll_y -= dy;
+        }
+        self.clamp_scroll();
+        outcome_view()
+    }
+
+    pub fn pinch(&mut self, scale: f64, x: f64) -> Outcome {
+        self.view.zoom_at(scale, x - self.keyboard_width);
+        self.clamp_scroll();
+        outcome_view()
+    }
+
+    pub fn zoom_keys(&mut self, factor: f64, anchor_y: f64) {
+        let content_y = anchor_y - self.ruler_height + self.scroll_y;
+        let rows = content_y / self.key_height;
+        self.key_height = (self.key_height * factor).clamp(MIN_KEY_HEIGHT, MAX_KEY_HEIGHT);
+        self.scroll_y = rows * self.key_height - (anchor_y - self.ruler_height);
+        self.clamp_scroll();
+    }
+}

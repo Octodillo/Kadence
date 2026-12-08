@@ -12,9 +12,10 @@ use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome}
 use daw_core::time::TickTime;
 use daw_midi::model as glue;
 use daw_model::clipboard::{Clipboard, Content};
-use daw_model::{Clip, Document, Note, NoteHome, Project};
+use daw_model::{Document, Note, Project};
 
 use crate::PianoRoll;
+use crate::layer::{Layer, Placed};
 
 impl PianoRoll {
     /// The selection for the clipboard: the selected automation points, or
@@ -24,8 +25,8 @@ impl PianoRoll {
             let frame = self.selected_frame(project);
             return self.lanes.copy_points(project, frame.as_ref());
         }
-        let (_, m, selected, _) = self.selected(project)?;
-        Clipboard::notes(glue::selected_notes(&m, &selected))
+        let selected = self.selected_in_song(project);
+        Clipboard::notes(selected.into_iter().map(Placed::into_song_note))
     }
 
     /// Copies the selection (see [`copy`](Self::copy)) and deletes it.
@@ -35,13 +36,11 @@ impl PianoRoll {
             let frame = self.selected_frame(doc.project());
             return self.lanes.cut_points(doc, frame.as_ref());
         }
-        let (Some(clipboard), Some((id, _, selected, _))) =
-            (self.copy(doc.project()), self.selected(doc.project()))
-        else {
+        let Some(clipboard) = self.copy(doc.project()) else {
             return (None, Outcome::default());
         };
         doc.seal();
-        let o = self.execute(doc, glue::cut_selection(id, &selected));
+        let o = self.per_layer(doc, |l, ids| glue::cut_selection(l.home, ids));
         doc.seal();
         (o.error.is_none().then_some(clipboard), o)
     }
@@ -86,14 +85,13 @@ impl PianoRoll {
         match clipboard.content() {
             Content::Clips(_) => Err(PasteRefusal::NotForThisView),
             Content::Notes(notes) => {
-                let (clip, fitting, rel) = self.note_place(doc.project(), notes, at)?;
+                let (home, fitting, rel) = self.note_place(doc.project(), notes, at)?;
+                let (origin, length) = (home.origin, home.length);
                 let end = fitting.iter().map(|n| n.start.0 + n.length.0).max();
-                let next = (rel.0.saturating_add(end.unwrap_or(0))).min(clip.length.0);
-                let o = self.add_notes(
-                    doc,
-                    glue::paste_notes(NoteHome::Clip(clip.id), fitting, rel),
-                );
-                let o = paste_outcome(o, TickTime(clip.start.0 + next))?;
+                let next = (rel.0.saturating_add(end.unwrap_or(0))).min(length.0);
+                let (edit, ids) = glue::paste_notes(home.home, fitting, rel).unzip();
+                let o = self.add_notes(doc, edit, ids.unwrap_or_default());
+                let o = paste_outcome(o, TickTime(origin.0 + next))?;
                 // Notes and points aren't selected together.
                 self.lanes.clear_selection();
                 Ok(o)
@@ -113,21 +111,22 @@ impl PianoRoll {
         }
     }
 
-    /// Where notes pasted at `at` on the timeline go: the open clip, those
-    /// of `notes` that start inside it, and `at` as a time in the clip.
-    fn note_place<'a>(
+    /// Where notes pasted at `at` on the timeline go: the layer that takes
+    /// new notes, those of `notes` that start inside its home, and `at` as
+    /// a time in that home.
+    fn note_place<'p, 'a>(
         &self,
-        project: &Project,
+        project: &'p Project,
         notes: &'a [Note],
         at: TickTime,
-    ) -> Result<(Clip, &'a [Note], TickTime), PasteRefusal> {
-        let (clip, _) = self.clip(project).ok_or(PasteRefusal::NoClipOpen)?;
-        let rel = at.0 - clip.start.0;
-        if !(0..clip.length.0).contains(&rel) {
+    ) -> Result<(Layer<'p>, &'a [Note], TickTime), PasteRefusal> {
+        let home = self.current(project).ok_or(PasteRefusal::NoClipOpen)?;
+        let rel = home.home_time(at);
+        if !(0..home.length.0).contains(&rel.0) {
             return Err(PasteRefusal::OutsideClip);
         }
         // Sorted by start, and the first starts at 0, so at least it fits.
-        let fitting = notes.partition_point(|n| n.start.0 < clip.length.0 - rel);
-        Ok((clip.clone(), &notes[..fitting], TickTime(rel)))
+        let fitting = notes.partition_point(|n| n.start.0 < home.length.0 - rel.0);
+        Ok((home, &notes[..fitting], rel))
     }
 }

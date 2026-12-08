@@ -14,6 +14,8 @@
 
 pub mod automation;
 pub mod clipboard;
+mod clips;
+mod colors;
 pub mod commands;
 mod draw;
 pub mod gesture;
@@ -23,6 +25,7 @@ pub mod rows;
 pub mod scene;
 pub mod snap;
 pub mod surface;
+mod timeline;
 pub mod view;
 
 use std::collections::{BTreeSet, HashMap};
@@ -39,8 +42,8 @@ use daw_model::{
 
 pub use automation::{LaneScale, ParamCatalog, PointShape};
 pub use clipboard::{Cut, PasteRefusal};
+pub use colors::{track_color, track_colors};
 use commands::TrimClip;
-pub use draw::track_color;
 use gesture::DRAG_THRESHOLD;
 pub use gesture::DragStep;
 pub use lane_editor::{LaneEditor, LaneFrame, LaneGrid};
@@ -49,6 +52,7 @@ pub use rows::{Group, LaneRow, OpenGroups, RowKind};
 pub use scene::{Palette, Prim, Rect, Rgba, Scene};
 pub use snap::Snap;
 pub use surface::{Input, Surface};
+pub use timeline::TimeGrid;
 pub use view::TimelineView;
 
 /// Smallest and largest track height in logical pixels.
