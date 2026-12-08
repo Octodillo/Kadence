@@ -233,6 +233,11 @@ fn touches_reach_buttons_and_notes() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/touch/TouchTest.qml");
     let mut cmd = kadence(&config);
     cmd.arg("--test-script").arg(script);
+    // Only shown when the test fails: who took which touch.
+    cmd.env(
+        "QT_LOGGING_RULES",
+        "qt.quick.handler.grab=true;qt.quick.handler.active=true;qt.pointer.grab=true",
+    );
     let output = run(cmd);
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "touch test failed:\n{log}");

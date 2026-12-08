@@ -28,6 +28,8 @@ Item {
     property real noteWidth
     property real rows
     property real scrolled
+    // Where the pinch's fingers meet.
+    property point pinchAt
     // The same in words, for a failure's message.
     property string pinched
 
@@ -52,6 +54,12 @@ Item {
             events.touchEvent(item).move(0, item, x, y).commit();
         }
         events.touchEvent(item).release(0, item, to.x, to.y).commit();
+    }
+
+    // The two fingers of the pinch, each `apart` from where they meet.
+    function spread(apart: real): void {
+        const at = pinchAt;
+        events.touchEvent(roll).move(0, roll, at.x - apart, at.y - apart).move(1, roll, at.x + apart, at.y + apart).commit();
     }
 
     // Every item under `item` for which `wanted` holds.
@@ -228,12 +236,19 @@ Item {
                 const x = noteEnd;
                 pinched = "fingers about " + x + ", " + y + " for the note at " + note + " in a roll of "
                     + roll.width + " x " + roll.height + ", rows from " + rows + " at " + scrolled;
-                const pinch = events.touchEvent(roll);
-                pinch.press(0, roll, x - 40, y - 40).press(1, roll, x + 40, y + 40).commit();
-                for (let apart = 50; apart <= 80; apart += 10) {
-                    events.touchEvent(roll).move(0, roll, x - apart, y - apart).move(1, roll, x + apart, y + apart).commit();
-                }
-                events.touchEvent(roll).release(0, roll, x - 80, y - 80).release(1, roll, x + 80, y + 80).commit();
+                pinchAt = Qt.point(x, y);
+                events.touchEvent(roll).press(0, roll, x - 40, y - 40).press(1, roll, x + 40, y + 40).commit();
+            }
+        },
+        // The fingers move apart at a finger's pace, a step at a time.
+        { act: () => spread(50) },
+        { act: () => spread(60) },
+        { act: () => spread(70) },
+        { act: () => spread(80) },
+        {
+            act: () => {
+                const at = pinchAt;
+                events.touchEvent(roll).release(0, roll, at.x - 80, at.y - 80).release(1, roll, at.x + 80, at.y + 80).commit();
             }
         },
         {
