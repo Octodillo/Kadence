@@ -105,7 +105,15 @@ pub mod qobject {
         #[qinvokable]
         fn wheel(self: Pin<&mut ArrangeView>, x: f64, y: f64, dx: f64, dy: f64, modifiers: i32);
         #[qinvokable]
-        fn pinch(self: Pin<&mut ArrangeView>, scale: f64, x: f64);
+        fn pinch(self: Pin<&mut ArrangeView>, scale: f64, x: f64, y: f64);
+        /// A finger is pointing from now on, on a screen with this many
+        /// pixels to the millimetre: small things are taken from further
+        /// away (see `daw_arrange::Reach`).
+        #[qinvokable]
+        fn finger_reach(self: Pin<&mut ArrangeView>, pixels_per_millimetre: f64);
+        /// A mouse is pointing from now on.
+        #[qinvokable]
+        fn mouse_reach(self: Pin<&mut ArrangeView>);
         /// Makes every track row `height` pixels tall (clamped), keeping
         /// the spot at view-y `anchor_y` in place: dragging a track
         /// header's lower edge, anchored at that row's top.
@@ -436,8 +444,16 @@ impl qobject::ArrangeView {
         self.input(Input::Wheel { at, dx, dy });
     }
 
-    fn pinch(self: Pin<&mut Self>, scale: f64, x: f64) {
-        self.input(Input::Pinch { scale, x });
+    fn pinch(self: Pin<&mut Self>, scale: f64, x: f64, y: f64) {
+        self.input(Input::Pinch { scale, x, y });
+    }
+
+    fn finger_reach(self: Pin<&mut Self>, pixels_per_millimetre: f64) {
+        paint::set_reach::<Arrange>(Some(pixels_per_millimetre));
+    }
+
+    fn mouse_reach(self: Pin<&mut Self>) {
+        paint::set_reach::<Arrange>(None);
     }
 
     fn resize_tracks(self: Pin<&mut Self>, height: f64, anchor_y: f64) {

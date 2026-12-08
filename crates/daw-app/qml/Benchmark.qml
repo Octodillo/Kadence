@@ -99,7 +99,7 @@ Item {
             v.scrollTo(x < range ? x : 2 * range - x, v.scrollY);
         } else {
             // In for a second, out for a second, around the middle.
-            v.pinch(Math.floor(tick / 60) % 2 === 0 ? 1.02 : 1 / 1.02, v.width / 2);
+            v.pinch(Math.floor(tick / 60) % 2 === 0 ? 1.02 : 1 / 1.02, v.width / 2, v.height / 2);
         }
     }
 

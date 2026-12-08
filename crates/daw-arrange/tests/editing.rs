@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use daw_arrange::{Arrange, Button, Env, Hit, Pointer, Prim, Snap, Zone};
+use daw_arrange::{Arrange, Button, Env, Hit, Pointer, Prim, Reach, Snap, Zone};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::commands::{AddClip, AddTrack};
 use daw_model::{
@@ -592,4 +592,42 @@ fn deleting_a_clip_while_pressed_on_it_does_not_panic() {
         .motion(&mut r.doc, &env, Pointer::left(x + 20.0, y));
     r.arrange.release(&mut r.doc, Pointer::left(x + 20.0, y));
     assert!(r.doc.project().tracks[0].clips.is_empty());
+}
+
+#[test]
+fn a_finger_takes_a_clips_end_from_beside_it_and_a_mouse_does_not() {
+    let mut r = Rig::new();
+    let id = r.audio(0, BAR, BAR, 0);
+    let y = r.y(0);
+    // 20 px left of the clip's start.
+    let beside = (r.x(BAR) - 20.0, y);
+    assert!(matches!(
+        r.arrange.hit(r.doc.project(), beside.0, beside.1),
+        Hit::Lane { .. }
+    ));
+    // The Steam Deck's screen: 8.4 px to the millimetre, so 25 px of reach.
+    r.arrange.reach = Reach::finger(8.4);
+    assert!(matches!(
+        r.arrange.hit(r.doc.project(), beside.0, beside.1),
+        Hit::Clip { clip, zone: Zone::Start, .. } if clip == id
+    ));
+    // Too far away, and in another row: the lane as before.
+    for (x, y) in [(r.x(BAR) - 30.0, y), (beside.0, r.y(1))] {
+        assert!(matches!(
+            r.arrange.hit(r.doc.project(), x, y),
+            Hit::Lane { .. }
+        ));
+    }
+    // Inside, the end zones are 4 mm wide.
+    let inside = r.arrange.hit(r.doc.project(), r.x(BAR) + 30.0, y);
+    assert!(matches!(
+        inside,
+        Hit::Clip {
+            zone: Zone::Start,
+            ..
+        }
+    ));
+    // Dragging from beside the start trims it.
+    r.drag(beside, (beside.0 + r.x(BEAT) - r.x(0), y), false);
+    assert_eq!(r.clip(id).1.start, TickTime(BAR + BEAT));
 }

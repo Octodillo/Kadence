@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use daw_arrange::gesture::DRAG_THRESHOLD;
-use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Rect, Refusal};
+use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Reach, Rect, Refusal};
 use daw_core::time::TickTime;
 use daw_midi::EditNote;
 use daw_midi::edit::Snap as NoteSnap;
@@ -16,12 +16,10 @@ use daw_midi::player::Preview;
 use daw_model::commands::AddNotes;
 use daw_model::{Document, Note, NoteUid, Project};
 
-use crate::layer::{self, Placed};
-use crate::view::{Drag, DragKind, NotePart, PianoRollView};
+use crate::layer::{self, Layer, Placed};
+use crate::view::{Drag, DragKind, Hit, NotePart, PianoRollView};
 use crate::{Area, PianoRoll, outcome_view};
 
-/// Width of a note's resize zones.
-const EDGE_PX: f64 = 6.0;
 /// How close to a stem a velocity press must be: a target as wide as a
 /// fingertip, for touch screens too.
 const STEM_TOLERANCE: f64 = 10.0;
@@ -91,13 +89,37 @@ impl PianoRoll {
     }
 
     /// The topmost note under a point, and which part of it.
-    fn hit(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
-        let (lx, ly) = self.local(x, y);
-        let v = self.grid_view();
-        self.layers(project).iter().rev().find_map(|l| {
-            v.hit_test(l.song_notes(), lx, ly, EDGE_PX)
-                .map(|h| (l.notes[h.index].id, h.part))
+    fn note_under(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
+        self.find_note(project, |v, l, reach| {
+            let (lx, ly) = self.local(x, y);
+            v.hit_test(l.song_notes(), lx, ly, reach)
         })
+    }
+
+    /// What a press at a point takes hold of: the note under it or, where
+    /// there is none, the note whose end the pointer reaches from beside
+    /// it. Only for taking hold: what a double click deletes or a menu is
+    /// about is the note under the pointer.
+    fn hit(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
+        let under = self.note_under(project, x, y);
+        under.or_else(|| {
+            self.find_note(project, |v, l, reach| {
+                let (lx, ly) = self.local(x, y);
+                v.end_near(l.song_notes(), lx, ly, reach)
+            })
+        })
+    }
+
+    /// The first note `find` gives, looking from the top layer down.
+    fn find_note(
+        &self,
+        project: &Project,
+        find: impl Fn(&PianoRollView, &Layer, Reach) -> Option<Hit>,
+    ) -> Option<(NoteUid, NotePart)> {
+        let v = self.grid_view();
+        let layers = self.layers(project);
+        let found = |l: &Layer| find(&v, l, self.reach).map(|h| (l.notes[h.index].id, h.part));
+        layers.iter().rev().find_map(found)
     }
 
     /// The pointer shape for a position.
@@ -134,7 +156,7 @@ impl PianoRoll {
         let project = doc.project();
         if p.button == Button::Right {
             if area == Area::Notes {
-                if let Some((id, _)) = self.hit(project, p.x, p.y)
+                if let Some((id, _)) = self.note_under(project, p.x, p.y)
                     && !self.selection.contains(&id)
                 {
                     self.selection = BTreeSet::from([id]);
@@ -523,7 +545,7 @@ impl PianoRoll {
         self.audition = None;
         let project = doc.project();
         let layers = self.layers(project);
-        if let Some((id, _)) = self.hit(project, p.x, p.y) {
+        if let Some((id, _)) = self.note_under(project, p.x, p.y) {
             self.selection.remove(&id);
             let home = layer::find(&layers, id).map(|(l, _)| l.home);
             return self.execute(doc, home.and_then(|h| glue::delete_selection(h, &[id])));

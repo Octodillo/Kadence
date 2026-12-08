@@ -340,7 +340,10 @@ impl Arrange {
             .lane_rows(row)
             .get(index)
             .and_then(|r| r.lane_in(track));
-        let point = lane.and_then(|l| self.frame_at(track, row, index, l.target).point_at(l, x, y));
+        let point = lane.and_then(|l| {
+            self.frame_at(track, row, index, l.target)
+                .point_at(l, x, y, self.reach)
+        });
         Hit::Automation {
             track: track.id,
             row,

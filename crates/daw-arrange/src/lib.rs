@@ -21,6 +21,7 @@ mod draw;
 pub mod gesture;
 pub mod lane_editor;
 pub mod peaks;
+pub mod reach;
 pub mod rows;
 pub mod scene;
 pub mod snap;
@@ -48,6 +49,7 @@ use gesture::DRAG_THRESHOLD;
 pub use gesture::DragStep;
 pub use lane_editor::{LaneEditor, LaneFrame, LaneGrid};
 pub use peaks::{PeakPool, Peaks};
+pub use reach::{Part, Reach};
 pub use rows::{Group, LaneRow, OpenGroups, RowKind};
 pub use scene::{Palette, Prim, Rect, Rgba, Scene};
 pub use snap::Snap;
@@ -122,6 +124,16 @@ pub enum Zone {
     FadeOut,
     /// An audio clip's gain handle (top centre): drag up or down.
     Gain,
+}
+
+impl From<Part> for Zone {
+    fn from(part: Part) -> Self {
+        match part {
+            Part::Start => Zone::Start,
+            Part::Body => Zone::Body,
+            Part::End => Zone::End,
+        }
+    }
 }
 
 /// Where an audio clip's handles are, in view pixels. See [`Arrange::handles`].
@@ -381,8 +393,9 @@ pub struct Arrange {
     pub track_height: f64,
     pub ruler_height: f64,
     pub scroll_y: f64,
-    /// How close to a clip edge counts as grabbing the edge.
-    pub edge_px: f64,
+    /// How far the pointer in use reaches for clip ends, handles and
+    /// automation points: set it for a finger before its press.
+    pub reach: Reach,
     /// Size of the fade and gain handles on audio clips.
     pub handle_px: f64,
     pub snap: Snap,
@@ -457,7 +470,7 @@ impl Arrange {
             track_height: DEFAULT_TRACK_HEIGHT,
             ruler_height: 24.0,
             scroll_y: 0.0,
-            edge_px: 6.0,
+            reach: Reach::MOUSE,
             handle_px: 8.0,
             snap: Snap::default(),
             palette: Palette::default(),
@@ -659,13 +672,18 @@ impl Arrange {
         if y >= self.row_y(row) + self.track_height {
             return self.lane_hit(track, row, x, y, tick);
         }
+        let over = |clip: &Clip, zone: Zone| Hit::Clip {
+            track: track.id,
+            row,
+            clip: clip.id,
+            zone,
+        };
         // Later clips paint over earlier ones, so look from the end.
         for clip in track.clips.iter().rev() {
             let r = self.clip_rect(row, clip);
             if !r.contains(x, y) {
                 continue;
             }
-            let edge = self.edge_px.min(r.w / 4.0);
             let handle = self.active_handles(row, clip).and_then(|h| {
                 [
                     (h.fade_in, Zone::FadeIn),
@@ -673,24 +691,20 @@ impl Arrange {
                     (h.gain, Zone::Gain),
                 ]
                 .into_iter()
-                .find(|(r, _)| r.contains(x, y))
+                .filter(|(r, _)| r.grown(self.reach.around).contains(x, y))
+                .min_by(|a, b| a.0.distance_to(x, y).total_cmp(&b.0.distance_to(x, y)))
                 .map(|(_, z)| z)
             });
-            let zone = if let Some(z) = handle {
-                z
-            } else if x < r.x + edge {
-                Zone::Start
-            } else if x >= r.right() - edge {
-                Zone::End
-            } else {
-                Zone::Body
-            };
-            return Hit::Clip {
-                track: track.id,
-                row,
-                clip: clip.id,
-                zone,
-            };
+            let part = self.reach.part_inside(x, r.x, r.right(), 0.25);
+            return over(clip, handle.or(part.map(Zone::from)).unwrap_or(Zone::Body));
+        }
+        // Beside a clip, as far as the pointer reaches: its nearest end.
+        for clip in track.clips.iter().rev() {
+            let r = self.clip_rect(row, clip);
+            let end = self.reach.end_outside(x, r.x, r.right());
+            if let Some(end) = end.filter(|_| y >= r.y && y < r.bottom()) {
+                return over(clip, end.into());
+            }
         }
         Hit::Lane {
             track: track.id,
@@ -864,7 +878,7 @@ impl Arrange {
     }
 
     /// A pinch gesture: `scale` relative to the previous update, centred on
-    /// `x`.
+    /// `x`. It zooms time only: rows keep their height.
     pub fn pinch(&mut self, project: &Project, scale: f64, x: f64) -> Outcome {
         if !scale.is_finite() || scale <= 0.0 {
             return Outcome::default();

@@ -159,6 +159,7 @@ fn main() {
             .qml_file(QmlFile::from("qml/ValueText.qml").singleton(true))
             .qml_file(QmlFile::from("qml/DeviceNames.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Wheel.qml").singleton(true))
+            .qml_file(QmlFile::from("qml/Finger.qml").singleton(true))
             .qml_file(QmlFile::from("qml/UiClock.qml").singleton(true)),
     )
     .files([

@@ -98,6 +98,21 @@ impl Rect {
         self.y + self.h
     }
 
+    /// The rectangle with `by` more on every side.
+    pub fn grown(&self, by: f64) -> Rect {
+        Rect::new(
+            self.x - by,
+            self.y - by,
+            self.w + 2.0 * by,
+            self.h + 2.0 * by,
+        )
+    }
+
+    /// How far (`x`, `y`) is from the rectangle's middle.
+    pub fn distance_to(&self, x: f64, y: f64) -> f64 {
+        (self.x + self.w / 2.0 - x).hypot(self.y + self.h / 2.0 - y)
+    }
+
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }

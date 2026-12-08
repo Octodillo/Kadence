@@ -11,6 +11,10 @@ import io.github.octodillo.daw
 Kirigami.Page {
     id: page
 
+    // Touch drags on the piano roll pan and edit; the page row must not
+    // take them for swiping between pages (see ArrangePage).
+    Kirigami.ColumnView.preventStealing: true
+
     property list<Kirigami.Action> transportActions
 
     // The velocity lane's height, dragged at its upper edge. The lane gets
@@ -460,7 +464,7 @@ Kirigami.Page {
             property real last: 1
             onActiveChanged: last = 1
             onActiveScaleChanged: {
-                roll.pinch(activeScale / last, centroid.position.x);
+                roll.pinch(activeScale / last, centroid.position.x, centroid.position.y);
                 last = activeScale;
             }
         }

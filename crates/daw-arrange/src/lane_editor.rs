@@ -29,6 +29,7 @@ use daw_model::{
 
 use crate::automation::{LaneScale, PointShape};
 use crate::gesture::{DRAG_THRESHOLD, DragStep};
+use crate::reach::Reach;
 use crate::scene::{Palette, Prim, Rect, Rgba, Scene};
 use crate::{Button, Cursor, Outcome, Pointer, Refusal, Snap, TimelineView};
 
@@ -160,10 +161,10 @@ impl LaneFrame {
         (self.tick_x(p.tick), self.value_y(p.value))
     }
 
-    /// The point of `lane` under (`x`, `y`), if any; later points paint on
-    /// top, so they win.
-    pub fn point_at(&self, lane: &AutomationLane, x: f64, y: f64) -> Option<usize> {
-        let reach = POINT_PX / 2.0 + 2.0;
+    /// The point of `lane` nearest to (`x`, `y`) that the pointer reaches,
+    /// if any; of points as near, the later one, which paints on top.
+    pub fn point_at(&self, lane: &AutomationLane, x: f64, y: f64, reach: Reach) -> Option<usize> {
+        let reach = POINT_PX / 2.0 + 2.0 + reach.around;
         lane.points
             .iter()
             .enumerate()

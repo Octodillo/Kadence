@@ -130,7 +130,7 @@ impl PianoRoll {
         let index = ((y - r.y) / self.lane_row_height()).floor() as usize;
         let lane = track.automation.get(index)?;
         let frame = self.frame_at(track, index)?;
-        let point = frame.point_at(lane, x, y);
+        let point = frame.point_at(lane, x, y, self.reach);
         Some((lane.id, frame, point))
     }
 

@@ -49,7 +49,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use daw_arrange::{
-    Env, Input, LaneEditor, Outcome, Palette, ParamCatalog, Scene, Snap, Surface, TimelineView,
+    Env, Input, LaneEditor, Outcome, Palette, ParamCatalog, Reach, Scene, Snap, Surface,
+    TimelineView,
 };
 use daw_midi::grid::{Grid, Meter};
 use daw_midi::model as glue;
@@ -98,6 +99,9 @@ pub struct PianoRoll {
     /// Notes of a take being recorded into the open clip, drawn over
     /// the clip's own notes. Set by the front end.
     pub live: Vec<NoteData>,
+    /// How far the pointer in use reaches for note ends and automation
+    /// points: set it for a finger before its press.
+    pub reach: Reach,
     /// How note names spell the black keys.
     pub accidentals: Accidentals,
     /// Velocity of drawn notes, 0 to 1.
@@ -179,6 +183,7 @@ impl PianoRoll {
             fit_pending: false,
             sized: false,
             live: Vec::new(),
+            reach: Reach::MOUSE,
             menu_requested: false,
         }
     }
@@ -293,7 +298,7 @@ impl Surface for PianoRoll {
             Input::DoubleClick(p) => self.double_click(doc, p),
             Input::Cancel => self.cancel(doc),
             Input::Wheel { at, dx, dy } => self.wheel(at, dx, dy),
-            Input::Pinch { scale, x } => self.pinch(scale, x),
+            Input::Pinch { scale, x, y } => self.pinch(scale, x, y),
         }
     }
 
@@ -304,6 +309,10 @@ impl Surface for PianoRoll {
 
     fn touch_pans(&self, project: &Project, x: f64, y: f64) -> bool {
         PianoRoll::touch_pans(self, project, x, y)
+    }
+
+    fn set_reach(&mut self, reach: Reach) {
+        self.reach = reach;
     }
 }
 

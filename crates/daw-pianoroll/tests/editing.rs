@@ -1,6 +1,6 @@
 //! Piano-roll gestures and actions against a real document.
 
-use daw_arrange::{Button, Env, Pointer, Prim, Snap};
+use daw_arrange::{Button, Env, Pointer, Prim, Reach, Snap};
 use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
 use daw_midi::edit::Quantize;
 use daw_midi::grid::Grid;
@@ -846,4 +846,47 @@ fn zoomed_far_out_the_grid_still_shows_bars() {
         .collect();
     let left = r.pr.keyboard_width + 0.5;
     assert_eq!(lines[..3], [left, left + 16.0, left + 32.0], "{lines:?}");
+}
+
+#[test]
+fn a_finger_takes_a_notes_end_from_beside_it() {
+    let mut r = Rig::new(vec![n(0, Q, 60)]);
+    // 15 px right of the note's end: empty space to a mouse.
+    let beside = (r.x(Q) + 15.0, r.y(60));
+    assert!(r.pr.touch_pans(r.doc.project(), beside.0, beside.1));
+    r.pr.reach = Reach::finger(8.4);
+    assert!(!r.pr.touch_pans(r.doc.project(), beside.0, beside.1));
+    // Not in the row above.
+    assert!(r.pr.touch_pans(r.doc.project(), beside.0, r.y(61)));
+    r.drag(beside, (r.x(2 * Q) + 15.0, r.y(60)));
+    assert_eq!(r.notes()[0].length.0, 2 * Q);
+}
+
+#[test]
+fn a_double_tap_beside_a_note_adds_one_and_deletes_none() {
+    let mut r = Rig::new(vec![n(0, Q, 60)]);
+    r.pr.reach = Reach::finger(8.4);
+    let (x, y) = (r.x(Q) + 15.0, r.y(60));
+    r.press(x, y);
+    r.pr.release(&mut r.doc, Pointer::left(x, y));
+    r.press(x, y);
+    r.pr.double_click(&mut r.doc, Pointer::left(x, y));
+    r.pr.release(&mut r.doc, Pointer::left(x, y));
+    assert_eq!(r.notes().len(), 2);
+}
+
+#[test]
+fn a_pinch_zooms_time_and_keys_about_the_fingers() {
+    let mut r = Rig::new(vec![n(0, Q, 60)]);
+    let (x, y) = (r.x(Q), r.y(60));
+    let (beat, key) = (r.pr.view.px_per_beat, r.pr.key_height);
+    r.pr.pinch(1.5, x, y);
+    assert_eq!(r.pr.view.px_per_beat, beat * 1.5);
+    assert_eq!(r.pr.key_height, key * 1.5);
+    // The note's end and its row are still under the fingers.
+    assert!((r.x(Q) - x).abs() < 1.0 && (r.y(60) - y).abs() < 1.0);
+    // A broken scale changes nothing.
+    r.pr.pinch(f64::NAN, x, y);
+    r.pr.pinch(0.0, x, y);
+    assert_eq!(r.pr.view.px_per_beat, beat * 1.5);
 }

@@ -17,6 +17,10 @@ Kirigami.ApplicationWindow {
     required property bool benchmark
     required property bool benchmarkLanes
     required property string screenshotDir
+    required property url testScript
+    // A test is driving the app: it must not touch the user's recent list
+    // or autosaves, nor be asked about unsaved work.
+    readonly property bool underTest: smokeTest || screenshotDir !== "" || testScript.toString() !== ""
 
     // A project that was never named or saved has an empty name. This is %1
     // in the window titles below.
@@ -392,7 +396,7 @@ Kirigami.ApplicationWindow {
     property bool closeConfirmed: false
 
     onClosing: (close) => {
-        if (!closeConfirmed && !smokeTest && screenshotDir === "" && Project.hasUnsavedWork()) {
+        if (!closeConfirmed && !underTest && Project.hasUnsavedWork()) {
             close.accepted = false;
             whenChangesHandled(() => {
                 root.closeConfirmed = true;
@@ -595,8 +599,7 @@ Kirigami.ApplicationWindow {
             i18nc("@title:window a plugin's own editor; %1 is the device, %2 its track", "%1 — %2", "%1", "%2"),
             i18nc("@title name of the master bus", "Master"));
         notifyEngineError();
-        // The self test must not touch the user's recent list or autosaves.
-        if (!smokeTest && screenshotDir === "") {
+        if (!underTest) {
             Project.startSession();
             if (Project.recoveryCount > 0) {
                 recoveryDialog.open();
@@ -718,6 +721,19 @@ Kirigami.ApplicationWindow {
         active: root.smokeTest || root.screenshotDir !== ""
         sourceComponent: SelfTest {
             window: root
+        }
+    }
+
+    // `--test-script`: a QML file from outside the app that drives it and
+    // quits (see tests/touch).
+    Loader {
+        active: root.testScript.toString() !== ""
+        source: root.testScript
+        onLoaded: item.window = root
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                Qt.exit(1);
+            }
         }
     }
 

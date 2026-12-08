@@ -13,7 +13,7 @@
 //! their song positions (see [`layer`](crate::layer) for how stored notes
 //! get there).
 
-use daw_arrange::{Rect, TimelineView};
+use daw_arrange::{Reach, Rect, TimelineView};
 use daw_core::time::{PPQ, TickTime};
 use daw_midi::edit::{self, MIN_LENGTH, MIN_VELOCITY, Snap};
 use daw_midi::{EditNote, NoteData};
@@ -30,15 +30,9 @@ pub struct PianoRollView {
     pub key_height: f64,
 }
 
-/// Which part of a note the pointer is over.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum NotePart {
-    Body,
-    /// Left edge: drags resize the start.
-    Start,
-    /// Right edge: drags resize the end.
-    End,
-}
+/// Which part of a note the pointer is over: dragging its start or its end
+/// resizes it.
+pub use daw_arrange::Part as NotePart;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -74,26 +68,44 @@ impl PianoRollView {
     }
 
     /// The note under the pointer, and which part of it. Later notes are
-    /// drawn on top, so they win. Edge zones are `edge_px` wide, but never
-    /// more than a third of a short note.
-    pub fn hit_test<I>(&self, notes: I, x: f64, y: f64, edge_px: f64) -> Option<Hit>
+    /// drawn on top, so they win. An end zone is never more than a third of
+    /// a short note.
+    pub fn hit_test<I>(&self, notes: I, x: f64, y: f64, reach: Reach) -> Option<Hit>
+    where
+        I: IntoIterator<Item = NoteData>,
+        I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+    {
+        self.hit_by(notes, y, |left, right| {
+            reach.part_inside(x, left, right, 1.0 / 3.0)
+        })
+    }
+
+    /// The note whose end the pointer reaches from just outside it, in the
+    /// note's row: for where [`hit_test`](Self::hit_test) finds no note.
+    pub fn end_near<I>(&self, notes: I, x: f64, y: f64, reach: Reach) -> Option<Hit>
+    where
+        I: IntoIterator<Item = NoteData>,
+        I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+    {
+        self.hit_by(notes, y, |left, right| reach.end_outside(x, left, right))
+    }
+
+    /// The topmost note in the row at `y` for which `part` names a part,
+    /// given the note's left and right edge.
+    fn hit_by<I>(
+        &self,
+        notes: I,
+        y: f64,
+        part: impl Fn(f64, f64) -> Option<NotePart>,
+    ) -> Option<Hit>
     where
         I: IntoIterator<Item = NoteData>,
         I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
     {
         notes.into_iter().enumerate().rev().find_map(|(index, n)| {
             let r = self.note_rect(&n);
-            if !r.contains(x, y) {
-                return None;
-            }
-            let edge = edge_px.min(r.w / 3.0);
-            let part = if x < r.x + edge {
-                NotePart::Start
-            } else if x >= r.x + r.w - edge {
-                NotePart::End
-            } else {
-                NotePart::Body
-            };
+            let in_row = y >= r.y && y < r.y + r.h;
+            let part = part(r.x, r.x + r.w).filter(|_| in_row)?;
             Some(Hit { index, part })
         })
     }
@@ -373,6 +385,10 @@ mod tests {
     #[test]
     fn hit_test_parts_and_order() {
         let v = view();
+        let reach = Reach {
+            edge: 5.0,
+            around: 0.0,
+        };
         // Both notes start on beat 2, x = 96.
         let notes = [
             NoteData::new(Q, Q, 60, 1.0),
@@ -380,31 +396,31 @@ mod tests {
         ];
         // The short note (drawn last) is on top.
         assert_eq!(
-            v.hit_test(notes, 108.0, 675.0, 5.0),
+            v.hit_test(notes, 108.0, 675.0, reach),
             Some(Hit {
                 index: 1,
                 part: NotePart::Body
             })
         );
         assert_eq!(
-            v.hit_test(notes, 97.0, 675.0, 5.0).unwrap().part,
+            v.hit_test(notes, 97.0, 675.0, reach).unwrap().part,
             NotePart::Start
         );
         assert_eq!(
-            v.hit_test(notes, 190.0, 675.0, 5.0),
+            v.hit_test(notes, 190.0, 675.0, reach),
             Some(Hit {
                 index: 0,
                 part: NotePart::End
             })
         );
         assert_eq!(
-            v.hit_test(notes, 150.0, 675.0, 5.0),
+            v.hit_test(notes, 150.0, 675.0, reach),
             Some(Hit {
                 index: 0,
                 part: NotePart::Body
             })
         );
-        assert_eq!(v.hit_test(notes, 150.0, 665.0, 5.0), None);
+        assert_eq!(v.hit_test(notes, 150.0, 665.0, reach), None);
         let band = Rect::spanning(200.0, 600.0, 150.0, 700.0);
         assert_eq!(v.notes_in_rect(notes, &band), [0]);
     }
