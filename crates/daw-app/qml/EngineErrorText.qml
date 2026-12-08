@@ -30,7 +30,7 @@ QtObject {
                          "The audio engine stopped after an internal error. To start it again, open the audio settings and choose any setting.");
         case Engine.AudioUnstable:
             return i18nc("@info",
-                         "The audio system keeps failing, so Kadence stopped restarting it. To try again, open the audio settings and choose any setting.");
+                         "The audio system keeps failing, so Kadence waits up to a minute before it restarts audio again. To try now, open the audio settings and choose any setting.");
         case Engine.BackendError:
             return i18nc("@info %1 is a message from the audio system, which may be in English",
                          "The audio system reported: %1", Engine.errorDetail);

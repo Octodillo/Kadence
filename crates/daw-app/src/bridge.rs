@@ -61,7 +61,7 @@ pub mod qobject {
         ServerLost,
         /// The engine stopped after an internal error.
         EngineCrashed,
-        /// Audio kept failing and the engine stopped restarting it.
+        /// Audio kept failing and the engine rests before restarting it again.
         AudioUnstable,
         /// `errorNumber` is the device combo box index.
         InvalidDeviceChoice,
