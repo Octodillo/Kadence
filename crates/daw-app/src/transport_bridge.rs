@@ -75,6 +75,16 @@ pub mod qobject {
         fn toggle_record(self: Pin<&mut Transport>);
         #[qinvokable]
         fn go_to_start(self: Pin<&mut Transport>);
+        /// Moves the playhead to the end of the last clip.
+        #[qinvokable]
+        fn go_to_end(self: Pin<&mut Transport>);
+        /// Moves the playhead back to the start of its bar, or from there
+        /// to the bar before.
+        #[qinvokable]
+        fn previous_bar(self: Pin<&mut Transport>);
+        /// Moves the playhead to the next bar line.
+        #[qinvokable]
+        fn next_bar(self: Pin<&mut Transport>);
         /// Turns looping on (over the selection, or the four bars from the
         /// playhead) or off.
         #[qinvokable]
@@ -187,6 +197,18 @@ impl qobject::Transport {
 
     fn go_to_start(self: Pin<&mut Self>) {
         self.edit(AppState::go_to_start);
+    }
+
+    fn go_to_end(self: Pin<&mut Self>) {
+        self.edit(AppState::go_to_end);
+    }
+
+    fn previous_bar(self: Pin<&mut Self>) {
+        self.edit(AppState::previous_bar);
+    }
+
+    fn next_bar(self: Pin<&mut Self>) {
+        self.edit(AppState::next_bar);
     }
 
     fn toggle_loop(self: Pin<&mut Self>) {

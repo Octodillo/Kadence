@@ -1425,9 +1425,8 @@ impl Session {
     /// is inside the loop: the loop moves with the tempo and the playhead
     /// must stay inside it.
     fn kept_tick(&self) -> Option<TickTime> {
-        if !self.playing || self.controller.is_counting_in() {
-            // The audio thread may not have applied the last locate yet.
-            return Some(self.parked.unwrap_or_else(|| self.position()));
+        if self.is_parked() {
+            return Some(self.playhead());
         }
         let at = self.position();
         let (start, end) = self.loop_ticks?;
@@ -1464,9 +1463,12 @@ impl Session {
     pub fn stop(&mut self) -> Result<(), SessionError> {
         self.controller.stop()?;
         self.relocate = None;
+        // Wherever playback got to; the audio thread reports it. Stopped
+        // already, the playhead is still where it was last sent.
+        if self.playing {
+            self.parked = None;
+        }
         self.playing = false;
-        // Wherever playback got to; the audio thread reports it.
-        self.parked = None;
         self.update_monitors();
         Ok(())
     }
@@ -1501,6 +1503,22 @@ impl Session {
     /// The play position the audio thread last reported.
     pub fn position(&self) -> TickTime {
         self.samples_to_ticks(self.controller.position())
+    }
+
+    /// Whether the playhead stands still: stopped, or counting in.
+    fn is_parked(&self) -> bool {
+        !self.playing || self.controller.is_counting_in()
+    }
+
+    /// Where the playhead is. While it stands still that is where it was
+    /// last sent, which the audio thread may not have reported yet (see
+    /// [`position`](Self::position)), so a move made right after another
+    /// starts from the right place.
+    pub fn playhead(&self) -> TickTime {
+        match self.parked {
+            Some(at) if self.is_parked() => at,
+            _ => self.position(),
+        }
     }
 
     /// Bars and beats at the play position, as the engine gives them to

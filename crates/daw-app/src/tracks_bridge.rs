@@ -22,7 +22,7 @@ use crate::model_roles;
 use crate::paint::to_qcolor;
 use crate::qt_lists::{ModelRole, role_map, row, string_list};
 use daw_frontend::state::{self, AppState};
-use daw_frontend::tracks::{HeaderRow, TrackKind, TrackRow};
+use daw_frontend::tracks::{HeaderRow, TrackKind, TrackRow, TrackSwitch};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -99,6 +99,16 @@ pub mod qobject {
         /// Arms the track for recording, or disarms it.
         #[qinvokable]
         fn set_armed(self: Pin<&mut Tracks>, row: i32, armed: bool);
+        /// Mutes the selected track, or unmutes it: what a key does, on
+        /// any page. Nothing with no track selected.
+        #[qinvokable]
+        fn toggle_selected_muted(self: Pin<&mut Tracks>);
+        /// The same for solo.
+        #[qinvokable]
+        fn toggle_selected_soloed(self: Pin<&mut Tracks>);
+        /// The same for arming; nothing for a bus, which does not record.
+        #[qinvokable]
+        fn toggle_selected_armed(self: Pin<&mut Tracks>);
         /// Sets the hardware input an audio track records: `first` (from
         /// 0) alone, or as a stereo pair with the one after it.
         #[qinvokable]
@@ -429,6 +439,18 @@ impl qobject::Tracks {
         self.edit(row, |s, row| {
             s.set_track_field(row, TrackField::Armed(armed))
         });
+    }
+
+    fn toggle_selected_muted(self: Pin<&mut Self>) {
+        self.edit_all(|s| s.toggle_selected_track(TrackSwitch::Mute));
+    }
+
+    fn toggle_selected_soloed(self: Pin<&mut Self>) {
+        self.edit_all(|s| s.toggle_selected_track(TrackSwitch::Solo));
+    }
+
+    fn toggle_selected_armed(self: Pin<&mut Self>) {
+        self.edit_all(|s| s.toggle_selected_track(TrackSwitch::Arm));
     }
 
     fn set_input(self: Pin<&mut Self>, row: i32, first: i32, stereo: bool) {

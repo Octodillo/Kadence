@@ -207,7 +207,7 @@ Kirigami.Page {
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Move Track Up")
             icon.name: "go-up"
-            shortcut: applicationWindow().controlHasArrowKeys ? "" : "Alt+Up"
+            shortcut: page.keys.arrows ? "" : "Alt+Up"
             enabled: page.visible && page.trackSelected && Arrangement.selectedTrack > 0
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: Tracks.moveTrack(Arrangement.selectedTrack, Arrangement.selectedTrack - 1)
@@ -215,7 +215,7 @@ Kirigami.Page {
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Move Track Down")
             icon.name: "go-down"
-            shortcut: applicationWindow().controlHasArrowKeys ? "" : "Alt+Down"
+            shortcut: page.keys.arrows ? "" : "Alt+Down"
             enabled: page.visible && page.trackSelected && Arrangement.selectedTrack < Tracks.count - 1
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: Tracks.moveTrack(Arrangement.selectedTrack, Arrangement.selectedTrack + 1)
@@ -233,6 +233,55 @@ Kirigami.Page {
         }
     ]
 
+    // The selected track's switches, which its header shows as buttons,
+    // and stepping through the tracks. On this page only: it is the one
+    // that shows which track is selected.
+    readonly property KeyFocus keys: applicationWindow().keyFocus
+    readonly property list<Kirigami.Action> trackSwitchActions: [
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Mute Track")
+            icon.name: "audio-volume-muted"
+            shortcut: page.keys.letters ? "" : "M"
+            enabled: page.visible && page.trackSelected
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Tracks.toggleSelectedMuted()
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Solo Track")
+            icon.name: "audio-headphones"
+            shortcut: page.keys.letters ? "" : "S"
+            enabled: page.visible && page.trackSelected
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Tracks.toggleSelectedSoloed()
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Arm Track for Recording")
+            icon.name: "media-record"
+            shortcut: page.keys.letters ? "" : "Shift+R"
+            enabled: page.visible && page.trackSelected
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Tracks.toggleSelectedArmed()
+        }
+    ]
+    readonly property list<Kirigami.Action> trackStepActions: [
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Select Previous Track")
+            icon.name: "arrow-up"
+            shortcut: page.keys.arrows ? "" : "Up"
+            enabled: page.visible && Tracks.count > 0
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.revealTrack(Arrangement.selectTrackBy(-1))
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Select Next Track")
+            icon.name: "arrow-down"
+            shortcut: page.keys.arrows ? "" : "Down"
+            enabled: page.visible && Tracks.count > 0
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.revealTrack(Arrangement.selectTrackBy(1))
+        }
+    ]
+
     // QML list literals can't spread lists, so name each entry.
     actions: [
         page.transportActions[0],
@@ -244,6 +293,11 @@ Kirigami.Page {
         page.trackActions[1],
         page.trackActions[2],
         page.trackActions[3],
+        page.trackSwitchActions[0],
+        page.trackSwitchActions[1],
+        page.trackSwitchActions[2],
+        page.trackStepActions[0],
+        page.trackStepActions[1],
         page.trackActions[4],
         page.editActions[0],
         page.editActions[1],
@@ -358,6 +412,7 @@ Kirigami.Page {
                         arrange: view
                         laneSize: page.laneSize
                         trackActions: page.trackActions
+                        trackSwitchActions: page.trackSwitchActions
                     }
 
                     // Where a dragged track will land.

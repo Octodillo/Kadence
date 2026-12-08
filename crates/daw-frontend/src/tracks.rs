@@ -47,6 +47,11 @@ impl TrackKind {
             Self::Bus => ModelKind::Bus,
         }
     }
+
+    /// Whether tracks of this kind can be armed and record takes.
+    pub fn records(self) -> bool {
+        matches!(self, Self::Audio | Self::Instrument)
+    }
 }
 
 /// The instrument in an instrument track's slot.
@@ -109,6 +114,15 @@ pub struct TrackRow {
     pub expanded: bool,
     /// The rows under it while it is expanded.
     pub rows: Vec<HeaderRow>,
+}
+
+/// A switch on a track that a key flips for the selected one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackSwitch {
+    Mute,
+    Solo,
+    /// Armed for recording: audio and instrument tracks only.
+    Arm,
 }
 
 impl AppState {
@@ -315,6 +329,46 @@ impl AppState {
         self.doc.seal();
     }
 
+    /// Flips `switch` on the selected track; nothing without one, or for
+    /// a switch that kind of track has not got.
+    pub fn toggle_selected_track(&mut self, switch: TrackSwitch) {
+        let tracks = &self.doc.project().tracks;
+        let selected = self.arrange.selected_track;
+        let Some((row, track)) = tracks
+            .iter()
+            .enumerate()
+            .find(|(_, t)| Some(t.id) == selected)
+        else {
+            return;
+        };
+        let field = match switch {
+            TrackSwitch::Mute => TrackField::Mute(!track.mute),
+            TrackSwitch::Solo => TrackField::Solo(!track.solo),
+            TrackSwitch::Arm if TrackKind::of(track.kind).is_some_and(TrackKind::records) => {
+                TrackField::Armed(!track.armed)
+            }
+            TrackSwitch::Arm => return,
+        };
+        self.set_track_field(row, field);
+    }
+
+    /// Selects the track `rows` below the selected one (above, when
+    /// negative), stopping at the first and the last. With none selected,
+    /// that is the first track going down and the last going up. Returns
+    /// the row now selected.
+    pub fn select_track_by(&mut self, rows: isize) -> Option<usize> {
+        let tracks = &self.doc.project().tracks;
+        let last = tracks.len().checked_sub(1)?;
+        let selected = self.arrange.selected_track;
+        let row = match tracks.iter().position(|t| Some(t.id) == selected) {
+            Some(row) => row.saturating_add_signed(rows).min(last),
+            None if rows < 0 => last,
+            None => 0,
+        };
+        self.arrange.selected_track = Some(tracks[row].id);
+        Some(row)
+    }
+
     /// Renames the track at `row`; a blank name is ignored.
     pub fn rename_track(&mut self, row: usize, name: String) {
         if !name.trim().is_empty() {
@@ -411,6 +465,66 @@ mod tests {
         assert!(rows[1].instrument.is_some(), "the default instrument");
         assert!(rows[0].instrument.is_none());
         assert_eq!(s.next_track_number(TrackKind::Audio), 2);
+    }
+
+    #[test]
+    fn keys_flip_the_switches_of_the_selected_track_only() {
+        let mut s = state();
+        s.add_track(TrackKind::Audio, "A".into());
+        s.add_track(TrackKind::Bus, "B".into());
+        let switches = |s: &AppState| -> Vec<(bool, bool, bool)> {
+            let rows = s.track_rows();
+            rows.iter().map(|t| (t.muted, t.soloed, t.armed)).collect()
+        };
+
+        // The bus is selected: it mutes and solos, but cannot be armed.
+        for switch in [TrackSwitch::Mute, TrackSwitch::Solo, TrackSwitch::Arm] {
+            s.toggle_selected_track(switch);
+        }
+        assert_eq!(switches(&s), [(false, false, false), (true, true, false)]);
+
+        s.select_track_by(-1);
+        s.toggle_selected_track(TrackSwitch::Arm);
+        s.toggle_selected_track(TrackSwitch::Mute);
+        s.toggle_selected_track(TrackSwitch::Mute);
+        assert_eq!(switches(&s), [(false, false, true), (true, true, false)]);
+
+        // Each flip is an edit that undo takes back.
+        s.doc.undo().unwrap();
+        s.doc.undo().unwrap();
+        s.doc.undo().unwrap();
+        assert_eq!(switches(&s), [(false, false, false), (true, true, false)]);
+
+        // With no track selected the keys do nothing.
+        s.arrange.selected_track = None;
+        let revision = s.doc.revision();
+        s.toggle_selected_track(TrackSwitch::Solo);
+        assert_eq!(s.doc.revision(), revision);
+    }
+
+    #[test]
+    fn stepping_through_the_tracks_stops_at_both_ends() {
+        let mut s = state();
+        assert_eq!(s.select_track_by(1), None, "no tracks");
+        for name in ["A", "B", "C"] {
+            s.add_track(TrackKind::Audio, name.into());
+        }
+        let selected = |s: &AppState| -> Vec<String> {
+            let rows = s.track_rows().into_iter();
+            rows.filter(|t| t.selected).map(|t| t.name).collect()
+        };
+
+        // From no selection: down starts at the top, up at the bottom.
+        s.arrange.selected_track = None;
+        assert_eq!(s.select_track_by(1), Some(0));
+        s.arrange.selected_track = None;
+        assert_eq!(s.select_track_by(-1), Some(2));
+
+        assert_eq!(s.select_track_by(1), Some(2), "already the last");
+        assert_eq!(s.select_track_by(-1), Some(1));
+        assert_eq!(selected(&s), ["B"]);
+        assert_eq!(s.select_track_by(-5), Some(0));
+        assert_eq!(selected(&s), ["A"]);
     }
 
     #[test]

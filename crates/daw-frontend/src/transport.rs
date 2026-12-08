@@ -1,10 +1,11 @@
 //! The transport over [`AppState`]: what a transport bar shows
-//! ([`TransportView`]), play, stop, record and loop, and tempo, time
-//! signature, metronome and count-in.
+//! ([`TransportView`]), play, stop, record and loop, moving the playhead
+//! (to the start, the end, bar by bar), and tempo, time signature,
+//! metronome and count-in.
 
 use std::time::{Duration, Instant};
 
-use daw_core::time::{PPQ, TickTime};
+use daw_core::time::{Meter, PPQ, TickTime};
 use daw_model::ModelError;
 use daw_model::commands::{SetTempo, SetTimeSignature};
 
@@ -90,6 +91,22 @@ fn time_text(seconds: f64) -> String {
     )
 }
 
+/// The bar line a step back from `at` goes to: the start of its bar, or
+/// from there the bar before; never before the start. While `playing`,
+/// the first beat of a bar still counts as its start, or the playhead
+/// would have left the bar line before a second press could step further
+/// back.
+fn bar_line_before(meter: &Meter, at: TickTime, playing: bool) -> TickTime {
+    let bar = meter.bar_at(at);
+    let grace = if playing { bar.beat_ticks() } else { 0 };
+    let line = if at.0 - bar.start.0 > grace {
+        bar.start
+    } else {
+        meter.bar_start(bar.index - 1)
+    };
+    line.max(TickTime(0))
+}
+
 impl AppState {
     /// The transport for showing, unless it stands as it did at `seen`,
     /// with the mark to pass next time.
@@ -97,7 +114,10 @@ impl AppState {
         &self,
         seen: Option<TransportMark>,
     ) -> Option<(TransportMark, TransportView)> {
-        let playhead = self.playhead();
+        // Where the audio thread last reported it, as the bars and beats
+        // below are: a move shows when it has happened, and marks the
+        // view to be read again then.
+        let playhead = self.engine.session().map_or(TickTime(0), |s| s.position());
         let mark = TransportMark {
             view_revision: self.view_revision,
             playhead,
@@ -140,16 +160,26 @@ impl AppState {
         if self.is_recording() {
             self.stop_recording();
         } else if self.engine.is_playing() {
-            self.engine.stop();
+            self.stop_playback();
         } else {
+            self.mark_play_start();
             self.engine.play();
+        }
+    }
+
+    /// Notes where playback is about to start, for
+    /// [`stop_playback`](Self::stop_playback); playback already running
+    /// keeps its own start.
+    fn mark_play_start(&mut self) {
+        if !self.engine.is_playing() {
+            self.play_from = Some(self.playhead());
         }
     }
 
     /// Stops, ending a take; what sounds rings out.
     pub fn stop_transport(&mut self) {
         self.stop_recording();
-        self.engine.stop();
+        self.stop_playback();
     }
 
     /// Stops, ending a take, and cuts off everything still sounding (see
@@ -157,6 +187,21 @@ impl AppState {
     pub fn stop_all_sound(&mut self) {
         self.stop_recording();
         self.silence();
+    }
+
+    /// Stops the transport. With [`return_on_stop`](Self::return_on_stop),
+    /// playback that was running leaves the playhead where it started (or
+    /// where the user last put it meanwhile), in view, ready for the next
+    /// take.
+    pub(crate) fn stop_playback(&mut self) {
+        let back = self
+            .play_from
+            .take()
+            .filter(|_| self.return_on_stop && self.engine.is_playing());
+        self.engine.stop();
+        if let Some(start) = back {
+            self.go_to(start);
+        }
     }
 
     /// Starts a take on the armed tracks, or ends the one running. A take
@@ -169,12 +214,48 @@ impl AppState {
         }
     }
 
+    /// Moves the playhead to `t`, as the user asked: playback that is
+    /// running returns there when it stops (see
+    /// [`stop_playback`](Self::stop_playback)).
+    pub fn locate(&mut self, t: TickTime) {
+        if let Some(session) = self.engine.session_mut() {
+            let _ = session.locate(t);
+        }
+        if let Some(from) = &mut self.play_from {
+            *from = t;
+        }
+    }
+
+    /// Moves the playhead to `t` and scrolls the arrange view to show it
+    /// there, if it doesn't already.
+    fn go_to(&mut self, t: TickTime) {
+        self.locate(t);
+        self.arrange.follow(t);
+    }
+
     /// Moves the playhead, and the arrange view, to the start.
     pub fn go_to_start(&mut self) {
-        if let Some(session) = self.engine.session_mut() {
-            let _ = session.locate(TickTime(0));
-        }
+        self.locate(TickTime(0));
         self.arrange.view.scroll_x = 0.0;
+    }
+
+    /// Moves the playhead to the end of the last clip.
+    pub fn go_to_end(&mut self) {
+        self.go_to(daw_session::export::song_end(self.doc.project()));
+    }
+
+    /// Moves the playhead to the next bar line.
+    pub fn next_bar(&mut self) {
+        let meter = self.arrange.meter(self.doc.project());
+        let bar = meter.bar_at(self.playhead());
+        self.go_to(meter.bar_start(bar.index + 1));
+    }
+
+    /// Moves the playhead back a bar line (see [`bar_line_before`]).
+    pub fn previous_bar(&mut self) {
+        let meter = self.arrange.meter(self.doc.project());
+        let to = bar_line_before(&meter, self.playhead(), self.engine.is_playing());
+        self.go_to(to);
     }
 
     /// Ends the loop, or loops the selected clips, or four bars from the
@@ -313,7 +394,7 @@ impl AppState {
     /// Stops the transport and cuts off everything still sounding:
     /// effect tails, held voices, plugins. A plain stop lets them ring out.
     pub fn silence(&mut self) {
-        self.engine.stop();
+        self.stop_playback();
         if let Some(session) = self.engine.session_mut()
             && let Err(e) = session.silence()
         {
@@ -330,6 +411,7 @@ impl AppState {
 
     /// Starts playback for a take: after the count-in, when one is set.
     pub(crate) fn play_for_recording(&mut self) {
+        self.mark_play_start();
         let bars = self.click.count_in_bars;
         match self.engine.session_mut() {
             Some(session) if bars > 0 => {
@@ -453,6 +535,123 @@ mod tests {
         s.toggle_play();
         s.stop_all_sound();
         assert!(!s.engine.is_playing());
+    }
+
+    #[test]
+    fn stopping_returns_to_where_playback_started() {
+        let mut s = state();
+        let bar = TickTime(4 * PPQ);
+        // Stop, and Stop All Sound, return like the Play key; stopped
+        // already, they leave the playhead alone.
+        for stop in [
+            AppState::toggle_play,
+            AppState::stop_transport,
+            AppState::stop_all_sound,
+        ] {
+            s.locate(bar);
+            s.toggle_play();
+            assert_eq!(s.play_from, Some(bar));
+            stop(&mut s);
+            assert!(!s.engine.is_playing());
+            assert_eq!((s.playhead(), s.play_from), (bar, None));
+        }
+        s.locate(TickTime(2 * PPQ));
+        s.stop_transport();
+        assert_eq!(s.playhead(), TickTime(2 * PPQ));
+    }
+
+    #[test]
+    fn stopping_returns_to_where_the_user_put_the_playhead_meanwhile() {
+        let mut s = state();
+        s.toggle_play();
+        s.locate(TickTime(8 * PPQ));
+        assert_eq!(s.play_from, Some(TickTime(8 * PPQ)));
+        s.stop_transport();
+        assert_eq!(s.playhead(), TickTime(8 * PPQ));
+    }
+
+    #[test]
+    fn stopping_stays_put_with_return_on_stop_off() {
+        let mut s = state();
+        s.return_on_stop = false;
+        s.arrange.resize(s.doc.project(), 800.0, 400.0);
+        s.toggle_play();
+        s.arrange.view.scroll_x = 5000.0;
+        s.toggle_play();
+        // Nothing sent the playhead anywhere, and the view stays.
+        assert_eq!(s.play_from, None);
+        assert_eq!(s.arrange.view.scroll_x, 5000.0);
+    }
+
+    #[test]
+    fn returning_on_stop_scrolls_the_start_back_into_view() {
+        let mut s = state();
+        s.arrange.resize(s.doc.project(), 800.0, 400.0);
+        s.toggle_play();
+        s.arrange.view.scroll_x = 5000.0;
+        s.stop_transport();
+        assert!(s.arrange.view.scroll_x < 1.0);
+    }
+
+    #[test]
+    fn the_bar_keys_step_along_the_bar_lines() {
+        let mut s = state();
+        let bar = 4 * PPQ;
+        // Presses in a row each start from where the last one went.
+        s.next_bar();
+        s.next_bar();
+        assert_eq!(s.playhead(), TickTime(2 * bar));
+        s.locate(TickTime(bar + PPQ / 2));
+        s.next_bar();
+        assert_eq!(s.playhead(), TickTime(2 * bar));
+
+        // Back: to the start of the bar first, then a bar at a time, and
+        // not past the start.
+        s.locate(TickTime(2 * bar + 1));
+        s.previous_bar();
+        assert_eq!(s.playhead(), TickTime(2 * bar));
+        s.previous_bar();
+        assert_eq!(s.playhead(), TickTime(bar));
+        s.previous_bar();
+        s.previous_bar();
+        assert_eq!(s.playhead(), TickTime(0));
+    }
+
+    #[test]
+    fn stepping_back_while_playing_gets_past_the_bar_line() {
+        let (meter, bar) = (Meter::constant(4, 4), 4 * PPQ);
+        let before = |at, playing| bar_line_before(&meter, TickTime(at), playing).0;
+        // Half a beat into the third bar: still its start, so back a bar.
+        assert_eq!(before(2 * bar + PPQ / 2, true), bar);
+        assert_eq!(before(2 * bar + PPQ / 2, false), 2 * bar);
+        // Two beats in: back to this bar's own start.
+        assert_eq!(before(bar + 2 * PPQ, true), bar);
+        assert_eq!(before(PPQ / 2, true), 0);
+    }
+
+    #[test]
+    fn the_bar_keys_follow_the_time_signature() {
+        let mut s = state();
+        s.set_meter(3, 4).unwrap();
+        s.next_bar();
+        s.next_bar();
+        assert_eq!(s.playhead(), TickTime(6 * PPQ));
+    }
+
+    #[test]
+    fn going_to_the_end_finds_the_end_of_the_last_clip() {
+        let mut s = state();
+        s.locate(TickTime(PPQ));
+        s.go_to_end();
+        assert_eq!(s.playhead(), TickTime(0), "an empty song ends at its start");
+
+        s.replace_document(crate::demo::build().unwrap());
+        let clips = s.doc.project().tracks.iter().flat_map(|t| t.clips.iter());
+        let end = clips.map(|c| c.start.0 + c.length.0).max().unwrap();
+        s.go_to_end();
+        assert_eq!(s.playhead(), TickTime(end));
+        // Far to the right of a narrow view: it scrolled there.
+        assert!(s.arrange.view.scroll_x > 0.0);
     }
 
     #[test]

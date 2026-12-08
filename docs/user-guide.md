@@ -123,13 +123,32 @@ Kadence has three pages, switched from the sidebar on the left:
   It is there for an overview of the whole mix.
 - **Edit** (Ctrl+3): the piano roll for the open MIDI clip.
 
-**Play**/**Stop** (Space) and **Record** (R) are on the toolbar of the
-Arrange and Edit pages, and **Loop** (Ctrl+L) on the Arrange page's.
-**Go to Start** (Home) is in the sidebar, with **Stop All Sound**
-(Shift+Space): **Stop** lets reverb and delay tails ring out, and **Stop All
-Sound** cuts them off. Under the Arrange page's toolbar,
-the transport bar shows the position in bars and beats, the tempo and time
-signature, and the metronome.
+**Play**/**Stop** (Space) and **Record** (R) are on every page's toolbar,
+and **Loop** (Ctrl+L) on the Arrange page's. Under the Arrange page's
+toolbar, the transport bar shows the position in bars and beats, the tempo
+and time signature, and the metronome.
+
+The sidebar's **Transport** entry has the rest, and each works from every
+page:
+
+| | Key | |
+| --- | --- | --- |
+| **Go to Start** | Home | |
+| **Go to End** | End | The end of the last clip. |
+| **Previous Bar** | , | Back to the start of the bar, then a bar at a time. |
+| **Next Bar** | . | |
+| **Stop All Sound** | Shift+Space | **Stop** lets reverb and delay tails ring out; this cuts them off. |
+| **Metronome** | C | |
+| **Follow Playhead** | Ctrl+Shift+F | Whether the timeline scrolls along while playing. |
+
+**Stop** puts the playhead back where playback started, so the next take
+starts from the same place; if you moved the playhead while playing, it
+returns to where you put it. To have it stay where it stopped instead, turn
+off **Return to where playback started when it stops** in **General**
+settings.
+
+A key that a focused control uses itself goes to the control: typing in a
+text field never starts playback or mutes a track.
 
 ## Tracks
 
@@ -155,18 +174,22 @@ On a touch screen, hold a finger on it; from the keyboard, press Menu or
 Shift+F10 on a focused header or timeline. The page menu also has **Rename
 Track…** (F2), **Move Track Up** and **Down** (Alt+Up, Alt+Down) and **Delete
 Track** for the selected track.
-**M** mutes a track and **S** solos it.
+On the Arrange page, Up and Down select the track above or below, and
+**Mute Track** (M), **Solo Track** (S) and **Arm Track for Recording**
+(Shift+R) switch the selected track; they are in the track's menu too.
 
 ## Recording
 
-1. **Arm** the track (the record button on its header).
+1. **Arm** the track (the record button on its header, or Shift+R for the
+   selected track).
 2. Choose what it records: the audio input button on an audio track, or the
    MIDI input button on an instrument track (*all inputs*, one device, or
    one channel of a device). An armed instrument track plays what you play,
    even while stopped.
 3. Turn on the **Metronome** if you want a click. Its settings set the
    count-in and the volume.
-4. Press **Record** (R). Press it again, or **Stop**, to finish.
+4. Press **Record** (R). Press it again, or **Stop**, to finish. The
+   playhead returns to where the take started, ready for another.
 
 MIDI recorded over an open MIDI clip goes into that clip; otherwise a new
 clip is made. A recorded take can be undone like any edit.

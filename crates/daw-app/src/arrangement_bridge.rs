@@ -54,6 +54,12 @@ pub mod qobject {
         /// Selects the track at `index` of the track list (see `Tracks`).
         #[qinvokable]
         fn select_track(self: Pin<&mut Arrangement>, index: i32);
+        /// Selects the track `rows` below the selected one (above, when
+        /// negative), stopping at the first and the last; with none
+        /// selected, the first going down and the last going up. Returns
+        /// the row now selected, or -1 with no tracks.
+        #[qinvokable]
+        fn select_track_by(self: Pin<&mut Arrangement>, rows: i32) -> i32;
         /// Imports an audio file at the playhead: the first (`index` 0) on
         /// the selected audio track, the rest on new tracks. Returns false
         /// if it could not; `Project.status` says why.
@@ -158,6 +164,12 @@ impl qobject::Arrangement {
                 .map(|t| t.id);
             s.arrange.selected_track = track;
         });
+    }
+
+    fn select_track_by(self: Pin<&mut Self>, rows: i32) -> i32 {
+        let mut row = None;
+        self.edit(|s| row = s.select_track_by(rows as isize));
+        row.and_then(|r| i32::try_from(r).ok()).unwrap_or(-1)
     }
 
     fn import_audio(self: Pin<&mut Self>, url: &QUrl, index: i32) -> bool {

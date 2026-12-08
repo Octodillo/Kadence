@@ -60,6 +60,11 @@ pub struct AppState {
     autosave_failed: Option<(u64, Instant)>,
     /// Scroll to keep the playhead in view while playing.
     pub follow_playhead: bool,
+    /// Stopping puts the playhead back where playback started.
+    pub return_on_stop: bool,
+    /// Where the playback now running started, or where the user moved the
+    /// playhead since. `None` while stopped.
+    pub(crate) play_from: Option<TickTime>,
     /// Tempo map for the view when no session runs.
     fallback_tempo: SegmentTempoMap,
     /// Counts documents opened, so views can tell a new document from an
@@ -266,6 +271,8 @@ impl AppState {
             status: None,
             autosave_failed: None,
             follow_playhead: true,
+            return_on_stop: true,
+            play_from: None,
             fallback_tempo: SegmentTempoMap::default(),
             doc_serial: 0,
             opens_as_audio: std::collections::HashMap::new(),
@@ -1050,7 +1057,7 @@ impl AppState {
     }
 
     pub fn playhead(&self) -> TickTime {
-        self.engine.session().map_or(TickTime(0), |s| s.position())
+        self.engine.session().map_or(TickTime(0), |s| s.playhead())
     }
 
     pub fn loop_range(&self) -> Option<(TickTime, TickTime)> {
@@ -1079,7 +1086,7 @@ impl AppState {
             tempo: session.map_or(&self.fallback_tempo, |s| s.tempo()),
             sample_rate: session.map_or(48_000.0, |s| s.sample_rate()),
             root: Some(&root),
-            playhead: session.map_or(TickTime(0), |s| s.position()),
+            playhead: session.map_or(TickTime(0), |s| s.playhead()),
             loop_range: session.and_then(|s| s.loop_range()),
         };
         let view = V::of(&mut self.arrange, &mut self.piano);
@@ -1125,10 +1132,8 @@ impl AppState {
         if let Some(clip) = out.open_clip {
             self.piano.open(self.doc.project(), clip);
         }
-        if let Some(t) = out.locate
-            && let Some(s) = self.engine.session_mut()
-        {
-            let _ = s.locate(t);
+        if let Some(t) = out.locate {
+            self.locate(t);
         }
         if let Some(range) = out.set_loop
             && let Some(s) = self.engine.session_mut()
@@ -1288,6 +1293,7 @@ impl AppState {
         self.discard_recording();
         self.discard_autosave();
         self.remove_unsaved_audio();
+        self.play_from = None;
         if let Some(s) = self.engine.session_mut() {
             let _ = s.stop();
             let _ = s.locate(TickTime(0));

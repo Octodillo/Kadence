@@ -48,6 +48,8 @@ Column {
     // The page's actions on the selected track, for the header's menu:
     // rename, move up, move down, delete.
     required property list<Kirigami.Action> trackActions
+    // And its switches, with their keys: mute, solo, arm.
+    required property list<Kirigami.Action> trackSwitchActions
 
     // How much each of `r` sizes in this row (the track, or the lanes down
     // to a dragged edge) changes so the edge moves `delta` with the pointer.
@@ -396,6 +398,14 @@ Column {
                 QQC2.MenuItem { action: row.trackActions[0] }
                 QQC2.MenuItem { action: row.trackActions[1] }
                 QQC2.MenuItem { action: row.trackActions[2] }
+                QQC2.MenuSeparator {}
+                QQC2.MenuItem { action: row.trackSwitchActions[0] }
+                QQC2.MenuItem { action: row.trackSwitchActions[1] }
+                QQC2.MenuItem {
+                    action: row.trackSwitchActions[2]
+                    visible: header.canRecord
+                    height: visible ? implicitHeight : 0
+                }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {
                     text: row.expanded ? i18nc("@action:inmenu", "Hide Controls") : i18nc("@action:inmenu", "Show Controls")

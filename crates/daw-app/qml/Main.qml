@@ -57,60 +57,20 @@ Kirigami.ApplicationWindow {
         }
     ]
 
-    // True when the user tabbed to a button (not clicked it), so Space
-    // should press that button rather than start playback.
-    readonly property bool buttonHasKeyboardFocus: activeFocusItem instanceof QQC2.AbstractButton
-                                                   && activeFocusItem.visualFocus
-    // True when the focused control moves with the arrow keys (a fader, a
-    // combo box, a number or text field): a window shortcut on one of
-    // those keys steps aside for it in the same way.
-    readonly property bool controlHasArrowKeys: activeFocusItem instanceof QQC2.Slider
-                                                || activeFocusItem instanceof QQC2.SpinBox
-                                                || controlHasHomeKey
-    // The same for Home: a slider and a number box have no use for it, so
-    // there it still goes to the start.
-    readonly property bool controlHasHomeKey: activeFocusItem instanceof QQC2.Dial
-                                              || activeFocusItem instanceof QQC2.ComboBox
-                                              || activeFocusItem instanceof TextInput
-                                              || activeFocusItem instanceof TextEdit
-
-    // Shared by every page's toolbar.
-    readonly property Kirigami.Action playAction: Kirigami.Action {
-        text: Transport.playing ? i18nc("@action:button", "Stop") : i18nc("@action:button", "Play")
-        icon.name: Transport.playing ? "media-playback-stop" : "media-playback-start"
-        // A window shortcut gets Space before the focused control does, so
-        // step aside while a button has keyboard focus and let Space press it.
-        shortcut: root.buttonHasKeyboardFocus ? "" : "Space"
-        displayHint: Kirigami.DisplayHint.KeepVisible
-        onTriggered: Transport.togglePlay()
+    // Which keys the focused control wants for itself (see KeyFocus).
+    readonly property KeyFocus keyFocus: KeyFocus {
+        item: root.activeFocusItem
     }
+    // For the pages' own arrow-key shortcuts.
+    readonly property bool controlHasArrowKeys: keyFocus.arrows
 
-    readonly property Kirigami.Action recordAction: Kirigami.Action {
-        text: Transport.recording ? i18nc("@action:button", "Stop Recording") : i18nc("@action:button", "Record")
-        icon.name: "media-record"
-        shortcut: "R"
-        tooltip: i18nc("@info:tooltip", "Record onto the armed tracks; with none armed, record MIDI into the open clip or onto the selected instrument track")
-        displayHint: Kirigami.DisplayHint.KeepVisible
-        onTriggered: Transport.toggleRecord()
+    // Shared by every page: Play and Record on the toolbars, the rest in
+    // the drawer.
+    readonly property TransportActions transport: TransportActions {
+        keys: root.keyFocus
     }
-
-    // Stop leaves reverb and delay tails ringing; this cuts them off.
-    Kirigami.Action {
-        id: stopAllSoundAction
-        text: i18nc("@action", "Stop All Sound")
-        icon.name: "media-playback-stop"
-        shortcut: root.buttonHasKeyboardFocus ? "" : "Shift+Space"
-        tooltip: i18nc("@info:tooltip", "Stop playback and cut off every effect tail and held note")
-        onTriggered: Transport.stopAllSound()
-    }
-
-    Kirigami.Action {
-        id: goToStartAction
-        text: i18nc("@action", "Go to Start")
-        icon.name: "media-skip-backward"
-        shortcut: root.controlHasHomeKey ? "" : "Home"
-        onTriggered: Transport.goToStart()
-    }
+    readonly property Kirigami.Action playAction: transport.play
+    readonly property Kirigami.Action recordAction: transport.record
 
     readonly property list<Kirigami.Action> fileActions: [
         Kirigami.Action {
@@ -465,8 +425,8 @@ Kirigami.ApplicationWindow {
             separatorAction,
             root.historyActions[0],
             root.historyActions[1],
-            goToStartAction,
-            stopAllSoundAction,
+            separatorAction,
+            root.transport.menu,
             separatorAction,
             arrangeAction,
             mixAction,
