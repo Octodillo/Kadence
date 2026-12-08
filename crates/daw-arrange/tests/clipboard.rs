@@ -62,7 +62,7 @@ impl Rig {
                 "audio",
                 TickTime(start),
                 TickTime(len),
-                ClipContent::Audio(AudioClip::new("take.wav", SampleTime(7))),
+                "take.wav", SampleTime(7),
             ),
         )
     }

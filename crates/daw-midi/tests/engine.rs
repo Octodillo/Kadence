@@ -12,7 +12,7 @@ fn rms(x: &[f32]) -> f32 {
 }
 
 #[test]
-fn clip_plays_through_the_synth() {
+fn notes_play_through_the_synth() {
     // 120 bpm at 48 kHz: one beat is 24,000 samples. One note on beat 3,
     // half a beat long.
     let tempo = SegmentTempoMap::new(120.0);

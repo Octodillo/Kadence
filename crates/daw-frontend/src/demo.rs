@@ -50,7 +50,7 @@ pub fn build() -> Result<Document, String> {
             name,
             TickTime(start * BAR),
             TickTime(bars * BAR),
-            ClipContent::Audio(AudioClip::new(format!("audio/{file}"), SampleTime(offset))),
+            format!("audio/{file}"), SampleTime(offset),
         ))
     };
     let mut drums = Track::new(TrackKind::Audio, "Bass");
@@ -163,7 +163,7 @@ pub fn stress(tracks: usize, clips: usize, lanes: bool) -> Result<Document, Stri
                         format!("Clip {}", c + 1),
                         start,
                         TickTime(PPQ),
-                        ClipContent::Audio(AudioClip::new("audio/tone.wav", SampleTime(0))),
+                        "audio/tone.wav", SampleTime(0),
                     ))
                 })
                 .collect();

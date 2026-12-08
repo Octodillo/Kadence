@@ -3,7 +3,7 @@
 use daw_core::time::TickTime;
 
 /// One note's editable values, without an identity. Times are in ticks
-/// relative to the clip start.
+/// from the start of the home that holds the note.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct NoteData {
     pub start: TickTime,

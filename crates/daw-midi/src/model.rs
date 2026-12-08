@@ -342,9 +342,9 @@ fn adding(edit: NoteEdit) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
     edit.into_command().map(|c| (c, ids))
 }
 
-/// Adds a recorded take, timed as the home's notes are (for a clip, by
-/// [`to_clip_notes`](crate::record::to_clip_notes)), beside the notes the
-/// home already has.
+/// Adds a recorded take, timed as the home's notes are (see
+/// [`take_notes`](crate::record::take_notes)), beside the notes the home
+/// already has.
 pub fn take_command(home: NoteHome, take: Vec<NoteData>) -> Option<Box<dyn Command>> {
     NoteEdit::new(home, "Record Notes")
         .add_notes(take)
@@ -355,27 +355,20 @@ pub fn take_command(home: NoteHome, take: Vec<NoteData>) -> Option<Box<dyn Comma
 mod tests {
     use super::*;
     use daw_core::time::PPQ;
-    use daw_model::commands::{AddClip, AddTrack};
-    use daw_model::{Clip, ClipContent, Document, MidiClip, Project, TrackKind};
+    use daw_model::commands::AddTrack;
+    use daw_model::{Document, Project, TrackKind};
 
     use crate::edit::{Quantize, Snap};
     use crate::grid::Grid;
 
-    fn doc_with_clip(mut notes: Vec<Note>) -> (Document, NoteHome) {
+    fn doc_with_track(mut notes: Vec<Note>) -> (Document, NoteHome) {
         notes.sort_by_key(|n| (n.start, n.key, n.id));
         let mut doc = Document::new(Project::new("test"));
-        let track = daw_model::Track::new(TrackKind::Instrument, "keys");
-        let tid = track.id;
+        let mut track = daw_model::Track::new(TrackKind::Instrument, "keys");
+        track.notes = notes;
+        let home = NoteHome::Track(track.id);
         doc.execute(AddTrack::new(0, track)).unwrap();
-        let clip = Clip::new(
-            "part",
-            TickTime(PPQ),
-            TickTime(4 * PPQ),
-            ClipContent::Midi(MidiClip { notes }),
-        );
-        let cid = clip.id;
-        doc.execute(AddClip::new(tid, clip)).unwrap();
-        (doc, NoteHome::Clip(cid))
+        (doc, home)
     }
 
     fn stored(doc: &Document, home: NoteHome) -> Vec<Note> {
@@ -408,7 +401,7 @@ mod tests {
         let a = n(10, 100, 60);
         let b = n(250, 100, 62);
         let ids = [a.id, b.id];
-        let (mut doc, home) = doc_with_clip(vec![a, b]);
+        let (mut doc, home) = doc_with_track(vec![a, b]);
         let before = notes(&doc, home);
         let grid = Grid::note(16);
         let meter = meter(&doc.project().tempo);
@@ -431,7 +424,7 @@ mod tests {
     #[test]
     fn drag_edits_merge_into_one_step() {
         let a = n(0, 100, 60);
-        let (mut doc, home) = doc_with_clip(vec![a]);
+        let (mut doc, home) = doc_with_track(vec![a]);
         for dt in [10, 10, 10] {
             let before = stored(&doc, home);
             let mut after = before.clone();
@@ -452,7 +445,7 @@ mod tests {
     fn separate_edits_undo_separately_with_their_label() {
         let a = n(0, 100, 60);
         let id = a.id;
-        let (mut doc, home) = doc_with_clip(vec![a]);
+        let (mut doc, home) = doc_with_track(vec![a]);
         let now = stored(&doc, home);
         let cmd = edit_selection(home, &now, &[id], "Transpose", |ns| {
             edit::transpose(ns, 2);
@@ -475,7 +468,7 @@ mod tests {
         a.velocity = 0.95;
         let mut b = n(200, 100, 62);
         b.velocity = 0.5;
-        let (mut doc, home) = doc_with_clip(vec![a, b]);
+        let (mut doc, home) = doc_with_track(vec![a, b]);
         let first = notes(&doc, home);
         for _ in 0..3 {
             let before = stored(&doc, home);
@@ -496,7 +489,7 @@ mod tests {
     fn split_glue_duplicate_delete() {
         let a = n(0, 200, 60);
         let id = a.id;
-        let (mut doc, home) = doc_with_clip(vec![a]);
+        let (mut doc, home) = doc_with_track(vec![a]);
         let now = stored(&doc, home);
         doc.execute_boxed(split_selection(home, &now, &[id], TickTime(50)).unwrap())
             .unwrap();
@@ -534,7 +527,7 @@ mod tests {
         let b = n(100, 100, 60);
         let c = n(100, 50, 60);
         let ids = [a.id, b.id, c.id];
-        let (mut doc, home) = doc_with_clip(vec![a, b, c]);
+        let (mut doc, home) = doc_with_track(vec![a, b, c]);
         let now = stored(&doc, home);
         doc.execute_boxed(trim_overlaps_selection(home, &now, &ids).unwrap())
             .unwrap();
@@ -545,7 +538,7 @@ mod tests {
                 .all(|n| n.end().0 <= 100 || n.start.0 >= 100)
         );
 
-        // A take is added to what the clip has, in one undo step.
+        // A take is added to what the track has, in one undo step.
         let take = vec![NoteData::new(120, 30, 64, 0.5)];
         doc.execute_boxed(take_command(home, take).unwrap())
             .unwrap();
@@ -559,7 +552,7 @@ mod tests {
     #[test]
     fn a_note_changed_twice_is_edited_once_with_its_last_value() {
         let (a, b) = (n(0, 100, 60), n(200, 100, 62));
-        let (mut doc, home) = doc_with_clip(vec![a.clone(), b.clone()]);
+        let (mut doc, home) = doc_with_track(vec![a.clone(), b.clone()]);
         let before = [a, b];
         let mut first = before.clone();
         edit::nudge(&mut first, 10);
@@ -577,7 +570,7 @@ mod tests {
 
     #[test]
     fn selected_notes_come_in_stored_order() {
-        let (doc, home) = doc_with_clip(vec![n(0, 10, 60), n(100, 10, 62), n(200, 10, 64)]);
+        let (doc, home) = doc_with_track(vec![n(0, 10, 60), n(100, 10, 62), n(200, 10, 64)]);
         let now = stored(&doc, home);
         let ids = [now[2].id, now[0].id, NoteUid::new()];
         let keys: Vec<u8> = selected_notes(&now, &ids).iter().map(|n| n.key).collect();
@@ -587,7 +580,7 @@ mod tests {
     #[test]
     fn edit_and_remove_of_the_same_note_only_removes() {
         let a = n(0, 100, 60);
-        let (mut doc, home) = doc_with_clip(vec![a.clone()]);
+        let (mut doc, home) = doc_with_track(vec![a.clone()]);
         let mut moved = a.clone();
         moved.start = TickTime(10);
         let cmd = NoteEdit::new(home, "x")
@@ -601,14 +594,14 @@ mod tests {
 
     #[test]
     fn compile_and_tempo_from_the_model() {
-        let (mut doc, home) = doc_with_clip(vec![n(0, PPQ, 60)]);
+        let (mut doc, home) = doc_with_track(vec![n(PPQ, PPQ, 60)]);
         let mut tempo = doc.project().tempo.clone();
         tempo.tempos[0].bpm = 60.0;
         let map = tempo_map(&tempo);
         let snap = doc.snapshot();
         let track = &snap.project().tracks[0];
         let seq = compile_track(track, &map, 48_000.0);
-        // The clip starts on beat 2: one second at 60 bpm.
+        // The note starts on beat 2: one second at 60 bpm.
         assert_eq!(seq.notes()[0].start.0, 48_000);
         assert_eq!(seq.notes()[0].end.0, 96_000);
         let id = stored(&doc, home)[0].id;

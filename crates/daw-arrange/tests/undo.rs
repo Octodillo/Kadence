@@ -44,7 +44,7 @@ impl Rig {
             "a",
             TickTime(start),
             TickTime(len),
-            ClipContent::Audio(AudioClip::new("missing.wav", SampleTime(0))),
+            "missing.wav", SampleTime(0),
         );
         let id = c.id;
         self.doc.execute(AddClip::new(self.tracks[row], c)).unwrap();
@@ -282,7 +282,7 @@ fn undoing_a_trim_restores_the_order_of_clips_that_start_together() {
             "a",
             TickTime(BAR),
             TickTime(BAR),
-            ClipContent::Audio(AudioClip::new("x.wav", SampleTime(0))),
+            "x.wav", SampleTime(0),
         )
     };
     let (a, b) = (mk(), mk());
@@ -396,7 +396,7 @@ fn moves_and_trims_keep_a_clip_within_what_a_project_file_may_say() {
         "a",
         TickTime(0),
         TickTime(PPQ),
-        ClipContent::Audio(AudioClip::new("x.wav", SampleTime(0))),
+        "x.wav", SampleTime(0),
     );
     let id = a.id;
     doc.execute(AddClip::new(tid, a)).unwrap();

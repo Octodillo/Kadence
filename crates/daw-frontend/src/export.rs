@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use daw_core::time::TickTime;
 use daw_media::{FileFormat, FlacBits, WavFormat};
-use daw_session::export::{ExportJob, ExportSettings, RenderSettings, song_end};
+use daw_session::export::{ExportJob, ExportSettings, RenderSettings};
 
 use crate::message::{ExportProblem, Message};
 use crate::state::AppState;
@@ -57,7 +57,7 @@ impl AppState {
         let project = self.doc.project();
         let (start, end) = match range {
             Range::Song => {
-                let end = song_end(project);
+                let end = project.content_end();
                 if end <= TickTime(0) {
                     return Err(ExportProblem::EmptySong);
                 }
@@ -82,7 +82,7 @@ impl AppState {
     /// part way.
     pub fn song_bars(&self) -> i64 {
         let project = self.doc.project();
-        let end = song_end(project);
+        let end = project.content_end();
         if end <= TickTime(0) {
             return 0;
         }
@@ -296,7 +296,7 @@ mod tests {
         let mut doc = crate::demo::build().unwrap();
         let root = doc.bundle().unwrap().root().to_path_buf();
         let snapshot = doc.snapshot();
-        let (start, end) = (TickTime(0), song_end(&snapshot));
+        let (start, end) = (TickTime(0), snapshot.content_end());
         let settings = RenderSettings {
             start,
             end,

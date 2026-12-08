@@ -14,12 +14,13 @@ use daw_core::time::{PPQ, SampleTime, TickTime};
 use daw_engine::{EngineConfig, EngineProcessor};
 use daw_media::{AudioData, WavFormat, write_wav};
 use daw_model::commands::{
-    AddClip, AddDevice, AddLane, AddSend, AddTrack, SendField, SetSend, SetTrack, TrackField,
+    AddClip, AddDevice, AddLane, AddNotes, AddSend, AddTrack, SendField, SetSend, SetTrack,
+    TrackField,
 };
 use daw_model::{
-    AudioClip, AudioInput, AutomationLane, AutomationPoint, AutomationTarget, Clip, ClipContent,
-    Device, DeviceId, DeviceSource, Document, InputChannels, MidiClip, Monitoring, Note, Project,
-    Send, SendId, Track, TrackId, TrackKind, TrackOutput,
+    AudioInput, AutomationLane, AutomationPoint, AutomationTarget, Clip, Device, DeviceId,
+    DeviceSource, Document, InputChannels, Monitoring, Note, NoteHome, Project, Send, SendId,
+    Track, TrackId, TrackKind, TrackOutput,
 };
 use daw_session::{LoadError, LoadedPlugin, PluginLoader, Session, SessionConfig, Warning};
 
@@ -53,12 +54,7 @@ impl Rig {
         let track = Track::new(TrackKind::Audio, "Audio 1");
         let id = track.id;
         doc.execute(AddTrack::new(0, track)).unwrap();
-        let clip = Clip::new(
-            "clip",
-            TickTime(0),
-            TickTime(PPQ),
-            ClipContent::Audio(AudioClip::new("a.wav", SampleTime(0))),
-        );
+        let clip = Clip::new("clip", TickTime(0), TickTime(PPQ), "a.wav", SampleTime(0));
         doc.execute(AddClip::new(id, clip)).unwrap();
         let (mut session, proc) = Session::new(SessionConfig {
             engine: EngineConfig {
@@ -546,17 +542,9 @@ fn an_instrument_track_syncs_with_a_first_device_that_takes_no_events() {
             device: Device::new("Synth", synth),
         })
         .unwrap();
-    let mut notes = MidiClip::default();
-    notes
-        .notes
-        .push(Note::new(TickTime(0), TickTime(PPQ), 60, 0.8));
-    let clip = Clip::new(
-        "notes",
-        TickTime(0),
-        TickTime(PPQ),
-        ClipContent::Midi(notes),
-    );
-    rig.doc.execute(AddClip::new(id, clip)).unwrap();
+    let notes = vec![Note::new(TickTime(0), TickTime(PPQ), 60, 0.8)];
+    let home = NoteHome::Track(id);
+    rig.doc.execute(AddNotes { home, notes }).unwrap();
     let out = rig.play(BEAT);
     assert!(rig.session.warnings().is_empty());
     assert!(out.iter().any(|x| x.abs() > 1e-3), "the synth plays");

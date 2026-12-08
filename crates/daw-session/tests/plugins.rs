@@ -20,8 +20,8 @@ use daw_model::commands::{
     AddClip, AddDevice, AddLane, DeviceField, RemoveDevice, SetDevice, SetParam,
 };
 use daw_model::{
-    AudioClip, AutomationLane, AutomationPoint, AutomationTarget, Clip, ClipContent, Device,
-    DeviceId, DeviceSource, Document, Project, Track, TrackId, TrackKind,
+    AutomationLane, AutomationPoint, AutomationTarget, Clip, Device, DeviceId, DeviceSource,
+    Document, Project, Track, TrackId, TrackKind,
 };
 use daw_plugin_host::{HostLauncher, Realtime, SandboxConfig};
 use daw_session::catalog::{Filter, PluginCatalog, PluginKind};
@@ -202,12 +202,7 @@ impl Rig {
         let mut doc = Document::new(Project::new("test"));
         let track = Track::new(TrackKind::Audio, "Audio 1");
         let id = track.id;
-        let clip = Clip::new(
-            "dc",
-            TickTime(0),
-            TickTime(16 * PPQ),
-            ClipContent::Audio(AudioClip::new(path, SampleTime(0))),
-        );
+        let clip = Clip::new("dc", TickTime(0), TickTime(16 * PPQ), path, SampleTime(0));
         let device = gain_plugin();
         let device_id = device.id;
         doc.execute(daw_model::commands::AddTrack::new(0, track))

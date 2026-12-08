@@ -30,9 +30,7 @@ use std::sync::Arc;
 use daw_core::time::{SampleTime, TickTime};
 use daw_media::{MediaError, Recorder, WavFormat};
 use daw_model::commands::{AddClip, Batch};
-use daw_model::{
-    AudioClip, Clip, ClipContent, Command, InputChannels, Project, TrackId, TrackKind,
-};
+use daw_model::{Clip, Command, InputChannels, Project, TrackId, TrackKind};
 
 use crate::Session;
 use crate::capture::TakeProgress;
@@ -336,12 +334,7 @@ impl AudioTakes {
                             .file_stem()
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_else(|| t.name.clone());
-                        let clip = Clip::new(
-                            name,
-                            start,
-                            length,
-                            ClipContent::Audio(AudioClip::new(source, offset)),
-                        );
+                        let clip = Clip::new(name, start, length, source, offset);
                         commands.push(Box::new(AddClip::new(t.track, clip)));
                     }
                     _ => remove_take_file(&file.path),

@@ -41,7 +41,7 @@ impl Rig {
             "audio",
             TickTime(start),
             TickTime(len),
-            ClipContent::Audio(AudioClip::new("missing.wav", SampleTime(0))),
+            "missing.wav", SampleTime(0),
         );
         let id = c.id;
         self.doc.execute(AddClip::new(self.track, c)).unwrap();

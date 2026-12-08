@@ -48,7 +48,7 @@ use daw_model::{
 };
 use daw_plugin_host::{HostLauncher, SandboxConfig};
 use daw_session::export::{
-    ExportJob, ExportSettings, LoaderFactory, Progress, RenderSettings, offline_sandbox, song_end,
+    ExportJob, ExportSettings, LoaderFactory, Progress, RenderSettings, offline_sandbox,
 };
 use daw_session::{PluginStatus, SandboxLoader, Session, SessionConfig};
 use daw_test_support::no_alloc::assert_no_alloc;
@@ -190,7 +190,7 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
         "Pluck",
         TickTime(0),
         beats(4.0),
-        ClipContent::Audio(AudioClip::new(stored, SampleTime(0))),
+        stored, SampleTime(0),
     );
     let clip_id = clip.id;
     doc.execute(AddClip::new(pluck, clip)).unwrap();
@@ -467,7 +467,7 @@ fn plugin_loader(adjust: fn(SandboxConfig) -> SandboxConfig) -> SandboxLoader {
 /// The whole song, from the top to the end of its last clip as Export
 /// Song's default range, plus a bar of tail (the dialog's default is 2 s).
 fn render_settings(doc: &Document) -> RenderSettings {
-    let end = song_end(doc.project());
+    let end = doc.project().content_end();
     assert_eq!(
         end,
         beats(SONG_END_BEATS as f64),

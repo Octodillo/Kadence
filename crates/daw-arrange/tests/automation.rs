@@ -903,7 +903,7 @@ fn select_all_selects_clips_instead_of_points() {
         "a",
         TickTime(0),
         TickTime(BAR),
-        ClipContent::Audio(AudioClip::new("missing.wav", SampleTime(0))),
+        "missing.wav", SampleTime(0),
     );
     r.doc.execute(AddClip::new(track, clip)).unwrap();
     r.doc.seal();

@@ -6,7 +6,7 @@
 //!   and the [`EditNote`] trait that lets it edit the model's notes in place.
 //! - [`edit`]: piano-roll operations: quantize, transpose, nudge, resize,
 //!   velocity, legato, split, glue, duplicate, reverse and humanize.
-//! - [`sequence`]: clip notes compiled to sample time for playback.
+//! - [`sequence`]: heard notes compiled to sample time for playback.
 //! - [`player`]: [`MidiPlayer`](player::MidiPlayer), a real-time [`Node`]
 //!   that plays a [`Sequence`](sequence::Sequence), takes live edits
 //!   without a graph rebuild, and captures input for recording.

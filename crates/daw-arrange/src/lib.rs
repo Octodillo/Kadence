@@ -1865,7 +1865,7 @@ impl Arrange {
             name,
             at,
             length,
-            ClipContent::Audio(AudioClip::new(source, SampleTime(0))),
+            source, SampleTime(0),
         );
         let id = clip.id;
         items.push(Box::new(AddClip::new(target, clip)));

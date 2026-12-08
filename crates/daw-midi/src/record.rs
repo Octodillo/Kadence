@@ -1,12 +1,12 @@
 //! MIDI recording: turns what the player captured into notes, then merges
-//! the take into a clip.
+//! the take into the notes of a home.
 //!
 //! The flow is: arm the [`PlayerHandle`](crate::player::PlayerHandle),
 //! feed [`PlayerHandle::drain_captured`](crate::player::PlayerHandle::drain_captured)
 //! into a [`Recorder`] on a timer (its [`Recorder::notes`] and
 //! [`Recorder::held`] let the UI draw the take as it grows), call
-//! [`Recorder::finish`] when recording stops, convert with [`to_clip_notes`]
-//! and add the notes to the clip with
+//! [`Recorder::finish`] when recording stops, convert with [`take_notes`]
+//! and add the notes to their home with
 //! [`take_command`](crate::model::take_command).
 //!
 //! A loop wrap or locate while keys are held ends those notes at the jump
@@ -222,27 +222,28 @@ impl Recorder {
     }
 }
 
-/// Converts recorded notes to ticks relative to `clip.start`. Notes
-/// entirely outside `clip` (a timeline range) are dropped, and notes
-/// crossing its edges are cut to fit.
-pub fn to_clip_notes(
+/// Converts recorded notes to ticks from `within.start`, where the home
+/// they go to starts in the song. Notes entirely outside `within` (the
+/// stretch of the song the home covers) are dropped, and notes crossing its
+/// edges are cut to fit.
+pub fn take_notes(
     notes: &[RecordedNote],
     tempo: &dyn TempoMap,
     sample_rate: f64,
-    clip: Range<TickTime>,
+    within: Range<TickTime>,
 ) -> Vec<NoteData> {
     notes
         .iter()
         .filter_map(|n| {
             let s = tempo.samples_to_ticks(n.start, sample_rate).0;
             let e = tempo.samples_to_ticks(n.end, sample_rate).0;
-            let start = s.max(clip.start.0);
-            let end = e.min(clip.end.0);
-            if end <= clip.start.0 || start >= clip.end.0 {
+            let start = s.max(within.start.0);
+            let end = e.min(within.end.0);
+            if end <= within.start.0 || start >= within.end.0 {
                 return None;
             }
             Some(NoteData {
-                start: TickTime(start - clip.start.0),
+                start: TickTime(start - within.start.0),
                 length: TickTime((end - start).max(1)),
                 key: n.key.min(127),
                 channel: n.channel.min(15),
@@ -410,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn converts_to_clip_notes() {
+    fn converts_to_notes_of_a_home() {
         let tempo = SegmentTempoMap::new(120.0);
         let notes = [
             RecordedNote {
@@ -428,7 +429,7 @@ mod tests {
                 velocity: 0.5,
             },
         ];
-        let data = to_clip_notes(
+        let data = take_notes(
             &notes,
             &tempo,
             48_000.0,
@@ -439,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_outside_the_clip_are_dropped_or_cut() {
+    fn notes_outside_the_home_are_dropped_or_cut() {
         let tempo = SegmentTempoMap::new(120.0);
         let rn = |s, e| RecordedNote {
             start: SampleTime(s),
@@ -448,14 +449,14 @@ mod tests {
             channel: 0,
             velocity: 0.5,
         };
-        // Clip from beat 1 to beat 2 (24,000..48,000 samples).
+        // A home from beat 1 to beat 2 (24,000..48,000 samples).
         let notes = [
             rn(0, 1000),
             rn(20_000, 30_000),
             rn(40_000, 60_000),
             rn(50_000, 60_000),
         ];
-        let data = to_clip_notes(&notes, &tempo, 48_000.0, TickTime(PPQ)..TickTime(2 * PPQ));
+        let data = take_notes(&notes, &tempo, 48_000.0, TickTime(PPQ)..TickTime(2 * PPQ));
         let spans: Vec<(i64, i64)> = data.iter().map(|n| (n.start.0, n.end().0)).collect();
         assert_eq!(spans, [(0, PPQ / 4), (PPQ * 2 / 3, PPQ)]);
     }

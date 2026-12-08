@@ -241,7 +241,7 @@ impl AppState {
 
     /// Moves the playhead to the end of the last clip.
     pub fn go_to_end(&mut self) {
-        self.go_to(daw_session::export::song_end(self.doc.project()));
+        self.go_to(self.doc.project().content_end());
     }
 
     /// Moves the playhead to the next bar line. While playing, a second
