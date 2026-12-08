@@ -18,6 +18,7 @@ use serde_json::value::RawValue;
 
 use crate::error::FormatError;
 use crate::model::Project;
+use crate::view_settings::ViewSettings;
 
 /// The `format` field every project file carries.
 pub const FORMAT_NAME: &str = "kadence-project";
@@ -35,6 +36,8 @@ pub const LOSSY_SINCE: u64 = 5;
 
 pub const AUDIO_DIR: &str = "audio";
 pub const BACKUPS_DIR: &str = "backups";
+/// The note editor's view settings (see [`ViewSettings`]).
+pub const VIEW_FILE: &str = "view.json";
 
 /// Upgrades a project file's JSON by one schema version.
 pub type Migration = fn(Value) -> Result<Value, FormatError>;
@@ -636,6 +639,31 @@ impl Bundle {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Where the note editor's view settings are kept.
+    pub fn view_file(&self) -> PathBuf {
+        self.root.join(VIEW_FILE)
+    }
+
+    /// The saved view settings; the defaults when there are none or they
+    /// cannot be read, since nothing is lost with them.
+    pub fn load_view(&self) -> ViewSettings {
+        let saved = fs::read(self.view_file()).ok();
+        let saved = saved.and_then(|json| serde_json::from_slice(&json).ok());
+        saved.unwrap_or_default()
+    }
+
+    /// Saves the view settings. Writing what is saved already changes
+    /// nothing, so a project that is only looked at keeps its file dates.
+    pub fn save_view(&self, view: &ViewSettings) -> Result<(), FormatError> {
+        self.check_root()?;
+        let file = self.view_file();
+        let content = serde_json::to_vec_pretty(view)?;
+        if fs::read(&file).is_ok_and(|saved| saved == content) {
+            return Ok(());
+        }
+        write_atomic(&file, &self.project_file(), Link::Replace, &content)
     }
 
     /// Copies an audio file into `audio/` under a name that doesn't clash, and

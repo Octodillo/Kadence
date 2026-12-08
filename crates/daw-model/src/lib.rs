@@ -24,6 +24,7 @@ pub mod notes;
 mod serde_util;
 pub mod snapshot;
 pub mod undo;
+pub mod view_settings;
 
 pub use bundle::{Bundle, FORMAT_NAME, Link, SCHEMA_VERSION};
 pub use change::{Change, ChangeSet};
@@ -36,3 +37,4 @@ pub use model::*;
 pub use notes::{HeardNote, NoteHome};
 pub use snapshot::ProjectSnapshot;
 pub use undo::UndoStack;
+pub use view_settings::{NoteView, ViewSettings};
