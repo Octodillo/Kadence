@@ -15,7 +15,7 @@
 pub mod automation;
 pub mod clipboard;
 mod clips;
-pub mod colors;
+mod colors;
 pub mod commands;
 mod draw;
 pub mod gesture;
@@ -25,7 +25,7 @@ pub mod rows;
 pub mod scene;
 pub mod snap;
 pub mod surface;
-pub mod timeline;
+mod timeline;
 pub mod view;
 
 use std::collections::{BTreeSet, HashMap};
@@ -52,6 +52,7 @@ pub use rows::{Group, LaneRow, OpenGroups, RowKind};
 pub use scene::{Palette, Prim, Rect, Rgba, Scene};
 pub use snap::Snap;
 pub use surface::{Input, Surface};
+pub use timeline::TimeGrid;
 pub use view::TimelineView;
 
 /// Smallest and largest track height in logical pixels.

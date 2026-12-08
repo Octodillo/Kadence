@@ -6,7 +6,7 @@ use crate::automation::static_value;
 use crate::clips::draw_clip;
 use crate::colors::track_colors;
 use crate::scene::{Prim, Rect, Scene};
-use crate::timeline::Timeline;
+use crate::timeline::TimeGrid;
 use crate::{Arrange, Env};
 
 pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
@@ -16,12 +16,12 @@ pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
     s.rect(Rect::new(0.0, 0.0, w, h), pal.background);
     let meter = a.meter(project);
     let lanes = Rect::new(0.0, rh, w, (h - rh).max(0.0));
-    let timeline = Timeline {
+    let timeline = TimeGrid {
         view: a.view,
         meter: &meter,
         x: 0.0,
         width: w,
-        palette: &pal,
+        palette: pal,
     };
 
     // Track lanes, alternating like a list view, the selected one tinted.
@@ -30,8 +30,8 @@ pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
     let last = (a.row_at_content(a.scroll_y + lanes.h, rows) + 1).min(rows);
     let line = pal.background.mix(pal.text, 0.15);
     let lane_fill = pal.background.mix(pal.text, 0.04);
-    let visible = || project.tracks.iter().enumerate().take(last).skip(first);
-    for (row, track) in visible() {
+    let visible = || track_colors(project).enumerate().take(last).skip(first);
+    for (row, (track, _)) in visible() {
         let y = a.row_y(row);
         let fill = if a.selected_track == Some(track.id) {
             pal.background.mix(pal.highlight, 0.12)
@@ -63,8 +63,7 @@ pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
 
     s.push(Prim::PushClip(lanes));
     let range = a.view.visible(w);
-    let colored = track_colors(project).enumerate();
-    for (row, (track, color)) in colored.take(last).skip(first) {
+    for (row, (track, color)) in visible() {
         for clip in &track.clips {
             if clip.start >= range.end || clip.start.0 + clip.length.0 <= range.start.0 {
                 continue;

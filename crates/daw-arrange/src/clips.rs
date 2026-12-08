@@ -73,55 +73,53 @@ pub(crate) fn draw_clip(
         body.h -= HEADER_HEIGHT;
     }
     let ink = pal.text.mix(tint, 0.45);
-    match &clip.content {
-        ClipContent::Audio(audio) => {
-            let frame = Frame {
-                outer: r,
-                body,
-                ink,
-            };
-            audio_content(s, a, env, row, clip, audio, &frame);
-        }
+    let content = Content {
+        outer: r,
+        body,
+        ink,
+    };
+    let handles = match &clip.content {
+        ClipContent::Audio(audio) => audio_content(s, a, env, row, clip, audio, &content),
         ClipContent::Midi(m) => {
             note_picture(s, a, clip, &m.notes, body, ink);
-            s.pop_clip();
+            None
         }
+    };
+    s.pop_clip();
+    // The handles are drawn over the clip's edge.
+    if let Some((h, audio)) = handles {
+        draw_handles(s, &h, audio, pal, ink);
     }
 }
 
-/// Where a clip's content is drawn: its whole rectangle, the part under the
-/// name (which the scene is clipped to), and the colour to draw in.
-struct Frame {
+/// Where a clip's content is drawn: the clip's whole rectangle, the part
+/// under its name (which the scene is clipped to), and the colour.
+#[derive(Copy, Clone)]
+struct Content {
     outer: Rect,
     body: Rect,
     ink: Rgba,
 }
 
-/// An audio clip's waveform at the clip's gain, its fades, and its handles
-/// while they show. Ends the clipping to the frame's body.
-fn audio_content(
+/// An audio clip's waveform at the clip's gain and its fades. Returns the
+/// handles to draw once the scene is no longer clipped to the clip, while
+/// they are in use.
+fn audio_content<'a>(
     s: &mut Scene,
     a: &mut Arrange,
     env: &Env,
     row: usize,
     clip: &Clip,
-    audio: &AudioClip,
-    frame: &Frame,
-) {
-    let (pal, ink) = (a.palette, frame.ink);
+    audio: &'a AudioClip,
+    content: &Content,
+) -> Option<(crate::Handles, &'a AudioClip)> {
     let path = env.resolve(&audio.source);
     if let Peaks::Ready(cache) = a.peaks.get(&path) {
-        let gain = level::db_to_gain(audio.gain_db) as f32;
-        waveform(s, a, env, clip, audio, &cache, frame.body, ink, gain);
+        waveform(s, a, env, clip, audio, &cache, content);
     }
-    let shown = a.handles(row, clip);
-    if let Some(h) = &shown {
-        fades(s, frame.outer, frame.body, h, audio, pal.background, ink);
-    }
-    s.pop_clip();
-    if let Some(h) = shown.filter(|_| a.active_handles(row, clip).is_some()) {
-        handles(s, &h, audio, pal, ink);
-    }
+    let handles = a.handles(row, clip)?;
+    fades(s, content, &handles, audio, a.palette.background);
+    a.active_handles(row, clip).map(|_| (handles, audio))
 }
 
 /// A small picture of the notes the clip plays. The key range is that of
@@ -150,13 +148,16 @@ fn note_picture(s: &mut Scene, a: &Arrange, clip: &Clip, stored: &[Note], body: 
 /// Fade curves over the waveform, with the faded-out part dimmed.
 fn fades(
     s: &mut Scene,
-    r: Rect,
-    body: Rect,
+    content: &Content,
     h: &crate::Handles,
     audio: &AudioClip,
     background: Rgba,
-    ink: Rgba,
 ) {
+    let Content {
+        outer: r,
+        body,
+        ink,
+    } = *content;
     let dim = background.with_alpha(0.45);
     // (from x, to x, shape, rising)
     let curves = [
@@ -194,7 +195,7 @@ fn fades(
 /// The fade and gain handles: small squares along the clip's top edge (see
 /// [`Arrange::handles`](crate::Arrange::handles)), filled where they are set
 /// to something.
-fn handles(s: &mut Scene, h: &crate::Handles, audio: &AudioClip, pal: Palette, ink: Rgba) {
+fn draw_handles(s: &mut Scene, h: &crate::Handles, audio: &AudioClip, pal: Palette, ink: Rgba) {
     let set = [
         (h.fade_in, !audio.fade_in.is_none()),
         (h.fade_out, !audio.fade_out.is_none()),
@@ -215,7 +216,6 @@ fn handles(s: &mut Scene, h: &crate::Handles, audio: &AudioClip, pal: Palette, i
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn waveform(
     s: &mut Scene,
     a: &Arrange,
@@ -223,10 +223,10 @@ fn waveform(
     clip: &Clip,
     audio: &AudioClip,
     cache: &daw_media::PeakCache,
-    body: Rect,
-    ink: Rgba,
-    gain: f32,
+    content: &Content,
 ) {
+    let Content { body, ink, .. } = *content;
+    let gain = level::db_to_gain(audio.gain_db) as f32;
     let offset = audio.offset;
     // Only the visible part of the clip.
     let x0 = body.x.max(0.0).floor();

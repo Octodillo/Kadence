@@ -1,8 +1,7 @@
 //! The piano roll's display list.
 
 use daw_arrange::scene::Align;
-use daw_arrange::timeline::Timeline;
-use daw_arrange::{Env, Prim, Rect, Scene};
+use daw_arrange::{Env, Prim, Rect, Scene, TimeGrid};
 use daw_midi::grid::Meter;
 use daw_model::Project;
 
@@ -236,14 +235,14 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
 impl PianoRoll {
     /// The timeline beside the keyboard, as the notes and the lanes under
     /// them show it.
-    pub(crate) fn timeline<'a>(&'a self, meter: &'a Meter) -> Timeline<'a> {
+    pub(crate) fn timeline<'a>(&self, meter: &'a Meter) -> TimeGrid<'a> {
         let n = self.notes_rect();
-        Timeline {
+        TimeGrid {
             view: self.view,
             meter,
             x: n.x,
             width: n.w,
-            palette: &self.palette,
+            palette: self.palette,
         }
     }
 }
