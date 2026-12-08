@@ -894,8 +894,8 @@ fn rows_say_where_a_hit_landed() {
 #[test]
 fn select_all_selects_clips_instead_of_points() {
     use daw_core::time::SampleTime;
+    use daw_model::Clip;
     use daw_model::commands::AddClip;
-    use daw_model::{AudioClip, Clip, ClipContent};
     let mut r = Rig::new();
     let lane = r.add_lane(0, AutomationTarget::Pan);
     let track = r.doc.project().tracks[0].id;
@@ -903,7 +903,8 @@ fn select_all_selects_clips_instead_of_points() {
         "a",
         TickTime(0),
         TickTime(BAR),
-        "missing.wav", SampleTime(0),
+        "missing.wav",
+        SampleTime(0),
     );
     r.doc.execute(AddClip::new(track, clip)).unwrap();
     r.doc.seal();

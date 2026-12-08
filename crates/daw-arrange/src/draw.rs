@@ -3,7 +3,7 @@
 use daw_model::Project;
 
 use crate::automation::static_value;
-use crate::clips::draw_clip;
+use crate::clips::{draw_clip, note_picture};
 use crate::colors::track_colors;
 use crate::scene::{Prim, Rect, Scene};
 use crate::timeline::TimeGrid;
@@ -64,6 +64,7 @@ pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
     s.push(Prim::PushClip(lanes));
     let range = a.view.visible(w);
     for (row, (track, color)) in visible() {
+        note_picture(&mut s, a, row, track, color);
         for clip in &track.clips {
             if clip.start >= range.end || clip.start.0 + clip.length.0 <= range.start.0 {
                 continue;

@@ -3,10 +3,7 @@
 use daw_arrange::{Arrange, Cursor, Env, Hit, Pointer, Prim, Zone};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::commands::{AddClip, AddTrack, ClipField, SetClip};
-use daw_model::{
-    AudioClip, Clip, ClipContent, ClipId, Document, Fade, FadeShape, Project, Track, TrackId,
-    TrackKind,
-};
+use daw_model::{Clip, ClipId, Document, Fade, FadeShape, Project, Track, TrackId, TrackKind};
 
 const BEAT: i64 = PPQ;
 const BAR: i64 = 4 * PPQ;
@@ -41,7 +38,8 @@ impl Rig {
             "audio",
             TickTime(start),
             TickTime(len),
-            "missing.wav", SampleTime(0),
+            "missing.wav",
+            SampleTime(0),
         );
         let id = c.id;
         self.doc.execute(AddClip::new(self.track, c)).unwrap();
@@ -49,11 +47,8 @@ impl Rig {
         id
     }
 
-    fn audio(&self, id: ClipId) -> AudioClip {
-        match &self.doc.project().clip(id).unwrap().content {
-            ClipContent::Audio(a) => a.clone(),
-            ClipContent::Midi(_) => panic!("not audio"),
-        }
+    fn audio(&self, id: ClipId) -> Clip {
+        (**self.doc.project().clip(id).unwrap()).clone()
     }
 
     fn x(&self, tick: i64) -> f64 {
@@ -289,7 +284,6 @@ fn double_clicking_a_handle_resets_it() {
     r.arrange.hover(r.doc.project(), x, top);
     let out = r.arrange.double_click(&mut r.doc, Pointer::left(x, top));
     assert!(out.document);
-    assert!(out.open_clip.is_none());
     assert_eq!(r.audio(id).gain_db, 0.0);
     let h = r
         .arrange
@@ -298,9 +292,9 @@ fn double_clicking_a_handle_resets_it() {
     r.arrange
         .double_click(&mut r.doc, Pointer::left(h.fade_out.x + 2.0, top));
     assert!(r.audio(id).fade_out.is_none());
-    // Double-clicking the body still opens the clip.
+    // Double-clicking the body changes nothing.
     let out = r.arrange.double_click(&mut r.doc, Pointer::left(x, mid));
-    assert_eq!(out.open_clip, Some(id));
+    assert!(!out.document);
 }
 
 #[test]
@@ -348,7 +342,6 @@ fn fade_shape_gain_reset_and_remove_apply_to_the_selection() {
         r.doc.seal();
     }
     r.arrange.selection = [a, b].into();
-    assert!(r.arrange.audio_selected(r.doc.project()));
     let out = r.arrange.set_fade_shape(&mut r.doc, FadeShape::SCurve);
     assert!(out.document);
     for id in [a, b] {

@@ -9,8 +9,8 @@ use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::clipboard::{Clipboard, Content};
 use daw_model::commands::{AddClip, AddTrack, LaneField, SetLane};
 use daw_model::{
-    AudioClip, AutomationPoint, AutomationTarget, Clip, ClipContent, ClipId, Document, LaneId,
-    MidiClip, Note, Project, Track, TrackId, TrackKind,
+    AutomationPoint, AutomationTarget, Clip, ClipId, Document, LaneId, Note, Project, Track,
+    TrackId, TrackKind,
 };
 
 const BEAT: i64 = PPQ;
@@ -62,23 +62,8 @@ impl Rig {
                 "audio",
                 TickTime(start),
                 TickTime(len),
-                "take.wav", SampleTime(7),
-            ),
-        )
-    }
-
-    fn midi(&mut self, start: i64, len: i64, keys: &[u8]) -> ClipId {
-        let notes = keys
-            .iter()
-            .map(|&k| Note::new(TickTime(0), TickTime(BEAT), k, 0.8))
-            .collect();
-        self.add(
-            2,
-            Clip::new(
-                "midi",
-                TickTime(start),
-                TickTime(len),
-                ClipContent::Midi(MidiClip { notes }),
+                "take.wav",
+                SampleTime(7),
             ),
         )
     }
@@ -227,7 +212,7 @@ fn a_copied_clip_pastes_at_the_playhead_on_the_selected_track() {
 fn clips_from_several_tracks_keep_their_layout() {
     let mut r = Rig::new();
     let a = r.audio(0, 2 * BAR, BAR);
-    let m = r.midi(2 * BAR + BEAT, BAR, &[60, 64]);
+    let m = r.audio(1, 2 * BAR + BEAT, BAR);
     let other = r.audio(1, 0, BAR);
     r.select(&[a, m], 0);
     let clipboard = r.arrange.copy(r.doc.project()).unwrap();
@@ -241,36 +226,33 @@ fn clips_from_several_tracks_keep_their_layout() {
             (0, 2 * BAR, BAR),
             (0, 8 * BAR, BAR),
             (1, 0, BAR),
-            (2, 2 * BAR + BEAT, BAR),
-            (2, 8 * BAR + BEAT, BAR),
+            (1, 2 * BAR + BEAT, BAR),
+            (1, 8 * BAR + BEAT, BAR),
         ]
     );
     assert_eq!(r.arrange.selection.len(), 2);
     assert!(!r.arrange.selection.contains(&other));
 
-    // The pasted MIDI clip has the notes, under IDs of their own.
-    let pasted = r.doc.project().tracks[2].clips[1].clone();
-    let (ClipContent::Midi(new), ClipContent::Midi(old)) = (&pasted.content, &r.clip(m).content)
-    else {
-        panic!("midi clips");
-    };
-    assert_eq!(new.notes.len(), 2);
-    for (n, o) in new.notes.iter().zip(&old.notes) {
-        assert_ne!(n.id, o.id);
-        assert_eq!((n.start, n.length, n.key), (o.start, o.length, o.key));
-    }
+    // The copies are clips of their own.
+    let ids: Vec<ClipId> = r.arrange.selection.iter().copied().collect();
+    assert!(!ids.contains(&a) && !ids.contains(&m));
     r.doc.project().validate().unwrap();
 }
 
 #[test]
 fn a_paste_with_nowhere_to_go_changes_nothing_and_says_why() {
     let mut r = Rig::new();
+    // A fourth track, so the tracks are audio, audio, instrument, audio.
+    let last = Track::new(TrackKind::Audio, "T3");
+    r.tracks.push(last.id);
+    r.doc.execute(AddTrack::new(3, last)).unwrap();
+    r.doc.seal();
     let a = r.audio(0, 0, BAR);
-    let m = r.midi(0, BAR, &[60]);
-    r.select(&[a, m], 0);
+    let b = r.audio(1, 0, BAR);
+    r.select(&[a, b], 0);
     let both = r.arrange.copy(r.doc.project()).unwrap();
-    r.select(&[m], 2);
-    let midi = r.arrange.copy(r.doc.project()).unwrap();
+    r.select(&[b], 1);
+    let one = r.arrange.copy(r.doc.project()).unwrap();
     let before = r.doc.project().clone();
     let steps = r.doc.history().undo_len();
     let tracks = r.tracks.clone();
@@ -285,20 +267,20 @@ fn a_paste_with_nowhere_to_go_changes_nothing_and_says_why() {
         assert_eq!(r.doc.history().undo_len(), steps);
     };
 
-    // The MIDI clip was two tracks below the audio clip: from the second
-    // track that is past the last one.
-    r.arrange.selected_track = Some(r.tracks[1]);
+    // The second clip was a track below the first: from the last track
+    // that is past the end.
+    r.arrange.selected_track = Some(r.tracks[3]);
     refused(&mut r, &both, PasteRefusal::TooFewTracks);
-    // An audio track doesn't take a MIDI clip, nor an instrument track an
-    // audio clip.
-    refused(&mut r, &midi, PasteRefusal::WrongTrackKind(tracks[1]));
+    // An instrument track takes no clips, whichever of them lands on it.
     r.arrange.selected_track = Some(r.tracks[2]);
+    refused(&mut r, &one, PasteRefusal::WrongTrackKind(tracks[2]));
+    r.arrange.selected_track = Some(r.tracks[1]);
     refused(&mut r, &both, PasteRefusal::WrongTrackKind(tracks[2]));
     // No track, or one that is gone (the master track holds no clips).
     r.arrange.selected_track = None;
-    refused(&mut r, &midi, PasteRefusal::NoTrackSelected);
+    refused(&mut r, &one, PasteRefusal::NoTrackSelected);
     r.arrange.selected_track = Some(r.doc.project().master.id);
-    refused(&mut r, &midi, PasteRefusal::NoTrackSelected);
+    refused(&mut r, &one, PasteRefusal::NoTrackSelected);
 
     // Notes belong in the piano roll.
     let notes = Clipboard::notes([Note::new(TickTime(0), TickTime(BEAT), 60, 0.8)]).unwrap();
@@ -376,9 +358,9 @@ fn cut_takes_the_clips_and_pastes_them_back_elsewhere() {
 fn duplicate_copies_each_clip_after_the_selection_on_its_own_track() {
     let mut r = Rig::new();
     let a = r.audio(0, BAR, BAR);
-    let m = r.midi(BAR + BEAT, 2 * BAR, &[60]);
+    let m = r.audio(1, BAR + BEAT, 2 * BAR);
     // Whichever track is selected: the copies stay with their originals.
-    r.select(&[a, m], 1);
+    r.select(&[a, m], 2);
     let o = r.arrange.duplicate_selection(&mut r.doc);
     assert!(o.document);
     assert_eq!(o.locate, None);
@@ -390,8 +372,8 @@ fn duplicate_copies_each_clip_after_the_selection_on_its_own_track() {
         [
             (0, BAR, BAR),
             (0, BAR + shift, BAR),
-            (2, BAR + BEAT, 2 * BAR),
-            (2, BAR + BEAT + shift, 2 * BAR),
+            (1, BAR + BEAT, 2 * BAR),
+            (1, BAR + BEAT + shift, 2 * BAR),
         ]
     );
     assert_eq!(r.arrange.selection.len(), 2);
@@ -406,7 +388,7 @@ fn duplicate_copies_each_clip_after_the_selection_on_its_own_track() {
 fn a_clipboard_survives_the_system_clipboard() {
     let mut r = Rig::new();
     let a = r.audio(0, BAR, BAR);
-    let m = r.midi(BAR, BAR, &[60, 67]);
+    let m = r.audio(1, BAR, BAR);
     r.select(&[a, m], 0);
     let copied = r.arrange.copy(r.doc.project()).unwrap();
     let read = Clipboard::from_json(&copied.to_json(None)).unwrap();
@@ -792,17 +774,13 @@ fn a_pasted_audio_clip_names_its_file_as_the_project_does() {
     let read = Clipboard::from_json(&json).unwrap();
     assert_eq!(read.sources().next(), Some(root.join("take.wav").as_path()));
     paste(&mut r, &read, 2 * BAR).unwrap();
-    let ClipContent::Audio(audio) = &r.clip(r.only_selected()).content else {
-        panic!("an audio clip");
-    };
+    let audio = &r.clip(r.only_selected());
     assert_eq!(audio.source, std::path::Path::new("take.wav"));
 
     // In a project elsewhere it stays the whole path to the same file.
     let mut elsewhere = Rig::new();
     elsewhere.arrange.selected_track = Some(elsewhere.tracks[0]);
     paste(&mut elsewhere, &read, 0).unwrap();
-    let ClipContent::Audio(audio) = &elsewhere.clip(elsewhere.only_selected()).content else {
-        panic!("an audio clip");
-    };
+    let audio = &elsewhere.clip(elsewhere.only_selected());
     assert_eq!(audio.source, root.join("take.wav"));
 }

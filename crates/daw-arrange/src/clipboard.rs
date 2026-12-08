@@ -25,12 +25,12 @@ use std::mem;
 use std::ops::ControlFlow;
 
 use daw_core::time::TickTime;
-use daw_model::clipboard::{Clipboard, Content, CopiedClip, CopiedPoints, renew_ids};
+use daw_model::clipboard::{Clipboard, Content, CopiedClip, CopiedPoints};
 use daw_model::commands::{AddClip, Batch, RemoveClip};
 use daw_model::files::source_for;
 use daw_model::{
-    AutomationPoint, AutomationTarget, Clip, ClipContent, ClipId, Command, Document, LaneId,
-    MAX_PROJECT_TICK, ModelError, Project, TrackId,
+    AutomationPoint, AutomationTarget, Clip, ClipId, Command, Document, LaneId, MAX_PROJECT_TICK,
+    ModelError, Project, TrackId,
 };
 
 use crate::lane_editor::{LaneEditor, LaneFrame, LaneGrid, lane_of};
@@ -49,13 +49,11 @@ pub enum PasteRefusal {
     /// The clips came from tracks further apart than there are tracks from
     /// the selected one down.
     TooFewTracks,
-    /// This track doesn't take the kind of clip that would land on it (an
-    /// audio clip on an instrument track, say).
+    /// This track takes no clips (an instrument track or a bus), and one
+    /// would land on it.
     WrongTrackKind(TrackId),
-    /// Notes need an open clip to go into.
-    NoClipOpen,
-    /// The place to paste notes at is not inside the open clip.
-    OutsideClip,
+    /// Notes need an instrument track to go on.
+    NoInstrument,
     /// Points need a lane to go on: none was worked on, or it no longer
     /// shows.
     NoLane,
@@ -72,7 +70,6 @@ impl From<Refusal> for PasteRefusal {
         match r {
             Refusal::Edit(e) => Self::Edit(e),
             Refusal::LaneNotDescribed => Self::LaneNotDescribed,
-            Refusal::NoteOutsideClip => Self::OutsideClip,
         }
     }
 }
@@ -443,7 +440,7 @@ impl Arrange {
                     .checked_add(c.row)
                     .and_then(|row| project.tracks.get(row))
                     .ok_or(PasteRefusal::TooFewTracks)?;
-                if track.kind.accepts(&c.clip.content) {
+                if track.kind.takes_clips() {
                     Ok(track.id)
                 } else {
                     Err(PasteRefusal::WrongTrackKind(track.id))
@@ -469,11 +466,9 @@ impl Arrange {
             .zip(clips)
             .map(|(&track, c)| {
                 let mut copy = c.clip.clone();
-                renew_ids(&mut copy);
+                copy.id = ClipId::new();
                 copy.start = TickTime(at.0.saturating_add(c.clip.start.0));
-                if let ClipContent::Audio(a) = &mut copy.content {
-                    a.source = source_for(&a.source, doc.bundle());
-                }
+                copy.source = source_for(&copy.source, doc.bundle());
                 (track, copy)
             })
             .collect();

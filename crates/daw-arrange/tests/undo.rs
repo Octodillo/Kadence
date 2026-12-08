@@ -5,9 +5,7 @@ use daw_arrange::commands::TrimClip;
 use daw_arrange::{Arrange, Env, Pointer, Snap};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::commands::{AddClip, AddTrack, SetTrack, TrackField};
-use daw_model::{
-    AudioClip, Clip, ClipContent, ClipId, Document, Project, Track, TrackId, TrackKind,
-};
+use daw_model::{Clip, ClipId, Document, Project, Track, TrackId, TrackKind};
 
 const BAR: i64 = 4 * PPQ;
 
@@ -44,7 +42,8 @@ impl Rig {
             "a",
             TickTime(start),
             TickTime(len),
-            "missing.wav", SampleTime(0),
+            "missing.wav",
+            SampleTime(0),
         );
         let id = c.id;
         self.doc.execute(AddClip::new(self.tracks[row], c)).unwrap();
@@ -277,14 +276,7 @@ fn undoing_a_trim_restores_the_order_of_clips_that_start_together() {
     let t = Track::new(TrackKind::Audio, "T");
     let tid = t.id;
     doc.execute(AddTrack::new(0, t)).unwrap();
-    let mk = || {
-        Clip::new(
-            "a",
-            TickTime(BAR),
-            TickTime(BAR),
-            "x.wav", SampleTime(0),
-        )
-    };
+    let mk = || Clip::new("a", TickTime(BAR), TickTime(BAR), "x.wav", SampleTime(0));
     let (a, b) = (mk(), mk());
     let (ia, ib) = (a.id, b.id);
     doc.execute(AddClip::new(tid, a)).unwrap();
@@ -296,8 +288,13 @@ fn undoing_a_trim_restores_the_order_of_clips_that_start_together() {
     };
 
     // The end: the start stays, so A stays below B.
-    doc.execute(TrimClip::new(ia, TickTime(BAR), TickTime(BAR / 2), None))
-        .unwrap();
+    doc.execute(TrimClip::new(
+        ia,
+        TickTime(BAR),
+        TickTime(BAR / 2),
+        SampleTime(0),
+    ))
+    .unwrap();
     doc.seal();
     assert_eq!(order(&doc), [ia, ib]);
     doc.undo().unwrap();
@@ -308,7 +305,7 @@ fn undoing_a_trim_restores_the_order_of_clips_that_start_together() {
         ia,
         TickTime(BAR + PPQ),
         TickTime(BAR - PPQ),
-        Some(SampleTime(100)),
+        SampleTime(100),
     ))
     .unwrap();
     doc.seal();
@@ -392,12 +389,7 @@ fn moves_and_trims_keep_a_clip_within_what_a_project_file_may_say() {
     let t = Track::new(TrackKind::Audio, "T");
     let tid = t.id;
     doc.execute(AddTrack::new(0, t)).unwrap();
-    let a = Clip::new(
-        "a",
-        TickTime(0),
-        TickTime(PPQ),
-        "x.wav", SampleTime(0),
-    );
+    let a = Clip::new("a", TickTime(0), TickTime(PPQ), "x.wav", SampleTime(0));
     let id = a.id;
     doc.execute(AddClip::new(tid, a)).unwrap();
     let before = doc.project().clone();
@@ -405,15 +397,15 @@ fn moves_and_trims_keep_a_clip_within_what_a_project_file_may_say() {
     let deep = SampleTime(MAX_AUDIO_OFFSET.0 + 1);
     assert!(doc.execute(MoveClip::new(id, tid, far)).is_err());
     assert!(
-        doc.execute(TrimClip::new(id, far, TickTime(PPQ), None))
+        doc.execute(TrimClip::new(id, far, TickTime(PPQ), SampleTime(0)))
             .is_err()
     );
     assert!(
-        doc.execute(TrimClip::new(id, TickTime(0), far, None))
+        doc.execute(TrimClip::new(id, TickTime(0), far, SampleTime(0)))
             .is_err()
     );
     assert!(
-        doc.execute(TrimClip::new(id, TickTime(0), TickTime(PPQ), Some(deep)))
+        doc.execute(TrimClip::new(id, TickTime(0), TickTime(PPQ), deep))
             .is_err()
     );
     assert_eq!(doc.project(), &before);
@@ -424,7 +416,7 @@ fn moves_and_trims_keep_a_clip_within_what_a_project_file_may_say() {
         id,
         MAX_PROJECT_TICK,
         MAX_PROJECT_TICK,
-        Some(MAX_AUDIO_OFFSET),
+        MAX_AUDIO_OFFSET,
     ))
     .unwrap();
     bundle::from_json(&bundle::to_json(doc.project()).unwrap()).unwrap();

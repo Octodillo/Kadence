@@ -5,10 +5,7 @@ use std::time::Instant;
 use daw_arrange::{Arrange, Button, Env, Hit, Pointer, Prim, Reach, Snap, Zone};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::commands::{AddClip, AddTrack};
-use daw_model::{
-    AudioClip, Clip, ClipContent, ClipId, Document, MidiClip, Note, Project, Track, TrackId,
-    TrackKind,
-};
+use daw_model::{Clip, ClipId, Document, Note, Project, Track, TrackId, TrackKind};
 
 const BEAT: i64 = PPQ;
 const BAR: i64 = 4 * PPQ;
@@ -50,23 +47,11 @@ impl Rig {
             "audio",
             TickTime(start),
             TickTime(len),
-            "missing.wav", SampleTime(offset),
+            "missing.wav",
+            SampleTime(offset),
         );
         let id = c.id;
         self.doc.execute(AddClip::new(self.tracks[row], c)).unwrap();
-        self.doc.seal();
-        id
-    }
-
-    fn midi(&mut self, start: i64, len: i64, notes: &[(i64, u8)]) -> ClipId {
-        let mut m = MidiClip::default();
-        for &(at, key) in notes {
-            m.notes
-                .push(Note::new(TickTime(at), TickTime(BEAT), key, 0.8));
-        }
-        let c = Clip::new("midi", TickTime(start), TickTime(len), ClipContent::Midi(m));
-        let id = c.id;
-        self.doc.execute(AddClip::new(self.tracks[2], c)).unwrap();
         self.doc.seal();
         id
     }
@@ -177,18 +162,14 @@ fn trimming_audio_keeps_the_sound_in_place() {
     let (_, c) = r.clip(id);
     assert_eq!(c.start, TickTime(BAR + BEAT));
     assert_eq!(c.length, TickTime(BAR - BEAT));
-    let ClipContent::Audio(a) = &c.content else {
-        unreachable!()
-    };
+    let a = &c;
     // One beat at 120 bpm is 24000 samples.
     assert_eq!(a.offset, SampleTime(48_000 + 24_000));
 
     // Pull it far left: it stops where the file starts (offset 0).
     r.drag((r.x(BAR + BEAT) + 1.0, y), (r.x(0) + 1.0, y), false);
     let (_, c) = r.clip(id);
-    let ClipContent::Audio(a) = &c.content else {
-        unreachable!()
-    };
+    let a = &c;
     assert_eq!(a.offset, SampleTime(0));
     assert_eq!(c.start, TickTime(BAR - 2 * BEAT));
 
@@ -196,28 +177,6 @@ fn trimming_audio_keeps_the_sound_in_place() {
     let end = c.start.0 + c.length.0;
     r.drag((r.x(end) - 1.0, y), (r.x(end + BAR) - 1.0, y), false);
     assert_eq!(r.clip(id).1.length.0, c.length.0 + BAR);
-}
-
-#[test]
-fn trimming_midi_never_cuts_notes() {
-    let mut r = Rig::new();
-    let id = r.midi(0, 2 * BAR, &[(BAR, 60), (BAR + BEAT, 64)]);
-    let y = r.y(2);
-    r.drag((r.x(0) + 1.0, y), (r.x(BAR + 2 * BEAT) + 1.0, y), false);
-    let (_, c) = r.clip(id);
-    // Stopped at the first note, which kept its place on the timeline.
-    assert_eq!(c.start, TickTime(BAR));
-    let ClipContent::Midi(m) = &c.content else {
-        unreachable!()
-    };
-    assert_eq!(m.notes[0].start, TickTime(0));
-    assert_eq!(m.notes[1].start, TickTime(BEAT));
-    r.doc.undo().unwrap();
-    let (_, c) = r.clip(id);
-    let ClipContent::Midi(m) = &c.content else {
-        unreachable!()
-    };
-    assert_eq!((c.start, m.notes[0].start), (TickTime(0), TickTime(BAR)));
 }
 
 #[test]
@@ -246,9 +205,8 @@ fn rubber_band_selects_and_delete_removes() {
 fn split_and_duplicate() {
     let mut r = Rig::new();
     let a = r.audio(0, 0, 2 * BAR, 1000);
-    let m = r.midi(0, 2 * BAR, &[(0, 60), (BAR + BEAT, 62)]);
     let before = r.doc.project().clone();
-    r.arrange.selection = [a, m].into_iter().collect();
+    r.arrange.selection = [a].into_iter().collect();
     let tempo = r.tempo.clone();
     let env = Env {
         tempo: &tempo,
@@ -263,18 +221,7 @@ fn split_and_duplicate() {
     assert_eq!(p.tracks[0].clips.len(), 2);
     let right = &p.tracks[0].clips[1];
     assert_eq!((right.start, right.length), (TickTime(BAR), TickTime(BAR)));
-    let ClipContent::Audio(au) = &right.content else {
-        unreachable!()
-    };
-    assert_eq!(au.offset, SampleTime(1000 + 4 * 24_000));
-    let midi = &p.tracks[2].clips;
-    assert_eq!(midi.len(), 2);
-    let notes = |c: &Clip| match &c.content {
-        ClipContent::Midi(m) => m.notes.iter().map(|n| n.start.0).collect::<Vec<_>>(),
-        _ => vec![],
-    };
-    assert_eq!(notes(&midi[0]), vec![0]);
-    assert_eq!(notes(&midi[1]), vec![BEAT]);
+    assert_eq!(right.offset, SampleTime(1000 + 4 * 24_000));
     r.doc.undo().unwrap();
     assert_eq!(*r.doc.project(), before);
 
@@ -322,20 +269,17 @@ fn split_falls_back_to_the_selected_track_when_the_selection_is_gone() {
 }
 
 #[test]
-fn double_click_on_instrument_lane_makes_a_bar_long_clip() {
+fn double_click_on_an_instrument_row_opens_its_notes_at_that_bar() {
     let mut r = Rig::new();
+    let before = r.doc.project().clone();
     let (x, y) = (r.x(BAR + BEAT), r.y(2));
     let out = r.arrange.double_click(&mut r.doc, Pointer::left(x, y));
-    assert!(out.document);
-    let c = &r.doc.project().tracks[2].clips[0];
-    assert_eq!((c.start, c.length), (TickTime(BAR), TickTime(BAR)));
-    // Not on an audio track.
+    assert_eq!(out.open_notes, Some((r.tracks[2], TickTime(BAR))));
+    // An audio track has no notes to open.
     let y0 = r.y(0);
-    assert!(
-        !r.arrange
-            .double_click(&mut r.doc, Pointer::left(x, y0))
-            .document
-    );
+    let out = r.arrange.double_click(&mut r.doc, Pointer::left(x, y0));
+    assert_eq!(out.open_notes, None);
+    assert_eq!(*r.doc.project(), before, "and neither changes the song");
 }
 
 #[test]
@@ -428,29 +372,32 @@ fn zoom_and_scroll_stay_in_range() {
     assert_eq!(r.arrange.drop_tick(&p, r.x(BEAT) + 3.0).0, BEAT + 45);
 }
 
-/// The plan's budget: 200 tracks of 50 clips must redraw fast enough to
-/// scroll at 60 fps. Building the display list is the Rust share of that.
+/// The plan's budget: 200 tracks of 50 bars, clips on every other one and
+/// sixteenth notes on the rest, must redraw fast enough to scroll at 60
+/// fps. Building the display list is the Rust share of that.
 #[test]
 fn big_project_scene_is_cheap() {
     let mut doc = Document::new(Project::new("big"));
     for i in 0..200 {
-        let mut t = Track::new(TrackKind::Instrument, format!("Track {i}"));
+        let instrument = i % 2 == 1;
+        let kind = if instrument {
+            TrackKind::Instrument
+        } else {
+            TrackKind::Audio
+        };
+        let mut t = Track::new(kind, format!("Track {i}"));
         for j in 0..50 {
-            let mut m = MidiClip::default();
-            for k in 0..16 {
-                m.notes.push(Note::new(
-                    TickTime(k * BEAT / 4),
-                    TickTime(BEAT / 4),
-                    60 + (k % 12) as u8,
-                    0.7,
-                ));
+            if !instrument {
+                let (start, source) = (TickTime(j * BAR), "missing.wav");
+                let clip = Clip::new(format!("c{j}"), start, TickTime(BAR), source, SampleTime(0));
+                t.clips.push(clip.into());
+                continue;
             }
-            t.clips.push(std::sync::Arc::new(Clip::new(
-                format!("c{j}"),
-                TickTime(j * BAR),
-                TickTime(BAR),
-                ClipContent::Midi(m),
-            )));
+            for k in 0..16 {
+                let start = TickTime(j * BAR + k * BEAT / 4);
+                let key = 60 + (k % 12) as u8;
+                t.notes.push(Note::new(start, TickTime(BEAT / 4), key, 0.7));
+            }
         }
         doc.execute(AddTrack::new(i, t)).unwrap();
     }
@@ -483,8 +430,8 @@ fn big_project_scene_is_cheap() {
         .iter()
         .filter(|p| matches!(p, Prim::RoundRect { .. }))
         .count();
-    // About 12 tracks by 10 bars are on screen.
-    assert!((100..=200).contains(&clips), "{clips} clips drawn");
+    // About 12 tracks by 10 bars are on screen, half of them with clips.
+    assert!((50..=100).contains(&clips), "{clips} clips drawn");
 }
 
 #[test]
@@ -508,7 +455,8 @@ fn waveforms_draw_for_clips_anywhere() {
             "tone",
             TickTime(start),
             TickTime(BAR),
-            file.clone(), SampleTime(0),
+            file.clone(),
+            SampleTime(0),
         );
         r.doc.execute(AddClip::new(r.tracks[0], c)).unwrap();
     }
@@ -682,10 +630,10 @@ fn between_two_clips_a_finger_takes_the_nearer_end() {
 #[test]
 fn a_double_tap_and_a_menu_are_about_what_is_under_the_finger() {
     let mut r = Rig::new();
-    let id = r.midi(BAR, BAR, &[]);
+    let id = r.audio(0, BAR, BAR, 0);
     r.arrange.reach = Reach::finger(8.4);
     // 20 px past the clip's end: in reach of a press.
-    let (x, y) = (r.x(2 * BAR) + 20.0, r.y(2));
+    let (x, y) = (r.x(2 * BAR) + 20.0, r.y(0));
     assert!(matches!(
         r.arrange.hit(r.doc.project(), x, y),
         Hit::Clip { clip, zone: Zone::End, .. } if clip == id
@@ -704,11 +652,12 @@ fn a_double_tap_and_a_menu_are_about_what_is_under_the_finger() {
     assert!(matches!(out.context_menu, Some(Hit::Lane { .. })));
     assert!(r.arrange.selection.is_empty());
     r.arrange.release(&mut r.doc, right);
-    // A double tap makes a clip there, as on any empty lane, and does not
-    // open the neighbour.
+    // A double tap is about the empty lane there too: it resets none of
+    // the neighbour's handles.
+    let before = r.doc.project().clone();
     let out = r.arrange.double_click(&mut r.doc, Pointer::left(x, y));
-    assert_eq!(out.open_clip, None);
-    assert_eq!(r.doc.project().tracks[2].clips.len(), 2);
+    assert!(!out.document);
+    assert_eq!(*r.doc.project(), before);
 }
 
 #[test]
@@ -726,4 +675,54 @@ fn a_tap_beside_a_clip_that_slides_a_little_trims_nothing() {
     // 1.5 mm is a drag.
     r.drag(beside, (beside.0 + 16.0, y), false);
     assert!(r.clip(id).1.start > before.start);
+}
+
+/// An instrument's row shows its notes along the whole song: one small
+/// rectangle a note, inside the row, the muted ones fainter, and none for
+/// what is outside the view.
+#[test]
+fn an_instrument_row_pictures_its_notes() {
+    let mut r = Rig::new();
+    let note = |start: i64, key: u8| Note::new(TickTime(start), TickTime(BEAT), key, 0.8);
+    let mut muted = note(BAR, 64);
+    muted.muted = true;
+    let far = note(400 * BAR, 67);
+    let notes = vec![note(0, 60), muted, note(2 * BAR, 72), far];
+    let home = daw_model::NoteHome::Track(r.tracks[2]);
+    r.doc
+        .execute(daw_model::commands::AddNotes { home, notes })
+        .unwrap();
+    let tempo = r.tempo.clone();
+    let env = Env {
+        tempo: &tempo,
+        sample_rate: 48_000.0,
+        root: None,
+        playhead: TickTime(0),
+        loop_range: None,
+    };
+    let (top, bottom) = (
+        r.arrange.row_y(2),
+        r.arrange.row_y(2) + r.arrange.track_height,
+    );
+    let beat = r.x(BEAT) - r.x(0);
+    let pictured = |r: &mut Rig| -> Vec<(f64, f64, daw_arrange::Rgba)> {
+        let scene = r.arrange.scene(r.doc.project(), &env);
+        let rects = scene.prims.iter().filter_map(|p| match p {
+            Prim::Rect { r, fill } if (r.w - beat).abs() < 0.01 => Some((r.x, r.y, *fill)),
+            _ => None,
+        });
+        rects.collect()
+    };
+    let shown = pictured(&mut r);
+    let xs: Vec<f64> = shown.iter().map(|n| n.0).collect();
+    assert_eq!(xs, [r.x(0), r.x(BAR), r.x(2 * BAR)]);
+    assert!(shown.iter().all(|n| n.1 > top && n.1 < bottom), "{shown:?}");
+    assert!(shown[0].1 > shown[2].1, "higher keys are drawn higher");
+    assert_eq!(shown[0].2, shown[2].2);
+    assert_ne!(shown[0].2, shown[1].2, "a muted note is fainter");
+
+    // Scrolled to the far note, only that one is drawn.
+    r.arrange.view.scroll_x += r.x(400 * BAR) - 100.0;
+    let shown = pictured(&mut r);
+    assert_eq!(shown.len(), 1, "{shown:?}");
 }
