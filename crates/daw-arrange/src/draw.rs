@@ -3,7 +3,7 @@
 use daw_core::level;
 use daw_core::time::{TempoMap, TickTime};
 use daw_midi::grid::{LineKind, Meter};
-use daw_model::{AudioClip, Clip, ClipContent, Note, Project, Track};
+use daw_model::{AudioClip, Clip, ClipContent, HeardNote, Note, Project, Track};
 
 use crate::automation::static_value;
 use crate::scene::{Align, Palette, Prim, Rect, Rgba, Scene, TRACK_COLORS};
@@ -263,15 +263,16 @@ fn draw_clip(s: &mut Scene, a: &mut Arrange, env: &Env, row: usize, clip: &Clip,
                 }
             }
         }
-        ClipContent::Midi(_) => note_picture(s, a, clip, body, ink),
+        ClipContent::Midi(m) => note_picture(s, a, clip, &m.notes, body, ink),
     }
     s.pop_clip();
 }
 
-/// A small picture of the notes the clip plays, scaled to their key range.
-fn note_picture(s: &mut Scene, a: &Arrange, clip: &Clip, body: Rect, ink: Rgba) {
-    let notes: Vec<Note> = clip.heard_notes().map(|h| h.note).collect();
-    let keys = notes.iter().map(|n| n.key);
+/// A small picture of the notes the clip plays. The key range is that of
+/// every note stored in the clip, so the picture keeps its scale while the
+/// clip's end is dragged over notes.
+fn note_picture(s: &mut Scene, a: &Arrange, clip: &Clip, stored: &[Note], body: Rect, ink: Rgba) {
+    let keys = stored.iter().map(|n| n.key);
     let (Some(lo), Some(hi)) = (keys.clone().min(), keys.max()) else {
         return;
     };
@@ -279,7 +280,7 @@ fn note_picture(s: &mut Scene, a: &Arrange, clip: &Clip, body: Rect, ink: Rgba) 
     let span = f64::from((hi - lo).max(11) + 1);
     let lo = f64::from(lo) - (span - f64::from(hi - lo + 1)) / 2.0;
     let nh = (body.h / span).max(1.0);
-    for n in &notes {
+    for HeardNote { note: n, .. } in clip.heard_notes() {
         let x0 = a.view.tick_to_x(n.start);
         let x1 = a.view.tick_to_x(TickTime(n.start.0 + n.length.0));
         if x1 < 0.0 || x0 > a.width {

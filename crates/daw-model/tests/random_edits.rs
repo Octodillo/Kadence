@@ -201,19 +201,19 @@ fn build(p: &Project, op: &Op) -> Option<Box<dyn Command>> {
             ClipField::AudioGainDb(v),
         )),
         Op::AddNote(i, s, l, k, v) => Box::new(AddNotes {
-            home: pick(&clip_ids(p), i)?.into(),
+            home: NoteHome::Clip(pick(&clip_ids(p), i)?),
             notes: vec![Note::new(TickTime(s), TickTime(l), k, v)],
         }),
         Op::RemoveNote(i) => {
             let (clip, note) = pick(&midi_notes(p), i)?;
-            Box::new(RemoveNotes::new(clip, vec![note]))
+            Box::new(RemoveNotes::new(NoteHome::Clip(clip), vec![note]))
         }
         Op::EditNote(i, s, k, v) => {
             let (clip, id) = pick(&midi_notes(p), i)?;
             let mut note = Note::new(TickTime(s), TickTime(120), k, v);
             note.id = id;
             Box::new(EditNotes {
-                home: clip.into(),
+                home: NoteHome::Clip(clip),
                 notes: vec![note],
             })
         }

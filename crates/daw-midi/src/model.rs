@@ -109,9 +109,9 @@ pub struct NoteEdit {
 }
 
 impl NoteEdit {
-    pub fn new(home: impl Into<NoteHome>, label: impl Into<String>) -> Self {
+    pub fn new(home: NoteHome, label: impl Into<String>) -> Self {
         Self {
-            home: home.into(),
+            home,
             label: label.into(),
             remove: Vec::new(),
             edit: Vec::new(),
@@ -342,8 +342,9 @@ fn adding(edit: NoteEdit) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
     edit.into_command().map(|c| (c, ids))
 }
 
-/// Adds a recorded take (see [`to_clip_notes`](crate::record::to_clip_notes))
-/// to a home, beside the notes it already has.
+/// Adds a recorded take, timed as the home's notes are (for a clip, by
+/// [`to_clip_notes`](crate::record::to_clip_notes)), beside the notes the
+/// home already has.
 pub fn take_command(home: NoteHome, take: Vec<NoteData>) -> Option<Box<dyn Command>> {
     NoteEdit::new(home, "Record Notes")
         .add_notes(take)
@@ -412,8 +413,8 @@ mod tests {
         let grid = Grid::note(16);
         let meter = meter(&doc.project().tempo);
         let snap = Snap::new(&grid, &meter, TickTime(PPQ));
-        let clip = stored(&doc, home);
-        let cmd = edit_selection(home, &clip, &ids, "Quantize", |ns| {
+        let now = stored(&doc, home);
+        let cmd = edit_selection(home, &now, &ids, "Quantize", |ns| {
             edit::quantize(ns, &snap, Quantize::default())
         })
         .unwrap();
@@ -423,8 +424,8 @@ mod tests {
         doc.undo().unwrap();
         assert_eq!(notes(&doc, home), before);
         // Nothing to change: no command.
-        let clip = stored(&doc, home);
-        assert!(edit_selection(home, &clip, &ids, "Nothing", |_| {}).is_none());
+        let now = stored(&doc, home);
+        assert!(edit_selection(home, &now, &ids, "Nothing", |_| {}).is_none());
     }
 
     #[test]
@@ -452,14 +453,14 @@ mod tests {
         let a = n(0, 100, 60);
         let id = a.id;
         let (mut doc, home) = doc_with_clip(vec![a]);
-        let clip = stored(&doc, home);
-        let cmd = edit_selection(home, &clip, &[id], "Transpose", |ns| {
+        let now = stored(&doc, home);
+        let cmd = edit_selection(home, &now, &[id], "Transpose", |ns| {
             edit::transpose(ns, 2);
         });
         doc.execute_boxed(cmd.unwrap()).unwrap();
         assert_eq!(doc.history().undo_label().as_deref(), Some("Transpose"));
-        let clip = stored(&doc, home);
-        let cmd = edit_selection(home, &clip, &[id], "Velocity", |ns| {
+        let now = stored(&doc, home);
+        let cmd = edit_selection(home, &now, &[id], "Velocity", |ns| {
             edit::set_velocity(ns, 0.3)
         });
         doc.execute_boxed(cmd.unwrap()).unwrap();
@@ -496,8 +497,8 @@ mod tests {
         let a = n(0, 200, 60);
         let id = a.id;
         let (mut doc, home) = doc_with_clip(vec![a]);
-        let clip = stored(&doc, home);
-        doc.execute_boxed(split_selection(home, &clip, &[id], TickTime(50)).unwrap())
+        let now = stored(&doc, home);
+        doc.execute_boxed(split_selection(home, &now, &[id], TickTime(50)).unwrap())
             .unwrap();
         let spans: Vec<(i64, i64)> = notes(&doc, home)
             .iter()
@@ -505,15 +506,15 @@ mod tests {
             .collect();
         assert_eq!(spans, [(0, 50), (50, 150)]);
 
-        let clip = stored(&doc, home);
-        let all: Vec<NoteUid> = clip.iter().map(|n| n.id).collect();
-        doc.execute_boxed(glue_selection(home, &clip, &all, 0).unwrap())
+        let now = stored(&doc, home);
+        let all: Vec<NoteUid> = now.iter().map(|n| n.id).collect();
+        doc.execute_boxed(glue_selection(home, &now, &all, 0).unwrap())
             .unwrap();
-        let clip = stored(&doc, home);
-        assert_eq!(clip.len(), 1);
-        assert_eq!((clip[0].id, clip[0].length.0), (id, 200));
+        let now = stored(&doc, home);
+        assert_eq!(now.len(), 1);
+        assert_eq!((now[0].id, now[0].length.0), (id, 200));
 
-        let (cmd, copies) = duplicate_selection(home, &clip, &[id], 200).unwrap();
+        let (cmd, copies) = duplicate_selection(home, &now, &[id], 200).unwrap();
         doc.execute_boxed(cmd).unwrap();
         assert_eq!(notes(&doc, home).len(), 2);
         assert_eq!(copies.len(), 1);
@@ -534,8 +535,8 @@ mod tests {
         let c = n(100, 50, 60);
         let ids = [a.id, b.id, c.id];
         let (mut doc, home) = doc_with_clip(vec![a, b, c]);
-        let clip = stored(&doc, home);
-        doc.execute_boxed(trim_overlaps_selection(home, &clip, &ids).unwrap())
+        let now = stored(&doc, home);
+        doc.execute_boxed(trim_overlaps_selection(home, &now, &ids).unwrap())
             .unwrap();
         assert_eq!(notes(&doc, home).len(), 2);
         assert!(
@@ -575,11 +576,11 @@ mod tests {
     }
 
     #[test]
-    fn selected_notes_come_in_clip_order() {
+    fn selected_notes_come_in_stored_order() {
         let (doc, home) = doc_with_clip(vec![n(0, 10, 60), n(100, 10, 62), n(200, 10, 64)]);
-        let clip = stored(&doc, home);
-        let ids = [clip[2].id, clip[0].id, NoteUid::new()];
-        let keys: Vec<u8> = selected_notes(&clip, &ids).iter().map(|n| n.key).collect();
+        let now = stored(&doc, home);
+        let ids = [now[2].id, now[0].id, NoteUid::new()];
+        let keys: Vec<u8> = selected_notes(&now, &ids).iter().map(|n| n.key).collect();
         assert_eq!(keys, [60, 64]);
     }
 

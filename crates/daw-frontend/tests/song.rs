@@ -280,7 +280,7 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
         .flat_map(|start| [60, 64, 67].map(|key| Note::new(beats(start), beats(3.5), key, 0.8)))
         .collect();
     doc.execute(AddNotes {
-        home: midi_id.into(),
+        home: daw_model::NoteHome::Clip(midi_id),
         notes,
     })
     .unwrap();

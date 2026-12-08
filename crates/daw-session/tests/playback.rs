@@ -802,7 +802,7 @@ fn note_edits_reach_the_player_without_a_rebuild() {
     notes[0].start = TickTime(2 * PPQ);
     rig.doc
         .execute(daw_model::commands::EditNotes {
-            home: clip.into(),
+            home: daw_model::NoteHome::Clip(clip),
             notes,
         })
         .unwrap();

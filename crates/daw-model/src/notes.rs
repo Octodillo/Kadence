@@ -2,9 +2,10 @@
 //!
 //! A note is stored in exactly one place, its [`NoteHome`]. The note
 //! commands address a home, so they do not care what kind of thing holds
-//! the notes. What is heard is a different question: [`Track::heard_notes`]
-//! answers it at song positions, and playback, export and the arrange
-//! view's note pictures all read notes through it.
+//! the notes. What is heard is a different question, answered at song
+//! positions by [`Track::heard_notes`] for playback and export, and by its
+//! per-clip part [`Clip::heard_notes`] for the arrange view's note pictures
+//! (which show muted clips too).
 
 use daw_core::time::TickTime;
 
@@ -26,12 +27,6 @@ impl NoteHome {
         match self {
             Self::Clip(clip) => Change::Clip(clip),
         }
-    }
-}
-
-impl From<ClipId> for NoteHome {
-    fn from(clip: ClipId) -> Self {
-        Self::Clip(clip)
     }
 }
 
@@ -74,12 +69,19 @@ pub(crate) fn sort(notes: &mut [Note]) {
     notes.sort_by_key(sort_key);
 }
 
-/// A note as it sounds in the song.
+/// One sounding of a note in the song.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeardNote {
-    /// Where the note is stored. `note.id` is its ID there.
+    /// Where the note is stored, for turning a heard note back into an
+    /// edit of its home.
     pub home: NoteHome,
     /// The note at its song position, with the length that is heard.
+    ///
+    /// `note.id` identifies this sounding: it is unique among the heard
+    /// notes of a project and the same on every run, and the player keys
+    /// voices and note-offs on it. A note in a clip sounds once, so it is
+    /// the stored note's ID. A home whose notes sound more than once must
+    /// derive one ID per sounding here, not repeat the stored one.
     pub note: Note,
 }
 
@@ -169,6 +171,17 @@ mod tests {
         assert_eq!(heard[0].home, NoteHome::Clip(c.id));
         assert_eq!(heard[1].note.id, m.notes[1].id);
         assert_eq!(heard[1].note.velocity, 0.5);
+    }
+
+    #[test]
+    fn notes_that_cannot_sound_are_not_heard() {
+        // Commands refuse such notes; a heard note is safe to play anyway.
+        let c = clip(
+            PPQ,
+            PPQ,
+            vec![note(-10, 20, 60), note(0, 0, 62), note(0, -5, 64)],
+        );
+        assert_eq!(spans(c.heard_notes()), []);
     }
 
     #[test]

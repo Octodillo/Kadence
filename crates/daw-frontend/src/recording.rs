@@ -21,7 +21,9 @@ use daw_midi::model::{meter, new_note, take_command, tempo_map};
 use daw_midi::record::{RecordedNote, Recorder, to_clip_notes};
 
 use daw_model::commands::AddClip;
-use daw_model::{Clip, ClipContent, ClipId, Command, MidiClip, Project, TrackId, TrackKind};
+use daw_model::{
+    Clip, ClipContent, ClipId, Command, MidiClip, NoteHome, Project, TrackId, TrackKind,
+};
 use daw_session::record::{AudioTakes, TakeProblem, armed_audio_tracks};
 
 use crate::message::{Message, RecordProblem};
@@ -122,7 +124,7 @@ fn target(state: &AppState) -> Option<(TrackId, Option<ClipId>)> {
     let open = state
         .piano
         .clip
-        .filter(|&c| project.notes(c.into()).is_ok())
+        .filter(|&c| project.notes(NoteHome::Clip(c)).is_ok())
         .and_then(|c| Some((project.clip_location(c)?.0, project.clip(c)?)))
         .filter(|&(track, _)| is_instrument(track));
     if let Some((track, clip)) = open
@@ -451,7 +453,7 @@ fn take_into(
         Some(clip) => {
             let range = clip.start..TickTime(clip.start.0 + clip.length.0);
             let notes = to_clip_notes(take, tempo, sample_rate, range);
-            take_command(clip.id.into(), notes)
+            take_command(NoteHome::Clip(clip.id), notes)
         }
         None => {
             let (start, end) = take_span(project, take, tempo, sample_rate);
@@ -512,7 +514,7 @@ mod tests {
     }
 
     fn notes_in(doc: &Document, clip: ClipId) -> &[daw_model::Note] {
-        doc.project().notes(clip.into()).unwrap()
+        doc.project().notes(NoteHome::Clip(clip)).unwrap()
     }
 
     fn note(from: f64, to: f64, key: u8) -> RecordedNote {
@@ -554,7 +556,7 @@ mod tests {
             (clip.start, clip.length),
             (TickTime(4 * PPQ), TickTime(4 * PPQ))
         );
-        let notes = doc.project().notes(clip.id.into()).unwrap();
+        let notes = notes_in(&doc, clip.id);
         let got: Vec<_> = notes
             .iter()
             .map(|n| (n.start.0, n.length.0, n.key))

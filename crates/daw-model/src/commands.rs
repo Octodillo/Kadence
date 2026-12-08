@@ -883,9 +883,9 @@ pub struct RemoveNotes {
 }
 
 impl RemoveNotes {
-    pub fn new(home: impl Into<NoteHome>, ids: Vec<NoteUid>) -> Self {
+    pub fn new(home: NoteHome, ids: Vec<NoteUid>) -> Self {
         Self {
-            home: home.into(),
+            home,
             ids,
             removed: Vec::new(),
         }

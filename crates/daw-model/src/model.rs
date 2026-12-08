@@ -904,7 +904,7 @@ impl FadeShape {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MidiClip {
     /// Sorted by start, then key. Note times are relative to the clip start.
-    /// Read and changed through [`NoteHome::Clip`](crate::NoteHome).
+    /// Commands reach them through [`NoteHome::Clip`](crate::NoteHome).
     pub notes: Vec<Note>,
 }
 

@@ -1001,7 +1001,7 @@ impl PianoRoll {
         let Some(clip) = self.clip else {
             return Outcome::default();
         };
-        let step = NoteEdit::new(clip, "Edit Notes")
+        let step = NoteEdit::new(NoteHome::Clip(clip), "Edit Notes")
             .drag()
             .changed(before, after)
             .into_command();

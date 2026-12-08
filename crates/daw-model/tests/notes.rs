@@ -107,12 +107,12 @@ fn edits_in_another_clip_are_their_own_step() {
     let notes = vec![note(100, 10, 64)];
     doc.execute(AddNotes { home, notes }).unwrap();
     let edit = EditNotes {
-        home: other_id.into(),
+        home: NoteHome::Clip(other_id),
         notes: vec![resized(&other_note, 50)],
     };
     doc.execute(edit).unwrap();
     assert_eq!(doc.history().undo_len(), 3);
     doc.undo().unwrap();
-    assert_eq!(notes_of(&doc, other_id.into()), [other_note]);
+    assert_eq!(notes_of(&doc, NoteHome::Clip(other_id)), [other_note]);
     assert_eq!(notes_of(&doc, home).len(), 1);
 }
