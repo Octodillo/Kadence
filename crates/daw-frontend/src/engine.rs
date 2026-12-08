@@ -9,6 +9,7 @@
 //! audio server answers. [`StubEngine`] pretends to have two devices, for
 //! tests of the settings UI; it still plays silently so the transport works.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -124,8 +125,10 @@ pub enum EngineError {
     /// The engine failed inside the audio callback and stopped processing.
     /// Applying the audio settings starts it again.
     Crashed,
-    /// Audio was restarted again and again and still fails, so the engine
-    /// stopped trying. Applying the audio settings tries again.
+    /// Audio was restarted again and again and needs it once more (the
+    /// server went away, or switched its rate), so the engine rests for up
+    /// to a minute before it restarts audio again. Applying the audio
+    /// settings tries again at once.
     Unstable,
     /// The audio system failed for a reason of its own. The text comes from
     /// the backend or a library below it, so it is not translated; show it
@@ -365,66 +368,91 @@ pub struct SessionEngine {
     host: AudioHost,
     config: AudioConfig,
     recovery: Recovery,
+    clock: Clock,
+}
+
+/// The time as [`SessionEngine`] reads it, which tests move ahead in place
+/// of waiting.
+#[derive(Debug, Default)]
+struct Clock {
+    ahead: Duration,
+}
+
+impl Clock {
+    fn now(&self) -> Instant {
+        Instant::now() + self.ahead
+    }
 }
 
 /// What the restarts so far say about the next one: the part of
 /// [`SessionEngine`] that keeps it from restarting audio every second for
-/// good, and from promising a reconnect it will not try.
-#[derive(Debug)]
+/// good, and from promising a reconnect it will not try. Nothing here
+/// lasts: whatever holds a restart back passes within [`Self::WINDOW`].
+#[derive(Debug, Default)]
 struct Recovery {
     /// The audio server went away under us and is not back yet.
     lost: bool,
-    /// Go back to the audio server as soon as one answers. Off after a try
-    /// that a server answered and that still ended silent: such a server
-    /// is not asked again every second.
-    reconnect: bool,
-    /// Automatic restarts since `since`.
-    recent: u32,
-    since: Instant,
-    /// Too many automatic restarts in a short time: no more of them until
-    /// the user applies the audio settings.
-    gave_up: bool,
+    /// When a server last answered a restart from silence and audio still
+    /// ended silent: such a server is not asked again every second.
+    refused: Option<Instant>,
+    /// When audio last went (back) onto a server by itself, oldest first:
+    /// at most [`Self::MAX_JOINS`] of them.
+    joins: VecDeque<Instant>,
 }
 
 impl Recovery {
-    /// More automatic restarts than this within [`Self::WINDOW`] and the
-    /// engine stops trying. A server that goes and comes back once costs two.
-    const MAX_RESTARTS: u32 = 6;
+    /// After this many automatic restarts onto a server within
+    /// [`Self::WINDOW`] the engine rests until the oldest is that long
+    /// ago, so a server that keeps restarting is followed this often a
+    /// window at most, for as long as it does. Restarts that end silent
+    /// are not counted: after a server there is one at most before the
+    /// next join, and from silence [`Self::WINDOW`] spaces them.
+    const MAX_JOINS: usize = 6;
     const WINDOW: Duration = Duration::from_secs(60);
 
-    fn new(now: Instant) -> Self {
-        Self {
-            lost: false,
-            reconnect: true,
-            recent: 0,
-            since: now,
-            gave_up: false,
-        }
+    /// Whether automatic restarts are paused at `now`, after too many in a
+    /// short time. It passes by itself; the user applying the audio
+    /// settings ends it at once. Audio is on a server throughout: a rest
+    /// begins with a join and nothing restarts during it.
+    fn resting(&self, now: Instant) -> bool {
+        self.joins.len() == Self::MAX_JOINS
+            && self
+                .joins
+                .front()
+                .is_some_and(|&oldest| now.duration_since(oldest) < Self::WINDOW)
+    }
+
+    /// Whether a server that seems to be there is worth a restart from
+    /// silence at `now`: not for a window after one that could not be
+    /// used.
+    fn asks_server(&self, now: Instant) -> bool {
+        self.refused
+            .is_none_or(|at| now.duration_since(at) >= Self::WINDOW)
     }
 
     /// The user (re)started audio, which ended on a server or not: every
     /// automatic recovery is worth trying again.
-    fn restarted_by_user(&mut self, on_server: bool, now: Instant) {
+    fn restarted_by_user(&mut self, on_server: bool) {
         *self = Self {
             lost: self.lost && !on_server,
-            ..Self::new(now)
+            ..Self::default()
         };
     }
 
     /// Audio restarted by itself, from running on a server or not to
     /// running on one or not.
     fn restarted(&mut self, was_on_server: bool, on_server: bool, now: Instant) {
-        if now.duration_since(self.since) > Self::WINDOW {
-            self.since = now;
-            self.recent = 0;
+        if on_server {
+            if self.joins.len() == Self::MAX_JOINS {
+                self.joins.pop_front();
+            }
+            self.joins.push_back(now);
         }
-        self.recent += 1;
-        self.gave_up = self.recent > Self::MAX_RESTARTS;
         // Silent after a server: it went away, and coming back is worth a
         // try. Silent as before: a server answered and could not be used,
         // which the backend's error explains better than "went away".
         self.lost = was_on_server && !on_server;
-        self.reconnect = was_on_server || on_server;
+        self.refused = (!was_on_server && !on_server).then_some(now);
     }
 }
 
@@ -452,7 +480,8 @@ impl SessionEngine {
         Self {
             host,
             config,
-            recovery: Recovery::new(Instant::now()),
+            recovery: Recovery::default(),
+            clock: Clock::default(),
         }
     }
 
@@ -559,8 +588,7 @@ impl EngineHandle for SessionEngine {
         if !restarts && self.is_failed() {
             // Still a try by the user, though nothing restarts now: the
             // engine may reconnect by itself again when the server comes.
-            self.recovery
-                .restarted_by_user(self.on_server(), Instant::now());
+            self.recovery.restarted_by_user(self.on_server());
         }
         if restarts {
             let wanted = HostConfig {
@@ -571,8 +599,7 @@ impl EngineHandle for SessionEngine {
             };
             let was_on_server = self.on_server();
             self.restart(wanted);
-            self.recovery
-                .restarted_by_user(self.on_server(), Instant::now());
+            self.recovery.restarted_by_user(self.on_server());
             // The buffer size stays a request: a server applies it when it
             // can, and `status` reports the size in use.
             self.config.buffer_size = config.buffer_size;
@@ -591,14 +618,15 @@ impl EngineHandle for SessionEngine {
     }
 
     fn wants_restart(&self) -> bool {
-        if self.recovery.gave_up {
+        let now = self.clock.now();
+        if self.recovery.resting(now) {
             return false;
         }
         match self.host.health() {
             HostHealth::ServerGone | HostHealth::RateChanged(_) => true,
             // Restarting on its own could crash again, every second.
             HostHealth::Crashed => false,
-            HostHealth::Ok => self.recovery.reconnect && self.host.server_appeared(),
+            HostHealth::Ok => self.recovery.asks_server(now) && self.host.server_appeared(),
         }
     }
 
@@ -606,7 +634,7 @@ impl EngineHandle for SessionEngine {
         let was_on_server = self.on_server();
         self.restart(self.host.config().clone());
         self.recovery
-            .restarted(was_on_server, self.on_server(), Instant::now());
+            .restarted(was_on_server, self.on_server(), self.clock.now());
     }
 
     fn audio_config(&self) -> AudioConfig {
@@ -614,10 +642,14 @@ impl EngineHandle for SessionEngine {
     }
 
     fn status(&self) -> EngineStatus {
+        let resting = self.recovery.resting(self.clock.now());
         let failed = match (self.host.health(), self.host.kind(), self.host.last_error()) {
             (HostHealth::Crashed, ..) => EngineError::Crashed,
-            (HostHealth::ServerGone, ..) if self.recovery.gave_up => EngineError::Unstable,
-            (_, HostKind::Silent, Some(_)) if self.recovery.gave_up => EngineError::Unstable,
+            // What a restart would mend, were the engine not resting: a
+            // rate change too, which plays at the wrong speed until then.
+            (HostHealth::ServerGone | HostHealth::RateChanged(_), ..) if resting => {
+                EngineError::Unstable
+            }
             (HostHealth::ServerGone, ..) => EngineError::ServerLost,
             (_, HostKind::Silent, Some(_)) if self.recovery.lost => EngineError::ServerLost,
             (_, HostKind::Silent, Some(e)) => EngineError::Backend(e.to_owned()),
@@ -850,76 +882,121 @@ impl EngineHandle for StubEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use daw_session::host::PretendServer;
 
     #[test]
     fn a_server_that_goes_and_comes_back_is_taken_up_again() {
         let t = Instant::now();
-        let mut r = Recovery::new(t);
+        let mut r = Recovery::default();
         r.restarted(true, false, t);
-        assert!(r.lost && r.reconnect && !r.gave_up);
+        assert!(r.lost && r.asks_server(t) && !r.resting(t));
         r.restarted(false, true, t);
-        assert!(!r.lost && r.reconnect && !r.gave_up);
+        assert!(!r.lost && r.asks_server(t) && !r.resting(t));
     }
 
     #[test]
     fn a_server_that_answers_but_cannot_be_used_is_not_asked_again() {
         let t = Instant::now();
-        let mut r = Recovery::new(t);
+        let mut r = Recovery::default();
         r.restarted(true, false, t);
         r.restarted(false, false, t);
         // Not "went away" either: the backend's error says what is wrong.
-        assert!(!r.lost && !r.reconnect);
-        // The user trying again makes it worth asking once more.
-        r.restarted_by_user(false, t);
-        assert!(!r.lost && r.reconnect);
+        assert!(!r.lost && !r.asks_server(t));
+        assert!(!r.asks_server(t + Recovery::WINDOW - Duration::from_millis(1)));
+        assert!(r.asks_server(t + Recovery::WINDOW), "worth another try");
+        // So is the user trying again, at once.
+        r.restarted_by_user(false);
+        assert!(!r.lost && r.asks_server(t));
     }
 
     #[test]
     fn a_rate_change_that_ends_without_a_server_waits_for_it() {
         let t = Instant::now();
-        let mut r = Recovery::new(t);
+        let mut r = Recovery::default();
         r.restarted(true, false, t);
-        assert!(r.lost && r.reconnect);
+        assert!(r.lost && r.asks_server(t));
         // Applying settings while it is away keeps saying so.
-        r.restarted_by_user(false, t);
-        assert!(r.lost && r.reconnect);
-        r.restarted_by_user(true, t);
+        r.restarted_by_user(false);
+        assert!(r.lost && r.asks_server(t));
+        r.restarted_by_user(true);
         assert!(!r.lost);
     }
 
-    #[test]
-    fn restarts_in_quick_succession_stop_until_the_user_tries() {
-        let t = Instant::now();
-        let mut r = Recovery::new(t);
-        for i in 0..Recovery::MAX_RESTARTS {
-            r.restarted(
-                i % 2 == 0,
-                i % 2 != 0,
-                t + Duration::from_secs(u64::from(i)),
-            );
-            assert!(!r.gave_up, "after {} restarts", i + 1);
+    /// The server goes and comes back `times`, a second apart from `start`.
+    fn flap(r: &mut Recovery, times: usize, start: Instant) {
+        for i in 0..times {
+            let at = start + Duration::from_secs(i as u64);
+            r.restarted(true, false, at);
+            r.restarted(false, true, at);
         }
-        r.restarted(true, false, t + Duration::from_secs(30));
-        assert!(r.gave_up);
-        r.restarted_by_user(true, t + Duration::from_secs(31));
-        assert!(!r.gave_up);
+    }
 
-        // Spread out, the same number is no trouble.
-        let mut r = Recovery::new(t);
+    #[test]
+    fn joins_in_quick_succession_rest_until_the_oldest_is_a_window_old() {
+        let t = Instant::now();
+        let mut r = Recovery::default();
+        flap(&mut r, Recovery::MAX_JOINS - 1, t);
+        assert!(!r.resting(t + Duration::from_secs(10)));
+        flap(&mut r, 1, t + Duration::from_secs(10));
+        assert!(r.resting(t + Duration::from_secs(10)));
+        // Losing the server again is no join, and changes nothing.
+        r.restarted(true, false, t + Duration::from_secs(11));
+        assert!(r.resting(t + Recovery::WINDOW - Duration::from_millis(1)));
+        assert!(!r.resting(t + Recovery::WINDOW), "passes by itself");
+
+        // The next join counts against the five still in the window, so
+        // the rest lasts until the oldest of those is a window old.
+        r.restarted(false, true, t + Recovery::WINDOW);
+        assert!(r.resting(t + Recovery::WINDOW));
+        assert!(!r.resting(t + Recovery::WINDOW + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn the_user_trying_ends_a_rest_at_once() {
+        let t = Instant::now();
+        let mut r = Recovery::default();
+        flap(&mut r, Recovery::MAX_JOINS, t);
+        assert!(r.resting(t + Duration::from_secs(30)));
+        r.restarted_by_user(true);
+        assert!(!r.resting(t + Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_server_that_was_never_there_is_no_reason_to_rest() {
+        let t = Instant::now();
+        let mut r = Recovery::default();
+        // Silent again and again, a window apart, and nothing counts.
         for i in 0..20 {
-            r.restarted(
-                true,
-                true,
-                t + Recovery::WINDOW * i + Duration::from_secs(1),
-            );
+            r.restarted(false, false, t + Recovery::WINDOW * i);
         }
-        assert!(!r.gave_up);
+        assert!(!r.resting(t + Recovery::WINDOW * 20));
+    }
+
+    #[test]
+    fn joins_spread_out_are_no_trouble() {
+        let t = Instant::now();
+        let mut r = Recovery::default();
+        let every = Recovery::WINDOW / Recovery::MAX_JOINS as u32;
+        for i in 1..=40 {
+            let at = t + every * i;
+            assert!(!r.resting(at), "before join {i}");
+            r.restarted(true, true, at);
+        }
     }
 
     /// A [`SessionEngine`] on a pretend server, and that server.
     fn on_pretend_server(saved: Option<&AudioConfig>) -> (SessionEngine, DummySystem) {
+        on_server(saved, |system| Rc::new(PretendServer(system)))
+    }
+
+    /// A [`SessionEngine`] on the server `around` makes of a pretend
+    /// system, and that system.
+    fn on_server(
+        saved: Option<&AudioConfig>,
+        around: impl FnOnce(DummySystem) -> Rc<dyn AudioServer>,
+    ) -> (SessionEngine, DummySystem) {
         let system = DummyBackend::new(Pacing::RealTime).system();
-        let server = Rc::new(daw_session::host::PretendServer(system.clone()));
+        let server = around(system.clone());
         let mut config = HostConfig::quiet(format!("kadence-engine-test-{}", std::process::id()));
         if let Some(saved) = saved {
             config.sample_rate = saved.sample_rate;
@@ -1044,27 +1121,152 @@ mod tests {
         assert!(!engine.wants_restart());
     }
 
-    #[test]
-    fn engine_gives_up_on_a_server_that_keeps_failing() {
-        let (mut engine, system) = on_pretend_server(None);
-        system.shut_down();
-        wait_for_status(&engine, &EngineStatus::Failed(EngineError::ServerLost));
-        for _ in 0..Recovery::MAX_RESTARTS {
+    /// One poll of the app's timer (see `audio::poll_audio`).
+    fn poll(engine: &mut SessionEngine) {
+        if engine.wants_restart() {
             engine.restart_audio();
-            assert_ne!(engine.status(), EngineStatus::Failed(EngineError::Unstable));
         }
-        engine.restart_audio();
-        assert_eq!(engine.status(), EngineStatus::Failed(EngineError::Unstable));
-        system.restore();
-        assert!(
-            !engine.wants_restart(),
-            "gave up even on a server that is back"
-        );
+    }
 
-        // Applying the settings is the user asking to try again.
+    /// The server goes away and comes back, with a poll after each.
+    fn lose_and_rejoin(engine: &mut SessionEngine, system: &DummySystem) {
+        system.shut_down();
+        wait_for_status(engine, &EngineStatus::Failed(EngineError::ServerLost));
+        poll(engine);
+        system.restore();
+        poll(engine);
+    }
+
+    /// #255, as seen with PipeWire restarted every 9 s: the engine rests
+    /// after too many comebacks, and takes the server up again by itself
+    /// once the window has passed. Before, the fourth loss in a minute
+    /// left it silent until the user applied the audio settings.
+    #[test]
+    fn engine_rests_from_a_server_that_keeps_restarting_then_takes_it_up_again() {
+        let (mut engine, system) = on_pretend_server(None);
+        for i in 0..Recovery::MAX_JOINS {
+            lose_and_rejoin(&mut engine, &system);
+            assert_eq!(engine.status(), running(48_000, 256), "comeback {}", i + 1);
+        }
+
+        // One loss more and it rests, on the client the server dropped.
+        let unstable = EngineStatus::Failed(EngineError::Unstable);
+        system.shut_down();
+        wait_for_status(&engine, &unstable);
+        system.restore();
+        poll(&mut engine);
+        assert_eq!(engine.status(), unstable, "the server is back too soon");
+        assert_eq!(engine.backend_kind(), BackendKind::Jack);
+
+        // The window passes: the next poll leaves the dead client and
+        // goes back to the server, as after any loss.
+        engine.clock.ahead += Recovery::WINDOW;
+        assert_eq!(
+            engine.status(),
+            EngineStatus::Failed(EngineError::ServerLost)
+        );
+        poll(&mut engine);
+        assert_eq!(engine.status(), running(48_000, 256));
+        assert!(!engine.wants_restart());
+    }
+
+    #[test]
+    fn applying_the_settings_ends_a_rest_at_once() {
+        let (mut engine, system) = on_pretend_server(None);
+        for _ in 0..Recovery::MAX_JOINS {
+            lose_and_rejoin(&mut engine, &system);
+        }
+        system.shut_down();
+        wait_for_status(&engine, &EngineStatus::Failed(EngineError::Unstable));
+        system.restore();
+        assert!(!engine.wants_restart());
+
         let config = engine.audio_config();
         assert!(engine.plan_audio_config(&config).unwrap().restarts());
         engine.apply_audio_config(&config).unwrap();
+        assert_eq!(engine.status(), running(48_000, 256));
+    }
+
+    /// A rest ends silent when the server is still away, and then waits
+    /// for it like any lost server.
+    #[test]
+    fn a_rest_that_ends_without_a_server_waits_for_it() {
+        let (mut engine, system) = on_pretend_server(None);
+        for _ in 0..Recovery::MAX_JOINS {
+            lose_and_rejoin(&mut engine, &system);
+        }
+        system.shut_down();
+        wait_for_status(&engine, &EngineStatus::Failed(EngineError::Unstable));
+        engine.clock.ahead += Recovery::WINDOW;
+        poll(&mut engine);
+        assert_eq!(engine.backend_kind(), BackendKind::Silent);
+        assert_eq!(
+            engine.status(),
+            EngineStatus::Failed(EngineError::ServerLost)
+        );
+        system.restore();
+        poll(&mut engine);
+        assert_eq!(engine.status(), running(48_000, 256));
+    }
+
+    /// A rate change is not followed during a rest, and says so: the
+    /// status is no `Running` at a rate the server left.
+    #[test]
+    fn a_rate_change_during_a_rest_shows_and_is_followed_after_it() {
+        let (mut engine, system) = on_pretend_server(None);
+        for _ in 0..Recovery::MAX_JOINS {
+            lose_and_rejoin(&mut engine, &system);
+        }
+        system.run_at(44_100);
+        system.change_sample_rate(44_100);
+        wait_for_status(&engine, &EngineStatus::Failed(EngineError::Unstable));
+        assert!(!engine.wants_restart());
+        // Failed, so applying the settings would restart at once.
+        let config = engine.audio_config();
+        assert!(engine.plan_audio_config(&config).unwrap().restarts());
+
+        engine.clock.ahead += Recovery::WINDOW;
+        poll(&mut engine);
+        assert_eq!(engine.status(), running(44_100, 256));
+    }
+
+    /// A server whose socket stays behind while it is away, as a killed
+    /// one's does: it seems to be there and takes no client.
+    struct LeftoverSocket(PretendServer);
+
+    impl AudioServer for LeftoverSocket {
+        fn listening(&self) -> bool {
+            true
+        }
+
+        fn backend(&self) -> Box<dyn daw_backend::AudioBackend> {
+            self.0.backend()
+        }
+    }
+
+    /// A server that seemed there and took no client is asked again a
+    /// window later, not never: before, this left the engine silent beside
+    /// a server that had come back.
+    #[test]
+    fn a_server_that_could_not_be_used_is_asked_again_after_a_window() {
+        let (mut engine, system) = on_server(None, |system| {
+            Rc::new(LeftoverSocket(PretendServer(system)))
+        });
+        system.shut_down();
+        wait_for_status(&engine, &EngineStatus::Failed(EngineError::ServerLost));
+        poll(&mut engine);
+        assert!(engine.wants_restart(), "the socket says it is back");
+        poll(&mut engine);
+        assert_eq!(engine.backend_kind(), BackendKind::Silent);
+        assert!(matches!(
+            engine.status(),
+            EngineStatus::Failed(EngineError::Backend(_))
+        ));
+
+        system.restore();
+        assert!(!engine.wants_restart(), "asked a moment ago");
+        engine.clock.ahead += Recovery::WINDOW;
+        poll(&mut engine);
         assert_eq!(engine.status(), running(48_000, 256));
     }
 
