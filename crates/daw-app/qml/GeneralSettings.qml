@@ -71,6 +71,17 @@ Kirigami.FormLayout {
     }
 
     QQC2.CheckBox {
+        Kirigami.FormData.label: i18nc("@label", "Playback:")
+        text: i18nc("@option:check", "Return to where playback started when it stops")
+        checked: AppSettings.returnOnStop
+        onToggled: {
+            AppSettings.chooseReturnOnStop(checked);
+            // Toggling replaced the binding; follow the setting again.
+            checked = Qt.binding(() => AppSettings.returnOnStop);
+        }
+    }
+
+    QQC2.CheckBox {
         Kirigami.FormData.label: i18nc("@label", "Piano roll:")
         text: i18nc("@option:check", "Play keys and notes as they are pressed or moved")
         checked: AppSettings.previewNotes

@@ -15,7 +15,7 @@ Kirigami.Page {
 
     title: i18nc("@title", "Mix")
     // QML list literals can't spread lists, so name each entry.
-    actions: [page.transportActions[0], page.writeAction]
+    actions: [page.transportActions[0], page.transportActions[1], page.writeAction]
 
     readonly property Kirigami.Action writeAction: Kirigami.Action {
         icon.name: "media-record-symbolic"

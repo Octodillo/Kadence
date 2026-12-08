@@ -1324,6 +1324,28 @@ fn a_stopped_playhead_keeps_its_beat_through_a_tempo_change() {
     assert_eq!((music.bar, music.beats), (1, 4.0));
 }
 
+#[test]
+fn the_playhead_is_where_it_was_sent_before_the_audio_thread_says_so() {
+    let mut rig = Rig::new(f64::INFINITY);
+    let bar = TickTime(4 * PPQ);
+    rig.session.locate(bar).unwrap();
+    assert_eq!(rig.session.position(), TickTime(0));
+    assert_eq!(rig.session.playhead(), bar);
+    // Stopping what is not playing leaves it there.
+    rig.session.stop().unwrap();
+    assert_eq!(rig.session.playhead(), bar);
+
+    // Playing, it is where playback has got to; and so it is after a stop.
+    rig.session.play().unwrap();
+    rig.run(BLOCK);
+    let played = rig.session.position();
+    assert!(played > bar);
+    assert_eq!(rig.session.playhead(), played);
+    rig.session.stop().unwrap();
+    rig.run(BLOCK);
+    assert_eq!(rig.session.playhead(), rig.session.position());
+}
+
 /// The project's tempo set to `bpm`, synced, with no audio run after.
 fn set_bpm(rig: &mut Rig, bpm: f64) {
     let mut tempo = rig.doc.project().tempo.clone();
