@@ -260,13 +260,14 @@ impl AppState {
         self.go_to(to);
     }
 
-    /// Ends the loop, or loops the selected clips, or four bars from the
-    /// playhead when nothing is selected or the selection is too short to
-    /// loop.
+    /// Ends the loop, or loops the time range selected in the note editor,
+    /// or else the selected clips, or four bars from the playhead when
+    /// nothing is selected or the selection is too short to loop.
     pub fn toggle_loop(&mut self) {
         let playhead = self.playhead();
         let p = self.doc.project();
         let looping = self.loop_range().is_some();
+        let range = self.piano.time_range();
         let selected = p
             .tracks
             .iter()
@@ -284,7 +285,9 @@ impl AppState {
             let _ = session.set_loop(None);
             return;
         }
-        if lo < hi {
+        if let Some(range) = range {
+            let _ = session.set_loop(Some(range));
+        } else if lo < hi {
             let _ = session.set_loop(Some((TickTime(lo), TickTime(hi))));
         }
         if session.loop_range().is_none() {
