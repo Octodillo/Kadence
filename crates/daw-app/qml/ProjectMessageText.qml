@@ -48,6 +48,21 @@ QtObject {
                          "This is a bug in Kadence; please report it (%1).", m.detail);
         case Project.LaneNotDescribed:
             return i18nc("@info", "The range of this parameter is not known while its plugin is not loaded, so its automation cannot be edited.");
+        case Project.PasteElsewhere:
+            return i18nc("@info", "What was copied has no place on this page: clips go on the Arrange page, notes on the Edit page.");
+        case Project.PasteNeedsTrack:
+            return i18nc("@info", "Select the track the clips should go on first.");
+        case Project.PasteNeedsMoreTracks:
+            return i18nc("@info", "The clips were copied from several tracks, and there are not that many from the selected track down.");
+        case Project.PasteNotOnTrack:
+            return i18nc("@info %1 is a track name", "“%1” takes no audio clips.", m.name);
+        case Project.PasteNeedsInstrument:
+            return i18nc("@info", "Notes need an instrument track to go on.");
+        case Project.PasteInstrumentGone:
+            return i18nc("@info %1 is a track name",
+                         "The notes are of several instruments, and there is no instrument track “%1” for its share of them.", m.name);
+        case Project.PasteNeedsLane:
+            return i18nc("@info", "Click the automation lane the points should go on first.");
         case Project.EngineRefused:
             return i18nc("@info %1 is a message from the audio engine which may be in English",
                          "The audio engine reported: %1", m.detail);
@@ -204,6 +219,8 @@ QtObject {
                          "Could not add “%1”. %2", m.fileName, why);
         case Project.EditContext:
             return i18nc("@info %1 is the reason, a full sentence", "That edit could not be made. %1", why);
+        case Project.PasteContext:
+            return i18nc("@info %1 is the reason, a full sentence", "Could not paste. %1", why);
         case Project.EditorContext:
             // The reason says what would not open, and why.
             return why;

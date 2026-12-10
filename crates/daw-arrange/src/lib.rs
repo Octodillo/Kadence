@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TempoMap, TickTime};
 use daw_midi::grid::Meter;
-use daw_model::commands::{AddClip, AddTrack, Batch, ClipField, MoveClip, SetClip};
+use daw_model::commands::{AddClip, AddTrack, Batch, ClipField, MoveClip, RemoveClip, SetClip};
 use daw_model::{
     Clip, ClipId, Command, Document, Fade, FadeShape, LaneId, ModelError, Project, Track, TrackId,
     TrackKind,
@@ -313,6 +313,21 @@ enum Drag {
     },
 }
 
+/// Where a drag of clips puts them.
+struct Places {
+    /// Each dragged clip, with the track and start the pointer gives it.
+    to: Vec<(ClipId, TrackId, TickTime)>,
+    /// Whether that is anywhere but where the drag began.
+    moved: bool,
+}
+
+/// Whether the clip `id` is on `track` and starts at `start`.
+fn is_at(project: &Project, id: ClipId, track: TrackId, start: TickTime) -> bool {
+    project
+        .track(track)
+        .is_some_and(|t| t.clips.iter().any(|c| c.id == id && c.start == start))
+}
+
 /// What a drag on a clip changes, with what it needs to know of the press.
 /// Every pointer move works the edit out from this again (see [`DragStep`]).
 #[derive(Clone, Debug)]
@@ -325,6 +340,9 @@ enum ClipDrag {
         lead: ClipId,
         /// Each selected clip's original row and start.
         clips: Vec<(ClipId, usize, TickTime)>,
+        /// With Ctrl down at the press, the IDs of the copies the drag
+        /// places, one for each of `clips`: the originals then stay.
+        copies: Option<Vec<ClipId>>,
     },
     Trim {
         clip: ClipId,
@@ -351,6 +369,26 @@ enum ClipDrag {
 }
 
 impl ClipDrag {
+    /// The clips a copying drag leaves selected in `project`: the copies
+    /// once it has placed them, the originals while it has not. `None` for
+    /// any other drag, which leaves the selection alone.
+    fn selects(&self, project: &Project) -> Option<BTreeSet<ClipId>> {
+        let Self::Move {
+            clips,
+            copies: Some(copies),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let placed = copies.iter().any(|&id| project.clip(id).is_some());
+        Some(if placed {
+            copies.iter().copied().collect()
+        } else {
+            clips.iter().map(|c| c.0).collect()
+        })
+    }
+
     fn cursor(&self) -> Cursor {
         match self {
             Self::Move { .. } => Cursor::Move,
@@ -1019,6 +1057,7 @@ impl Arrange {
             }
             Drag::Edit { edit, mut step } => {
                 let o = step.replace(doc, |project| self.clip_edit(project, env, p, &edit));
+                self.select_dragged(doc.project(), &edit);
                 self.drag = Some(Drag::Edit { edit, step });
                 o
             }
@@ -1102,7 +1141,11 @@ impl Arrange {
             return o;
         }
         match self.drag.take() {
-            Some(Drag::Edit { step, .. }) => step.cancel(doc),
+            Some(Drag::Edit { step, edit }) => {
+                let o = step.cancel(doc);
+                self.select_dragged(doc.project(), &edit);
+                o
+            }
             Some(_) => Outcome::view(),
             None => Outcome::default(),
         }
@@ -1162,6 +1205,13 @@ impl Arrange {
         }
     }
 
+    /// Keeps the selection on what a copying drag (`edit`) made.
+    fn select_dragged(&mut self, project: &Project, edit: &ClipDrag) {
+        if let Some(selection) = edit.selects(project) {
+            self.selection = selection;
+        }
+    }
+
     fn begin_drag(&mut self, doc: &mut Document, start: Pointer, hit: Hit) {
         let project = doc.project();
         let tick = self.view.x_to_tick(start.x);
@@ -1178,7 +1228,12 @@ impl Arrange {
                 row,
                 ..
             } => {
-                let clips = project
+                if start.ctrl {
+                    // The press took the grabbed clip out of the selection
+                    // if it was in: a Ctrl+drag copies it with the rest.
+                    self.selection.insert(clip);
+                }
+                let clips: Vec<_> = project
                     .tracks
                     .iter()
                     .enumerate()
@@ -1186,11 +1241,15 @@ impl Arrange {
                     .filter(|(_, c)| self.selection.contains(&c.id))
                     .map(|(r, c)| (c.id, r, c.start))
                     .collect();
+                let copies = start
+                    .ctrl
+                    .then(|| clips.iter().map(|_| ClipId::new()).collect());
                 edit(ClipDrag::Move {
                     tick,
                     row,
                     lead: clip,
                     clips,
+                    copies,
                 })
             }
             // The clip can be gone if a shortcut deleted it while the button
@@ -1265,7 +1324,14 @@ impl Arrange {
                 row,
                 lead,
                 ref clips,
-            } => self.move_edit(project, p, tick, row, lead, clips),
+                ref copies,
+            } => {
+                let to = self.places(project, p, tick, row, lead, clips)?;
+                match copies {
+                    None => Self::move_edit(project, to),
+                    Some(copies) => Self::copy_edit(project, to, copies),
+                }
+            }
             ClipDrag::Trim {
                 clip,
                 zone,
@@ -1279,9 +1345,10 @@ impl Arrange {
         }
     }
 
-    /// The edit that moves `clips` with the pointer at `p`, or `None` when
-    /// that is where they are (or they are gone).
-    fn move_edit(
+    /// Where the pointer at `p` puts each of the dragged `clips` (or a copy
+    /// of it): its track and start. `None` when tracks or clips went away
+    /// under the drag.
+    fn places(
         &self,
         project: &Project,
         p: Pointer,
@@ -1289,7 +1356,7 @@ impl Arrange {
         row: usize,
         lead: ClipId,
         clips: &[(ClipId, usize, TickTime)],
-    ) -> Option<Box<dyn Command>> {
+    ) -> Option<Places> {
         let rows = project.tracks.len();
         if clips
             .iter()
@@ -1331,29 +1398,67 @@ impl Arrange {
             drow = 0;
         }
 
-        let is_at = |id: ClipId, track: TrackId, start: TickTime| {
-            project
-                .track(track)
-                .is_some_and(|t| t.clips.iter().any(|c| c.id == id && c.start == start))
-        };
-        let moves: Vec<(ClipId, TrackId, TickTime)> = clips
+        let to = clips
             .iter()
             .map(|&(id, r, start)| {
                 let to = (r as i64 + drow) as usize;
                 (id, project.tracks[to].id, TickTime(start.0 + delta))
             })
             .collect();
-        if moves
+        Some(Places {
+            to,
+            moved: delta != 0 || drow != 0,
+        })
+    }
+
+    /// The edit that moves the dragged clips `to` their places, or `None`
+    /// when that is where they are.
+    fn move_edit(project: &Project, to: Places) -> Option<Box<dyn Command>> {
+        if to
+            .to
             .iter()
-            .all(|&(id, track, start)| is_at(id, track, start))
+            .all(|&(id, track, start)| is_at(project, id, track, start))
         {
             return None;
         }
-        let items = moves
+        let items = to
+            .to
             .into_iter()
             .map(|(id, track, start)| Box::new(MoveClip::new(id, track, start)) as Box<dyn Command>)
             .collect();
         Some(Box::new(Batch::new("Move Clips", items)))
+    }
+
+    /// The edit that leaves a copy of each dragged clip at its place in
+    /// `to`, with the ID at the same place in `copies`, or `None` when
+    /// they are there. Back where the drag began there are no copies: one
+    /// lying exactly over its original would not be seen.
+    fn copy_edit(project: &Project, to: Places, copies: &[ClipId]) -> Option<Box<dyn Command>> {
+        let places = to.to.iter().zip(copies);
+        let items: Vec<Box<dyn Command>> = if !to.moved {
+            let made = copies.iter().filter(|&&id| project.clip(id).is_some());
+            made.map(|&id| Box::new(RemoveClip::new(id)) as Box<dyn Command>)
+                .collect()
+        } else if places
+            .clone()
+            .all(|(&(_, track, start), &copy)| is_at(project, copy, track, start))
+        {
+            Vec::new()
+        } else {
+            places
+                .map(|(&(id, track, start), &copy)| {
+                    Some(if project.clip(copy).is_some() {
+                        Box::new(MoveClip::new(copy, track, start)) as Box<dyn Command>
+                    } else {
+                        let mut clip = Clip::clone(project.clip(id)?);
+                        (clip.id, clip.start) = (copy, start);
+                        Box::new(AddClip::new(track, clip))
+                    })
+                })
+                .collect::<Option<_>>()?
+        };
+        let label = "Copy Clips";
+        (!items.is_empty()).then(|| Box::new(Batch::new(label, items)) as Box<dyn Command>)
     }
 
     /// The edit that sets a fade's length to reach the pointer, leaving the

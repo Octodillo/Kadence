@@ -125,6 +125,8 @@ pub struct AppState {
     unsaved_fallback: TempFolder,
     /// The (`doc_serial`, revision) last written to `scratch`.
     scratch_saved: Option<(u64, u64)>,
+    /// What Copy or Cut took last (see `clipboard.rs`).
+    pub(crate) clipboard: Option<crate::clipboard::Held>,
     /// The note editor's view settings as the project's bundle holds them
     /// (see `note_views.rs`).
     pub(crate) note_views_saved: daw_model::ViewSettings,
@@ -303,6 +305,7 @@ impl AppState {
             scratch: None,
             unsaved_fallback: TempFolder::new(),
             scratch_saved: None,
+            clipboard: None,
             note_views_saved: Default::default(),
             bundle_lock: None,
             recovery: Vec::new(),

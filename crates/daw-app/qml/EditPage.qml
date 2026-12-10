@@ -73,6 +73,12 @@ Kirigami.Page {
     Kirigami.Theme.colorSet: Kirigami.Theme.View
     Kirigami.Theme.inherit: false
 
+    readonly property ClipboardActions clipboard: ClipboardActions {
+        target: roll
+        active: page.visible && roll.hasInstrument
+        hasSelection: roll.hasSelection || roll.hasPoints
+    }
+
     readonly property list<Kirigami.Action> editActions: [
         Kirigami.Action {
             text: i18nc("@action:button", "Quantize")
@@ -302,6 +308,9 @@ Kirigami.Page {
     actions: [
         page.transportActions[0],
         page.transportActions[1],
+        page.clipboard.cut,
+        page.clipboard.copy,
+        page.clipboard.paste,
         page.editActions[0],
         page.editActions[1],
         page.editActions[2],
@@ -599,6 +608,7 @@ Kirigami.Page {
     // On an automation lane: the selected points' shape.
     PointMenu {
         id: pointMenu
+        clipboard: page.clipboard
         onShapeChosen: (shape) => roll.setPointShape(shape)
         onDeleteChosen: roll.deletePoints()
     }
@@ -628,6 +638,10 @@ Kirigami.Page {
             visible: noteMenu.fadedRow >= 0
             height: visible ? implicitHeight : 0
         }
+        QQC2.MenuItem { action: page.clipboard.cut }
+        QQC2.MenuItem { action: page.clipboard.copy }
+        QQC2.MenuItem { action: page.clipboard.paste }
+        QQC2.MenuSeparator {}
         QQC2.MenuItem { action: page.editActions[0] }
         QQC2.MenuItem { action: page.editActions[4] }
         QQC2.MenuItem { action: page.editActions[5] }

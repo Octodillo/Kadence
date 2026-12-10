@@ -43,6 +43,7 @@ QtObject {
         "Change Track Output": i18nc("@item:inmenu name of an edit", "Change Track Output"),
         "Change Volume": i18nc("@item:inmenu name of an edit", "Change Volume"),
         "Collect Audio Files": i18nc("@item:inmenu name of an edit", "Collect Audio Files"),
+        "Copy Clips": i18nc("@item:inmenu name of an edit", "Copy Clips"),
         "Create Linked Region": i18nc("@item:inmenu name of an edit", "Create Linked Region"),
         "Cut Automation": i18nc("@item:inmenu name of an edit", "Cut Automation"),
         "Cut Clip": i18nc("@item:inmenu name of an edit", "Cut Clip"),

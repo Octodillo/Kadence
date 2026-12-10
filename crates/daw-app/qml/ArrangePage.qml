@@ -125,6 +125,12 @@ Kirigami.Page {
 
     // Gated on page.visible: the Edit page uses the same shortcuts, and two
     // enabled actions on one key make Qt treat it as ambiguous.
+    readonly property ClipboardActions clipboard: ClipboardActions {
+        target: Arrangement
+        active: page.visible
+        hasSelection: Arrangement.hasSelection
+    }
+
     readonly property list<Kirigami.Action> editActions: [
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Split at Playhead")
@@ -323,6 +329,9 @@ Kirigami.Page {
         page.trackStepActions[0],
         page.trackStepActions[1],
         page.trackActions[4],
+        page.clipboard.cut,
+        page.clipboard.copy,
+        page.clipboard.paste,
         page.editActions[0],
         page.editActions[1],
         page.editActions[2],
@@ -709,6 +718,10 @@ Kirigami.Page {
 
     QQC2.Menu {
         id: clipMenu
+        QQC2.MenuItem { action: page.clipboard.cut }
+        QQC2.MenuItem { action: page.clipboard.copy }
+        QQC2.MenuItem { action: page.clipboard.paste }
+        QQC2.MenuSeparator {}
         QQC2.MenuItem { action: page.editActions[0] }
         QQC2.MenuItem { action: page.editActions[1] }
         QQC2.MenuItem { action: page.editActions[2] }
@@ -742,12 +755,15 @@ Kirigami.Page {
     // On an automation lane: the selected points' shape.
     PointMenu {
         id: pointMenu
+        clipboard: page.clipboard
         onShapeChosen: (shape) => Automation.setPointShape(shape)
         onDeleteChosen: Automation.deletePoints()
     }
 
     QQC2.Menu {
         id: laneMenu
+        QQC2.MenuItem { action: page.clipboard.paste }
+        QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Add Audio Track")
             icon.name: "audio-x-generic"

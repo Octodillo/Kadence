@@ -3,10 +3,12 @@
 
 #include <QApplication>
 #include <QByteArray>
+#include <QClipboard>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
 #include <QIcon>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QQuickStyle>
@@ -195,6 +197,19 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version)
                                            ? QUrl::fromLocalFile(QDir().absoluteFilePath(parser.value(testScriptOption)))
                                            : QUrl()},
     });
+    // What Paste takes follows the system clipboard: another Kadence
+    // window's copy arrives, and anything else copied elsewhere ends ours.
+    const auto tellClipboard = [] {
+        const QString type = QString::fromStdString(std::string(clipboardMimeType()));
+        const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+        const bool ours = data && data->hasFormat(type);
+        const QByteArray text = ours ? data->data(type) : QByteArray();
+        systemClipboardChanged(ours, rust::Slice<const uint8_t>(
+            reinterpret_cast<const uint8_t *>(text.constData()), static_cast<size_t>(text.size())));
+    };
+    QObject::connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, &app, tellClipboard);
+    tellClipboard();
+
     engine.loadFromModule("io.github.octodillo.daw", "Main");
     if (engine.rootObjects().isEmpty()) {
         return 1;
@@ -214,6 +229,14 @@ bool saveWindowScreenshot(rust::Str title, rust::Str path)
     }
     qWarning("no visible window titled %s", qPrintable(wanted));
     return false;
+}
+
+void setClipboard(rust::Str mime, rust::Str text)
+{
+    auto *data = new QMimeData;
+    data->setData(toQString(mime), QByteArray(text.data(), static_cast<qsizetype>(text.size())));
+    // The clipboard takes the data over.
+    QGuiApplication::clipboard()->setMimeData(data);
 }
 
 rust::String configRead(rust::Str group, rust::Str key)

@@ -216,6 +216,9 @@ take too; **Save** in a saved project lets it run on.
   that place on the **Edit** page.
 - Drag an audio clip to move it, drag its edges to trim it. Edits snap to
   the grid.
+- Hold Ctrl while dragging a clip to drag a copy of it instead, with
+  copies of the other selected clips, to another place or another audio
+  track. Escape takes the copies back.
 - Right-click a clip for **Split at Playhead** (Ctrl+E), **Duplicate**
   (Ctrl+D), **Delete**, the fade shape, **Remove Fades** and **Reset Clip
   Gain**.
@@ -223,6 +226,34 @@ take too; **Save** in a saved project lets it run on.
   out, and the one at the top centre up or down to change its gain.
 - Shift-drag in the ruler to set the loop range.
 - Zoom with Ctrl+plus and Ctrl+minus, or **Zoom to Fit** (Ctrl+0).
+
+### Cut, copy and paste
+
+**Cut** (Ctrl+X), **Copy** (Ctrl+C) and **Paste** (Ctrl+V) are in the
+page's menu and in the right-click menus of the Arrange and Edit pages.
+They take what is selected on the page in front: clips on the Arrange page,
+notes on the Edit page, and on either page the selected automation points
+before anything else.
+
+- Paste puts things at the **playhead**, the earliest of them right on it,
+  and moves the playhead to their end, so pasting again carries on from
+  there.
+- Clips go to the selected track and, when they came from several tracks,
+  to the tracks below it in the same order. They need audio tracks there.
+- Notes of one instrument go to the current instrument, whichever they
+  came from. Notes of several instruments go back each to its own; an
+  instrument that was faded or hidden shows again. If one of the
+  instruments is gone, nothing is pasted.
+- A copied **time range** keeps its length, with the room before its
+  first note and after its last. Pasted, it is the selected time range
+  again, so Ctrl+V several times lays the stretch end to end.
+- Automation points go to the lane you last clicked or selected a point
+  in, and replace what the stretch they cover held. On a control of another
+  kind they keep their heights, not their values.
+- Notes do not paste into the Arrange page, nor clips into the Edit page:
+  Kadence says so and changes nothing.
+- A copy can be pasted into another Kadence window. Copying something
+  else in another program empties it.
 
 ### Tempo and time signature
 
@@ -281,6 +312,9 @@ notes of several are selected:
   (Ctrl+Shift+L) selects the looped stretch.
 - Click a note to select it (Shift adds to the selection), drag to move,
   drag an edge to resize. Hold Alt to move without snapping.
+- **Cut**, **Copy** and **Paste** (Ctrl+X, Ctrl+C, Ctrl+V) work on the
+  selected notes of the shown instruments or on a time range; see
+  [Cut, copy and paste](#cut-copy-and-paste).
 - Drag in empty space to select several notes; Ctrl+A selects them all.
 - Drag in the velocity lane at the bottom to draw velocities: of the
   selected notes or, with none selected, of the current instrument's.

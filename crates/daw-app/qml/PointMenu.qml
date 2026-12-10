@@ -15,9 +15,17 @@ QQC2.Menu {
     // menu is for the lane rather than a point.
     property int shape: -1
 
+    // The page's Cut, Copy and Paste, which take the selected points
+    // before anything else.
+    required property ClipboardActions clipboard
+
     signal shapeChosen(int shape)
     signal deleteChosen()
 
+    QQC2.MenuItem { action: menu.clipboard.cut }
+    QQC2.MenuItem { action: menu.clipboard.copy }
+    QQC2.MenuItem { action: menu.clipboard.paste }
+    QQC2.MenuSeparator {}
     QQC2.MenuItem {
         text: i18nc("@action:inmenu automation segment shape", "Linear")
         enabled: menu.shape >= 0

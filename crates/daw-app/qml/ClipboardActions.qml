@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import QtQuick
+import org.kde.kirigami as Kirigami
+
+// Cut, Copy and Paste for a page, with the standard keys: the three
+// actions, for its toolbar menu and its context menus.
+QtObject {
+    id: clipboard
+
+    // What they act on: Arrangement or a PianoRoll, which have cut(),
+    // copy(), paste() and canPaste.
+    required property QtObject target
+    // The page is the one in front, so its keys count.
+    required property bool active
+    // Something is selected that Cut and Copy would take.
+    required property bool hasSelection
+
+    readonly property Kirigami.Action cut: Kirigami.Action {
+        text: i18nc("@action:inmenu", "Cut")
+        icon.name: "edit-cut"
+        shortcut: StandardKey.Cut
+        enabled: clipboard.active && clipboard.hasSelection
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: clipboard.target.cut()
+    }
+    readonly property Kirigami.Action copy: Kirigami.Action {
+        text: i18nc("@action:inmenu", "Copy")
+        icon.name: "edit-copy"
+        shortcut: StandardKey.Copy
+        enabled: clipboard.active && clipboard.hasSelection
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: clipboard.target.copy()
+    }
+    readonly property Kirigami.Action paste: Kirigami.Action {
+        text: i18nc("@action:inmenu", "Paste")
+        icon.name: "edit-paste"
+        shortcut: StandardKey.Paste
+        enabled: clipboard.active && clipboard.target.canPaste
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        tooltip: i18nc("@info:tooltip", "Paste at the playhead")
+        onTriggered: clipboard.target.paste()
+    }
+}
