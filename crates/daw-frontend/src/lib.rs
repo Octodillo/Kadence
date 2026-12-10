@@ -14,6 +14,7 @@
 //! `docs/toolkit-neutrality.md` says what belongs on which side.
 
 pub mod audio;
+pub mod clipboard;
 pub mod clock;
 pub mod demo;
 pub mod device_panel;

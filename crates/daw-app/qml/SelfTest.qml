@@ -774,6 +774,21 @@ Item {
             check(AppSettings.flatNoteNames === flats && roll.flatNoteNames === flats, "toggle note names back");
             roll.selectAll();
             check(roll.hasSelection, "select all");
+            // Copy, paste at the playhead, cut: each one undo step.
+            check(edit.clipboard.copy.enabled && edit.clipboard.cut.enabled, "selected notes can be copied");
+            edit.clipboard.copy.trigger();
+            check(roll.hasClipboard && edit.clipboard.paste.enabled, "copied notes can be pasted");
+            edit.clipboard.paste.trigger();
+            check(TestHelper.pianoNoteCount() === notes * 2, "paste adds the copied notes");
+            Project.undo();
+            check(TestHelper.pianoNoteCount() === notes, "undo the paste");
+            roll.selectAll();
+            edit.clipboard.cut.trigger();
+            check(TestHelper.pianoNoteCount() === 0 && roll.hasClipboard, "cut takes the notes");
+            Project.undo();
+            check(TestHelper.pianoNoteCount() === notes, "undo the cut");
+            test.transportKeys.toStart.trigger();
+            roll.selectAll();
             shoot(window.title, "edit");
         },
         () => {
@@ -808,6 +823,39 @@ Item {
             check(TestHelper.pianoKeySum() === keys, "undo the transpose");
             window.pageActions[0].trigger();
             check(window.pageStack.currentItem.title === i18nc("@title", "Arrange"), "back to Arrange");
+            // The notes cut on the Edit page have no place here, and
+            // Paste says so.
+            const clipboard = window.pageStack.currentItem.clipboard;
+            check(Arrangement.hasClipboard && clipboard.paste.enabled, "Paste is there for the notes");
+            Project.clearStatus();
+            clipboard.paste.trigger();
+        },
+        () => {
+            if (Project.status.context === undefined && test.waits < 10) {
+                return false;
+            }
+            test.waits = 0;
+            check(Project.status.context === Project.PasteContext && Project.status.reason === Project.PasteElsewhere
+                  && projectMessage.text(Project.status) !== "", "a paste with no place says why: "
+                  + projectMessage.text(Project.status));
+            Project.clearStatus();
+            // Clips: copy them all, paste them at the playhead, undo.
+            const clipboard = window.pageStack.currentItem.clipboard;
+            const clips = TestHelper.clipCount();
+            Arrangement.selectAll();
+            // From the first audio track down, where they came from.
+            let audio = 0;
+            while (Tracks.get(audio).kind !== Tracks.AudioTrack) {
+                audio += 1;
+            }
+            Arrangement.selectTrack(audio);
+            check(clipboard.copy.enabled, "selected clips can be copied");
+            clipboard.copy.trigger();
+            clipboard.paste.trigger();
+            check(TestHelper.clipCount() === clips * 2, "paste adds the copied clips");
+            Project.undo();
+            check(TestHelper.clipCount() === clips, "undo the paste of clips");
+            test.transportKeys.toStart.trigger();
         },
         () => {
             window.playAction.trigger();

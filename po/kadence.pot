@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-10 16:03+0000\n"
+"POT-Creation-Date: 2026-12-10 17:14+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -523,6 +523,26 @@ msgstr ""
 #: crates/daw-app/qml/ChannelStrip.qml
 msgctxt "@info:tooltip"
 msgid "Output: %1"
+msgstr ""
+
+#: crates/daw-app/qml/ClipboardActions.qml
+msgctxt "@action:inmenu"
+msgid "Cut"
+msgstr ""
+
+#: crates/daw-app/qml/ClipboardActions.qml
+msgctxt "@action:inmenu"
+msgid "Copy"
+msgstr ""
+
+#: crates/daw-app/qml/ClipboardActions.qml
+msgctxt "@action:inmenu"
+msgid "Paste"
+msgstr ""
+
+#: crates/daw-app/qml/ClipboardActions.qml
+msgctxt "@info:tooltip"
+msgid "Paste at the playhead"
 msgstr ""
 
 #: crates/daw-app/qml/CountInBox.qml
@@ -1322,6 +1342,11 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Collect Audio Files"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Copy Clips"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -2890,6 +2915,47 @@ msgid ""
 msgstr ""
 
 #: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info"
+msgid ""
+"What was copied has no place on this page: clips go on the Arrange page, "
+"notes on the Edit page."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info"
+msgid "Select the track the clips should go on first."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info"
+msgid ""
+"The clips were copied from several tracks, and there are not that many from "
+"the selected track down."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info %1 is a track name"
+msgid "“%1” takes no audio clips."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info"
+msgid "Notes need an instrument track to go on."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info %1 is a track name"
+msgid ""
+"The notes are of several instruments, and there is no instrument track “%1” "
+"for its share of them."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info"
+msgid "Click the automation lane the points should go on first."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
 msgctxt "@info %1 is a message from the audio engine which may be in English"
 msgid "The audio engine reported: %1"
 msgstr ""
@@ -3190,6 +3256,11 @@ msgstr ""
 #: crates/daw-app/qml/ProjectMessageText.qml
 msgctxt "@info %1 is the reason, a full sentence"
 msgid "That edit could not be made. %1"
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info %1 is the reason, a full sentence"
+msgid "Could not paste. %1"
 msgstr ""
 
 #: crates/daw-app/qml/ProjectMessageText.qml

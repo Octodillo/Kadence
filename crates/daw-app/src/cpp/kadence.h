@@ -15,6 +15,10 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version);
 // Saves the visible top-level window titled `title` as an image file.
 bool saveWindowScreenshot(rust::Str title, rust::Str path);
 
+// Puts `text` on the system clipboard as data of the type `mime` only: no
+// other application has a use for it as text.
+void setClipboard(rust::Str mime, rust::Str text);
+
 rust::String configRead(rust::Str group, rust::Str key);
 void configWrite(rust::Str group, rust::Str key, rust::Str value);
 void configSync();

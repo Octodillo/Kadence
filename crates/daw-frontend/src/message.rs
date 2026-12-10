@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use daw_arrange::Refusal;
+use daw_arrange::{PasteRefusal, Refusal};
 use daw_media::MediaError;
 use daw_model::{FormatError, ModelError};
 use daw_session::Warning;
@@ -24,6 +24,8 @@ pub enum Context {
     /// Adding an audio file; `Fields::file` is the file.
     Import,
     Edit,
+    /// Pasting what was copied or cut.
+    Paste,
     Playback,
     /// Recording MIDI or audio.
     Record,
@@ -69,6 +71,23 @@ pub enum Reason {
     /// An automation lane was to be edited, but its parameter's range is
     /// not known (its plugin is not loaded).
     LaneNotDescribed,
+    /// What was copied has no place on this page: notes on Arrange, clips
+    /// on Edit.
+    PasteElsewhere,
+    /// Clips need a selected track to go on.
+    PasteNeedsTrack,
+    /// The clips came from more tracks than there are from the selected
+    /// one down.
+    PasteNeedsMoreTracks,
+    /// A clip would land on track `name`, which takes no clips.
+    PasteNotOnTrack,
+    /// Notes need an instrument track to go on.
+    PasteNeedsInstrument,
+    /// The notes are of several instruments, and no instrument track is
+    /// or is called `name`.
+    PasteInstrumentGone,
+    /// Automation points need a lane to go on: click one first.
+    PasteNeedsLane,
     /// The audio engine refused the project; `detail`.
     EngineRefused,
     /// Device `name` rejected its saved settings; `detail`.
@@ -271,6 +290,12 @@ pub enum Message {
     /// Adding `file` failed in the model.
     ImportEdit(PathBuf, ModelError),
     Edit(Refusal),
+    /// A paste had nowhere to go; `track` is the name of the track a
+    /// [`PasteRefusal::WrongTrackKind`] is about.
+    Paste {
+        refusal: PasteRefusal,
+        track: String,
+    },
     Playback(daw_session::SessionError),
     Warning(Warning),
     Record(RecordProblem),
@@ -406,6 +431,24 @@ impl Message {
             }
             Self::Edit(Refusal::Edit(e)) => Fields::new(C::Edit, R::EditRefused).detail(e),
             Self::Edit(Refusal::LaneNotDescribed) => Fields::new(C::Edit, R::LaneNotDescribed),
+            Self::Paste { refusal, track } => {
+                use PasteRefusal as P;
+                let because = |reason| Fields::new(C::Paste, reason);
+                match refusal {
+                    P::NotForThisView => because(R::PasteElsewhere),
+                    // No page pastes before the start: its playhead
+                    // cannot be there.
+                    P::BeforeStart => because(R::EditRefused).detail("paste before the start"),
+                    P::NoTrackSelected => because(R::PasteNeedsTrack),
+                    P::TooFewTracks => because(R::PasteNeedsMoreTracks),
+                    P::WrongTrackKind(_) => because(R::PasteNotOnTrack).name(track),
+                    P::NoInstrument => because(R::PasteNeedsInstrument),
+                    P::NoSuchInstrument(name) => because(R::PasteInstrumentGone).name(name),
+                    P::NoLane => because(R::PasteNeedsLane),
+                    P::LaneNotDescribed => because(R::LaneNotDescribed),
+                    P::Edit(e) => because(R::EditRefused).detail(e),
+                }
+            }
             Self::Playback(e) => Fields::new(C::Playback, R::EngineRefused).detail(e),
             Self::Record(p) => match p {
                 RecordProblem::NoInstrumentTrack => Fields::new(C::Record, R::NoInstrumentTrack),

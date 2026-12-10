@@ -54,6 +54,9 @@ pub enum PasteRefusal {
     WrongTrackKind(TrackId),
     /// Notes need an instrument track to go on.
     NoInstrument,
+    /// Notes of several instruments go back each to its own, and the
+    /// project has no instrument track that is this one or has its name.
+    NoSuchInstrument(String),
     /// Points need a lane to go on: none was worked on, or it no longer
     /// shows.
     NoLane,
@@ -323,8 +326,8 @@ impl Arrange {
     }
 
     /// Whether [`paste`](Self::paste) of `clipboard` at `at` has somewhere
-    /// to go, for enabling the action; `Err` says why not. (The model may
-    /// still refuse the edit itself.)
+    /// to go; `Err` says why not. (The model may still refuse the edit
+    /// itself.)
     pub fn can_paste(
         &self,
         project: &Project,

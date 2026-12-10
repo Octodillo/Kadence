@@ -15,6 +15,8 @@ use cxx_qt_lib::QUrl;
 use daw_arrange::{Arrange, Env, Outcome};
 use daw_model::{Document, FadeShape};
 
+use crate::clipboard;
+use daw_frontend::clipboard::ClipboardPage;
 use daw_frontend::message::{Context, Message};
 use daw_frontend::state::{self, AppState};
 
@@ -40,6 +42,9 @@ pub mod qobject {
         #[qml_singleton]
         /// Clips or automation points are selected.
         #[qproperty(bool, has_selection)]
+        /// There is something to paste. Whether it has a place here
+        /// `paste` finds out, and says if not.
+        #[qproperty(bool, has_clipboard)]
         /// The selected track's row in `Tracks`, or -1.
         #[qproperty(i32, selected_track)]
         type Arrangement = super::ArrangementRust;
@@ -68,6 +73,18 @@ pub mod qobject {
         fn delete_selection(self: Pin<&mut Arrangement>);
         #[qinvokable]
         fn duplicate_selection(self: Pin<&mut Arrangement>);
+        /// Copies the selected automation points, or else the selected
+        /// clips, to the clipboard.
+        #[qinvokable]
+        fn copy(self: Pin<&mut Arrangement>);
+        /// Copies them and deletes them.
+        #[qinvokable]
+        fn cut(self: Pin<&mut Arrangement>);
+        /// Pastes at the playhead: clips from the selected track down,
+        /// points on the lane last worked on. `Project.status` says why
+        /// not, if it could not.
+        #[qinvokable]
+        fn paste(self: Pin<&mut Arrangement>);
         #[qinvokable]
         fn split_at_playhead(self: Pin<&mut Arrangement>);
         #[qinvokable]
@@ -98,6 +115,7 @@ pub mod qobject {
 #[derive(Default)]
 pub struct ArrangementRust {
     has_selection: bool,
+    has_clipboard: bool,
     selected_track: i32,
     /// The view revision the properties were last copied at.
     seen: Option<u64>,
@@ -112,7 +130,7 @@ impl cxx_qt::Initialize for qobject::Arrangement {
 impl qobject::Arrangement {
     fn sync(mut self: Pin<&mut Self>) {
         let seen = self.seen;
-        let Some((revision, has_selection, selected)) = state::with(|s| {
+        let Some((revision, has_selection, has_clipboard, selected)) = state::with(|s| {
             (seen != Some(s.view_revision)).then(|| {
                 let p = s.doc.project();
                 let a = &s.arrange;
@@ -123,6 +141,7 @@ impl qobject::Arrangement {
                 (
                     s.view_revision,
                     a.clips_selected(p) || a.lanes.points_selected(p),
+                    s.holds_clipboard(),
                     selected,
                 )
             })
@@ -131,6 +150,7 @@ impl qobject::Arrangement {
         };
         self.as_mut().rust_mut().seen = Some(revision);
         self.as_mut().set_has_selection(has_selection);
+        self.as_mut().set_has_clipboard(has_clipboard);
         self.set_selected_track(selected);
     }
 
@@ -195,6 +215,21 @@ impl qobject::Arrangement {
 
     fn duplicate_selection(self: Pin<&mut Self>) {
         self.command(|a, doc, _| a.duplicate_selection(doc));
+    }
+
+    fn copy(self: Pin<&mut Self>) {
+        clipboard::copy(ClipboardPage::Arrange);
+        self.edited();
+    }
+
+    fn cut(self: Pin<&mut Self>) {
+        clipboard::cut(ClipboardPage::Arrange);
+        self.edited();
+    }
+
+    fn paste(self: Pin<&mut Self>) {
+        clipboard::paste(ClipboardPage::Arrange);
+        self.edited();
     }
 
     fn split_at_playhead(self: Pin<&mut Self>) {

@@ -17,8 +17,10 @@ use daw_pianoroll::{Accidentals, PianoRoll as Roll};
 
 use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
+use crate::clipboard;
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
 use crate::tracks_bridge::row_list;
+use daw_frontend::clipboard::ClipboardPage;
 use daw_frontend::session_mixer::strip_row;
 use daw_frontend::state;
 use daw_frontend::tracks::HeaderRow;
@@ -82,6 +84,9 @@ pub mod qobject {
         /// The `Mixer` row of the instrument's track; -1 without one.
         #[qproperty(i32, strip_row)]
         #[qproperty(bool, has_selection)]
+        /// There is something to paste. Whether it has a place here
+        /// `paste` finds out, and says if not.
+        #[qproperty(bool, has_clipboard)]
         /// Automation points are selected (Delete deletes them first).
         #[qproperty(bool, has_points)]
         /// A Qt::CursorShape for the pointer's position.
@@ -167,6 +172,19 @@ pub mod qobject {
         fn toggle_mute(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn duplicate(self: Pin<&mut PianoRoll>);
+        /// Copies the selected automation points, or else the selected
+        /// notes with their instruments, to the clipboard.
+        #[qinvokable]
+        fn copy(self: Pin<&mut PianoRoll>);
+        /// Copies them and deletes them.
+        #[qinvokable]
+        fn cut(self: Pin<&mut PianoRoll>);
+        /// Pastes at the playhead: notes of one instrument onto the
+        /// current one, notes of several each onto its own, points on the
+        /// lane last worked on. `Project.status` says why not, if it
+        /// could not.
+        #[qinvokable]
+        fn paste(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn delete_selection(self: Pin<&mut PianoRoll>);
         #[qinvokable]
@@ -267,6 +285,7 @@ pub struct PianoRollRust {
     hover_instrument: QString,
     strip_row: i32,
     has_selection: bool,
+    has_clipboard: bool,
     has_points: bool,
     cursor_shape: i32,
     scene: DisplayList,
@@ -306,6 +325,7 @@ impl Default for PianoRollRust {
             hover_instrument: QString::default(),
             strip_row: -1,
             has_selection: false,
+            has_clipboard: false,
             has_points: false,
             cursor_shape: 0,
             scene: DisplayList::default(),
@@ -351,6 +371,7 @@ impl qobject::PianoRoll {
             instrument_name: Option<String>,
             selection_muted: bool,
             has_selection: bool,
+            has_clipboard: bool,
             has_points: bool,
             strip_row: i32,
             lanes_height: f64,
@@ -394,6 +415,7 @@ impl qobject::PianoRoll {
                 instrument_name: p.instrument_name(project),
                 selection_muted: p.selection_muted(project) == Some(true),
                 has_selection: !p.selection.is_empty(),
+                has_clipboard: s.holds_clipboard(),
                 has_points: p.lanes.points_selected(project),
                 strip_row: track
                     .and_then(|t| strip_row(project, t))
@@ -416,6 +438,7 @@ impl qobject::PianoRoll {
         ));
         self.as_mut().set_selection_muted(shown.selection_muted);
         self.as_mut().set_has_selection(shown.has_selection);
+        self.as_mut().set_has_clipboard(shown.has_clipboard);
         self.as_mut().set_has_points(shown.has_points);
         self.as_mut().set_strip_row(shown.strip_row);
         self.as_mut().set_lanes_height(shown.lanes_height);
@@ -644,6 +667,29 @@ impl qobject::PianoRoll {
 
     fn reverse(self: Pin<&mut Self>) {
         self.act(|s| s.piano.reverse(&mut s.doc));
+    }
+
+    fn copy(self: Pin<&mut Self>) {
+        clipboard::copy(ClipboardPage::Notes);
+        self.shown_again();
+    }
+
+    fn cut(self: Pin<&mut Self>) {
+        clipboard::cut(ClipboardPage::Notes);
+        self.shown_again();
+    }
+
+    fn paste(self: Pin<&mut Self>) {
+        clipboard::paste(ClipboardPage::Notes);
+        self.shown_again();
+    }
+
+    /// Redraws after an edit that applied its own outcome.
+    fn shown_again(self: Pin<&mut Self>) {
+        self.after(daw_arrange::Outcome {
+            view: true,
+            ..Default::default()
+        });
     }
 
     fn duplicate(self: Pin<&mut Self>) {

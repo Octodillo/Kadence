@@ -421,3 +421,108 @@ fn moves_and_trims_keep_a_clip_within_what_a_project_file_may_say() {
     .unwrap();
     bundle::from_json(&bundle::to_json(doc.project()).unwrap()).unwrap();
 }
+
+impl Rig {
+    fn ctrl(x: f64, y: f64) -> Pointer {
+        Pointer {
+            ctrl: true,
+            ..Pointer::left(x, y)
+        }
+    }
+
+    /// The starts of a track's clips, in order of time.
+    fn starts(&self, row: usize) -> Vec<i64> {
+        let mut starts: Vec<i64> = self.doc.project().tracks[row]
+            .clips
+            .iter()
+            .map(|c| c.start.0)
+            .collect();
+        starts.sort_unstable();
+        starts
+    }
+}
+
+/// Issue #185: Ctrl+drag copies.
+#[test]
+fn a_ctrl_drag_leaves_copies_where_it_ends_as_one_step() {
+    let mut r = Rig::new();
+    let a = r.clip(0, BAR, BAR);
+    let b = r.clip(0, 3 * BAR, BAR);
+    r.leave_three_redo_steps();
+    let steps = r.doc.history().undo_len();
+    let position = r.doc.history().position();
+    // Both selected; Ctrl on the press takes the grabbed one out again,
+    // and the drag copies it with the other all the same.
+    r.arrange.selection = [a, b].into();
+    let (x, y) = (r.x(BAR + BAR / 2), r.y(0));
+    r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
+    r.motion(x + 128.0, y);
+    assert_eq!(r.starts(0), [BAR, 2 * BAR, 3 * BAR, 4 * BAR]);
+    assert_eq!((r.start(a), r.start(b)), (BAR, 3 * BAR), "originals stay");
+    let copies = r.arrange.selection.clone();
+    assert!(copies.len() == 2 && !copies.contains(&a) && !copies.contains(&b));
+
+    // On to the other track: the same copies, still one step.
+    r.motion(x + 256.0, r.y(1));
+    assert_eq!(r.starts(0), [BAR, 3 * BAR]);
+    assert_eq!(r.starts(1), [3 * BAR, 5 * BAR]);
+    assert_eq!(r.arrange.selection, copies);
+    assert_eq!(r.doc.history().undo_len(), steps + 1);
+    assert_eq!(r.doc.history().undo_label().as_deref(), Some("Copy Clips"));
+
+    // Back where it began there is no copy and no step, and the originals
+    // are selected again.
+    r.motion(x + 1.0, y);
+    assert_eq!((r.starts(0), r.starts(1)), (vec![BAR, 3 * BAR], vec![]));
+    assert_eq!(r.arrange.selection, [a, b].into());
+    assert_eq!(r.doc.history().position(), position);
+    assert_eq!(r.doc.history().redo_len(), 3, "redo history was wiped");
+
+    r.motion(x + 256.0, y);
+    r.release(x + 256.0, y);
+    assert_eq!(r.starts(0), [BAR, 3 * BAR, 3 * BAR, 5 * BAR]);
+    r.doc.undo().unwrap();
+    assert_eq!(r.starts(0), [BAR, 3 * BAR]);
+    assert_eq!(r.doc.history().undo_len(), steps);
+    // The copies were the selection, and are gone.
+    assert!(!r.arrange.clips_selected(r.doc.project()));
+}
+
+#[test]
+fn a_ctrl_drag_onto_a_track_that_takes_no_clips_copies_along_its_own() {
+    let mut r = Rig::new();
+    let a = r.clip(1, BAR, BAR);
+    let keys = Track::new(TrackKind::Instrument, "keys");
+    r.doc.execute(AddTrack::new(2, keys)).unwrap();
+    r.doc.seal();
+    r.arrange.resize(r.doc.project(), 4000.0, 400.0);
+    let (x, y) = (r.x(BAR + BAR / 2), r.y(1));
+    r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
+    r.motion(x + 128.0, r.y(2));
+    r.release(x + 128.0, r.y(2));
+    assert_eq!(r.starts(1), [BAR, 2 * BAR]);
+    assert!(r.doc.project().tracks[2].clips.is_empty());
+    assert!(!r.arrange.selection.contains(&a));
+}
+
+#[test]
+fn a_cancelled_ctrl_drag_leaves_no_copy_and_the_originals_selected() {
+    let mut r = Rig::new();
+    let a = r.clip(0, BAR, BAR);
+    let position = r.doc.history().position();
+    let (x, y) = (r.x(BAR + BAR / 2), r.y(0));
+    r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
+    r.motion(x + 128.0, y);
+    assert_eq!(r.starts(0), [BAR, 2 * BAR]);
+    r.arrange.cancel(&mut r.doc);
+    assert_eq!(r.starts(0), [BAR]);
+    assert_eq!(r.arrange.selection, [a].into());
+    assert_eq!(r.doc.history().position(), position);
+    assert_eq!(r.doc.history().redo_len(), 0);
+
+    // A Ctrl+click without a drag still only toggles.
+    r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
+    r.arrange.release(&mut r.doc, Rig::ctrl(x, y));
+    assert!(r.arrange.selection.is_empty());
+    assert_eq!(r.starts(0), [BAR]);
+}
