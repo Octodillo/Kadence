@@ -107,6 +107,17 @@ fn bar_line_before(meter: &Meter, at: TickTime, playing: bool) -> TickTime {
     line.max(TickTime(0))
 }
 
+/// What **Loop** takes its stretch of the song from: the selection of
+/// the page the user is on. The other page's selection is not in sight
+/// there, so it does not count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopOver {
+    /// The selected clips, on the Arrange page (and the Mix page).
+    Clips,
+    /// The time range selected in the note editor, on the Edit page.
+    TimeRange,
+}
+
 impl AppState {
     /// The transport for showing, unless it stands as it did at `seen`,
     /// with the mark to pass next time.
@@ -260,22 +271,24 @@ impl AppState {
         self.go_to(to);
     }
 
-    /// Ends the loop, or loops the time range selected in the note editor,
-    /// or else the selected clips, or four bars from the playhead when
-    /// nothing is selected or the selection is too short to loop.
-    pub fn toggle_loop(&mut self) {
+    /// Ends the loop, or loops what is selected where the user is (see
+    /// [`LoopOver`]), or four bars from the playhead when nothing is
+    /// selected there or the selection is too short to loop.
+    pub fn toggle_loop(&mut self, over: LoopOver) {
         let playhead = self.playhead();
         let p = self.doc.project();
         let looping = self.loop_range().is_some();
-        let range = self.piano.time_range();
-        let selected = p
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter())
-            .filter(|c| self.arrange.selection.contains(&c.id));
-        let (lo, hi) = selected.fold((i64::MAX, i64::MIN), |(lo, hi), c| {
-            (lo.min(c.start.0), hi.max(c.start.0 + c.length.0))
-        });
+        let selected = match over {
+            LoopOver::TimeRange => self.piano.time_range(),
+            LoopOver::Clips => {
+                let clips = p.tracks.iter().flat_map(|t| t.clips.iter());
+                let selected = clips.filter(|c| self.arrange.selection.contains(&c.id));
+                let (lo, hi) = selected.fold((i64::MAX, i64::MIN), |(lo, hi), c| {
+                    (lo.min(c.start.0), hi.max(c.start.0 + c.length.0))
+                });
+                (lo < hi).then_some((TickTime(lo), TickTime(hi)))
+            }
+        };
         let bar = self.arrange.meter(p).bar_at(playhead);
         let bars = (bar.start, TickTime(bar.start.0 + 4 * bar.len.max(PPQ)));
         let Some(session) = self.engine.session_mut() else {
@@ -285,10 +298,8 @@ impl AppState {
             let _ = session.set_loop(None);
             return;
         }
-        if let Some(range) = range {
+        if let Some(range) = selected {
             let _ = session.set_loop(Some(range));
-        } else if lo < hi {
-            let _ = session.set_loop(Some((TickTime(lo), TickTime(hi))));
         }
         if session.loop_range().is_none() {
             let _ = session.set_loop(Some(bars));
@@ -662,10 +673,10 @@ mod tests {
     #[test]
     fn the_loop_is_four_bars_from_the_playhead_when_nothing_is_selected() {
         let mut s = state();
-        s.toggle_loop();
+        s.toggle_loop(LoopOver::Clips);
         assert_eq!(s.loop_range(), Some((TickTime(0), TickTime(16 * PPQ))));
         assert!(s.transport_view(None).unwrap().1.looping);
-        s.toggle_loop();
+        s.toggle_loop(LoopOver::Clips);
         assert_eq!(s.loop_range(), None);
     }
 
@@ -687,7 +698,7 @@ mod tests {
         }
         let start = clips.iter().map(|c| c.1).min().unwrap();
         let end = clips.iter().map(|c| c.2).max().unwrap();
-        s.toggle_loop();
+        s.toggle_loop(LoopOver::Clips);
         assert_eq!(s.loop_range(), Some((TickTime(start), TickTime(end))));
     }
 

@@ -55,7 +55,7 @@ impl PianoRoll {
                     Ok(_) => outcome_document(),
                     Err(e) => Outcome::refused(Refusal::Edit(e)),
                 };
-                self.sync(doc.project(), None);
+                self.sync_own(doc.project());
                 out
             }
         }
@@ -185,11 +185,12 @@ impl PianoRoll {
         };
         // Every instrument's notes move as far as the first of them can.
         let dt = (step * i64::from(steps)).max(-first.0);
+        let range = self.time_range();
         let out = self.edit_selected(doc, "Nudge", |_, n| {
             edit::nudge(n, dt);
         });
         if out.document {
-            self.shift_time_range(dt);
+            self.follow_time_range(range, dt);
         }
         out
     }
@@ -281,9 +282,8 @@ impl PianoRoll {
         let (parts, ids): (Vec<_>, Vec<_>) = copies.unzip();
         let out = self.add_notes(doc, one_step(parts), ids.concat());
         // The stretch goes with the copies, so duplicating again goes on.
-        if range.is_some() && out.document {
-            self.range = range;
-            self.shift_time_range(offset);
+        if out.document {
+            self.follow_time_range(range, offset);
         }
         out
     }

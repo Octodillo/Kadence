@@ -84,14 +84,16 @@ My Song/                      bundle directory
 plays. It is not part of the project file, has no version, and changing it
 is neither an undo step nor an unsaved change. The app reads it when it
 opens the bundle and writes it (atomically, as the project file) when the
-project is saved and when it is closed, unless it already holds the same.
-A missing or unreadable file means the defaults, and unknown fields are
-ignored.
+project is saved and when it is closed, and only if the settings changed
+since: a project that was only looked at is not written to. Closing a
+project whose unsaved changes are dropped does not write it either, since
+the settings may name tracks the saved project does not have. A missing or
+unreadable file means the defaults, and unknown fields are ignored.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `current` | track ID or null | The instrument track that takes new notes. |
-| `views` | map of track ID to `"faded"` or `"hidden"` | Instrument tracks whose notes do not show in full. Tracks left out are shown; the current one always is. |
+| `views` | map of track ID to `"faded"` or `"hidden"` | Instrument tracks whose notes do not show in full. Tracks left out are shown. The current one shows while it is current, whatever is set for it here. |
 
 Entries for tracks that are gone are dropped the next time it is written.
 

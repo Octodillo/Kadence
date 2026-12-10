@@ -77,8 +77,6 @@ pub mod qobject {
         #[qproperty(QString, instrument_name)]
         /// Every selected note is muted (Mute Notes would unmute them).
         #[qproperty(bool, selection_muted)]
-        /// A stretch of time is selected in the ruler.
-        #[qproperty(bool, has_time_range)]
         /// The name of the instrument whose note is under the pointer.
         #[qproperty(QString, hover_instrument)]
         /// The `Mixer` row of the instrument's track; -1 without one.
@@ -266,7 +264,6 @@ pub struct PianoRollRust {
     has_instrument: bool,
     instrument_name: QString,
     selection_muted: bool,
-    has_time_range: bool,
     hover_instrument: QString,
     strip_row: i32,
     has_selection: bool,
@@ -306,7 +303,6 @@ impl Default for PianoRollRust {
             has_instrument: false,
             instrument_name: QString::default(),
             selection_muted: false,
-            has_time_range: false,
             hover_instrument: QString::default(),
             strip_row: -1,
             has_selection: false,
@@ -354,7 +350,6 @@ impl qobject::PianoRoll {
             content_height: f64,
             instrument_name: Option<String>,
             selection_muted: bool,
-            has_time_range: bool,
             has_selection: bool,
             has_points: bool,
             strip_row: i32,
@@ -398,7 +393,6 @@ impl qobject::PianoRoll {
                 content_height: 128.0 * p.key_height,
                 instrument_name: p.instrument_name(project),
                 selection_muted: p.selection_muted(project) == Some(true),
-                has_time_range: p.time_range().is_some(),
                 has_selection: !p.selection.is_empty(),
                 has_points: p.lanes.points_selected(project),
                 strip_row: track
@@ -421,7 +415,6 @@ impl qobject::PianoRoll {
             shown.instrument_name.as_deref().unwrap_or_default(),
         ));
         self.as_mut().set_selection_muted(shown.selection_muted);
-        self.as_mut().set_has_time_range(shown.has_time_range);
         self.as_mut().set_has_selection(shown.has_selection);
         self.as_mut().set_has_points(shown.has_points);
         self.as_mut().set_strip_row(shown.strip_row);

@@ -116,18 +116,24 @@ fn in_song(origin: TickTime, note: &Note) -> NoteData {
 pub(crate) struct Longest(HashMap<TrackId, (Arc<Vec<Note>>, TickTime)>);
 
 impl Longest {
-    /// Brings the lengths in line with `project`. A track's notes are
-    /// shared until they change, so unchanged ones cost one comparison.
-    pub fn sync(&mut self, project: &Project) {
+    /// Brings the lengths in line with `project`, and says whether any
+    /// instrument's notes changed, came or went since the last time. A
+    /// track's notes are shared until they change, so unchanged ones cost
+    /// one comparison.
+    pub fn sync(&mut self, project: &Project) -> bool {
+        let known = self.0.len();
         self.0.retain(|id, _| project.track(*id).is_some());
+        let mut changed = self.0.len() != known;
         for track in project.tracks.iter().filter(|t| t.kind.takes_notes()) {
             let known = self.0.get(&track.id);
             if known.is_none_or(|(notes, _)| !Arc::ptr_eq(notes, &track.notes)) {
                 let longest = track.notes.iter().map(|n| n.length).max();
                 let entry = (track.notes.clone(), longest.unwrap_or_default());
                 self.0.insert(track.id, entry);
+                changed = true;
             }
         }
+        changed
     }
 
     /// The longest length among the notes of `track`, if they are the

@@ -38,6 +38,7 @@ QQC2.Pane {
     }
     function showOnly(row: int): void {
         list.roll.showOnly(row);
+        list.roll.refresh();
         list.revision++;
         list.used();
     }
@@ -109,6 +110,9 @@ QQC2.Pane {
                 rightPadding: Kirigami.Units.smallSpacing
                 onClicked: {
                     Arrangement.selectTrack(index);
+                    // The roll learns which instrument is current before
+                    // the rows ask it how each one shows.
+                    list.roll.refresh();
                     list.revision++;
                     list.used();
                 }
@@ -118,92 +122,102 @@ QQC2.Pane {
                     ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewName(view))
                     : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewName(view))
 
-                contentItem: RowLayout {
-                    spacing: Kirigami.Units.smallSpacing
+                contentItem: Item {
+                    implicitWidth: content.implicitWidth
+                    implicitHeight: content.implicitHeight
 
-                    // The track colour, as the notes have it.
-                    Rectangle {
-                        Layout.fillHeight: true
-                        Layout.preferredWidth: Kirigami.Units.smallSpacing
-                        Layout.leftMargin: Kirigami.Units.smallSpacing
-                        radius: width / 2
-                        color: entry.color
-                        opacity: entry.view === InstrumentList.Shown ? 1 : 0.4
+                    // Alt+click on the row or its view button shows only
+                    // this instrument. Under the row's content, so the
+                    // other buttons take their clicks whatever key is held.
+                    AltClickArea {
+                        onClicked: list.showOnly(entry.index)
                     }
+                    RowLayout {
+                        id: content
+                        anchors.fill: parent
+                        spacing: Kirigami.Units.smallSpacing
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-
-                        QQC2.Label {
-                            Layout.fillWidth: true
+                        // The track colour, as the notes have it.
+                        Rectangle {
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: Kirigami.Units.smallSpacing
                             Layout.leftMargin: Kirigami.Units.smallSpacing
-                            text: entry.name
-                            textFormat: Text.PlainText
-                            font.bold: entry.current
-                            elide: Text.ElideRight
-                            opacity: entry.view === InstrumentList.Shown ? 1 : 0.6
+                            radius: width / 2
+                            color: entry.color
+                            opacity: entry.view === InstrumentList.Shown ? 1 : 0.4
                         }
-                        InstrumentButton {
-                            Layout.maximumWidth: parent.width
-                            instrument: entry.instrument
-                            currentChoice: entry.instrumentChoice
-                            onChosen: (choice, revision) => Tracks.setInstrument(entry.index, choice, revision)
-                            onBrowseRequested: applicationWindow().browseInstrumentPlugins(Mixer.get(entry.strip).stripId)
-                            onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(entry.index))
-                        }
-                    }
 
-                    // How the notes show. The current instrument always
-                    // shows, so its button only says so.
-                    QQC2.ToolButton {
-                        id: viewButton
-                        Layout.alignment: Qt.AlignVCenter
-                        icon.name: entry.view === InstrumentList.Hidden ? "view-hidden" : "view-visible"
-                        opacity: entry.view === InstrumentList.Faded ? 0.45 : 1
-                        display: QQC2.AbstractButton.IconOnly
-                        enabled: !entry.current
-                        text: entry.view === InstrumentList.Shown
-                            ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
-                            : i18nc("@action:button show an instrument's notes again", "Show Notes")
-                        onClicked: list.setView(entry.index, entry.view === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown)
-                        Accessible.description: list.viewName(entry.view)
-                        QQC2.ToolTip.text: entry.current
-                            ? i18nc("@info:tooltip", "The current instrument always shows")
-                            : i18nc("@info:tooltip %1 is the button's action, Fade Notes or Show Notes", "%1 (Alt+click: show only this instrument)", text)
-                        QQC2.ToolTip.visible: viewHover.hovered
-                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
 
-                        // Hovering works on the disabled button too.
-                        HoverHandler {
-                            id: viewHover
+                            QQC2.Label {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: Kirigami.Units.smallSpacing
+                                text: entry.name
+                                textFormat: Text.PlainText
+                                font.bold: entry.current
+                                elide: Text.ElideRight
+                                opacity: entry.view === InstrumentList.Shown ? 1 : 0.6
+                            }
+                            InstrumentButton {
+                                Layout.maximumWidth: parent.width
+                                instrument: entry.instrument
+                                currentChoice: entry.instrumentChoice
+                                onChosen: (choice, revision) => Tracks.setInstrument(entry.index, choice, revision)
+                                onBrowseRequested: applicationWindow().browseInstrumentPlugins(Mixer.get(entry.strip).stripId)
+                                onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(entry.index))
+                            }
                         }
-                    }
-                    MuteButton {
-                        Layout.alignment: Qt.AlignVCenter
-                        track: entry.index
-                        muted: entry.muted
-                    }
-                    SoloButton {
-                        Layout.alignment: Qt.AlignVCenter
-                        track: entry.index
-                        soloed: entry.soloed
-                    }
-                    ArmButton {
-                        Layout.alignment: Qt.AlignVCenter
-                        visible: entry.canRecord
-                        track: entry.index
-                        armed: entry.armed
+
+                        // How the notes show. The current instrument shows
+                        // while it is that, so its button only says so.
+                        QQC2.ToolButton {
+                            id: viewButton
+                            Layout.alignment: Qt.AlignVCenter
+                            icon.name: entry.view === InstrumentList.Hidden ? "view-hidden" : "view-visible"
+                            opacity: entry.view === InstrumentList.Faded ? 0.45 : 1
+                            display: QQC2.AbstractButton.IconOnly
+                            enabled: !entry.current
+                            text: entry.view === InstrumentList.Shown
+                                ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
+                                : i18nc("@action:button show an instrument's notes again", "Show Notes")
+                            onClicked: list.setView(entry.index, entry.view === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown)
+                            Accessible.description: list.viewName(entry.view)
+                            QQC2.ToolTip.text: entry.current
+                                ? i18nc("@info:tooltip", "The current instrument always shows")
+                                : i18nc("@info:tooltip %1 is the button's action, Fade Notes or Show Notes", "%1 (Alt+click: show only this instrument)", text)
+                            QQC2.ToolTip.visible: viewHover.hovered
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                            // Hovering works on the disabled button too.
+                            HoverHandler {
+                                id: viewHover
+                            }
+                            // Instead of the button's own click.
+                            AltClickArea {
+                                onClicked: list.showOnly(entry.index)
+                            }
+                        }
+                        MuteButton {
+                            Layout.alignment: Qt.AlignVCenter
+                            track: entry.index
+                            muted: entry.muted
+                        }
+                        SoloButton {
+                            Layout.alignment: Qt.AlignVCenter
+                            track: entry.index
+                            soloed: entry.soloed
+                        }
+                        ArmButton {
+                            Layout.alignment: Qt.AlignVCenter
+                            visible: entry.canRecord
+                            track: entry.index
+                            armed: entry.armed
+                        }
                     }
                 }
 
-                // Alt+click anywhere on the row, the view button included,
-                // shows only this instrument.
-                TapHandler {
-                    acceptedModifiers: Qt.AltModifier
-                    grabPermissions: PointerHandler.CanTakeOverFromAnything
-                    onTapped: list.showOnly(entry.index)
-                }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
                     onTapped: (point) => rowMenu.open(entry, entry.index, entry.view, point.position.x, point.position.y)
@@ -249,31 +263,38 @@ QQC2.Pane {
         property int view: InstrumentList.Shown
         readonly property bool current: row === list.roll.trackIndex
 
+        // A click checks an item itself, which would outlive a binding:
+        // the one that says how the row shows is set as the menu opens.
         function open(item: Item, row: int, view: int, x: real, y: real): void {
             rowMenu.row = row;
             rowMenu.view = view;
+            shownItem.checked = view === InstrumentList.Shown;
+            fadedItem.checked = view === InstrumentList.Faded;
+            hiddenItem.checked = view === InstrumentList.Hidden;
             rowMenu.popup(item, x, y);
         }
 
+        // One of three: radio items.
         QQC2.MenuItem {
+            id: shownItem
             text: i18nc("@action:inmenu how an instrument's notes show", "Show Notes")
-            icon.name: "view-visible"
             checkable: true
-            checked: rowMenu.view === InstrumentList.Shown
+            autoExclusive: true
             onTriggered: list.setView(rowMenu.row, InstrumentList.Shown)
         }
         QQC2.MenuItem {
+            id: fadedItem
             text: i18nc("@action:inmenu how an instrument's notes show", "Fade Notes")
             checkable: true
-            checked: rowMenu.view === InstrumentList.Faded
+            autoExclusive: true
             enabled: !rowMenu.current
             onTriggered: list.setView(rowMenu.row, InstrumentList.Faded)
         }
         QQC2.MenuItem {
+            id: hiddenItem
             text: i18nc("@action:inmenu how an instrument's notes show", "Hide Notes")
-            icon.name: "view-hidden"
             checkable: true
-            checked: rowMenu.view === InstrumentList.Hidden
+            autoExclusive: true
             enabled: !rowMenu.current
             onTriggered: list.setView(rowMenu.row, InstrumentList.Hidden)
         }

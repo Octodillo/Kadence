@@ -395,14 +395,14 @@ Item {
             check(Exporter.running, "export started");
         },
         () => {
-            Transport.toggleLoop();
+            Transport.toggleLoop(false);
             check(Transport.looping, "loop on");
             Transport.togglePlay();
         },
         () => {
             check(Transport.timeText !== "0:00.0", "playhead moves while playing");
             Transport.togglePlay();
-            Transport.toggleLoop();
+            Transport.toggleLoop(false);
             shoot(window.title, "arrange-played");
         },
         () => {
@@ -675,7 +675,14 @@ Item {
                   && strip.name === Tracks.get(roll.stripRow).name, "the Edit page shows the instrument's strip");
             check(strip !== null && strip.edge === Qt.LeftEdge
                   && Math.abs(edit.trackStrip.width - edit.stripWidth.pixels) < 1, "the track strip has its own width");
-            const stripToggle = edit.editActions[23];
+            // The list of instruments at the other side can be put away.
+            const listToggle = edit.editActions[23];
+            const rollWidth = roll.width;
+            listToggle.trigger();
+            check(!edit.instrumentsShown && !edit.instrumentList.visible && roll.width > rollWidth, "hide the list of instruments");
+            listToggle.trigger();
+            check(edit.instrumentsShown && edit.instrumentList.visible && roll.width === rollWidth, "show the list of instruments again");
+            const stripToggle = edit.editActions[24];
             stripToggle.trigger();
             check(!edit.stripShown && !edit.trackStrip.shown && edit.trackStrip.width === 0, "hide the track strip");
             stripToggle.trigger();
@@ -692,7 +699,7 @@ Item {
             check(roll.laneCount === lanes + 1 && roll.lanesHeight > 0
                   && roll.lanesHeight <= roll.laneCount * roll.laneHeight,
                   "the Edit page shows the track's automation lanes");
-            const lanesToggle = edit.editActions[25];
+            const lanesToggle = edit.editActions[26];
             lanesToggle.trigger();
             check(!edit.lanesShown && roll.lanesHeight === 0, "hide the automation lanes");
             lanesToggle.trigger();
@@ -759,7 +766,7 @@ Item {
             Project.undo();
             check(TestHelper.pianoNoteCount() === notes, "undo removes it");
             // The toolbar spells the black keys either way.
-            const flatsToggle = edit.editActions[26];
+            const flatsToggle = edit.editActions[27];
             const flats = AppSettings.flatNoteNames;
             flatsToggle.trigger();
             check(AppSettings.flatNoteNames === !flats && roll.flatNoteNames === !flats, "toggle flat note names");

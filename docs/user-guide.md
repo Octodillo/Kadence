@@ -129,9 +129,9 @@ Kadence has three pages, switched from the sidebar on the left:
   along the whole song.
 
 **Play**/**Stop** (Space) and **Record** (R) are on every page's toolbar,
-and **Loop** (Ctrl+L) on the Arrange page's. **Loop** repeats the time
-range selected on the Edit page if there is one, or else the selected
-clips, or else four bars from the playhead. Under the Arrange page's
+and **Loop** (Ctrl+L) on the Arrange page's. **Loop** repeats what is
+selected on the page you are on: the selected clips, or on the Edit page
+the time range, or else four bars from the playhead. Under the Arrange page's
 toolbar, the transport bar shows the position in bars and beats, the tempo
 and time signature, and the metronome.
 
@@ -236,7 +236,9 @@ song, one over the other, each in its track's colour. Edit and Arrange stay
 at the same place in the song, each with its own zoom.
 
 The **Instruments** list at the left has a row for each instrument track,
-with its instrument, mute, solo and record arm:
+with its instrument, mute, solo and record arm. **Instruments** in the
+toolbar puts the list away and brings it back, for more room on a small
+screen:
 
 - Click a row to make its instrument the **current** one: it takes the
   notes you add and the takes you record, its notes are drawn on top, and
@@ -249,10 +251,12 @@ with its instrument, mute, solo and record arm:
   **Show Notes of …** to bring its instrument back.
 - Right-click a row (or hold a finger on it) for **Hide Notes**, which
   takes the notes out of the picture, and **Show Only This**, which fades
-  every other instrument; Alt+click on a row does the same. Choosing it
-  again brings the others back.
-- The current instrument always shows. Fading and hiding change what you
-  see and edit, never what plays: that is what mute and solo are for.
+  every other instrument; Alt+click on a row or its eye button does the
+  same. Choosing it again brings the others back.
+- The current instrument shows for as long as it is the current one,
+  then goes back to faded or hidden if you had set it so. Fading and
+  hiding change what you see and edit, never what plays: that is what mute
+  and solo are for.
 - With the pointer on a note, the line under the list names its instrument.
 
 How the instruments show is remembered with the project. It is not an
@@ -270,8 +274,11 @@ notes of several are selected:
   every note of the shown instruments that starts in it, whatever its key.
   Drag the range in the ruler to move those notes, **Duplicate** (Ctrl+D)
   to repeat them right after the range, as often as you like, and Delete to
-  empty it. A click in the ruler moves the playhead and ends the range.
-  **Select Loop Range** (Ctrl+Shift+L) selects the looped stretch.
+  empty it. A click in the ruler moves the playhead and ends the range;
+  so do selecting notes another way, showing or hiding an instrument, and
+  Undo. Escape while dragging a new range brings the earlier selection
+  back. **Loop** (Ctrl+L) repeats the range, and **Select Loop Range**
+  (Ctrl+Shift+L) selects the looped stretch.
 - Click a note to select it (Shift adds to the selection), drag to move,
   drag an edge to resize. Hold Alt to move without snapping.
 - Drag in empty space to select several notes; Ctrl+A selects them all.

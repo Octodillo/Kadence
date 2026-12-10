@@ -2,9 +2,14 @@
 //! not at all, which is the current one, and the selected stretch of time.
 //!
 //! How the instruments show belongs to the project but is no edit of it:
-//! it is kept in its own file in the bundle ([`daw_model::ViewSettings`]), read when
-//! a project opens and written when it is saved and when it is closed.
-//! Changing it is no undo step and leaves the project unmodified.
+//! it is kept in its own file in the bundle ([`daw_model::ViewSettings`]),
+//! read when a project opens and written when it is saved and when it is
+//! closed. Changing it is no undo step and leaves the project unmodified.
+//!
+//! The file is written only when the settings changed, so a project that
+//! was only looked at keeps its file dates. Closing a project with unsaved
+//! edits writes nothing: the settings may name tracks that the saved
+//! project does not have.
 
 use daw_model::{NoteView, TrackId};
 
@@ -23,14 +28,33 @@ impl AppState {
         let saved = self.doc.bundle().map(|b| b.load_view());
         self.piano
             .set_view_settings(self.doc.project(), saved.unwrap_or_default());
+        // As the roll took them: with a current instrument, and without
+        // the tracks that are gone. Until they differ from this, there is
+        // nothing to write.
+        self.note_views_saved = self.piano.view_settings().clone();
     }
 
-    /// Writes the view settings into the project's bundle, if it has one.
-    /// A failure is not reported: nothing of the song is lost with them,
-    /// and the next save tries again.
-    pub(crate) fn save_note_views(&self) {
-        if let Some(bundle) = self.doc.bundle() {
-            let _ = bundle.save_view(self.piano.view_settings());
+    /// Writes the view settings into the project's bundle, if it has one
+    /// and they changed: with a save of the project. A failure is not
+    /// reported: nothing of the song is lost with them, and the next save
+    /// tries again.
+    pub(crate) fn save_note_views(&mut self) {
+        let settings = self.piano.view_settings();
+        if *settings == self.note_views_saved {
+            return;
+        }
+        if let Some(bundle) = self.doc.bundle()
+            && bundle.save_view(settings).is_ok()
+        {
+            self.note_views_saved = settings.clone();
+        }
+    }
+
+    /// Writes the view settings as the project is closed, unless its
+    /// edits are being dropped (see the module documentation).
+    pub(crate) fn keep_note_views(&mut self) {
+        if !self.doc.is_modified() {
+            self.save_note_views();
         }
     }
 
@@ -71,6 +95,7 @@ mod tests {
 
     use crate::engine::StubEngine;
     use crate::state::AppState;
+    use crate::transport::LoopOver;
 
     fn state() -> AppState {
         AppState::with_engine(Box::new(StubEngine::default()))
@@ -114,6 +139,18 @@ mod tests {
         assert_eq!(s.piano.note_view(bass), NoteView::Faded);
         assert_eq!(s.piano.view_settings().current, Some(keys));
 
+        // ... with the current instrument, which shows while it is that
+        // and is faded again afterwards...
+        s.arrange.selected_track = Some(bass);
+        s.sync_piano();
+        assert_eq!(s.piano.note_view(bass), NoteView::Shown);
+        s.new_document();
+        s.open(&path).unwrap();
+        assert_eq!(s.piano.view_settings().current, Some(bass));
+        s.arrange.selected_track = Some(keys);
+        s.sync_piano();
+        assert_eq!(s.piano.note_view(bass), NoteView::Faded);
+
         // ... when it is saved, and when the app closes.
         s.set_note_view(bass, NoteView::Hidden);
         s.save().unwrap();
@@ -136,9 +173,45 @@ mod tests {
         s.set_note_view(bass, NoteView::Faded);
         s.save_note_views();
         assert_eq!(s.piano.note_view(bass), NoteView::Faded);
+        assert_eq!(s.piano.view_settings().current, Some(keys));
         s.replace_document(Document::new(Project::default()));
-        assert_eq!(s.piano.view_settings().current, None);
-        let _ = keys;
+        assert_eq!(*s.piano.view_settings(), Default::default());
+    }
+
+    #[test]
+    fn a_project_that_was_only_looked_at_is_not_written_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song");
+        let mut s = state();
+        let (_, bass) = two_instruments(&mut s);
+        s.save_as(&path).unwrap();
+        let file = s.doc.bundle().unwrap().view_file();
+        std::fs::remove_file(&file).unwrap();
+
+        // Opened and closed: no file comes back.
+        s.new_document();
+        s.open(&path).unwrap();
+        s.new_document();
+        assert!(!file.exists());
+
+        // Closed with edits that are dropped: the settings may name a
+        // track the saved project does not have.
+        s.open(&path).unwrap();
+        let track = Track::new(TrackKind::Instrument, "new");
+        let new = track.id;
+        s.doc.execute(AddTrack::new(2, track)).unwrap();
+        s.arrange.selected_track = Some(new);
+        s.sync_piano();
+        s.set_note_view(bass, NoteView::Hidden);
+        assert_eq!(s.piano.view_settings().current, Some(new));
+        s.new_document();
+        assert!(!file.exists());
+
+        // A change of the views alone is kept.
+        s.open(&path).unwrap();
+        s.set_note_view(bass, NoteView::Hidden);
+        s.new_document();
+        assert!(file.exists());
     }
 
     #[test]
@@ -164,7 +237,11 @@ mod tests {
         assert!(!s.select_loop_range());
         let range = (TickTime(PPQ), TickTime(2 * PPQ));
         s.piano.select_time_range(s.doc.project(), range.0, range.1);
-        s.toggle_loop();
+        // Not from the Arrange page, where the range is not in sight.
+        s.toggle_loop(LoopOver::Clips);
+        assert_eq!(s.loop_range(), Some((TickTime(0), TickTime(16 * PPQ))));
+        s.toggle_loop(LoopOver::Clips);
+        s.toggle_loop(LoopOver::TimeRange);
         assert_eq!(s.loop_range(), Some(range));
         s.piano.select_none();
         assert!(s.select_loop_range());

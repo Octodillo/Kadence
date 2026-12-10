@@ -34,10 +34,11 @@ pub enum NoteView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewSettings {
     /// The instrument that takes new, recorded and pasted notes. It is
-    /// always [`NoteView::Shown`].
+    /// [`NoteView::Shown`] while it is that.
     #[serde(default)]
     pub current: Option<TrackId>,
-    /// The instruments that are not `Shown`.
+    /// The instruments set to be drawn other than `Shown`; the current
+    /// one may be among them.
     #[serde(default)]
     views: BTreeMap<TrackId, NoteView>,
 }
@@ -63,9 +64,11 @@ impl ViewSettings {
         true
     }
 
-    /// Makes `track` the current instrument, and so `Shown`.
+    /// Makes `track` the current instrument, which shows while it is. How
+    /// it was set to be drawn is kept for when another one takes over, so
+    /// that passing through an instrument does not bring its notes out
+    /// for good.
     pub fn set_current(&mut self, track: TrackId) {
-        self.views.remove(&track);
         self.current = Some(track);
     }
 
@@ -93,10 +96,15 @@ mod tests {
         v.set_current(a);
         assert_eq!(v.view(a), NoteView::Shown);
         assert!(!v.set_view(a, NoteView::Faded), "refused while current");
+        assert!(
+            v.set_view(b, NoteView::Shown),
+            "a current one may be set to show"
+        );
         v.set_current(b);
-        assert_eq!(v.view(a), NoteView::Shown, "and it stays shown after");
-        assert!(v.set_view(a, NoteView::Faded));
-        assert_eq!(v.view(a), NoteView::Faded);
+        assert_eq!(v.view(a), NoteView::Hidden, "as it was set before");
+        v.set_current(a);
+        v.set_current(b);
+        assert_eq!(v.view(b), NoteView::Shown);
     }
 
     #[test]

@@ -45,6 +45,7 @@ Kirigami.Page {
         minimumUnits: 4
         maximumUnits: 60
     }
+    readonly property bool instrumentsShown: AppSettings.editInstrumentsShown
     readonly property bool stripShown: AppSettings.editStripShown
     readonly property bool lanesShown: AppSettings.editLanesShown
     readonly property alias roll: roll
@@ -231,6 +232,19 @@ Kirigami.Page {
             onTriggered: roll.zoom(1 / 1.5)
         },
         Kirigami.Action {
+            text: i18nc("@action:button show the list of instrument tracks beside the notes", "Instruments")
+            icon.name: "view-list-details"
+            checkable: true
+            checked: page.instrumentsShown
+            enabled: page.visible
+            tooltip: i18nc("@info:tooltip", "Show the list of instruments beside the notes")
+            onToggled: {
+                AppSettings.chooseEditInstrumentsShown(checked);
+                // Toggling replaced the binding; follow the setting again.
+                checked = Qt.binding(() => page.instrumentsShown);
+            }
+        },
+        Kirigami.Action {
             text: i18nc("@action:button", "Track Strip")
             icon.name: "view-media-equalizer"
             checkable: true
@@ -314,7 +328,8 @@ Kirigami.Page {
         page.editActions[23],
         page.editActions[24],
         page.editActions[25],
-        page.editActions[26]
+        page.editActions[26],
+        page.editActions[27]
     ]
 
     // The strip's row follows the project, so while the strip is on
@@ -365,7 +380,7 @@ Kirigami.Page {
             bottom: parent.bottom
         }
         width: Kirigami.Units.gridUnit * 13
-        visible: roll.hasInstrument
+        visible: page.instrumentsShown && roll.hasInstrument
         roll: roll
         onUsed: pointer.forceActiveFocus()
     }
@@ -421,17 +436,7 @@ Kirigami.Page {
             onHighlightColorChanged: refresh()
             Component.onCompleted: refresh()
 
-            // On a faded note, which the pointer goes through, the menu
-            // says why and offers to show its instrument.
-            onContextMenuRequested: (x, y) => {
-                const faded = roll.fadedRowAt(x, y);
-                if (faded >= 0) {
-                    fadedMenu.row = faded;
-                    fadedMenu.popup(roll, x, y);
-                } else {
-                    noteMenu.popup(roll, x, y);
-                }
-            }
+            onContextMenuRequested: (x, y) => noteMenu.openAt(x, y, roll.fadedRowAt(x, y))
             onLaneMenuRequested: (x, y, onPoint) => {
                 pointMenu.shape = onPoint ? roll.pointShape() : -1;
                 pointMenu.popup(roll, x, y);
@@ -466,7 +471,7 @@ Kirigami.Page {
                     pointMenu.shape = roll.pointShape();
                     pointMenu.popup(roll, at.x, at.y);
                 } else {
-                    noteMenu.popup(roll, at.x, at.y);
+                    noteMenu.openAt(at.x, at.y, -1);
                 }
             }
 
@@ -599,20 +604,30 @@ Kirigami.Page {
     }
 
     QQC2.Menu {
-        id: fadedMenu
-        // The faded instrument's row in Tracks.
-        property int row: -1
+        id: noteMenu
+        // The row in Tracks of the faded instrument whose note the menu
+        // was opened on, or -1. The pointer goes through a faded note, so
+        // the menu says whose it is and offers to show them.
+        property int fadedRow: -1
+
+        function openAt(x: real, y: real, fadedRow: int): void {
+            noteMenu.fadedRow = fadedRow;
+            noteMenu.popup(roll, x, y);
+        }
+
         QQC2.MenuItem {
-            text: fadedMenu.row >= 0
-                ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(fadedMenu.row).name)
+            visible: noteMenu.fadedRow >= 0
+            height: visible ? implicitHeight : 0
+            text: visible
+                ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(noteMenu.fadedRow).name)
                 : ""
             icon.name: "view-visible"
-            onTriggered: instrumentList.setView(fadedMenu.row, InstrumentList.Shown)
+            onTriggered: instrumentList.setView(noteMenu.fadedRow, InstrumentList.Shown)
         }
-    }
-
-    QQC2.Menu {
-        id: noteMenu
+        QQC2.MenuSeparator {
+            visible: noteMenu.fadedRow >= 0
+            height: visible ? implicitHeight : 0
+        }
         QQC2.MenuItem { action: page.editActions[0] }
         QQC2.MenuItem { action: page.editActions[4] }
         QQC2.MenuItem { action: page.editActions[5] }

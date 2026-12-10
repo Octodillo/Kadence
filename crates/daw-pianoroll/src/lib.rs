@@ -163,6 +163,15 @@ impl Default for PianoRoll {
     }
 }
 
+/// Whose edit changed the notes the roll then looks at again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edit {
+    /// One the roll made on its selection.
+    Own,
+    /// Any other: an undo, a recording, another page.
+    Other,
+}
+
 fn outcome_view() -> Outcome {
     Outcome {
         view: true,
@@ -280,6 +289,7 @@ impl PianoRoll {
         self.settings = settings;
         self.only = None;
         self.selection.clear();
+        self.range = None;
         self.sync(project, None);
     }
 
@@ -293,6 +303,7 @@ impl PianoRoll {
     pub fn set_note_view(&mut self, project: &Project, track: TrackId, view: NoteView) -> Outcome {
         if self.settings.set_view(track, view) {
             self.only = None;
+            self.clear_time_range();
             self.sync(project, None);
         }
         outcome_view()
@@ -310,8 +321,10 @@ impl PianoRoll {
                     self.settings.set_current(current);
                 }
             }
-            _ => {
-                let before = self.settings.clone();
+            only => {
+                // From one instrument alone to another: what comes back
+                // later is still how things were before the first.
+                let before = only.map_or_else(|| self.settings.clone(), |(_, before)| before);
                 self.show(project, track);
                 for other in project.tracks.iter().filter(|t| t.kind.takes_notes()) {
                     if self.settings.view(other.id) == NoteView::Shown {
@@ -321,6 +334,7 @@ impl PianoRoll {
                 self.only = Some((track, before));
             }
         }
+        self.clear_time_range();
         self.sync(project, None);
         outcome_view()
     }
@@ -341,7 +355,7 @@ impl PianoRoll {
         self.instrument_track(project).map(|t| t.name.clone())
     }
 
-    /// Makes `track` the current instrument, and shown if it was not,
+    /// Makes `track` the current instrument, which shows while it is,
     /// keeping the view where it is and the selected notes selected. The
     /// selected automation points go: the lanes are another track's now.
     /// Does nothing for a track that holds no notes, or the current one.
@@ -350,8 +364,13 @@ impl PianoRoll {
         if !takes_notes || self.settings.current == Some(track) {
             return;
         }
+        if self.settings.view(track) != NoteView::Shown {
+            // Notes come into view that the stretch of time did not pick.
+            self.clear_time_range();
+        }
         self.settings.set_current(track);
-        self.only = None;
+        // What "show only" would bring back stays: it is asked for
+        // through here, and choosing another instrument does not undo it.
         self.lanes.clear_selection();
         self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
         self.gesture = None;
@@ -385,10 +404,19 @@ impl PianoRoll {
     /// changed are dropped; and the lane rows are counted. The front end
     /// calls it before reading the selection or the layout.
     pub fn sync(&mut self, project: &Project, selected: Option<TrackId>) {
+        self.sync_after(project, selected, Edit::Other);
+    }
+
+    /// [`sync`](Self::sync) after an edit of the roll's own.
+    pub(crate) fn sync_own(&mut self, project: &Project) {
+        self.sync_after(project, None, Edit::Own);
+    }
+
+    fn sync_after(&mut self, project: &Project, selected: Option<TrackId>, edit: Edit) {
         if let Some(track) = selected {
             self.show(project, track);
         }
-        self.longest.sync(project);
+        let notes_changed = self.longest.sync(project);
         self.settings.prune(project);
         if self.settings.current.is_none() {
             // The first that shows already, before one would have to be
@@ -403,6 +431,9 @@ impl PianoRoll {
         if !self.selection.is_empty() {
             let ids = layer::note_ids(&self.layers(project));
             self.selection.retain(|s| ids.contains(s));
+        }
+        if notes_changed {
+            self.check_time_range(project, edit);
         }
         self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
         self.lanes.check(project);
@@ -491,4 +522,52 @@ pub fn note_name(key: u8, accidentals: Accidentals) -> String {
 /// Whether `key` is a black key.
 pub fn is_black(key: u8) -> bool {
     matches!(key % 12, 1 | 3 | 6 | 8 | 10)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use daw_core::time::PPQ;
+    use daw_midi::NoteData;
+    use daw_midi::model::new_note;
+    use daw_model::TrackKind;
+
+    use super::*;
+
+    /// Drawing and the pointer take their notes from `in_view`, so what it
+    /// leaves out of a long song is what they do not pay for.
+    #[test]
+    fn only_the_notes_near_the_stretch_in_view_are_looked_at() {
+        let mut project = Project::new("t");
+        for name in ["a", "b"] {
+            let mut track = Track::new(TrackKind::Instrument, name);
+            let eighths = (0..25_000).map(|k| NoteData::new(k * PPQ / 2, PPQ / 2, 60, 0.8));
+            track.notes = eighths.map(new_note).collect::<Vec<_>>().into();
+            project.tracks.push(Arc::new(track));
+        }
+        let mut pr = PianoRoll::new();
+        pr.resize(1280.0, 800.0);
+        pr.sync(&project, None);
+        pr.view.scroll_x = pr.view.tick_to_x(TickTime(6_000 * PPQ));
+
+        let seen = pr.view.visible(pr.notes_rect().w);
+        let beats = (seen.end.0 - seen.start.0) / PPQ;
+        let layers = pr.in_view(pr.layers(&project));
+        assert_eq!(layers.len(), 2);
+        for l in &layers {
+            // Two notes a beat, and a few beside the edges.
+            let count = l.notes.len() as i64;
+            assert!(count >= 2 * beats, "{count} notes for {beats} beats");
+            assert!(count <= 2 * beats + 8, "{count} notes for {beats} beats");
+            assert!(l.in_song(&l.notes[0]).start.0 > 5_990 * PPQ);
+        }
+        // Without the longest length known, every earlier note may reach.
+        let unknown = pr
+            .layers(&project)
+            .into_iter()
+            .map(|l| Layer { longest: None, ..l });
+        let layers = pr.in_view(unknown.collect());
+        assert!(layers[0].notes.len() > 12_000);
+    }
 }

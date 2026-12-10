@@ -892,8 +892,7 @@ impl Command for RemoveNotes {
 }
 
 /// Replaces notes (matched by ID) with edited versions: moves, resizes,
-/// velocity and pitch changes. Consecutive edits of the same set of notes
-/// merge.
+/// velocity and pitch changes.
 #[derive(Debug)]
 pub struct EditNotes {
     pub home: NoteHome,

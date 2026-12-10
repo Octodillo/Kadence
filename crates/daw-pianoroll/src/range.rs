@@ -7,9 +7,14 @@
 //! its notes in time, Duplicate puts the copy right after the stretch
 //! however much of it the notes fill, and the front end loops it.
 //!
-//! Selecting notes any other way ends the range.
+//! The range lasts while it says what is selected. Selecting notes any
+//! other way ends it, and so does showing or hiding an instrument, an edit
+//! of the roll's own that leaves the selection other than the notes that
+//! start in the stretch, and any change to the notes from elsewhere (an
+//! undo, a recording): the stretch would be left where its notes no longer
+//! are.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use daw_arrange::{Outcome, Pointer};
 use daw_core::time::TickTime;
@@ -17,7 +22,7 @@ use daw_midi::EditNote;
 use daw_model::{Command, NoteUid, Project};
 
 use crate::layer;
-use crate::{PianoRoll, commands, outcome_view};
+use crate::{Edit, PianoRoll, commands, outcome_view};
 
 impl PianoRoll {
     /// The selected stretch of time, start before end.
@@ -34,14 +39,31 @@ impl PianoRoll {
         self.selection.clear();
         self.range = (from < to).then_some((from, to));
         if self.range.is_some() {
-            let layers = self.layers(project);
-            let inside = layers.iter().map(|l| l.cut(from, to)).flat_map(|l| {
-                let starts_inside = move |n: &daw_model::Note| l.in_song(n).start >= from;
-                l.ids(starts_inside)
-            });
-            self.selection = inside.collect();
+            self.selection = self.starting_in(project, from, to);
         }
         outcome_view()
+    }
+
+    /// The notes of the shown instruments that start in the stretch of
+    /// the song from `from` to `to`.
+    fn starting_in(&self, project: &Project, from: TickTime, to: TickTime) -> BTreeSet<NoteUid> {
+        let layers = self.layers(project);
+        let inside = layers.iter().map(|l| l.cut(from, to)).flat_map(|l| {
+            let starts_inside = move |n: &daw_model::Note| l.in_song(n).start >= from;
+            l.ids(starts_inside)
+        });
+        inside.collect()
+    }
+
+    /// Ends the time range unless it still says what is selected, after
+    /// the notes changed by `edit` (see the module documentation).
+    pub(crate) fn check_time_range(&mut self, project: &Project, edit: Edit) {
+        let Some((from, to)) = self.range else {
+            return;
+        };
+        if edit == Edit::Other || self.selection != self.starting_in(project, from, to) {
+            self.range = None;
+        }
     }
 
     /// Ends the time range; the notes stay selected.
@@ -54,12 +76,15 @@ impl PianoRoll {
         self.range.is_some_and(|(from, to)| (from..to).contains(&t))
     }
 
-    /// Moves the stretch itself by `dt` ticks, after its notes.
-    pub(crate) fn shift_time_range(&mut self, dt: i64) {
-        if let Some((from, to)) = self.range {
+    /// Puts the time range where `range` is after a move by `dt` ticks:
+    /// for an edit that moved its notes that far. The edit's own
+    /// [`sync`](Self::sync) saw the notes away from the stretch, so the
+    /// stretch is set again from what it was before.
+    pub(crate) fn follow_time_range(&mut self, range: Option<(TickTime, TickTime)>, dt: i64) {
+        self.range = range.map(|(from, to)| {
             let dt = dt.max(-from.0);
-            self.range = Some((TickTime(from.0 + dt), TickTime(to.0 + dt)));
-        }
+            (TickTime(from.0 + dt), TickTime(to.0 + dt))
+        });
     }
 
     /// The song position under the pointer on the ruler, on the grid

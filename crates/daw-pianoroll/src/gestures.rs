@@ -63,8 +63,11 @@ pub(crate) enum Gesture {
         step: DragStep,
     },
     /// Dragging out a time range in the ruler from the song position
-    /// `from`.
-    Range { from: TickTime },
+    /// `from`; `before` is the selection and the range to go back to.
+    Range {
+        from: TickTime,
+        before: (BTreeSet<NoteUid>, Option<(TickTime, TickTime)>),
+    },
     /// Moving the time range and its notes: where the pointer took hold,
     /// the range and each note's song position then.
     RangeMove {
@@ -200,8 +203,7 @@ impl PianoRoll {
         }
     }
 
-    pub fn press(&mut self, doc: &mut Document, env: &Env, p: Pointer) -> Outcome {
-        let _ = env;
+    pub fn press(&mut self, doc: &mut Document, _env: &Env, p: Pointer) -> Outcome {
         doc.seal();
         self.gesture = None;
         self.audition = None;
@@ -325,7 +327,7 @@ impl PianoRoll {
                     .collect();
                 let mut step = DragStep::default();
                 let out = step.replace(doc, |project| self.velocity_edit(project, &drawn));
-                self.sync(doc.project(), None);
+                self.sync_own(doc.project());
                 self.gesture = Some(Gesture::Velocity {
                     last: (lx, ly),
                     ids: targets.iter().map(|n| n.note.id).collect(),
@@ -384,9 +386,10 @@ impl PianoRoll {
         let (lx, ly) = self.local(p.x, p.y);
         let data = d.drag.update(&self.grid_view(), lx, ly, snap.as_ref());
         if before.is_empty() {
-            let (home, mut note) = d.drawn.clone()?;
-            note.set_data(*data.first()?);
-            let notes = vec![note];
+            let (home, note) = d.drawn.clone()?;
+            let mut drawn = Placed { home, origin, note };
+            drawn.set_data(*data.first()?);
+            let notes = vec![drawn.note];
             return Some(Box::new(AddNotes { home, notes }));
         }
         let to: HashMap<NoteUid, _> = d.ids.iter().copied().zip(data).collect();
@@ -482,7 +485,7 @@ impl PianoRoll {
             }
             Gesture::Notes { drag, mut step } => {
                 let out = step.replace(doc, |project| self.note_drag_edit(project, &drag, p));
-                self.sync(doc.project(), None);
+                self.sync_own(doc.project());
                 // Follow the grabbed note to its new key; moving in time
                 // alone keeps the note sounding as it is.
                 if let Some((_, n)) = layer::find(&self.layers(doc.project()), drag.grabbed)
@@ -548,7 +551,7 @@ impl PianoRoll {
                 let changed = changed.filter(|(b, t)| b.note.velocity != t.note.velocity);
                 drawn.extend(changed.map(|(_, t)| (t.note.id, t.note.velocity)));
                 let out = step.replace(doc, |project| self.velocity_edit(project, &drawn));
-                self.sync(doc.project(), None);
+                self.sync_own(doc.project());
                 self.gesture = Some(Gesture::Velocity {
                     last: (lx, ly),
                     ids,
@@ -558,10 +561,10 @@ impl PianoRoll {
                 });
                 out
             }
-            Gesture::Range { from } => {
+            Gesture::Range { from, before } => {
                 let to = self.ruler_tick(doc.project(), p);
                 let out = self.select_time_range(doc.project(), from, to);
-                self.gesture = Some(Gesture::Range { from });
+                self.gesture = Some(Gesture::Range { from, before });
                 out
             }
             Gesture::RangeMove {
@@ -581,8 +584,10 @@ impl PianoRoll {
                 };
                 let dt = to.max(TickTime(0)).0 - range.0.0;
                 let out = step.replace(doc, |project| self.range_move_edit(project, &starts, dt));
-                self.sync(doc.project(), None);
-                self.range = Some((TickTime(range.0.0 + dt), TickTime(range.1.0 + dt)));
+                self.sync_own(doc.project());
+                // A refused move left the notes where they were.
+                let moved = if out.error.is_none() { dt } else { 0 };
+                self.follow_time_range(Some(range), moved);
                 self.gesture = Some(Gesture::RangeMove {
                     grab,
                     range,
@@ -611,6 +616,7 @@ impl PianoRoll {
             }
             _ => Gesture::Range {
                 from: self.ruler_tick(project, press),
+                before: (self.selection.clone(), self.range),
             },
         }
     }
@@ -648,11 +654,17 @@ impl PianoRoll {
             Some(Gesture::Pending { .. } | Gesture::Drawn { .. } | Gesture::Keys) | None => {
                 Outcome::default()
             }
-            // A new range starts playback from its start.
-            Some(Gesture::Range { .. }) => Outcome {
-                locate: self.range.map(|(from, _)| from),
-                ..outcome_view()
-            },
+            // A new range starts playback from its start. A drag that
+            // came back to where it began is a click after all.
+            Some(Gesture::Range { from, before }) => {
+                if self.range.is_none() {
+                    self.selection = before.0;
+                }
+                Outcome {
+                    locate: Some(self.range.map_or(from, |(from, _)| from)),
+                    ..outcome_view()
+                }
+            }
             Some(
                 g @ (Gesture::Notes { .. } | Gesture::Velocity { .. } | Gesture::RangeMove { .. }),
             ) => {
@@ -731,15 +743,14 @@ impl PianoRoll {
                 self.range = Some(range);
                 step.cancel(doc)
             }
-            Some(Gesture::Range { .. }) => {
-                self.clear_time_range();
-                self.selection.clear();
+            Some(Gesture::Range { before, .. }) => {
+                (self.selection, self.range) = before;
                 outcome_view()
             }
             _ => outcome_view(),
         };
         doc.seal();
-        self.sync(doc.project(), None);
+        self.sync_own(doc.project());
         Outcome { view: true, ..out }
     }
 
@@ -792,7 +803,7 @@ impl PianoRoll {
         };
         let mut step = DragStep::default();
         let added = step.run(doc, Box::new(add));
-        self.sync(doc.project(), None);
+        self.sync_own(doc.project());
         if let Err(e) = added {
             return Outcome::refused(daw_arrange::Refusal::Edit(e));
         }
