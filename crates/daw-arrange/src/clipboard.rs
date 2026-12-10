@@ -383,8 +383,8 @@ impl Arrange {
                 let o = self
                     .lanes
                     .paste_points(doc, &frame, &grid, lane, points, at)?;
-                // Clips and points aren't selected together.
-                self.selection.clear();
+                // Points aren't selected together with clips or a time range.
+                self.select_clips(BTreeSet::new());
                 Ok(o)
             }
         }
@@ -488,7 +488,7 @@ impl Arrange {
         let r = doc.execute(Batch::new(label, items)).map(|_| ());
         doc.seal();
         if r.is_ok() {
-            self.selection = ids;
+            self.select_clips(ids);
             // Clips and points aren't selected together.
             self.lanes.clear_selection();
         }

@@ -276,6 +276,17 @@ impl LaneEditor {
         self.selection = None;
     }
 
+    /// The selection as it is kept, to put back with
+    /// [`restore_selection`](Self::restore_selection) while the lanes'
+    /// points are the same.
+    pub(crate) fn kept_selection(&self) -> Option<(LaneId, BTreeSet<usize>)> {
+        self.selection.clone()
+    }
+
+    pub(crate) fn restore_selection(&mut self, kept: Option<(LaneId, BTreeSet<usize>)>) {
+        self.selection = kept;
+    }
+
     /// Makes `lane` the one a paste goes to, as a press on it does.
     pub fn focus(&mut self, lane: LaneId) {
         self.focus = Some(lane);

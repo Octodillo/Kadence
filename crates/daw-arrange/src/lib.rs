@@ -50,6 +50,8 @@ use commands::TrimClip;
 pub use gesture::DragStep;
 pub use lane_editor::{LaneEditor, LaneFrame, LaneGrid};
 pub use peaks::{PeakPool, Peaks};
+use range::Selected;
+pub use range::stretch;
 pub use reach::{Part, Reach};
 pub use rows::{Group, LaneRow, OpenGroups, RowKind};
 pub use scene::{Palette, Prim, Rect, Rgba, Scene};
@@ -312,12 +314,11 @@ enum Drag {
         y1: f64,
         base: BTreeSet<ClipId>,
     },
-    /// A time range being drawn in the ruler from `from`; `before` are
-    /// the clips and the range that were selected, which Escape brings
-    /// back.
+    /// A time range being drawn in the ruler from `from`; `before` is
+    /// what was selected, which Escape brings back.
     Range {
         from: TickTime,
-        before: (BTreeSet<ClipId>, Option<(TickTime, TickTime)>),
+        before: Selected,
     },
     Loop {
         from: TickTime,
@@ -1158,7 +1159,10 @@ impl Arrange {
             // came back to where it began is a click after all.
             Some(Drag::Range { from, before }) => {
                 if self.range.is_none() {
-                    self.selection = before.0;
+                    self.restore(Selected {
+                        range: None,
+                        ..before
+                    });
                 }
                 Outcome {
                     locate: Some(self.range.map_or(from, |(from, _)| from)),
@@ -1183,7 +1187,7 @@ impl Arrange {
                 o
             }
             Some(Drag::Range { before, .. }) => {
-                (self.selection, self.range) = before;
+                self.restore(before);
                 Outcome::view()
             }
             Some(_) => Outcome::view(),
@@ -1332,7 +1336,7 @@ impl Arrange {
             }),
             Hit::Ruler(_) => Some(Drag::Range {
                 from: self.ruler_tick(project, start),
-                before: (self.selection.clone(), self.range),
+                before: self.selected(),
             }),
             Hit::Lane { .. } | Hit::Empty(_) => {
                 let base = if start.shift || start.ctrl {
@@ -1740,7 +1744,9 @@ impl Arrange {
         let r = doc.execute(Batch::new("Split", items)).map(|_| ());
         doc.seal();
         if r.is_ok() {
-            self.selection.extend(right_ids);
+            let mut clips = std::mem::take(&mut self.selection);
+            clips.extend(right_ids);
+            self.select_clips(clips);
         }
         Outcome::from_result(r)
     }
@@ -1872,7 +1878,7 @@ impl Arrange {
         items.push(Box::new(AddClip::new(target, clip)));
         doc.execute(Batch::new("Import Audio", items))?;
         doc.seal();
-        self.selection = BTreeSet::from([id]);
+        self.select_clips(BTreeSet::from([id]));
         self.selected_track = Some(target);
         Ok(id)
     }

@@ -200,7 +200,7 @@ Kirigami.Page {
         Kirigami.Action {
             text: i18nc("@action:inmenu open a gap as long as the selected stretch of time", "Insert Time")
             icon.name: "distribute-horizontal-gaps"
-            shortcut: "Ctrl+Shift+Ins"
+            shortcut: page.keys.text ? "" : "Ctrl+Shift+Ins"
             enabled: page.visible && Arrangement.hasTimeRange
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: Arrangement.insertTime()
@@ -208,7 +208,7 @@ Kirigami.Page {
         Kirigami.Action {
             text: i18nc("@action:inmenu take the selected stretch of time out of the song", "Delete Time")
             icon.name: "edit-delete-remove"
-            shortcut: "Ctrl+Shift+Del"
+            shortcut: page.keys.text ? "" : "Ctrl+Shift+Del"
             enabled: page.visible && Arrangement.hasTimeRange
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: Arrangement.deleteTime()
@@ -794,7 +794,12 @@ Kirigami.Page {
     QQC2.Menu {
         id: laneMenu
         QQC2.MenuItem { action: page.clipboard.paste }
-        QQC2.MenuItem { action: page.editActions[2] }
+        QQC2.MenuItem {
+            action: page.editActions[2]
+            // Here it is for the time range under the pointer, not for
+            // clips selected somewhere else.
+            enabled: page.visible && Arrangement.hasTimeRange
+        }
         QQC2.MenuItem { action: page.timeActions[0] }
         QQC2.MenuItem { action: page.timeActions[1] }
         QQC2.MenuSeparator {}

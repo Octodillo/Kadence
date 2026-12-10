@@ -243,6 +243,10 @@ Escape while dragging brings back what was selected before.
 - **Insert Time** (Ctrl+Shift+Ins) opens a gap as long as the range at its
   start: everything from there on moves later, and a clip that lies across
   the start is cut there. The range stays, now over the empty stretch.
+- A note belongs where it starts: one that starts before the range and
+  sounds into it stays whole, at its length.
+- The loop and the playhead stay where they are when time is inserted or
+  deleted.
 - A box of a linked region cannot be cut. Delete leaves a box alone that
   lies only partly in the range. Delete Time and Insert Time change nothing
   when a box lies across an edge they would cut at, and Kadence names the

@@ -866,7 +866,7 @@ Item {
             }
             test.waits = 0;
             const page = window.pageStack.currentItem;
-            const [insertTime, deleteTime] = page.timeActions;
+            const [insertTime, deleteTime] = Array.from(page.timeActions);
             check(Arrangement.hasTimeRange && insertTime.enabled && deleteTime.enabled,
                   "the loop range becomes the time range");
             const steps = [[insertTime, "Insert Time"], [page.editActions[2], "Delete in Time Range"],

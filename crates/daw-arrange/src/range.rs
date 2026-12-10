@@ -7,20 +7,62 @@
 //! clips, automation and the boxes of linked regions). The front end loops
 //! it.
 //!
-//! Clips, automation points and a time range are not selected together:
-//! selecting one ends the others. An edit leaves the range where it is,
+//! A time range is not selected together with clips or automation
+//! points: selecting it ends them, and selecting them ([`select_clips`],
+//! a press, a paste of points) ends it. An edit leaves the range where it is,
 //! and so does Undo, since it marks time and not what the edit changed;
 //! only Delete Time ends it, as its time is gone. A click in the ruler
 //! moves the playhead and ends it.
+//!
+//! [`select_clips`]: Arrange::select_clips
+
+use std::collections::BTreeSet;
 
 use daw_core::time::TickTime;
 use daw_model::commands::Batch;
-use daw_model::{Document, Project};
+use daw_model::{ClipId, Document, LaneId, Project};
 
 use crate::retime::Retime;
 use crate::{Arrange, Env, Outcome, Pointer};
 
+/// The stretch of time between two song positions, in either order: start
+/// before end, not before the start of the song. None when it is empty.
+pub fn stretch(a: TickTime, b: TickTime) -> Option<(TickTime, TickTime)> {
+    let (from, to) = (a.min(b).max(TickTime(0)), a.max(b));
+    (from < to).then_some((from, to))
+}
+
+/// What is selected, kept to bring back when a gesture that replaced it
+/// is taken back.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Selected {
+    pub clips: BTreeSet<ClipId>,
+    pub points: Option<(LaneId, BTreeSet<usize>)>,
+    pub range: Option<(TickTime, TickTime)>,
+}
+
 impl Arrange {
+    pub(crate) fn selected(&self) -> Selected {
+        Selected {
+            clips: self.selection.clone(),
+            points: self.lanes.kept_selection(),
+            range: self.range,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, kept: Selected) {
+        self.selection = kept.clips;
+        self.lanes.restore_selection(kept.points);
+        self.range = kept.range;
+    }
+
+    /// Selects these clips after an edit made or changed them, in place
+    /// of the time range.
+    pub(crate) fn select_clips(&mut self, clips: BTreeSet<ClipId>) {
+        self.selection = clips;
+        self.range = None;
+    }
+
     /// The selected stretch of time, start before end.
     pub fn time_range(&self) -> Option<(TickTime, TickTime)> {
         self.range
@@ -30,10 +72,9 @@ impl Arrange {
     /// order, in place of any clips and automation points. An empty
     /// stretch selects nothing.
     pub fn select_time_range(&mut self, a: TickTime, b: TickTime) -> Outcome {
-        let (from, to) = (a.min(b).max(TickTime(0)), a.max(b));
         self.selection.clear();
         self.lanes.clear_selection();
-        self.range = (from < to).then_some((from, to));
+        self.range = stretch(a, b);
         Outcome::view()
     }
 
@@ -89,6 +130,7 @@ impl Arrange {
 
     fn retime(&mut self, doc: &mut Document, env: &Env, edit: Retime, label: &str) -> Outcome {
         self.end_drag(doc);
+        // Asked only for the clips that are cut: it may open the file.
         let rate = |clip: &daw_model::Clip| self.file_rate(env, &clip.source);
         let edits = match edit.edits(doc.project(), env, label, rate) {
             Ok(edits) if edits.is_empty() => return Outcome::view(),

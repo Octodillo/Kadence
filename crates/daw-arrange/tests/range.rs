@@ -385,3 +385,51 @@ fn time_that_would_run_past_the_end_of_a_song_is_refused_whole() {
     assert_eq!(*r.doc.project(), before);
     assert_eq!(r.doc.history().undo_len(), steps);
 }
+
+#[test]
+fn clips_selected_by_an_edit_end_the_range() {
+    let mut r = Rig::new();
+    let clip = r.clip(0, BAR);
+    let tempo = r.tempo.clone();
+    let env = Rig::env(&tempo);
+
+    // Pasted clips are the selection, so Delete is for them.
+    r.arrange.selection = [clip].into();
+    r.arrange.selected_track = Some(r.audio);
+    let copied = r.arrange.copy(r.doc.project()).unwrap();
+    r.select(0, BAR);
+    let at = TickTime(8 * BAR);
+    r.arrange.paste(&mut r.doc, &copied, at).unwrap();
+    assert_eq!(r.arrange.time_range(), None);
+    assert_eq!(r.arrange.selection.len(), 1);
+    r.run(|a, doc, env| a.delete(doc, env));
+    assert_eq!(r.clips().len(), 1, "the pasted clip went, not the stretch");
+    assert_eq!(r.clips()[0].0, 0);
+
+    // So are the halves of a split.
+    r.arrange.selection.clear();
+    r.select(4 * BAR, 5 * BAR);
+    let out = r.arrange.split_at(&mut r.doc, &env, TickTime(2 * BEAT));
+    assert_eq!(out.error, None);
+    assert_eq!(r.arrange.time_range(), None);
+    assert!(!r.arrange.selection.is_empty());
+}
+
+#[test]
+fn escape_brings_selected_points_back() {
+    let mut r = Rig::new();
+    let tempo = r.tempo.clone();
+    let env = Rig::env(&tempo);
+    let lane = r.doc.project().track(r.audio).unwrap().automation[0].id;
+    r.arrange.lanes.select_point(r.doc.project(), lane, 1);
+
+    let p = Pointer::left(r.x(BAR), 5.0);
+    r.arrange.press(&mut r.doc, p);
+    let p = Pointer::left(r.x(3 * BAR), 5.0);
+    r.arrange.motion(&mut r.doc, &env, p);
+    assert!(r.arrange.time_range().is_some());
+    assert!(!r.arrange.lanes.points_selected(r.doc.project()));
+    r.arrange.cancel(&mut r.doc);
+    assert_eq!(r.arrange.time_range(), None);
+    assert!(r.arrange.lanes.points_selected(r.doc.project()));
+}

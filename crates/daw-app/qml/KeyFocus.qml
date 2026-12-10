@@ -36,6 +36,9 @@ QtObject {
                                        || item instanceof QQC2.ComboBox
                                        || item instanceof TextInput
                                        || item instanceof TextEdit
+    // Text being typed: an edit of the song on a key next to Delete and
+    // Insert, which a text field does not claim, would come as a surprise.
+    readonly property bool text: item instanceof TextInput || item instanceof TextEdit
     // A combo box jumps to the entry that starts with a typed letter.
     readonly property bool letters: item instanceof QQC2.ComboBox
 }

@@ -13,8 +13,11 @@
 //!   lies across an edge cannot be cut, so an edit that moves things
 //!   refuses, and one that only empties the stretch leaves it alone.
 //!
-//! Everything that starts at or after the end of the stretch then moves
-//! by the same amount, the master track's automation included.
+//! Notes, clips, points and boxes that start at or after the end of the
+//! stretch then move by the same amount, the master track's automation
+//! included. What marks time rather than content stays: the loop and the
+//! playhead (the session's), and the tempo and time signature changes of a
+//! song that has any (the app edits one tempo and one time signature).
 
 use std::sync::Arc;
 
@@ -65,7 +68,7 @@ impl Retime {
     /// The commands of the edit, for `project` as it is: run them in
     /// order as the one step `label`. Empty when there is nothing in the
     /// way and nothing to move. `rate` gives the sample rate of a clip's
-    /// file.
+    /// file, and is asked only for clips cut at the end of the stretch.
     pub fn edits(
         &self,
         project: &Project,
@@ -77,7 +80,7 @@ impl Retime {
         for track in project.all_tracks() {
             self.notes(track, &mut edits);
             for clip in &track.clips {
-                self.clip(track, clip, env, rate(clip), &mut edits);
+                self.clip(track, clip, env, &mut rate, &mut edits);
             }
             for lane in &track.automation {
                 edits.extend(self.lane(lane));
@@ -121,7 +124,7 @@ impl Retime {
         track: &Track,
         clip: &Arc<Clip>,
         env: &Env,
-        rate: f64,
+        rate: &mut impl FnMut(&Clip) -> f64,
         edits: &mut Vec<Box<dyn Command>>,
     ) {
         let (start, end) = (clip.start, TickTime(clip.start.0 + clip.length.0));
@@ -138,7 +141,7 @@ impl Retime {
         // It reaches into the stretch, or across the place of a gap.
         let (before, after) = (start < self.from, end > self.to);
         let rest = after.then(|| {
-            let mut rest = right_part(clip, env, rate, self.to);
+            let mut rest = right_part(clip, env, rate(clip), self.to);
             rest.start = self.moved(rest.start);
             rest
         });

@@ -236,6 +236,14 @@ mod tests {
     }
 
     #[test]
+    fn a_time_range_in_arrange_ends_with_its_song() {
+        let mut s = state();
+        s.arrange.select_time_range(TickTime(0), TickTime(PPQ));
+        s.replace_document(Document::new(Project::new("other")));
+        assert_eq!(s.arrange.time_range(), None);
+    }
+
+    #[test]
     fn the_loop_takes_the_time_range_and_gives_it_back() {
         let mut s = state();
         two_instruments(&mut s);
