@@ -230,9 +230,9 @@ pub(crate) struct Built {
     /// Devices that had a track's notes before, each with the node this
     /// graph has to end the notes it holds. See `build::Builder::send_notes`.
     pub note_releases: Vec<(TrackId, DeviceId, daw_midi::release::ReleaseHandle)>,
-    /// The notes each MIDI player's sequence was last compiled from: the
-    /// track's own list, which an edit of its notes replaces.
-    pub midi_notes: HashMap<TrackId, Arc<Vec<daw_model::Note>>>,
+    /// What each MIDI player's sequence was last compiled from: the
+    /// track's own notes and the linked regions that play on it.
+    pub midi_notes: HashMap<TrackId, daw_model::NoteSource>,
     /// Input taps of audio tracks.
     pub taps: HashMap<TrackId, capture::TapHandle>,
     /// The files of audio tracks' clips that could not be read, as they
@@ -1355,11 +1355,15 @@ impl Session {
             let Some(handle) = built.midi.get_mut(&track.id) else {
                 continue;
             };
+            let Some(source) = snapshot.note_source(track.id) else {
+                continue;
+            };
             let compiled = built.midi_notes.get(&track.id);
-            if !all && compiled.is_some_and(|notes| Arc::ptr_eq(notes, &track.notes)) {
+            if !all && compiled.is_some_and(|from| from.same(&source)) {
                 continue;
             }
-            let seq = daw_midi::model::compile_track(track, &self.tempo, self.sample_rate());
+            let seq =
+                daw_midi::model::compile_track(snapshot, track.id, &self.tempo, self.sample_rate());
             if handle.set_sequence(seq).is_err() {
                 // Left marked as stale, so the next sync tries again.
                 self.warnings.push(Warning::NotesDropped {
@@ -1368,7 +1372,7 @@ impl Session {
                 built.midi_notes.remove(&track.id);
                 continue;
             }
-            built.midi_notes.insert(track.id, track.notes.clone());
+            built.midi_notes.insert(track.id, source);
         }
         for track in snapshot.all_tracks() {
             let Some(handle) = built.players.get_mut(&track.id) else {

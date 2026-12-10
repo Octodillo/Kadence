@@ -17,6 +17,8 @@ const NAMING_CALLS: &[&str] = &[
     "edit_selected_together(",
     "edit_selection(",
     "relink(",
+    // A name an operation gives to more than one command of its step.
+    "const LABEL: &str = ",
 ];
 
 /// How many lines after a naming call to look for its name, for calls

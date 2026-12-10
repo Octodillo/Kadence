@@ -104,7 +104,7 @@ UTF-8 JSON, pretty-printed so that projects diff well in version control.
 ```json
 {
   "format": "kadence-project",
-  "version": 4,
+  "version": 6,
   "generator": "daw-model 0.1.0",
   "project": { ... }
 }
@@ -113,7 +113,7 @@ UTF-8 JSON, pretty-printed so that projects diff well in version control.
 | Field       | Meaning                                                        |
 |-------------|----------------------------------------------------------------|
 | `format`    | Always `kadence-project`. Anything else is rejected.           |
-| `version`   | Schema version (`daw_model::SCHEMA_VERSION`, currently 4).     |
+| `version`   | Schema version (`daw_model::SCHEMA_VERSION`, currently 6).     |
 | `generator` | What wrote the file. Informational only.                       |
 | `project`   | The `Project` tree below.                                      |
 
@@ -127,7 +127,8 @@ UTF-8 JSON, pretty-printed so that projects diff well in version control.
 - Floating-point values are written with the shortest representation that
   reads back to the same `f64`, so save→load is bit-exact. NaN and infinity are
   never written; commands reject them.
-- Every object (track, clip, note, device, send, automation lane) has a UUID
+- Every object (track, clip, note, device, send, automation lane, region,
+  instance, nested instance, exception) has a UUID
   `id` that is unique within the project and stable across saves.
 - Enums are tagged: `{"type": "builtin", ...}` for devices and automation
   targets; plain strings for track kinds; `"master"` or
@@ -142,6 +143,8 @@ UTF-8 JSON, pretty-printed so that projects diff well in version control.
 | `tempo`       | TempoData                 |                                         |
 | `master`      | Track                     | kind `master`; not in `tracks`          |
 | `tracks`      | Track[]                   | display order                           |
+| `regions`     | Region[]                  | linked regions, see below               |
+| `instances`   | Instance[]                | where regions are used, sorted by `start` |
 
 ### TempoData
 
@@ -214,6 +217,60 @@ or device on the same track. `points` are `{tick, value, curve, step}`,
 strictly increasing in tick. `curve` bends the segment to the next point
 (0 is linear); `step` holds the value and jumps at the next point.
 
+### Linked regions
+
+A linked region holds notes once and plays them in several places, so the
+places cannot drift apart. The code is `daw_model::regions`.
+
+**Region**
+
+| Field    | Type             | Notes                                              |
+|----------|------------------|----------------------------------------------------|
+| `id`     | UUID             |                                                    |
+| `name`   | string           |                                                    |
+| `color`  | `[r, g, b]`      | of the box each instance draws                     |
+| `length` | integer          | length of the box in ticks, positive               |
+| `parts`  | RegionPart[]     | one per member instrument track, at least one      |
+| `nested` | NestedInstance[] | uses of other regions inside this one, sorted by `start` |
+
+**RegionPart**: `track` (the instrument track's ID) and `notes`, a Note
+list like a track's, timed from the region's start. A note starts inside
+the region (`start < length`) and may end past it.
+
+**NestedInstance**: `id`, `region` and `start`, timed from the outer
+region's start. It is stored once and shows in every instance of the outer
+region, so it has no mute or exceptions of its own.
+
+**Instance** (in `Project.instances`)
+
+| Field        | Type          | Notes                                            |
+|--------------|---------------|--------------------------------------------------|
+| `id`         | UUID          |                                                  |
+| `region`     | UUID          |                                                  |
+| `start`      | integer       | song position in ticks                           |
+| `muted`      | boolean       | left out when false                              |
+| `exceptions` | Exception[]   | left out when empty                              |
+| `removed`    | RemovedNote[] | left out when empty                              |
+
+**Exception**: `id`, `start` and `length` (timed from the instance's
+start, inside its box), `low_key` and `high_key` (inclusive), and `tracks`,
+the member instruments it covers. Linked notes of those tracks that start
+inside the rectangle, nested ones too, are not played in this instance.
+
+**RemovedNote**: `note`, the ID of a region's note, and `path`, the IDs of
+the nested instances it is reached through, outermost first (left out for
+a note of the instance's own region). That one note is not played in this
+instance, wherever it is moved. An entry whose note no longer exists does
+nothing.
+
+What a track plays is its own notes plus, for every instance that is not
+muted, the notes of the region and of the regions nested in it at the
+instance's start plus their own, less what the instance leaves out
+(`Project::heard_notes`). A linked note has no ID of its own per place: the
+player's ID for one sounding is a hash of the instance's ID, the nested
+instances' IDs and the note's ID (`regions::sounding_id`), so it is the
+same on every load.
+
 ## Validation
 
 `from_json` checks the whole tree after parsing (`Project::validate`): unique
@@ -221,6 +278,19 @@ IDs, valid ranges, sorted lists, clips only on audio tracks and notes only on
 instrument tracks, routing targets
 existing and loop-free, automation targets on their own track. A file that
 fails is rejected rather than half-loaded.
+
+Linked regions have rules of their own (`Project::check_regions`): a
+region's instruments are instrument tracks, each once; every region is
+used by an instance, directly or nested; on one instrument the boxes of
+two instances never overlap, and neither do two nested boxes in one
+region; a nested box lies inside its outer region and has only instruments
+the outer region has; nesting is at most 4 deep and never circular; an
+exception lies inside its instance's box and covers member instruments; an
+instance's box ends by the last tick of a project (2^40); the path of a
+removed note has at most 3 entries; and all instances together, a nested
+box counted in every place it shows, come to at most 2^20 boxes and linked
+notes (`MAX_LINKED_ITEMS`), so that a small file cannot unfold into a song
+too large to play.
 
 ## Versioning and migration
 
@@ -250,3 +320,4 @@ fails is rejected rather than half-loaded.
 | 3       | Audio clips get `fade_in` and `fade_out`. Missing fades mean no fade, so version 2 files load unchanged. Tracks later gained `armed` and `audio_input` without a version of their own, so a version 3 file may or may not hold them; missing means not armed and the first input, mono, monitoring off. |
 | 4       | Instrument tracks gain `midi_input` (`device`: a source port name or `null` for every input; `channel`: 0–15 or `null` for every channel). Missing means every input, so version 3 files load unchanged. |
 | 5       | Notes live on the instrument track at song positions (`Track.notes`) and can be `muted`; a clip is audio only, with the fields of the old `content` directly in it. MIDI clips are gone: each one's notes move to the track at the clip's start plus their own, without the notes the clip's end left unheard and cut where the clip cut them, and a muted clip's notes become muted notes. Clip names and edges are lost, so the first save of an older file also keeps it as `backups/<name>-before-v5.kadence`, which is never rotated out. |
+| 6       | Linked regions: the project gains `regions` and `instances`. A version 5 file has neither, which loads as none. |

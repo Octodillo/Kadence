@@ -856,8 +856,8 @@ fn opening_an_instrument_shows_its_notes_at_the_bar_asked_for() {
 fn a_velocity_edit_never_silences_a_note() {
     let mut r = Rig::new(vec![n(0, Q / 2, 60), n(Q, Q / 2, 62)]);
     let played = |r: &Rig| {
-        let track = &r.doc.project().tracks[0];
-        compile_track(track, &r.tempo, 48_000.0).len()
+        let project = r.doc.project();
+        compile_track(project, project.tracks[0].id, &r.tempo, 48_000.0).len()
     };
     // A stem dragged to the very bottom of the lane, and past it.
     let vel = r.pr.velocity_rect();
@@ -1016,8 +1016,8 @@ fn a_pinch_zooms_time_and_keys_about_the_fingers() {
 fn muting_keeps_notes_and_silences_them() {
     let mut r = Rig::new(vec![n(0, Q, 60), n(Q, Q, 62), n(2 * Q, Q, 64)]);
     let played = |r: &Rig| {
-        let track = &r.doc.project().tracks[0];
-        compile_track(track, &r.tempo, 48_000.0).len()
+        let project = r.doc.project();
+        compile_track(project, project.tracks[0].id, &r.tempo, 48_000.0).len()
     };
     let muted = |r: &Rig| -> Vec<bool> { r.notes().iter().map(|d| d.muted).collect() };
     assert_eq!(r.pr.selection_muted(r.doc.project()), None);

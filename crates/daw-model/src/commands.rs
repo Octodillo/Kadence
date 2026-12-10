@@ -24,6 +24,12 @@ use crate::id::{ClipId, DeviceId, LaneId, NoteUid, SendId, TrackId};
 use crate::model::*;
 use crate::model::{check_finite, check_points, check_tick, invalid};
 use crate::notes::{self, NoteHome};
+use crate::regions::RegionState;
+
+pub mod linking;
+mod regions;
+
+pub use regions::{EditRegions, InstanceField, RegionEdit, RegionField};
 
 /// Fails if any of `ids` is already used anywhere in the project.
 fn check_ids_free(project: &Project, ids: &[Uuid]) -> Result<(), ModelError> {
@@ -266,6 +272,8 @@ struct RemovedTrack {
     track: Arc<Track>,
     /// What was cut from the other tracks that routed to this one.
     cut: Vec<CutRouting>,
+    /// The regions and instances as they were, if the track was in one.
+    regions: Option<RegionState>,
 }
 
 /// The routing of one track into a removed track, for putting it back. Only what was cut:
@@ -283,7 +291,9 @@ struct CutRouting {
 }
 
 /// Removes a track. Tracks that output to it are rerouted to the master, and
-/// sends to it (with their automation) are removed.
+/// sends to it (with their automation) are removed. The track is taken out
+/// of every linked region, and a region left without instruments goes
+/// with its instances.
 #[derive(Debug)]
 pub struct RemoveTrack {
     pub id: TrackId,
@@ -354,8 +364,20 @@ impl Command for RemoveTrack {
                 lanes,
             });
         }
+        let before = RegionState::of(project);
+        let mut after = before.clone();
+        let regions = after.remove_track(id).then(|| {
+            changes.extend(before.changes(&after));
+            after.swap(project);
+            before
+        });
         let track = project.tracks.remove(index);
-        self.saved = Some(RemovedTrack { index, track, cut });
+        self.saved = Some(RemovedTrack {
+            index,
+            track,
+            cut,
+            regions,
+        });
         Ok(changes)
     }
 
@@ -367,6 +389,10 @@ impl Command for RemoveTrack {
         let mut changes = ChangeSet::one(Change::TrackList);
         let id = saved.track.id;
         project.tracks.insert(saved.index, saved.track);
+        if let Some(mut regions) = saved.regions {
+            changes.extend(regions.changes(&RegionState::of(project)));
+            regions.swap(project);
+        }
         for c in saved.cut {
             let t = project.track_mut(c.track)?;
             if c.output {
@@ -812,9 +838,7 @@ impl Command for AddNotes {
 
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         project.notes(self.home)?;
-        for n in &self.notes {
-            n.check()?;
-        }
+        project.check_fit(self.home, &self.notes)?;
         let ids: Vec<Uuid> = self.notes.iter().map(|n| n.id.0).collect();
         check_ids_free(project, &ids)?;
         let stored = project.notes_mut(self.home)?;
@@ -929,9 +953,9 @@ impl Command for EditNotes {
 
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         let existing: HashSet<NoteUid> = project.notes(self.home)?.iter().map(|n| n.id).collect();
+        project.check_fit(self.home, &self.notes)?;
         let mut seen = HashSet::new();
         for n in &self.notes {
-            n.check()?;
             if !seen.insert(n.id) {
                 return Err(invalid("a note is listed twice"));
             }
