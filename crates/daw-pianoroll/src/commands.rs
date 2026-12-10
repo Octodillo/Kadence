@@ -30,12 +30,17 @@ fn one_step(mut parts: Vec<Box<dyn Command>>) -> Option<Box<dyn Command>> {
 /// same notes in the same order: one command for all their homes, or
 /// `None` when nothing differs.
 pub(crate) fn change(before: &[Placed], after: &[Placed]) -> Option<Box<dyn Command>> {
+    change_as("Edit Notes", before, after)
+}
+
+/// [`change`] under the undo name `label`.
+fn change_as(label: &str, before: &[Placed], after: &[Placed]) -> Option<Box<dyn Command>> {
     let parts = layer::homes(before).into_iter().filter_map(|home| {
         let (before, after) = (
             layer::stored_in(before, home),
             layer::stored_in(after, home),
         );
-        let edit = NoteEdit::new(home, "Edit Notes").changed(&before, &after);
+        let edit = NoteEdit::new(home, label).changed(&before, &after);
         edit.into_command()
     });
     one_step(parts.collect())
@@ -95,6 +100,27 @@ impl PianoRoll {
         let out = self.per_layer(doc, |l, ids| {
             glue::edit_selection(l.home, l.notes, ids, label, |notes| op(l, notes))
         });
+        doc.seal();
+        out
+    }
+
+    /// Runs an edit on the whole selection at once, where what happens to
+    /// a note depends on the notes of the other instruments too. `op` gets
+    /// the selected notes of every layer at their song positions.
+    fn edit_selected_together(
+        &mut self,
+        doc: &mut Document,
+        label: &str,
+        op: impl FnOnce(&mut [Placed]),
+    ) -> Outcome {
+        let before = self.selected_in_song(doc.project());
+        let mut after = before.clone();
+        op(&mut after);
+        doc.seal();
+        let out = match change_as(label, &before, &after) {
+            Some(cmd) => self.execute(doc, Some(cmd)),
+            None => Outcome::default(),
+        };
         doc.seal();
         out
     }
@@ -192,18 +218,22 @@ impl PianoRoll {
         (!selected.is_empty()).then(|| selected.iter().all(|p| p.note.muted))
     }
 
+    /// Lengthens each selected note to the next one of its own
+    /// instrument: a line is an instrument's, not the selection's.
     pub fn legato(&mut self, doc: &mut Document) -> Outcome {
         self.edit_selected(doc, "Legato", |_, n| edit::legato(n))
     }
 
+    /// Nudges the selected notes' timing and velocity at random: every
+    /// note its own way, whichever instrument it is on.
     pub fn humanize(&mut self, doc: &mut Document, seed: u64) -> Outcome {
-        self.edit_selected(doc, "Humanize", |_, n| {
-            edit::humanize(n, PPQ / 32, 0.08, seed)
-        })
+        self.edit_selected_together(doc, "Humanize", |n| edit::humanize(n, PPQ / 32, 0.08, seed))
     }
 
+    /// Mirrors the selection in time inside its span in the song, so the
+    /// instruments stay together.
     pub fn reverse(&mut self, doc: &mut Document) -> Outcome {
-        self.edit_selected(doc, "Reverse", |_, n| edit::reverse(n))
+        self.edit_selected_together(doc, "Reverse", edit::reverse)
     }
 
     pub fn glue(&mut self, doc: &mut Document) -> Outcome {

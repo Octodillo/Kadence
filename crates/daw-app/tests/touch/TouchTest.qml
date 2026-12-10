@@ -183,6 +183,9 @@ Item {
         {
             act: () => {
                 check(TestHelper.loadDemoProject(), "load the demo project");
+                // Room for the notes between the list of instruments
+                // and the track strip.
+                window.width = Math.max(window.width, 1400);
                 window.pageActions[2].trigger();
                 check(TestHelper.openFirstNotes(), "show the demo's notes");
             }

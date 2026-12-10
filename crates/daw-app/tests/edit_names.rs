@@ -14,6 +14,7 @@ const NAMING_CALLS: &[&str] = &[
     "Batch::new(",
     "NoteEdit::new(",
     "edit_selected(",
+    "edit_selected_together(",
     "edit_selection(",
     "relink(",
 ];

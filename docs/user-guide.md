@@ -125,11 +125,13 @@ Kadence has three pages, switched from the sidebar on the left:
   never need it: the Arrange page has all of each track's controls (see
   [Controls and automation in the Arrange page](#controls-and-automation-in-the-arrange-page)).
   It is there for an overview of the whole mix.
-- **Edit** (Ctrl+3): the piano roll, with an instrument's notes along the
-  whole song.
+- **Edit** (Ctrl+3): the piano roll, with the notes of all instruments
+  along the whole song.
 
 **Play**/**Stop** (Space) and **Record** (R) are on every page's toolbar,
-and **Loop** (Ctrl+L) on the Arrange page's. Under the Arrange page's
+and **Loop** (Ctrl+L) on the Arrange page's. **Loop** repeats the time
+range selected on the Edit page if there is one, or else the selected
+clips, or else four bars from the playhead. Under the Arrange page's
 toolbar, the transport bar shows the position in bars and beats, the tempo
 and time signature, and the metronome.
 
@@ -229,19 +231,55 @@ to a beat. The time signature is set next to it.
 
 ## Editing notes
 
-The **Edit** page shows the notes of one instrument along the whole song.
-Choose the instrument in the page's header, select its track on the Arrange
-page, or double-click its row there to go straight to that bar. Edit and
-Arrange stay at the same place in the song, each with its own zoom.
+The **Edit** page shows the notes of every instrument along the whole
+song, one over the other, each in its track's colour. Edit and Arrange stay
+at the same place in the song, each with its own zoom.
 
-- Double-click empty space to add a note; double-click a note to delete it.
-  Keep the button down after the double-click to hear the new note (with
-  **Preview Notes** on), and drag past its end before letting go to set its
-  length.
+The **Instruments** list at the left has a row for each instrument track,
+with its instrument, mute, solo and record arm:
+
+- Click a row to make its instrument the **current** one: it takes the
+  notes you add and the takes you record, its notes are drawn on top, and
+  its mixer strip and automation show. It is the selected track, so
+  selecting a track on the Arrange page, or double-clicking its row there
+  to go straight to that bar, does the same.
+- The eye button **fades** an instrument's notes: they stay in sight,
+  faint and behind the others, but clicks, selections and commands pass
+  them by. Click it again to show them. Right-click a faded note and choose
+  **Show Notes of …** to bring its instrument back.
+- Right-click a row (or hold a finger on it) for **Hide Notes**, which
+  takes the notes out of the picture, and **Show Only This**, which fades
+  every other instrument; Alt+click on a row does the same. Choosing it
+  again brings the others back.
+- The current instrument always shows. Fading and hiding change what you
+  see and edit, never what plays: that is what mute and solo are for.
+- With the pointer on a note, the line under the list names its instrument.
+
+How the instruments show is remembered with the project. It is not an
+edit: it cannot be undone and does not ask to be saved.
+
+Everything below acts on the shown instruments, on several at once when
+notes of several are selected:
+
+- Double-click empty space to add a note to the current instrument;
+  double-click a note to delete it. Keep the button down after the
+  double-click to hear the new note (with **Preview Notes** on), and drag
+  past its end before letting go to set its length.
+- Escape while dragging takes the drag back.
+- Drag in the ruler to select a **time range**: a stretch of the song with
+  every note of the shown instruments that starts in it, whatever its key.
+  Drag the range in the ruler to move those notes, **Duplicate** (Ctrl+D)
+  to repeat them right after the range, as often as you like, and Delete to
+  empty it. A click in the ruler moves the playhead and ends the range.
+  **Select Loop Range** (Ctrl+Shift+L) selects the looped stretch.
 - Click a note to select it (Shift adds to the selection), drag to move,
   drag an edge to resize. Hold Alt to move without snapping.
 - Drag in empty space to select several notes; Ctrl+A selects them all.
-- Drag in the velocity lane at the bottom to draw velocities.
+- Drag in the velocity lane at the bottom to draw velocities: of the
+  selected notes or, with none selected, of the current instrument's.
+- **Reverse** mirrors the selected notes in time, all instruments
+  together; **Legato** lengthens each note to the next one of its own
+  instrument.
 - **Quantize** (Q) moves note starts to the grid; **Quantize Starts and
   Ends** (Shift+Q) also snaps their ends; **Quantize 50%** moves them half
   way. **Humanize**, **Legato** and **Fix Overlaps** are in the same menu.

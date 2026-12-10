@@ -484,6 +484,39 @@ fn nudging_several_instruments_stops_them_together_at_the_start_of_the_song() {
 }
 
 #[test]
+fn reverse_mirrors_the_instruments_together_and_legato_joins_each_ones_own_notes() {
+    let mut r = Rig::new();
+    r.pr.select_all(r.doc.project());
+    let steps = r.undo_steps();
+    // The selection spans beats 2 to 7: bass' first note, at its start,
+    // goes to its end, and the pad from beat 3 to 5.
+    r.pr.reverse(&mut r.doc);
+    assert_eq!(r.starts(r.keys), [3 * Q, 5 * Q]);
+    assert_eq!(r.starts(r.bass), [Q, 5 * Q]);
+    assert_eq!(r.starts(r.pad), [4 * Q]);
+    assert_eq!(r.undo_steps(), steps + 1);
+    assert_eq!(r.doc.history().undo_label().as_deref(), Some("Reverse"));
+
+    // Legato: keys' first note reaches keys' next one, not the pad's
+    // note that starts between them.
+    r.pr.legato(&mut r.doc);
+    let lengths = |r: &Rig, t: TrackId| -> Vec<i64> {
+        let notes = r.doc.project().track(t).unwrap().notes.iter();
+        notes.map(|n| n.length.0).collect()
+    };
+    assert_eq!(lengths(&r, r.keys), [2 * Q, Q]);
+    assert_eq!(lengths(&r, r.bass), [4 * Q, Q]);
+
+    // Humanize moves the notes of every instrument, each its own way.
+    r.pr.humanize(&mut r.doc, 7);
+    let moved = [r.starts(r.keys), r.starts(r.bass), r.starts(r.pad)].concat();
+    let from = [3 * Q, 5 * Q, Q, 5 * Q, 4 * Q];
+    let shifts: Vec<i64> = moved.iter().zip(from).map(|(a, b)| a - b).collect();
+    assert!(shifts.iter().any(|d| *d != shifts[0]), "{shifts:?}");
+    assert_eq!(r.doc.history().undo_label().as_deref(), Some("Humanize"));
+}
+
+#[test]
 fn a_long_song_costs_no_more_to_draw_or_to_point_at_than_what_is_in_view() {
     // Eight instruments with 25 000 notes each, 3 000 bars: more than any
     // song has. Drawing and the pointer visit the notes on screen only.

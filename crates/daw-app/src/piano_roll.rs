@@ -22,6 +22,7 @@ use crate::tracks_bridge::row_list;
 use daw_frontend::session_mixer::strip_row;
 use daw_frontend::state;
 use daw_frontend::tracks::HeaderRow;
+use daw_model::NoteView;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -76,6 +77,10 @@ pub mod qobject {
         #[qproperty(QString, instrument_name)]
         /// Every selected note is muted (Mute Notes would unmute them).
         #[qproperty(bool, selection_muted)]
+        /// A stretch of time is selected in the ruler.
+        #[qproperty(bool, has_time_range)]
+        /// The name of the instrument whose note is under the pointer.
+        #[qproperty(QString, hover_instrument)]
         /// The `Mixer` row of the instrument's track; -1 without one.
         #[qproperty(i32, strip_row)]
         #[qproperty(bool, has_selection)]
@@ -172,6 +177,23 @@ pub mod qobject {
         fn select_all(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn zoom(self: Pin<&mut PianoRoll>, factor: f64);
+        /// How the notes of the instrument track in row `row` show: 0
+        /// shown, 1 faded, 2 hidden.
+        #[qinvokable]
+        fn note_view(self: &PianoRoll, row: i32) -> i32;
+        #[qinvokable]
+        fn set_note_view(self: Pin<&mut PianoRoll>, row: i32, view: i32);
+        /// Makes the instrument in row `row` the current one and fades
+        /// the others; asked again, brings them back.
+        #[qinvokable]
+        fn show_only(self: Pin<&mut PianoRoll>, row: i32);
+        /// The row of the faded instrument whose note is at a point where
+        /// no shown note is, or -1: what the menu there offers to show.
+        #[qinvokable]
+        fn faded_row_at(self: &PianoRoll, x: f64, y: f64) -> i32;
+        /// Selects the looped stretch of time and its notes.
+        #[qinvokable]
+        fn select_loop_range(self: Pin<&mut PianoRoll>);
         /// The selected automation points' shape, an
         /// `Automation.PointShape`, or -1.
         #[qinvokable]
@@ -244,6 +266,8 @@ pub struct PianoRollRust {
     has_instrument: bool,
     instrument_name: QString,
     selection_muted: bool,
+    has_time_range: bool,
+    hover_instrument: QString,
     strip_row: i32,
     has_selection: bool,
     has_points: bool,
@@ -282,6 +306,8 @@ impl Default for PianoRollRust {
             has_instrument: false,
             instrument_name: QString::default(),
             selection_muted: false,
+            has_time_range: false,
+            hover_instrument: QString::default(),
             strip_row: -1,
             has_selection: false,
             has_points: false,
@@ -328,6 +354,7 @@ impl qobject::PianoRoll {
             content_height: f64,
             instrument_name: Option<String>,
             selection_muted: bool,
+            has_time_range: bool,
             has_selection: bool,
             has_points: bool,
             strip_row: i32,
@@ -371,6 +398,7 @@ impl qobject::PianoRoll {
                 content_height: 128.0 * p.key_height,
                 instrument_name: p.instrument_name(project),
                 selection_muted: p.selection_muted(project) == Some(true),
+                has_time_range: p.time_range().is_some(),
                 has_selection: !p.selection.is_empty(),
                 has_points: p.lanes.points_selected(project),
                 strip_row: track
@@ -393,6 +421,7 @@ impl qobject::PianoRoll {
             shown.instrument_name.as_deref().unwrap_or_default(),
         ));
         self.as_mut().set_selection_muted(shown.selection_muted);
+        self.as_mut().set_has_time_range(shown.has_time_range);
         self.as_mut().set_has_selection(shown.has_selection);
         self.as_mut().set_has_points(shown.has_points);
         self.as_mut().set_strip_row(shown.strip_row);
@@ -470,8 +499,62 @@ impl qobject::PianoRoll {
     }
 
     fn hover(mut self: Pin<&mut Self>, x: f64, y: f64) {
-        let c = state::with(|s| s.piano.cursor(s.doc.project(), x, y));
+        let (c, instrument) = state::with(|s| {
+            let project = s.doc.project();
+            let instrument = s.piano.instrument_at(project, x, y);
+            let name = instrument.and_then(|id| project.track(id).map(|t| t.name.clone()));
+            (s.piano.cursor(project, x, y), name)
+        });
         self.as_mut().set_cursor_shape(cursor_shape(c));
+        self.as_mut()
+            .set_hover_instrument(QString::from(instrument.as_deref().unwrap_or_default()));
+    }
+
+    fn note_view(&self, row: i32) -> i32 {
+        state::with(
+            |s| match s.track_in_row(row).map(|t| s.piano.note_view(t)) {
+                Some(NoteView::Faded) => 1,
+                Some(NoteView::Hidden) => 2,
+                Some(NoteView::Shown) | None => 0,
+            },
+        )
+    }
+
+    fn set_note_view(self: Pin<&mut Self>, row: i32, view: i32) {
+        let view = match view {
+            1 => NoteView::Faded,
+            2 => NoteView::Hidden,
+            _ => NoteView::Shown,
+        };
+        state::with(|s| {
+            if let Some(track) = s.track_in_row(row) {
+                s.set_note_view(track, view);
+            }
+        });
+        self.refresh();
+    }
+
+    fn show_only(self: Pin<&mut Self>, row: i32) {
+        state::with(|s| {
+            if let Some(track) = s.track_in_row(row) {
+                s.show_only_notes_of(track);
+            }
+        });
+        self.refresh();
+    }
+
+    fn faded_row_at(&self, x: f64, y: f64) -> i32 {
+        state::with(|s| {
+            let project = s.doc.project();
+            let faded = s.piano.faded_at(project, x, y);
+            let row = faded.and_then(|id| project.tracks.iter().position(|t| t.id == id));
+            row.map_or(-1, |row| row as i32)
+        })
+    }
+
+    fn select_loop_range(self: Pin<&mut Self>) {
+        state::with(|s| s.select_loop_range());
+        self.refresh();
     }
 
     fn wheel(self: Pin<&mut Self>, x: f64, y: f64, dx: f64, dy: f64, modifiers: i32) {

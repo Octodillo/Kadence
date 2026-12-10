@@ -10,6 +10,7 @@ and everything it refers to. The `daw-model` crate reads and writes it
 My Song/                      bundle directory
   My Song.kadence             project file (JSON), MIME application/x-kadence-project
   My Song.kadence.autosave    autosave, present only if there are unsaved changes
+  view.json                   how the note editor shows the instruments (see View settings)
   audio/                      recorded and imported audio, plus peak caches
   backups/                    the 10 versions before the current one
     My Song-0001761766000123.kadence
@@ -76,6 +77,23 @@ My Song/                      bundle directory
   for files left outside the bundle. `Bundle::import_audio` copies a file
   into `audio/` under a name that doesn't clash, and leaves nothing there if
   the copy fails.
+
+## View settings
+
+`view.json` holds how the note editor shows the project: nothing that
+plays. It is not part of the project file, has no version, and changing it
+is neither an undo step nor an unsaved change. The app reads it when it
+opens the bundle and writes it (atomically, as the project file) when the
+project is saved and when it is closed, unless it already holds the same.
+A missing or unreadable file means the defaults, and unknown fields are
+ignored.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `current` | track ID or null | The instrument track that takes new notes. |
+| `views` | map of track ID to `"faded"` or `"hidden"` | Instrument tracks whose notes do not show in full. Tracks left out are shown; the current one always is. |
+
+Entries for tracks that are gone are dropped the next time it is written.
 
 ## Project file
 
