@@ -1373,6 +1373,7 @@ impl AppState {
         self.doc_serial += 1;
         self.opens_as_audio.clear();
         self.arrange.selection.clear();
+        self.arrange.clear_time_range();
         self.arrange.hovered = None;
         self.arrange.lanes.clear_selection();
         self.arrange.expanded.clear();

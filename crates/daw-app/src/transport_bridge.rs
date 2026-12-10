@@ -14,9 +14,10 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 
 use crate::kconfig::KConfigStore;
+use daw_frontend::page::Page;
 use daw_frontend::settings::{self, ClickSettings, SettingsStore};
 use daw_frontend::state::{self, AppState};
-use daw_frontend::transport::{LoopOver, TransportMark};
+use daw_frontend::transport::TransportMark;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -214,12 +215,8 @@ impl qobject::Transport {
     }
 
     fn toggle_loop(self: Pin<&mut Self>, in_notes: bool) {
-        let over = if in_notes {
-            LoopOver::TimeRange
-        } else {
-            LoopOver::Clips
-        };
-        self.edit(|s| s.toggle_loop(over));
+        let page = if in_notes { Page::Notes } else { Page::Arrange };
+        self.edit(|s| s.toggle_loop(page));
     }
 
     fn tap(self: Pin<&mut Self>) {

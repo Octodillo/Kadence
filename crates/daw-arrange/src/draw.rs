@@ -59,6 +59,17 @@ pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
         );
     }
 
+    // The selected stretch of time, behind everything on the tracks.
+    let range_x = a.time_range().map(|(from, to)| {
+        let (x0, x1) = (a.view.tick_to_x(from), a.view.tick_to_x(to));
+        (x0.max(0.0), x1.min(w))
+    });
+    let range_x = range_x.filter(|(x0, x1)| x1 > x0);
+    if let Some((x0, x1)) = range_x {
+        let stretch = Rect::new(x0, rh, x1 - x0, lanes.h);
+        s.rect(stretch, pal.highlight.with_alpha(0.12));
+    }
+
     timeline.grid_lines(&mut s, lanes.y, lanes.bottom());
 
     s.push(Prim::PushClip(lanes));
@@ -106,6 +117,12 @@ pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
         for x in [x0, x1] {
             s.vline(x, 0.0, h, pal.highlight.with_alpha(0.7), 1.0);
         }
+    }
+    if let Some((x0, x1)) = range_x {
+        s.rect(
+            Rect::new(x0, 0.0, x1 - x0, rh),
+            pal.highlight.with_alpha(0.35),
+        );
     }
     timeline.ruler_labels(&mut s, rh);
     s.hline(rh - 0.5, 0.0, w, line, 1.0);

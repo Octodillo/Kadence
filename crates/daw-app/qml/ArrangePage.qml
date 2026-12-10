@@ -152,7 +152,7 @@ Kirigami.Page {
             text: i18nc("@action:inmenu", "Delete")
             icon.name: "edit-delete"
             shortcut: StandardKey.Delete
-            enabled: page.visible && Arrangement.hasSelection
+            enabled: page.visible && (Arrangement.hasSelection || Arrangement.hasTimeRange)
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: Arrangement.deleteSelection()
         },
@@ -191,6 +191,34 @@ Kirigami.Page {
             enabled: page.visible
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: Arrangement.zoomToFit()
+        }
+    ]
+
+    // What a time range (a stretch drawn in the ruler) adds, on every track
+    // at once.
+    readonly property list<Kirigami.Action> timeActions: [
+        Kirigami.Action {
+            text: i18nc("@action:inmenu open a gap as long as the selected stretch of time", "Insert Time")
+            icon.name: "distribute-horizontal-gaps"
+            shortcut: page.keys.text ? "" : "Ctrl+Shift+Ins"
+            enabled: page.visible && Arrangement.hasTimeRange
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Arrangement.insertTime()
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu take the selected stretch of time out of the song", "Delete Time")
+            icon.name: "edit-delete-remove"
+            shortcut: page.keys.text ? "" : "Ctrl+Shift+Del"
+            enabled: page.visible && Arrangement.hasTimeRange
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Arrangement.deleteTime()
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu select the looped stretch of time", "Select Loop Range")
+            shortcut: "Ctrl+Shift+L"
+            enabled: page.visible && Transport.looping
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Arrangement.selectLoopRange()
         }
     ]
 
@@ -336,6 +364,9 @@ Kirigami.Page {
         page.editActions[1],
         page.editActions[2],
         page.editActions[3],
+        page.timeActions[2],
+        page.timeActions[0],
+        page.timeActions[1],
         page.editActions[4],
         page.editActions[5],
         page.editActions[6],
@@ -763,6 +794,14 @@ Kirigami.Page {
     QQC2.Menu {
         id: laneMenu
         QQC2.MenuItem { action: page.clipboard.paste }
+        QQC2.MenuItem {
+            action: page.editActions[2]
+            // Here it is for the time range under the pointer, not for
+            // clips selected somewhere else.
+            enabled: page.visible && Arrangement.hasTimeRange
+        }
+        QQC2.MenuItem { action: page.timeActions[0] }
+        QQC2.MenuItem { action: page.timeActions[1] }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Add Audio Track")

@@ -224,8 +224,38 @@ take too; **Save** in a saved project lets it run on.
   Gain**.
 - Drag the small handles at an audio clip's top corners to fade it in and
   out, and the one at the top centre up or down to change its gain.
-- Shift-drag in the ruler to set the loop range.
+- Click in the ruler to move the playhead. Shift-drag in the ruler to set
+  the loop range.
 - Zoom with Ctrl+plus and Ctrl+minus, or **Zoom to Fit** (Ctrl+0).
+
+### Time ranges
+
+Drag in the ruler to select a **time range**: a stretch of the song on
+every track at once, shown as a band down the page. It snaps to the grid.
+A click in the ruler or on the tracks ends it, and so does **Select All**;
+Escape while dragging brings back what was selected before.
+
+- **Delete** empties the range: notes that start in it and automation
+  points in it go, and audio clips are cut at its edges, so the part of a
+  clip before the range and the part after it stay where they are.
+- **Delete Time** (Ctrl+Shift+Del) empties the range and closes the gap:
+  everything after it moves earlier by the length of the range.
+- **Insert Time** (Ctrl+Shift+Ins) opens a gap as long as the range at its
+  start: everything from there on moves later, and a clip that lies across
+  the start is cut there. The range stays, now over the empty stretch.
+- A note belongs where it starts: one that starts before the range and
+  sounds into it stays whole, at its length.
+- The loop and the playhead stay where they are when time is inserted or
+  deleted.
+- A box of a linked region cannot be cut. Delete leaves a box alone that
+  lies only partly in the range. Delete Time and Insert Time change nothing
+  when a box lies across an edge they would cut at, and Kadence names the
+  region.
+- **Loop** (Ctrl+L) repeats the range, and **Select Loop Range**
+  (Ctrl+Shift+L) makes the looped stretch the time range.
+
+Each of these is one step for Undo. Cut, Copy, Paste and Duplicate do not
+take a time range on this page yet.
 
 ### Cut, copy and paste
 

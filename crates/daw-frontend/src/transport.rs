@@ -9,6 +9,7 @@ use daw_core::time::{Meter, PPQ, TickTime};
 use daw_model::ModelError;
 use daw_model::commands::{SetTempo, SetTimeSignature};
 
+use crate::page::Page;
 use crate::settings::{self, ClickSettings, SettingsStore};
 use crate::state::AppState;
 
@@ -105,17 +106,6 @@ fn bar_line_before(meter: &Meter, at: TickTime, playing: bool) -> TickTime {
         meter.bar_start(bar.index - 1)
     };
     line.max(TickTime(0))
-}
-
-/// What **Loop** takes its stretch of the song from: the selection of
-/// the page the user is on. The other page's selection is not in sight
-/// there, so it does not count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoopOver {
-    /// The selected clips, on the Arrange page (and the Mix page).
-    Clips,
-    /// The time range selected in the note editor, on the Edit page.
-    TimeRange,
 }
 
 impl AppState {
@@ -271,23 +261,24 @@ impl AppState {
         self.go_to(to);
     }
 
-    /// Ends the loop, or loops what is selected where the user is (see
-    /// [`LoopOver`]), or four bars from the playhead when nothing is
-    /// selected there or the selection is too short to loop.
-    pub fn toggle_loop(&mut self, over: LoopOver) {
+    /// Ends the loop, or loops what is selected on the page the user is
+    /// on (a time range, or else on the Arrange page the selected clips),
+    /// or four bars from the playhead when nothing is selected there or
+    /// the selection is too short to loop.
+    pub fn toggle_loop(&mut self, page: Page) {
         let playhead = self.playhead();
         let p = self.doc.project();
         let looping = self.loop_range().is_some();
-        let selected = match over {
-            LoopOver::TimeRange => self.piano.time_range(),
-            LoopOver::Clips => {
+        let selected = match page {
+            Page::Notes => self.piano.time_range(),
+            Page::Arrange => self.arrange.time_range().or_else(|| {
                 let clips = p.tracks.iter().flat_map(|t| t.clips.iter());
                 let selected = clips.filter(|c| self.arrange.selection.contains(&c.id));
                 let (lo, hi) = selected.fold((i64::MAX, i64::MIN), |(lo, hi), c| {
                     (lo.min(c.start.0), hi.max(c.start.0 + c.length.0))
                 });
                 (lo < hi).then_some((TickTime(lo), TickTime(hi)))
-            }
+            }),
         };
         let bar = self.arrange.meter(p).bar_at(playhead);
         let bars = (bar.start, TickTime(bar.start.0 + 4 * bar.len.max(PPQ)));
@@ -673,10 +664,10 @@ mod tests {
     #[test]
     fn the_loop_is_four_bars_from_the_playhead_when_nothing_is_selected() {
         let mut s = state();
-        s.toggle_loop(LoopOver::Clips);
+        s.toggle_loop(Page::Arrange);
         assert_eq!(s.loop_range(), Some((TickTime(0), TickTime(16 * PPQ))));
         assert!(s.transport_view(None).unwrap().1.looping);
-        s.toggle_loop(LoopOver::Clips);
+        s.toggle_loop(Page::Arrange);
         assert_eq!(s.loop_range(), None);
     }
 
@@ -698,7 +689,7 @@ mod tests {
         }
         let start = clips.iter().map(|c| c.1).min().unwrap();
         let end = clips.iter().map(|c| c.2).max().unwrap();
-        s.toggle_loop(LoopOver::Clips);
+        s.toggle_loop(Page::Arrange);
         assert_eq!(s.loop_range(), Some((TickTime(start), TickTime(end))));
     }
 

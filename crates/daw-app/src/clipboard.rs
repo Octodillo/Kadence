@@ -5,24 +5,24 @@
 //! set, and that listener is [`system_changed`], which needs the state: so
 //! the state is never held while the system clipboard is given something.
 
-use daw_frontend::clipboard::ClipboardPage;
+use daw_frontend::page::Page;
 use daw_frontend::state;
 use daw_model::clipboard::MIME_TYPE;
 
 use crate::ffi;
 
 /// Copies the selection of `page`, to the system clipboard too.
-pub fn copy(page: ClipboardPage) {
+pub fn copy(page: Page) {
     offer(state::with(|s| s.copy(page)));
 }
 
 /// Cuts the selection of `page`, to the system clipboard too.
-pub fn cut(page: ClipboardPage) {
+pub fn cut(page: Page) {
     offer(state::with(|s| s.cut(page)));
 }
 
 /// Pastes at the playhead of `page`.
-pub fn paste(page: ClipboardPage) {
+pub fn paste(page: Page) {
     state::with(|s| s.paste(page));
 }
 

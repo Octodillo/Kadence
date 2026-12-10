@@ -294,9 +294,12 @@ fn ruler_locates_and_shift_drag_sets_loop() {
         loop_range: None,
     };
     let (x1, x3) = (r.x(BAR), r.x(3 * BAR));
+    // A click: the playhead moves when the button comes up, since a drag
+    // from here would select a time range instead.
     let out = r.arrange.press(&mut r.doc, Pointer::left(x1, 5.0));
+    assert_eq!(out.locate, None);
+    let out = r.arrange.release(&mut r.doc, Pointer::left(x1, 5.0));
     assert_eq!(out.locate, Some(TickTime(BAR)));
-    r.arrange.release(&mut r.doc, Pointer::left(x1, 5.0));
     let shift = |x| Pointer {
         shift: true,
         ..Pointer::left(x, 5.0)

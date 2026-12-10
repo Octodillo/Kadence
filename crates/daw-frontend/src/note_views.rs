@@ -13,6 +13,7 @@
 
 use daw_model::{NoteView, TrackId};
 
+use crate::page::Page;
 use crate::state::AppState;
 
 impl AppState {
@@ -75,13 +76,17 @@ impl AppState {
         self.touch();
     }
 
-    /// Selects the looped stretch of time in the note editor, with its
-    /// notes: a time range without the pointer. `false` without a loop.
-    pub fn select_loop_range(&mut self) -> bool {
+    /// Selects the looped stretch of time on `page` (in the note editor
+    /// with its notes): a time range without the pointer. `false` without
+    /// a loop.
+    pub fn select_loop_range(&mut self, page: Page) -> bool {
         let Some((from, to)) = self.loop_range() else {
             return false;
         };
-        self.piano.select_time_range(self.doc.project(), from, to);
+        match page {
+            Page::Arrange => self.arrange.select_time_range(from, to),
+            Page::Notes => self.piano.select_time_range(self.doc.project(), from, to),
+        };
         self.touch();
         true
     }
@@ -94,8 +99,8 @@ mod tests {
     use daw_model::{Document, Note, NoteView, Project, Track, TrackId, TrackKind};
 
     use crate::engine::StubEngine;
+    use crate::page::Page;
     use crate::state::AppState;
-    use crate::transport::LoopOver;
 
     fn state() -> AppState {
         AppState::with_engine(Box::new(StubEngine::default()))
@@ -231,20 +236,28 @@ mod tests {
     }
 
     #[test]
+    fn a_time_range_in_arrange_ends_with_its_song() {
+        let mut s = state();
+        s.arrange.select_time_range(TickTime(0), TickTime(PPQ));
+        s.replace_document(Document::new(Project::new("other")));
+        assert_eq!(s.arrange.time_range(), None);
+    }
+
+    #[test]
     fn the_loop_takes_the_time_range_and_gives_it_back() {
         let mut s = state();
         two_instruments(&mut s);
-        assert!(!s.select_loop_range());
+        assert!(!s.select_loop_range(Page::Notes));
         let range = (TickTime(PPQ), TickTime(2 * PPQ));
         s.piano.select_time_range(s.doc.project(), range.0, range.1);
         // Not from the Arrange page, where the range is not in sight.
-        s.toggle_loop(LoopOver::Clips);
+        s.toggle_loop(Page::Arrange);
         assert_eq!(s.loop_range(), Some((TickTime(0), TickTime(16 * PPQ))));
-        s.toggle_loop(LoopOver::Clips);
-        s.toggle_loop(LoopOver::TimeRange);
+        s.toggle_loop(Page::Arrange);
+        s.toggle_loop(Page::Notes);
         assert_eq!(s.loop_range(), Some(range));
         s.piano.select_none();
-        assert!(s.select_loop_range());
+        assert!(s.select_loop_range(Page::Notes));
         assert_eq!(s.piano.time_range(), Some(range));
         assert_eq!(s.piano.selection.len(), 1);
     }

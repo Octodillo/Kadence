@@ -34,11 +34,10 @@ impl PianoRoll {
     /// order, and the notes of the shown instruments that start in it. An
     /// empty stretch selects nothing.
     pub fn select_time_range(&mut self, project: &Project, a: TickTime, b: TickTime) -> Outcome {
-        let (from, to) = (a.min(b).max(TickTime(0)), a.max(b));
         self.lanes.clear_selection();
         self.selection.clear();
-        self.range = (from < to).then_some((from, to));
-        if self.range.is_some() {
+        self.range = daw_arrange::stretch(a, b);
+        if let Some((from, to)) = self.range {
             self.selection = self.starting_in(project, from, to);
         }
         outcome_view()

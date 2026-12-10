@@ -73,6 +73,10 @@ impl From<Refusal> for PasteRefusal {
         match r {
             Refusal::Edit(e) => Self::Edit(e),
             Refusal::LaneNotDescribed => Self::LaneNotDescribed,
+            // No paste inserts or deletes time, so this does not come up.
+            Refusal::RegionAcrossEdge(name) => Self::Edit(ModelError::Invalid(format!(
+                "linked region {name:?} lies across the edge"
+            ))),
         }
     }
 }
@@ -379,8 +383,8 @@ impl Arrange {
                 let o = self
                     .lanes
                     .paste_points(doc, &frame, &grid, lane, points, at)?;
-                // Clips and points aren't selected together.
-                self.selection.clear();
+                // Points aren't selected together with clips or a time range.
+                self.select_clips(BTreeSet::new());
                 Ok(o)
             }
         }
@@ -484,7 +488,7 @@ impl Arrange {
         let r = doc.execute(Batch::new(label, items)).map(|_| ());
         doc.seal();
         if r.is_ok() {
-            self.selection = ids;
+            self.select_clips(ids);
             // Clips and points aren't selected together.
             self.lanes.clear_selection();
         }
