@@ -73,6 +73,10 @@ impl From<Refusal> for PasteRefusal {
         match r {
             Refusal::Edit(e) => Self::Edit(e),
             Refusal::LaneNotDescribed => Self::LaneNotDescribed,
+            // No paste inserts or deletes time, so this does not come up.
+            Refusal::RegionAcrossEdge(name) => Self::Edit(ModelError::Invalid(format!(
+                "linked region {name:?} lies across the edge"
+            ))),
         }
     }
 }

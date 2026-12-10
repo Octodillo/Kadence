@@ -20,7 +20,7 @@ use crate::automation_bridge::{shape, shape_index};
 use crate::clipboard;
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
 use crate::tracks_bridge::row_list;
-use daw_frontend::clipboard::ClipboardPage;
+use daw_frontend::page::Page;
 use daw_frontend::session_mixer::strip_row;
 use daw_frontend::state;
 use daw_frontend::tracks::HeaderRow;
@@ -569,7 +569,7 @@ impl qobject::PianoRoll {
     }
 
     fn select_loop_range(self: Pin<&mut Self>) {
-        state::with(|s| s.select_loop_range());
+        state::with(|s| s.select_loop_range(Page::Notes));
         self.refresh();
     }
 
@@ -670,17 +670,17 @@ impl qobject::PianoRoll {
     }
 
     fn copy(self: Pin<&mut Self>) {
-        clipboard::copy(ClipboardPage::Notes);
+        clipboard::copy(Page::Notes);
         self.shown_again();
     }
 
     fn cut(self: Pin<&mut Self>) {
-        clipboard::cut(ClipboardPage::Notes);
+        clipboard::cut(Page::Notes);
         self.shown_again();
     }
 
     fn paste(self: Pin<&mut Self>) {
-        clipboard::paste(ClipboardPage::Notes);
+        clipboard::paste(Page::Notes);
         self.shown_again();
     }
 

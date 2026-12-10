@@ -48,6 +48,9 @@ QtObject {
                          "This is a bug in Kadence; please report it (%1).", m.detail);
         case Project.LaneNotDescribed:
             return i18nc("@info", "The range of this parameter is not known while its plugin is not loaded, so its automation cannot be edited.");
+        case Project.RegionAcrossEdge:
+            return i18nc("@info %1 is the name of a linked region",
+                         "A box of the linked region “%1” lies across the edge of the time range, and a box cannot be cut. Move the edge to the end of the box.", m.name);
         case Project.PasteElsewhere:
             return i18nc("@info", "What was copied has no place on this page: clips go on the Arrange page, notes on the Edit page.");
         case Project.PasteNeedsTrack:

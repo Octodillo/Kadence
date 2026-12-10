@@ -856,6 +856,27 @@ Item {
             Project.undo();
             check(TestHelper.clipCount() === clips, "undo the paste of clips");
             test.transportKeys.toStart.trigger();
+            // A time range: the looped stretch, selected on every track.
+            Transport.toggleLoop(false);
+            window.pageStack.currentItem.timeActions[2].trigger();
+        },
+        () => {
+            if (!Arrangement.hasTimeRange && test.waits < 10) {
+                return false;
+            }
+            test.waits = 0;
+            const page = window.pageStack.currentItem;
+            const [insertTime, deleteTime] = page.timeActions;
+            check(Arrangement.hasTimeRange && insertTime.enabled && deleteTime.enabled,
+                  "the loop range becomes the time range");
+            const steps = [[insertTime, "Insert Time"], [page.editActions[2], "Delete in Time Range"],
+                           [deleteTime, "Delete Time"]];
+            for (const [action, name] of steps) {
+                action.trigger();
+                check(Project.undoText === name && name in editNames.names, "time range: " + name);
+                Project.undo();
+            }
+            Transport.toggleLoop(false);
         },
         () => {
             window.playAction.trigger();

@@ -71,6 +71,9 @@ pub enum Reason {
     /// An automation lane was to be edited, but its parameter's range is
     /// not known (its plugin is not loaded).
     LaneNotDescribed,
+    /// Time was to be inserted or deleted where the box of the linked
+    /// region `name` lies across the edge.
+    RegionAcrossEdge,
     /// What was copied has no place on this page: notes on Arrange, clips
     /// on Edit.
     PasteElsewhere,
@@ -431,6 +434,9 @@ impl Message {
             }
             Self::Edit(Refusal::Edit(e)) => Fields::new(C::Edit, R::EditRefused).detail(e),
             Self::Edit(Refusal::LaneNotDescribed) => Fields::new(C::Edit, R::LaneNotDescribed),
+            Self::Edit(Refusal::RegionAcrossEdge(name)) => {
+                Fields::new(C::Edit, R::RegionAcrossEdge).name(name)
+            }
             Self::Paste { refusal, track } => {
                 use PasteRefusal as P;
                 let because = |reason| Fields::new(C::Paste, reason);

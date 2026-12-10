@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-10 17:14+0000\n"
+"POT-Creation-Date: 2026-12-10 17:56+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -135,6 +135,21 @@ msgstr ""
 #: crates/daw-app/qml/ArrangePage.qml
 msgctxt "@action:inmenu"
 msgid "Zoom to Fit"
+msgstr ""
+
+#: crates/daw-app/qml/ArrangePage.qml
+msgctxt "@action:inmenu open a gap as long as the selected stretch of time"
+msgid "Insert Time"
+msgstr ""
+
+#: crates/daw-app/qml/ArrangePage.qml
+msgctxt "@action:inmenu take the selected stretch of time out of the song"
+msgid "Delete Time"
+msgstr ""
+
+#: crates/daw-app/qml/ArrangePage.qml
+msgctxt "@action:inmenu select the looped stretch of time"
+msgid "Select Loop Range"
 msgstr ""
 
 #: crates/daw-app/qml/ArrangePage.qml
@@ -1396,6 +1411,11 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Delete in Time Range"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Delete Instance"
 msgstr ""
 
@@ -1412,6 +1432,11 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Delete Notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Delete Time"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -1462,6 +1487,11 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Import Audio"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Insert Time"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -2912,6 +2942,13 @@ msgctxt "@info"
 msgid ""
 "The range of this parameter is not known while its plugin is not loaded, so "
 "its automation cannot be edited."
+msgstr ""
+
+#: crates/daw-app/qml/ProjectMessageText.qml
+msgctxt "@info %1 is the name of a linked region"
+msgid ""
+"A box of the linked region “%1” lies across the edge of the time range, and "
+"a box cannot be cut. Move the edge to the end of the box."
 msgstr ""
 
 #: crates/daw-app/qml/ProjectMessageText.qml

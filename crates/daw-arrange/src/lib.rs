@@ -21,7 +21,9 @@ mod draw;
 pub mod gesture;
 pub mod lane_editor;
 pub mod peaks;
+mod range;
 mod reach;
+mod retime;
 pub mod rows;
 pub mod scene;
 pub mod snap;
@@ -253,6 +255,9 @@ pub enum Refusal {
     /// An automation lane's points were to be edited, but nothing describes
     /// its target's range (a parameter of a plugin that is not loaded).
     LaneNotDescribed,
+    /// Time was to be inserted or deleted where the box of the linked
+    /// region of this name lies across the edge: a box cannot be cut.
+    RegionAcrossEdge(String),
 }
 
 impl Outcome {
@@ -307,7 +312,13 @@ enum Drag {
         y1: f64,
         base: BTreeSet<ClipId>,
     },
-    Scrub,
+    /// A time range being drawn in the ruler from `from`; `before` are
+    /// the clips and the range that were selected, which Escape brings
+    /// back.
+    Range {
+        from: TickTime,
+        before: (BTreeSet<ClipId>, Option<(TickTime, TickTime)>),
+    },
     Loop {
         from: TickTime,
     },
@@ -448,6 +459,8 @@ pub struct Arrange {
     pub params: Option<Arc<dyn ParamCatalog>>,
     pub peaks: PeakPool,
     pub names: DefaultNames,
+    /// The selected stretch of time (see [`range`]).
+    range: Option<(TickTime, TickTime)>,
     drag: Option<Drag>,
     /// Sample rates of audio files whose peaks aren't loaded yet.
     rates: HashMap<PathBuf, f64>,
@@ -514,6 +527,7 @@ impl Arrange {
             params: None,
             peaks: PeakPool::new(),
             names: DefaultNames::default(),
+            range: None,
             drag: None,
             rates: HashMap::new(),
             tops: Vec::new(),
@@ -971,6 +985,11 @@ impl Arrange {
             Button::Right => self.under(project, p.x, p.y),
             _ => self.hit(project, p.x, p.y),
         };
+        // A press that selects something else ends the time range; a
+        // context menu inside it is about it.
+        if p.button == Button::Left && !matches!(hit, Hit::Ruler(_)) {
+            self.range = None;
+        }
         if let Hit::Automation { .. } = hit {
             return self.press_lane(doc, p, hit);
         }
@@ -982,6 +1001,7 @@ impl Arrange {
                 && !self.selection.contains(&clip)
             {
                 self.selection = BTreeSet::from([clip]);
+                self.range = None;
             }
             return Outcome {
                 view: true,
@@ -1001,11 +1021,10 @@ impl Arrange {
                     self.drag = Some(Drag::Loop { from: t });
                     Outcome::view()
                 } else {
-                    self.drag = Some(Drag::Scrub);
-                    Outcome {
-                        locate: Some(t),
-                        ..Outcome::view()
-                    }
+                    // A click moves the playhead, a drag selects a time
+                    // range: which it is shows on the way.
+                    self.drag = Some(Drag::Pending { start: p, hit });
+                    Outcome::view()
                 }
             }
             Hit::Clip { clip, track, .. } => {
@@ -1081,10 +1100,11 @@ impl Arrange {
                 });
                 Outcome::view()
             }
-            Drag::Scrub => Outcome {
-                locate: Some(self.view.x_to_tick(p.x).max(TickTime(0))),
-                ..Default::default()
-            },
+            Drag::Range { from, before } => {
+                let to = self.ruler_tick(doc.project(), p);
+                self.drag = Some(Drag::Range { from, before });
+                self.select_time_range(from, to)
+            }
             Drag::Loop { from } => {
                 let to = self.snap.apply(
                     self.view.x_to_tick(p.x).max(TickTime(0)),
@@ -1107,6 +1127,15 @@ impl Arrange {
         let drag = self.drag.take();
         match drag {
             Some(Drag::Pending { hit, start }) => match hit {
+                // A click on the ruler moves the playhead there and ends
+                // the time range.
+                Hit::Ruler(t) => {
+                    self.range = None;
+                    Outcome {
+                        locate: Some(t),
+                        ..Outcome::view()
+                    }
+                }
                 // A click (no drag) on a clip selects only it.
                 Hit::Clip { clip, .. } if !start.shift && !start.ctrl => {
                     self.selection = BTreeSet::from([clip]);
@@ -1125,10 +1154,17 @@ impl Arrange {
                 Outcome::view()
             }
             Some(Drag::Rubber { .. }) => Outcome::view(),
-            Some(Drag::Scrub) => Outcome {
-                locate: Some(self.view.x_to_tick(p.x).max(TickTime(0))),
-                ..Default::default()
-            },
+            // A new range starts playback from its start. A drag that
+            // came back to where it began is a click after all.
+            Some(Drag::Range { from, before }) => {
+                if self.range.is_none() {
+                    self.selection = before.0;
+                }
+                Outcome {
+                    locate: Some(self.range.map_or(from, |(from, _)| from)),
+                    ..Outcome::view()
+                }
+            }
             Some(Drag::Loop { .. }) => Outcome::view(),
             None => Outcome::default(),
         }
@@ -1145,6 +1181,10 @@ impl Arrange {
                 let o = step.cancel(doc);
                 self.select_dragged(doc.project(), &edit);
                 o
+            }
+            Some(Drag::Range { before, .. }) => {
+                (self.selection, self.range) = before;
+                Outcome::view()
             }
             Some(_) => Outcome::view(),
             None => Outcome::default(),
@@ -1290,6 +1330,10 @@ impl Arrange {
                     }),
                 }
             }),
+            Hit::Ruler(_) => Some(Drag::Range {
+                from: self.ruler_tick(project, start),
+                before: (self.selection.clone(), self.range),
+            }),
             Hit::Lane { .. } | Hit::Empty(_) => {
                 let base = if start.shift || start.ctrl {
                     self.selection.clone()
@@ -1304,7 +1348,7 @@ impl Arrange {
                     base,
                 })
             }
-            Hit::Ruler(_) | Hit::Automation { .. } => None,
+            Hit::Automation { .. } => None,
         };
     }
 
@@ -1642,11 +1686,14 @@ impl Arrange {
             .flat_map(|t| t.clips.iter().map(|c| c.id))
             .collect();
         // Clips and points aren't selected together: Delete takes the
-        // points first, and would leave every clip.
+        // points first, and would leave every clip. Nor is a time range.
         self.lanes.clear_selection();
+        self.range = None;
         Outcome::view()
     }
 
+    /// Deletes the selected automation points, or else the selected
+    /// clips.
     pub fn delete_selection(&mut self, doc: &mut Document) -> Outcome {
         self.end_drag(doc);
         if self.lanes.points_selected(doc.project()) {
@@ -1682,37 +1729,11 @@ impl Arrange {
         let mut items: Vec<Box<dyn Command>> = Vec::new();
         let mut right_ids = Vec::new();
         for (track, c) in &targets {
-            let left_len = at.0 - c.start.0;
-            let mut right = (**c).clone();
-            right.id = ClipId::new();
-            right.start = at;
-            right.length = TickTime(c.length.0 - left_len);
-            let shift = env.ticks_to_samples(at).0 - env.ticks_to_samples(c.start).0;
-            let rate = self.file_rate(env, &c.source);
-            right.offset = SampleTime(c.offset.0 + env.engine_to_file(shift, rate));
             // The fade-in stays with the left half and the fade-out goes
-            // with the right one, cut short if the split is inside it (the
-            // cut-off part is lost, as in most DAWs).
-            let (fi, fo) =
-                daw_model::fit_fades(c.fade_in.length.0, c.fade_out.length.0, c.length.0);
-            right.fade_in = Fade::default();
-            right.fade_out.length = TickTime(fo.min(right.length.0));
-            if fi.min(left_len) != c.fade_in.length.0 {
-                items.push(Box::new(SetClip::new(
-                    c.id,
-                    ClipField::FadeIn(Fade::new(TickTime(fi.min(left_len)), c.fade_in.shape)),
-                )));
-            }
-            if !c.fade_out.is_none() {
-                items.push(Box::new(SetClip::new(
-                    c.id,
-                    ClipField::FadeOut(Fade::default()),
-                )));
-            }
-            items.push(Box::new(SetClip::new(
-                c.id,
-                ClipField::Length(TickTime(left_len)),
-            )));
+            // with the right one.
+            let rate = self.file_rate(env, &c.source);
+            let right = retime::right_part(c, env, rate, at);
+            items.extend(retime::keep_left(c, at));
             right_ids.push(right.id);
             items.push(Box::new(AddClip::new(*track, right)));
         }

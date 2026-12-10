@@ -16,8 +16,8 @@ use daw_arrange::{Arrange, Env, Outcome};
 use daw_model::{Document, FadeShape};
 
 use crate::clipboard;
-use daw_frontend::clipboard::ClipboardPage;
 use daw_frontend::message::{Context, Message};
+use daw_frontend::page::Page;
 use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
@@ -42,6 +42,8 @@ pub mod qobject {
         #[qml_singleton]
         /// Clips or automation points are selected.
         #[qproperty(bool, has_selection)]
+        /// A stretch of time is selected (drawn in the ruler).
+        #[qproperty(bool, has_time_range)]
         /// There is something to paste. Whether it has a place here
         /// `paste` finds out, and says if not.
         #[qproperty(bool, has_clipboard)]
@@ -69,8 +71,19 @@ pub mod qobject {
         #[qinvokable]
         fn import_audio(self: Pin<&mut Arrangement>, url: &QUrl, index: i32) -> bool;
 
+        /// Deletes what lies in the time range, or else the selection.
         #[qinvokable]
         fn delete_selection(self: Pin<&mut Arrangement>);
+        /// Opens a gap as long as the time range at its start, on every
+        /// track.
+        #[qinvokable]
+        fn insert_time(self: Pin<&mut Arrangement>);
+        /// Takes the time range out of the song, on every track.
+        #[qinvokable]
+        fn delete_time(self: Pin<&mut Arrangement>);
+        /// Makes the looped stretch the time range.
+        #[qinvokable]
+        fn select_loop_range(self: Pin<&mut Arrangement>);
         #[qinvokable]
         fn duplicate_selection(self: Pin<&mut Arrangement>);
         /// Copies the selected automation points, or else the selected
@@ -115,6 +128,7 @@ pub mod qobject {
 #[derive(Default)]
 pub struct ArrangementRust {
     has_selection: bool,
+    has_time_range: bool,
     has_clipboard: bool,
     selected_track: i32,
     /// The view revision the properties were last copied at.
@@ -130,26 +144,30 @@ impl cxx_qt::Initialize for qobject::Arrangement {
 impl qobject::Arrangement {
     fn sync(mut self: Pin<&mut Self>) {
         let seen = self.seen;
-        let Some((revision, has_selection, has_clipboard, selected)) = state::with(|s| {
-            (seen != Some(s.view_revision)).then(|| {
-                let p = s.doc.project();
-                let a = &s.arrange;
-                let selected = a
-                    .selected_track
-                    .and_then(|id| p.track_index(id))
-                    .map_or(-1, |i| i32::try_from(i).unwrap_or(i32::MAX));
-                (
-                    s.view_revision,
-                    a.clips_selected(p) || a.lanes.points_selected(p),
-                    s.holds_clipboard(),
-                    selected,
-                )
+        let Some((revision, has_selection, has_time_range, has_clipboard, selected)) =
+            state::with(|s| {
+                (seen != Some(s.view_revision)).then(|| {
+                    let p = s.doc.project();
+                    let a = &s.arrange;
+                    let selected = a
+                        .selected_track
+                        .and_then(|id| p.track_index(id))
+                        .map_or(-1, |i| i32::try_from(i).unwrap_or(i32::MAX));
+                    (
+                        s.view_revision,
+                        a.clips_selected(p) || a.lanes.points_selected(p),
+                        a.time_range().is_some(),
+                        s.holds_clipboard(),
+                        selected,
+                    )
+                })
             })
-        }) else {
+        else {
             return;
         };
         self.as_mut().rust_mut().seen = Some(revision);
         self.as_mut().set_has_selection(has_selection);
+        self.as_mut().set_has_time_range(has_time_range);
         self.as_mut().set_has_clipboard(has_clipboard);
         self.set_selected_track(selected);
     }
@@ -210,7 +228,21 @@ impl qobject::Arrangement {
     }
 
     fn delete_selection(self: Pin<&mut Self>) {
-        self.command(|a, doc, _| a.delete_selection(doc));
+        self.command(|a, doc, env| a.delete(doc, env));
+    }
+
+    fn insert_time(self: Pin<&mut Self>) {
+        self.command(|a, doc, env| a.insert_time(doc, env));
+    }
+
+    fn delete_time(self: Pin<&mut Self>) {
+        self.command(|a, doc, env| a.delete_time(doc, env));
+    }
+
+    fn select_loop_range(self: Pin<&mut Self>) {
+        self.edit(|s| {
+            s.select_loop_range(Page::Arrange);
+        });
     }
 
     fn duplicate_selection(self: Pin<&mut Self>) {
@@ -218,17 +250,17 @@ impl qobject::Arrangement {
     }
 
     fn copy(self: Pin<&mut Self>) {
-        clipboard::copy(ClipboardPage::Arrange);
+        clipboard::copy(Page::Arrange);
         self.edited();
     }
 
     fn cut(self: Pin<&mut Self>) {
-        clipboard::cut(ClipboardPage::Arrange);
+        clipboard::cut(Page::Arrange);
         self.edited();
     }
 
     fn paste(self: Pin<&mut Self>) {
-        clipboard::paste(ClipboardPage::Arrange);
+        clipboard::paste(Page::Arrange);
         self.edited();
     }
 

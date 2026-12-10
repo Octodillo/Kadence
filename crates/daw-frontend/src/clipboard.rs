@@ -18,17 +18,8 @@ use daw_arrange::clipboard::Cut;
 use daw_model::clipboard::Clipboard;
 
 use crate::message::Message;
+use crate::page::Page;
 use crate::state::AppState;
-
-/// The page a clipboard command is for: each has its own selection and
-/// its own place for what is pasted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClipboardPage {
-    /// Clips, and the automation points of the lanes there.
-    Arrange,
-    /// Notes, and the automation points of the lanes under them.
-    Notes,
-}
 
 /// What Copy and Cut took, with the text of it that the system clipboard
 /// was given.
@@ -42,23 +33,23 @@ impl AppState {
     /// Copies the selection of `page`. Returns the text for the system
     /// clipboard, or `None` with nothing selected, when the clipboard is
     /// left as it is.
-    pub fn copy(&mut self, page: ClipboardPage) -> Option<String> {
+    pub fn copy(&mut self, page: Page) -> Option<String> {
         let project = self.doc.project();
         let copied = match page {
-            ClipboardPage::Arrange => self.arrange.copy(project),
-            ClipboardPage::Notes => self.piano.copy(project),
+            Page::Arrange => self.arrange.copy(project),
+            Page::Notes => self.piano.copy(project),
         };
         self.hold(copied?)
     }
 
     /// Copies the selection of `page` and deletes it, as one undo step.
     /// Returns as [`copy`](Self::copy) does.
-    pub fn cut(&mut self, page: ClipboardPage) -> Option<String> {
+    pub fn cut(&mut self, page: Page) -> Option<String> {
         let mut cut = None;
         self.edit(|s| {
             let (taken, outcome): Cut = match page {
-                ClipboardPage::Arrange => s.arrange.cut(&mut s.doc),
-                ClipboardPage::Notes => s.piano.cut(&mut s.doc),
+                Page::Arrange => s.arrange.cut(&mut s.doc),
+                Page::Notes => s.piano.cut(&mut s.doc),
             };
             s.apply(outcome);
             cut = taken;
@@ -75,15 +66,15 @@ impl AppState {
     /// Pastes the clipboard at the playhead on `page`, and reports why not
     /// if it has no place there. Does nothing with an empty clipboard.
     /// While the song plays the playhead is left to it.
-    pub fn paste(&mut self, page: ClipboardPage) {
+    pub fn paste(&mut self, page: Page) {
         let Some(held) = self.clipboard.clone() else {
             return;
         };
         self.edit(|s| {
             let at = s.playhead();
             let pasted = match page {
-                ClipboardPage::Arrange => s.arrange.paste(&mut s.doc, &held.clipboard, at),
-                ClipboardPage::Notes => s.piano.paste(&mut s.doc, &held.clipboard, at),
+                Page::Arrange => s.arrange.paste(&mut s.doc, &held.clipboard, at),
+                Page::Notes => s.piano.paste(&mut s.doc, &held.clipboard, at),
             };
             match pasted {
                 Ok(mut outcome) => {
@@ -149,9 +140,9 @@ mod tests {
     use daw_model::Clip;
     use daw_model::commands::AddClip;
 
-    use super::ClipboardPage::{Arrange, Notes};
     use crate::engine::StubEngine;
     use crate::message::{Context, Reason};
+    use crate::page::Page::{Arrange, Notes};
     use crate::state::AppState;
 
     /// Two instruments with a note each on beat 2, keys the current one.
