@@ -61,6 +61,11 @@ const QML_FILES: &[&str] = &[
     "qml/PluginSettings.qml",
     "qml/ExportDialog.qml",
     "qml/InstrumentButton.qml",
+    "qml/ArmButton.qml",
+    "qml/MuteButton.qml",
+    "qml/SoloButton.qml",
+    "qml/InstrumentList.qml",
+    "qml/AltClickArea.qml",
     "qml/LazyMenu.qml",
 ];
 

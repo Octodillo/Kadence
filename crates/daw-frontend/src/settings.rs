@@ -192,10 +192,14 @@ pub struct GeneralSettings {
     /// Whether the piano roll names the black keys as flats (B♭) rather
     /// than sharps (A♯).
     pub flat_note_names: bool,
-    /// Whether the Edit page shows the clip's track strip beside the notes.
+    /// Whether the Edit page shows the list of instruments beside the
+    /// notes.
+    pub edit_instruments_shown: bool,
+    /// Whether the Edit page shows the current instrument's track strip
+    /// beside the notes.
     pub edit_strip_shown: bool,
-    /// Whether the Edit page shows the clip's track's automation lanes
-    /// under the notes.
+    /// Whether the Edit page shows the current instrument's automation
+    /// lanes under the notes.
     pub edit_lanes_shown: bool,
     /// Whether stopping puts the playhead back where playback started.
     pub return_on_stop: bool,
@@ -211,6 +215,7 @@ impl Default for GeneralSettings {
             autosave_minutes: 1,
             preview_notes: true,
             flat_note_names: false,
+            edit_instruments_shown: true,
             edit_strip_shown: true,
             edit_lanes_shown: true,
             return_on_stop: true,
@@ -269,6 +274,12 @@ pub fn load_general_settings(store: &dyn SettingsStore) -> GeneralSettings {
             .unwrap_or(defaults.autosave_minutes),
         preview_notes: read_bool(store, GENERAL, "PreviewNotes", defaults.preview_notes),
         flat_note_names: read_bool(store, GENERAL, "FlatNoteNames", defaults.flat_note_names),
+        edit_instruments_shown: read_bool(
+            store,
+            GENERAL,
+            "EditInstrumentsShown",
+            defaults.edit_instruments_shown,
+        ),
         edit_strip_shown: read_bool(store, GENERAL, "EditStripShown", defaults.edit_strip_shown),
         edit_lanes_shown: read_bool(store, GENERAL, "EditLanesShown", defaults.edit_lanes_shown),
         return_on_stop: read_bool(store, GENERAL, "ReturnOnStop", defaults.return_on_stop),
@@ -292,6 +303,11 @@ pub fn save_general_settings(store: &mut dyn SettingsStore, settings: &GeneralSe
         GENERAL,
         "FlatNoteNames",
         &settings.flat_note_names.to_string(),
+    );
+    store.write(
+        GENERAL,
+        "EditInstrumentsShown",
+        &settings.edit_instruments_shown.to_string(),
     );
     store.write(
         GENERAL,
@@ -553,6 +569,7 @@ mod tests {
             autosave_minutes: 0,
             preview_notes: false,
             flat_note_names: true,
+            edit_instruments_shown: false,
             edit_strip_shown: false,
             edit_lanes_shown: false,
             return_on_stop: false,

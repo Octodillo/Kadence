@@ -35,6 +35,11 @@ Kirigami.Page {
     // or zooming); 0 for the timeline's own default.
     readonly property string trackHeightKey: "ArrangeTrackHeight"
 
+    // The Edit page is the one in front: Loop (its key works on every
+    // page) then takes the time range selected there, not the clips
+    // selected here.
+    property bool notesInFront: false
+
     // A project in the welcome list was clicked: open Project.recentProjects[index].
     signal recentActivated(int index)
 
@@ -51,7 +56,7 @@ Kirigami.Page {
         checked: Transport.looping
         shortcut: "Ctrl+L"
         tooltip: i18nc("@info:tooltip", "Loop the selection, or four bars from the playhead. Shift-drag in the ruler to set the loop.")
-        onTriggered: Transport.toggleLoop()
+        onTriggered: Transport.toggleLoop(page.notesInFront)
     }
 
     ProjectMessageText {

@@ -819,10 +819,7 @@ impl Command for SetClip {
 // ---------------------------------------------------------------------------
 // Notes
 
-/// Adds notes to their home. Edits of only those notes that follow in the
-/// same gesture (drawing a note and dragging it to length) merge into it,
-/// so undo takes the notes away in one step and redo brings them back as
-/// they ended up.
+/// Adds notes to their home.
 #[derive(Debug)]
 pub struct AddNotes {
     pub home: NoteHome,
@@ -857,21 +854,13 @@ impl Command for AddNotes {
         if let Some(missing) = ids.iter().find(|id| !present.contains(id)) {
             return Err(ModelError::NoteNotFound(*missing));
         }
-        // Taken as they are now, which is how redo adds them again: merged
-        // edits changed them since they were added.
+        // Taken as they are now, which is how redo adds them again.
         let (mine, others) = mem::take(stored)
             .into_iter()
             .partition(|n| ids.contains(&n.id));
         *stored = others;
         self.notes = mine;
         Ok(ChangeSet::one(self.home.change()))
-    }
-
-    fn merge(&mut self, next: &dyn Command) -> bool {
-        next.downcast_ref::<EditNotes>().is_some_and(|edit| {
-            let mine: HashSet<NoteUid> = self.notes.iter().map(|n| n.id).collect();
-            edit.home == self.home && edit.notes.iter().all(|n| mine.contains(&n.id))
-        })
     }
 }
 
@@ -927,8 +916,7 @@ impl Command for RemoveNotes {
 }
 
 /// Replaces notes (matched by ID) with edited versions: moves, resizes,
-/// velocity and pitch changes. Consecutive edits of the same set of notes
-/// merge.
+/// velocity and pitch changes.
 #[derive(Debug)]
 pub struct EditNotes {
     pub home: NoteHome,
@@ -982,16 +970,6 @@ impl Command for EditNotes {
 
     fn revert(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         self.swap(project)
-    }
-
-    fn merge(&mut self, next: &dyn Command) -> bool {
-        next.downcast_ref::<Self>().is_some_and(|n| {
-            if n.home != self.home || n.notes.len() != self.notes.len() {
-                return false;
-            }
-            let mine: HashSet<NoteUid> = self.notes.iter().map(|x| x.id).collect();
-            n.notes.iter().all(|x| mine.contains(&x.id))
-        })
     }
 }
 

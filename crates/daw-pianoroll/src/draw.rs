@@ -1,13 +1,22 @@
 //! The piano roll's display list.
 
-use daw_arrange::scene::Align;
-use daw_arrange::{Env, Prim, Rect, Scene, TimeGrid};
-use daw_midi::grid::Meter;
-use daw_model::Project;
+use std::collections::HashMap;
 
+use daw_arrange::scene::{Align, Rgba};
+use daw_arrange::{Env, Prim, Rect, Scene, TimeGrid, track_colors};
+use daw_midi::NoteData;
+use daw_midi::grid::Meter;
+use daw_model::{NoteUid, Project, TrackId};
+
+use crate::layer::Layer;
 use crate::{PianoRoll, is_black, note_name};
 
 const NOTE_RADIUS: f64 = 2.0;
+/// How much of its colour a faded instrument's note keeps.
+const FADED_STRENGTH: f64 = 0.3;
+/// How far a note under another instrument's note sticks out above and
+/// below it, in pixels.
+const STACKED_GROWTH: f64 = 2.0;
 
 pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let pal = pr.palette;
@@ -17,7 +26,8 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let n = pr.notes_rect();
     let vel = pr.velocity_rect();
     let line = pal.background.mix(pal.text, 0.15);
-    let layers = pr.layers(project);
+    // Only the notes that can be in view: the rest are not visited.
+    let layers = pr.in_view(pr.layers(project));
     let current = pr.current_of(&layers);
     let v = pr.grid_view();
     let meter = pr.meter(project);
@@ -39,27 +49,71 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let timeline = pr.timeline(&meter);
     timeline.grid_lines(&mut s, n.y, vel.bottom());
 
-    // Notes, layer over layer, selected ones in the highlight colour and
-    // muted ones greyed. Velocity sets opacity.
-    let shown = pr.view.visible(n.w);
-    for l in &layers {
-        for note in l.starting_before(shown.end) {
+    // The selected stretch of time, behind the notes and the stems.
+    let range = pr.time_range().map(|(from, to)| {
+        let (x0, x1) = (pr.view.tick_to_x(from), pr.view.tick_to_x(to));
+        (n.x + x0.max(0.0), n.x + x1.min(n.w))
+    });
+    let range = range.filter(|(x0, x1)| x1 > x0);
+    if let Some((x0, x1)) = range {
+        let stretch = Rect::new(x0, n.y, x1 - x0, vel.bottom() - n.y);
+        s.push(Prim::PopClip);
+        s.rect(stretch, pal.highlight.with_alpha(0.12));
+        s.push(Prim::PushClip(n));
+    }
+
+    // Notes, layer over layer in their tracks' colours.
+    let colors: HashMap<TrackId, Rgba> = track_colors(project).map(|(t, c)| (t.id, c)).collect();
+    let color = |l: &Layer| colors.get(&l.track).copied().unwrap_or(pal.highlight);
+    // A layer's notes in view, with their rectangles.
+    let in_view = |l: &Layer| -> Vec<(NoteUid, NoteData, Rect)> {
+        let notes = l.notes.iter();
+        let placed = notes.filter_map(|note| {
             let d = l.in_song(note);
-            if !rows.contains(&d.key) {
-                continue;
-            }
-            let mut r = v.note_rect(&d);
-            r.x += n.x;
-            r.y += n.y;
-            if r.x + r.w < n.x || r.x > n.right() {
-                continue;
-            }
-            let r = Rect::new(r.x, r.y + 0.5, r.w.max(2.0), r.h - 1.0);
-            let selected = pr.selection.contains(&note.id);
+            let r = v.note_rect(&d);
+            let r = Rect::new(r.x + n.x, r.y + n.y + 0.5, r.w.max(2.0), r.h - 1.0);
+            let visible = rows.contains(&d.key) && r.right() >= n.x && r.x <= n.right();
+            visible.then_some((note.id, d, r))
+        });
+        placed.collect()
+    };
+    // Faded instruments are scenery: faint, flat and behind the rest.
+    for l in &pr.in_view(pr.scenery(project)) {
+        let fill = pal.background.mix(color(l), FADED_STRENGTH);
+        for (_, _, r) in in_view(l) {
+            s.rect(r, fill);
+        }
+    }
+    // Shown ones: selected notes in the highlight colour, muted ones
+    // greyed, velocity as opacity. A note under another instrument's note
+    // on the same key is drawn taller, so its outline stays in sight.
+    let visible: Vec<_> = layers.iter().map(in_view).collect();
+    let mut above: HashMap<u8, Vec<(i64, i64)>> = HashMap::new();
+    let mut hidden_under: Vec<Vec<bool>> = vec![Vec::new(); layers.len()];
+    for (i, notes) in visible.iter().enumerate().rev() {
+        let covered = |d: &NoteData| {
+            let over = above.get(&d.key).into_iter().flatten();
+            over.into_iter()
+                .any(|&(start, end)| start < d.end().0 && d.start.0 < end)
+        };
+        hidden_under[i] = notes.iter().map(|(_, d, _)| covered(d)).collect();
+        for (_, d, _) in notes {
+            above.entry(d.key).or_default().push((d.start.0, d.end().0));
+        }
+    }
+    for ((l, notes), under) in layers.iter().zip(&visible).zip(&hidden_under) {
+        let own = color(l);
+        for ((id, d, r), under) in notes.iter().zip(under) {
+            let r = if *under {
+                Rect::new(r.x, r.y - STACKED_GROWTH, r.w, r.h + 2.0 * STACKED_GROWTH)
+            } else {
+                *r
+            };
+            let selected = pr.selection.contains(id);
             let base = match (selected, d.muted) {
                 (true, _) => pal.highlight,
                 (false, true) => pal.disabled_text,
-                (false, false) => pal.highlight.mix(pal.text, 0.35),
+                (false, false) => own,
             };
             let strength = if d.muted { 0.25 } else { 1.0 };
             let fill = pal
@@ -128,21 +182,22 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     if !layers.is_empty() {
         let (top, lane) = pr.velocity_lane();
         s.push(Prim::PushClip(vel));
-        for (l, note) in layers
-            .iter()
-            .flat_map(|l| l.starting_before(shown.end).iter().map(move |n| (l, n)))
-        {
-            let d = l.in_song(note);
+        // Stems of the shown instruments, in their colours.
+        let stems = layers.iter().flat_map(|l| {
+            let own = color(l);
+            let notes = l.notes.iter();
+            notes.map(move |note| (own, note.id, l.in_song(note)))
+        });
+        for (own, id, d) in stems {
             let x = n.x + v.note_rect(&d).x;
             if x < n.x - 4.0 || x > n.right() + 4.0 {
                 continue;
             }
             let top = top + lane.velocity_to_y(d.velocity);
-            let selected = pr.selection.contains(&note.id);
-            let c = match (selected, d.muted) {
+            let c = match (pr.selection.contains(&id), d.muted) {
                 (true, _) => pal.highlight,
                 (false, true) => pal.disabled_text.with_alpha(0.55),
-                (false, false) => pal.text.with_alpha(0.55),
+                (false, false) => own.mix(pal.text, 0.2).with_alpha(0.8),
             };
             s.vline(x + 0.5, top, vel.bottom(), c, 2.0);
             s.rect(Rect::new(x - 2.0, top - 2.0, 5.0, 5.0), c);
@@ -213,6 +268,12 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     s.rect(Rect::new(0.0, 0.0, w, rh), pal.alternate_background);
     s.hline(rh - 0.5, 0.0, w, line, 1.0);
     s.push(Prim::PushClip(Rect::new(n.x, 0.0, n.w, rh)));
+    if let Some((x0, x1)) = range {
+        s.rect(
+            Rect::new(x0, 0.0, x1 - x0, rh),
+            pal.highlight.with_alpha(0.35),
+        );
+    }
     timeline.ruler_labels(&mut s, rh);
     s.push(Prim::PopClip);
 

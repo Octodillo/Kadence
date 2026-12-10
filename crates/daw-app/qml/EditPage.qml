@@ -6,10 +6,11 @@ import org.kde.kirigami as Kirigami
 
 import io.github.octodillo.daw
 
-// The Edit page: the piano roll with one instrument's notes along the whole
-// song. The instrument is the selected track's, chosen in the header here
-// or by double-clicking its row in the arrange view. All editing goes
-// through PianoRoll.
+// The Edit page: the piano roll with the notes of every instrument along
+// the whole song, and the list of the instruments at its left, which says
+// how each one's notes show and which instrument is the current one: the
+// selected track's, which takes new notes. All editing goes through
+// PianoRoll.
 Kirigami.Page {
     id: page
 
@@ -44,6 +45,7 @@ Kirigami.Page {
         minimumUnits: 4
         maximumUnits: 60
     }
+    readonly property bool instrumentsShown: AppSettings.editInstrumentsShown
     readonly property bool stripShown: AppSettings.editStripShown
     readonly property bool lanesShown: AppSettings.editLanesShown
     readonly property alias roll: roll
@@ -51,38 +53,21 @@ Kirigami.Page {
     // transpose, and a combo box the letters (see KeyFocus).
     readonly property KeyFocus keys: applicationWindow().keyFocus
     readonly property bool arrowKeysFree: !keys.arrows
-    // The instrument tracks, as { row, name } with the row in Tracks.
-    property var instruments: []
+    // The rows in Tracks of the instrument tracks.
+    function instrumentRows(): list<int> {
+        const found = [];
+        for (let row = 0; row < Tracks.count; row++) {
+            if (Tracks.get(row).kind === Tracks.InstrumentTrack) {
+                found.push(row);
+            }
+        }
+        return found;
+    }
+    readonly property alias instrumentList: instrumentList
     readonly property alias trackStrip: trackStrip
 
     title: roll.hasInstrument ? i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName)
                               : i18nc("@title", "Edit")
-    titleDelegate: Row {
-        spacing: Kirigami.Units.largeSpacing
-
-        Kirigami.Heading {
-            anchors.verticalCenter: parent.verticalCenter
-            level: 1
-            text: i18nc("@title", "Edit")
-            textFormat: Text.PlainText
-        }
-        QQC2.ComboBox {
-            anchors.verticalCenter: parent.verticalCenter
-            visible: roll.hasInstrument
-            model: page.instruments
-            textRole: "name"
-            currentIndex: page.instruments.findIndex(i => i.row === roll.trackIndex)
-            // The roll shows the selected track's notes.
-            onActivated: (index) => {
-                Arrangement.selectTrack(page.instruments[index].row);
-                pointer.forceActiveFocus();
-            }
-            Accessible.name: i18nc("@label:listbox", "Instrument")
-            QQC2.ToolTip.text: i18nc("@info:tooltip", "The instrument whose notes show")
-            QQC2.ToolTip.visible: hovered && !popup.visible
-            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-        }
-    }
     padding: 0
 
     Kirigami.Theme.colorSet: Kirigami.Theme.View
@@ -220,6 +205,13 @@ Kirigami.Page {
             onTriggered: roll.selectAll()
         },
         Kirigami.Action {
+            text: i18nc("@action:inmenu select the looped stretch of time and its notes", "Select Loop Range")
+            shortcut: "Ctrl+Shift+L"
+            enabled: page.visible && roll.hasInstrument && Transport.looping
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: roll.selectLoopRange()
+        },
+        Kirigami.Action {
             separator: true
             displayHint: Kirigami.DisplayHint.AlwaysHide
         },
@@ -238,6 +230,19 @@ Kirigami.Page {
             enabled: page.visible
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: roll.zoom(1 / 1.5)
+        },
+        Kirigami.Action {
+            text: i18nc("@action:button show the list of instrument tracks beside the notes", "Instruments")
+            icon.name: "view-list-details"
+            checkable: true
+            checked: page.instrumentsShown
+            enabled: page.visible
+            tooltip: i18nc("@info:tooltip", "Show the list of instruments beside the notes")
+            onToggled: {
+                AppSettings.chooseEditInstrumentsShown(checked);
+                // Toggling replaced the binding; follow the setting again.
+                checked = Qt.binding(() => page.instrumentsShown);
+            }
         },
         Kirigami.Action {
             text: i18nc("@action:button", "Track Strip")
@@ -322,7 +327,9 @@ Kirigami.Page {
         page.editActions[22],
         page.editActions[23],
         page.editActions[24],
-        page.editActions[25]
+        page.editActions[25],
+        page.editActions[26],
+        page.editActions[27]
     ]
 
     // The strip's row follows the project, so while the strip is on
@@ -332,22 +339,10 @@ Kirigami.Page {
         if (page.visible && page.stripShown) {
             Mixer.sync();
         }
-        roll.refresh();
-        page.listInstruments();
-    }
-    function listInstruments(): void {
+        // The list's rows are the Tracks model's.
         Tracks.sync();
-        const found = [];
-        for (let row = 0; row < Tracks.count; row++) {
-            const track = Tracks.get(row);
-            if (track.kind === Tracks.InstrumentTrack) {
-                found.push({ row: row, name: track.name });
-            }
-        }
-        // The same list again would only reset the chooser.
-        if (JSON.stringify(found) !== JSON.stringify(page.instruments)) {
-            page.instruments = found;
-        }
+        roll.refresh();
+        instrumentList.revision++;
     }
     onStripShownChanged: page.refresh()
     Connections {
@@ -377,9 +372,31 @@ Kirigami.Page {
         boxSize: page.stripBoxHeight
     }
 
-    Item {
+    InstrumentList {
+        id: instrumentList
         anchors {
             left: parent.left
+            top: parent.top
+            bottom: parent.bottom
+        }
+        width: Kirigami.Units.gridUnit * 13
+        visible: page.instrumentsShown && roll.hasInstrument
+        roll: roll
+        onUsed: pointer.forceActiveFocus()
+    }
+    Kirigami.Separator {
+        id: listEdge
+        anchors {
+            left: instrumentList.visible ? instrumentList.right : parent.left
+            top: parent.top
+            bottom: parent.bottom
+        }
+        visible: instrumentList.visible
+    }
+
+    Item {
+        anchors {
+            left: listEdge.visible ? listEdge.right : parent.left
             top: parent.top
             right: trackStrip.left
             bottom: parent.bottom
@@ -419,7 +436,7 @@ Kirigami.Page {
             onHighlightColorChanged: refresh()
             Component.onCompleted: refresh()
 
-            onContextMenuRequested: (x, y) => noteMenu.popup(roll, x, y)
+            onContextMenuRequested: (x, y) => noteMenu.openAt(x, y, roll.fadedRowAt(x, y))
             onLaneMenuRequested: (x, y, onPoint) => {
                 pointMenu.shape = onPoint ? roll.pointShape() : -1;
                 pointMenu.popup(roll, x, y);
@@ -454,7 +471,7 @@ Kirigami.Page {
                     pointMenu.shape = roll.pointShape();
                     pointMenu.popup(roll, at.x, at.y);
                 } else {
-                    noteMenu.popup(roll, at.x, at.y);
+                    noteMenu.openAt(at.x, at.y, -1);
                 }
             }
 
@@ -588,6 +605,29 @@ Kirigami.Page {
 
     QQC2.Menu {
         id: noteMenu
+        // The row in Tracks of the faded instrument whose note the menu
+        // was opened on, or -1. The pointer goes through a faded note, so
+        // the menu says whose it is and offers to show them.
+        property int fadedRow: -1
+
+        function openAt(x: real, y: real, fadedRow: int): void {
+            noteMenu.fadedRow = fadedRow;
+            noteMenu.popup(roll, x, y);
+        }
+
+        QQC2.MenuItem {
+            visible: noteMenu.fadedRow >= 0
+            height: visible ? implicitHeight : 0
+            text: visible
+                ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(noteMenu.fadedRow).name)
+                : ""
+            icon.name: "view-visible"
+            onTriggered: instrumentList.setView(noteMenu.fadedRow, InstrumentList.Shown)
+        }
+        QQC2.MenuSeparator {
+            visible: noteMenu.fadedRow >= 0
+            height: visible ? implicitHeight : 0
+        }
         QQC2.MenuItem { action: page.editActions[0] }
         QQC2.MenuItem { action: page.editActions[4] }
         QQC2.MenuItem { action: page.editActions[5] }

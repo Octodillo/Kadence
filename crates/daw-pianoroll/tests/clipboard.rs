@@ -214,7 +214,7 @@ fn notes_need_an_instrument_and_a_place_in_the_song() {
     let clips = Clipboard::clips([(0, clip)]).unwrap();
     assert_eq!(r.paste(&clips, 2 * Q), Err(PasteRefusal::NotForThisView));
 
-    r.pr.instrument = None;
+    r.pr = PianoRoll::new();
     assert_eq!(r.paste(&clipboard, 2 * Q), Err(PasteRefusal::NoInstrument));
     assert_eq!(r.pr.copy(r.doc.project()), None);
 

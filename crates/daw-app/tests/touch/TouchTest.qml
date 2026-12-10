@@ -184,6 +184,12 @@ Item {
             act: () => {
                 check(TestHelper.loadDemoProject(), "load the demo project");
                 window.pageActions[2].trigger();
+                // In a window this small the notes need the width: the
+                // list of instruments is put away, as on a small screen.
+                const edit = window.pageStack.currentItem;
+                if (edit.instrumentsShown) {
+                    edit.editActions[23].trigger();
+                }
                 check(TestHelper.openFirstNotes(), "show the demo's notes");
             }
         },

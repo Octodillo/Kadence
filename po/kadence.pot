@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-10 15:06+0000\n"
+"POT-Creation-Date: 2026-12-10 16:03+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -21,6 +21,16 @@ msgstr ""
 #: crates/daw-app/qml/AddEffectMenu.qml crates/daw-app/qml/InstrumentButton.qml
 msgctxt "@action:inmenu"
 msgid "Browse Plugins…"
+msgstr ""
+
+#: crates/daw-app/qml/ArmButton.qml
+msgctxt "@action:button arm track for recording"
+msgid "Arm"
+msgstr ""
+
+#: crates/daw-app/qml/ArmButton.qml
+msgctxt "@info:tooltip"
+msgid "Arm for recording. An armed instrument track plays what you play live."
 msgstr ""
 
 #: crates/daw-app/qml/ArrangePage.qml crates/daw-app/qml/SelfTest.qml
@@ -480,7 +490,7 @@ msgctxt "@action:button short for Mute"
 msgid "M"
 msgstr ""
 
-#: crates/daw-app/qml/ChannelStrip.qml crates/daw-app/qml/TrackHeader.qml
+#: crates/daw-app/qml/ChannelStrip.qml crates/daw-app/qml/MuteButton.qml
 msgctxt "@action:button"
 msgid "Mute"
 msgstr ""
@@ -495,7 +505,7 @@ msgctxt "@action:button short for Solo"
 msgid "S"
 msgstr ""
 
-#: crates/daw-app/qml/ChannelStrip.qml crates/daw-app/qml/TrackHeader.qml
+#: crates/daw-app/qml/ChannelStrip.qml crates/daw-app/qml/SoloButton.qml
 msgctxt "@action:button"
 msgid "Solo"
 msgstr ""
@@ -1670,16 +1680,6 @@ msgid "Edit"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
-msgctxt "@label:listbox"
-msgid "Instrument"
-msgstr ""
-
-#: crates/daw-app/qml/EditPage.qml
-msgctxt "@info:tooltip"
-msgid "The instrument whose notes show"
-msgstr ""
-
-#: crates/daw-app/qml/EditPage.qml
 msgctxt "@action:button"
 msgid "Quantize"
 msgstr ""
@@ -1755,6 +1755,21 @@ msgid "Mute Notes"
 msgstr ""
 
 #: crates/daw-app/qml/EditPage.qml
+msgctxt "@action:inmenu select the looped stretch of time and its notes"
+msgid "Select Loop Range"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
+msgctxt "@action:button show the list of instrument tracks beside the notes"
+msgid "Instruments"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
+msgctxt "@info:tooltip"
+msgid "Show the list of instruments beside the notes"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
 msgctxt "@action:button"
 msgid "Track Strip"
 msgstr ""
@@ -1813,6 +1828,12 @@ msgstr ""
 #: crates/daw-app/qml/EditPage.qml
 msgctxt "@action:button"
 msgid "Add Instrument Track"
+msgstr ""
+
+#: crates/daw-app/qml/EditPage.qml
+msgctxt ""
+"@action:inmenu %1 is the name of an instrument track whose notes are faded"
+msgid "Show Notes of %1"
 msgstr ""
 
 #: crates/daw-app/qml/EngineErrorText.qml
@@ -2150,6 +2171,88 @@ msgstr ""
 #: crates/daw-app/qml/InstrumentButton.qml
 msgctxt "@action:inmenu"
 msgid "Show Instrument Settings"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info how an instrument's notes show in the editor"
+msgid "faded"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info how an instrument's notes show in the editor"
+msgid "hidden"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info how an instrument's notes show in the editor"
+msgid "shown"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@title:group the list of instrument tracks"
+msgid "Instruments"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info:accessible"
+msgid "Instruments"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info:accessible %1 is a track name, %2 is shown, faded or hidden"
+msgid "%1, %2, current instrument"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info:accessible %1 is a track name, %2 is shown, faded or hidden"
+msgid "%1, %2"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:button fade an instrument's notes into the background"
+msgid "Fade Notes"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:button show an instrument's notes again"
+msgid "Show Notes"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info:tooltip"
+msgid "The current instrument always shows"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@info:tooltip %1 is the button's action, Fade Notes or Show Notes"
+msgid "%1 (Alt+click: show only this instrument)"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt ""
+"@info:status %1 is the name of the instrument track whose note is under the "
+"pointer"
+msgid "Note of %1"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:inmenu how an instrument's notes show"
+msgid "Show Notes"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:inmenu how an instrument's notes show"
+msgid "Fade Notes"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:inmenu how an instrument's notes show"
+msgid "Hide Notes"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:inmenu fade the notes of every other instrument"
+msgid "Show Only This"
 msgstr ""
 
 #: crates/daw-app/qml/LevelMeter.qml
@@ -3419,16 +3522,6 @@ msgstr ""
 #: crates/daw-app/qml/TrackHeader.qml
 msgctxt "@info:accessible"
 msgid "Drag to move the track"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@action:button arm track for recording"
-msgid "Arm"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@info:tooltip"
-msgid "Arm for recording. An armed instrument track plays what you play live."
 msgstr ""
 
 #: crates/daw-app/qml/TrackHeader.qml

@@ -6,18 +6,18 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use daw_arrange::{Button, Cursor, Env, Outcome, Pointer, Rect};
+use daw_arrange::{Button, Cursor, DragStep, Env, Outcome, Pointer, Reach, Rect};
 use daw_core::time::TickTime;
 use daw_midi::EditNote;
 use daw_midi::edit::Snap as NoteSnap;
 use daw_midi::model as glue;
 use daw_midi::player::Preview;
 use daw_model::commands::AddNotes;
-use daw_model::{Document, Note, NoteUid, Project};
+use daw_model::{Command, Document, Note, NoteHome, NoteUid, Project, TrackId};
 
-use crate::layer::{self, Placed};
+use crate::layer::{self, Layer, Placed};
 use crate::view::{Drag, DragKind, NotePart, PianoRollView};
-use crate::{Area, PianoRoll, outcome_view};
+use crate::{Area, PianoRoll, commands, outcome_view};
 
 /// How close to a stem a velocity press must be: a target as wide as a
 /// fingertip, for touch screens too.
@@ -31,14 +31,16 @@ pub(crate) enum Gesture {
         area: Area,
         hit: Option<(NoteUid, NotePart)>,
     },
-    /// Still holding the double-click that added note `id`.
-    Drawn { id: NoteUid },
-    /// Moving or resizing the selection by `grabbed`.
-    Notes {
-        drag: Drag,
-        ids: Vec<NoteUid>,
-        grabbed: NoteUid,
+    /// Still holding the double-click that added `note` to `home`, as the
+    /// undo step `step`.
+    Drawn {
+        home: NoteHome,
+        note: Note,
+        step: DragStep,
     },
+    /// Moving or resizing notes, and the undo step that holds the edit so
+    /// far.
+    Notes { drag: NoteDrag, step: DragStep },
     /// Holding the pointer down on the keyboard strip.
     Keys,
     /// Rubber-band selection.
@@ -49,14 +51,44 @@ pub(crate) enum Gesture {
         y1: f64,
         base: BTreeSet<NoteUid>,
     },
-    /// Drawing velocities; `ids` are the notes it may change. `grabbed` is
-    /// the note whose stem was pressed: it follows the pointer up and down
-    /// until the pointer moves sideways away from it.
+    /// Drawing velocities; `ids` are the notes it may change and `drawn`
+    /// the velocities it has given so far. `grabbed` is the note whose
+    /// stem was pressed: it follows the pointer up and down until the
+    /// pointer moves sideways away from it.
     Velocity {
         last: (f64, f64),
         ids: HashSet<NoteUid>,
         grabbed: Option<NoteUid>,
+        drawn: HashMap<NoteUid, f64>,
+        step: DragStep,
     },
+    /// Dragging out a time range in the ruler from the song position
+    /// `from`; `before` is the selection and the range to go back to.
+    Range {
+        from: TickTime,
+        before: (BTreeSet<NoteUid>, Option<(TickTime, TickTime)>),
+    },
+    /// Moving the time range and its notes: where the pointer took hold,
+    /// the range and each note's song position then.
+    RangeMove {
+        grab: TickTime,
+        range: (TickTime, TickTime),
+        starts: HashMap<NoteUid, TickTime>,
+        step: DragStep,
+    },
+}
+
+/// What a drag of notes needs to know of its press. Every pointer move
+/// works the edit out from this again (see [`DragStep`]).
+#[derive(Clone, Debug)]
+pub(crate) struct NoteDrag {
+    drag: Drag,
+    /// The notes that move, in the order `drag` holds them.
+    ids: Vec<NoteUid>,
+    grabbed: NoteUid,
+    /// The note the gesture itself added, and where: the drag's undo step
+    /// then holds the adding too, so taken back, the note is gone.
+    drawn: Option<(NoteHome, Note)>,
 }
 
 impl PianoRoll {
@@ -89,13 +121,50 @@ impl PianoRoll {
 
     /// The topmost note under a point, and which part of it.
     fn note_under(&self, project: &Project, x: f64, y: f64) -> Option<(NoteUid, NotePart)> {
+        let layers = self.in_view(self.layers(project));
+        let (hit, _) = self.note_in(&layers, x, y, self.reach)?;
+        Some(hit)
+    }
+
+    /// The topmost note of `layers` under a point with its part, and the
+    /// instrument it belongs to.
+    fn note_in(
+        &self,
+        layers: &[Layer],
+        x: f64,
+        y: f64,
+        reach: Reach,
+    ) -> Option<((NoteUid, NotePart), TrackId)> {
         let v = self.grid_view();
         let (lx, ly) = self.local(x, y);
-        let layers = self.layers(project);
         layers.iter().rev().find_map(|l| {
-            let hit = v.hit_test(l.song_notes(), lx, ly, self.reach)?;
-            Some((l.notes[hit.index].id, hit.part))
+            let hit = v.hit_test(l.song_notes(), lx, ly, reach)?;
+            Some(((l.notes[hit.index].id, hit.part), l.track))
         })
+    }
+
+    /// The instrument of the note under a point on the note grid: a shown
+    /// one's before a faded one's behind it. For the status line, which
+    /// names it so that instruments are not told apart by colour alone.
+    pub fn instrument_at(&self, project: &Project, x: f64, y: f64) -> Option<TrackId> {
+        if self.area(x, y) != Area::Notes {
+            return None;
+        }
+        let shown = self.in_view(self.layers(project));
+        let hit = self.note_in(&shown, x, y, self.reach.exact());
+        hit.map(|(_, track)| track)
+            .or_else(|| self.faded_at(project, x, y))
+    }
+
+    /// The faded instrument whose note is under a point, where no shown
+    /// note is: the one that "Show" in the context menu is about.
+    pub fn faded_at(&self, project: &Project, x: f64, y: f64) -> Option<TrackId> {
+        if self.area(x, y) != Area::Notes || self.note_under(project, x, y).is_some() {
+            return None;
+        }
+        let faded = self.in_view(self.scenery(project));
+        let hit = self.note_in(&faded, x, y, self.reach.exact());
+        hit.map(|(_, track)| track)
     }
 
     /// What a press at a point takes hold of: the note under it or, where
@@ -108,7 +177,7 @@ impl PianoRoll {
         under.or_else(|| {
             let v = self.grid_view();
             let (lx, ly) = self.local(x, y);
-            let layers = self.layers(project);
+            let layers = self.in_view(self.layers(project));
             let ends = layers.iter().rev().filter_map(|l| {
                 let (hit, distance) = v.end_near(l.song_notes(), lx, ly, self.reach)?;
                 Some(((l.notes[hit.index].id, hit.part), distance))
@@ -134,7 +203,7 @@ impl PianoRoll {
         }
     }
 
-    pub fn press(&mut self, doc: &mut Document, env: &Env, p: Pointer) -> Outcome {
+    pub fn press(&mut self, doc: &mut Document, _env: &Env, p: Pointer) -> Outcome {
         doc.seal();
         self.gesture = None;
         self.audition = None;
@@ -155,6 +224,7 @@ impl PianoRoll {
                     && !self.selection.contains(&id)
                 {
                     self.selection = BTreeSet::from([id]);
+                    self.clear_time_range();
                 }
                 self.menu_requested = true;
             }
@@ -164,16 +234,15 @@ impl PianoRoll {
             return Outcome::default();
         }
         match area {
+            // A click moves the playhead, when the button comes up; a drag
+            // selects a stretch of time or moves the selected one.
             Area::Ruler => {
-                let t = self.view.x_to_tick(p.x - self.keyboard_width);
-                let t = match self.grid() {
-                    Some(g) if !p.alt => g.snap(t, &self.meter(project)),
-                    _ => t,
-                };
-                Outcome {
-                    locate: Some(TickTime(t.0.max(0))),
-                    ..outcome_view()
-                }
+                self.gesture = Some(Gesture::Pending {
+                    press: p,
+                    area,
+                    hit: None,
+                });
+                Outcome::default()
             }
             Area::Keyboard => {
                 let layers = self.layers(project);
@@ -195,6 +264,7 @@ impl PianoRoll {
                     }
                     self.selection.extend(row);
                 }
+                self.clear_time_range();
                 self.audition = Some(self.audition_key(key));
                 self.gesture = Some(Gesture::Keys);
                 outcome_view()
@@ -217,6 +287,7 @@ impl PianoRoll {
                     None if !p.shift && !p.ctrl => self.selection.clear(),
                     None => {}
                 }
+                self.clear_time_range();
                 if let Some((id, _)) = hit
                     && let Some((_, n)) = layer::find(&self.layers(project), id)
                 {
@@ -230,105 +301,177 @@ impl PianoRoll {
                 outcome_view()
             }
             Area::Velocity => {
+                // The selected notes or, when none is, the current
+                // instrument's: the stems of the others stay as they are.
                 let layers = self.layers(project);
-                if layers.is_empty() {
-                    return Outcome::default();
-                }
-                // The selected notes, or every note when none is.
                 let mut targets = layer::placed(&layers, |n| self.selection.contains(&n.id));
                 if targets.is_empty() {
-                    targets = layer::placed(&layers, |_| true);
+                    let current = self.current_of(&layers).copied();
+                    targets = layer::placed(current.as_slice(), |_| true);
+                }
+                if targets.is_empty() {
+                    return Outcome::default();
                 }
                 let (lx, _) = self.local(p.x, p.y);
                 let (top, lane) = self.velocity_lane();
                 let ly = p.y - top;
                 let v = self.grid_view();
                 let hit = lane.hit_test(&v, targets.iter().map(Placed::data), lx, STEM_TOLERANCE);
-                let out = match hit {
-                    Some(i) => {
-                        // Every note on the stem: a chord's stems coincide.
-                        let x = v.note_rect(&targets[i].data()).x;
-                        let mut all = targets.clone();
-                        for n in &mut all {
-                            if v.note_rect(&n.data()).x == x {
-                                n.note.velocity = lane.y_to_velocity(ly);
-                            }
-                        }
-                        self.execute_drag(doc, &targets, &all)
-                    }
-                    None => outcome_view(),
-                };
+                // Every note on the pressed stem: a chord's stems coincide.
+                let stem = hit.map(|i| v.note_rect(&targets[i].data()).x);
+                let on_stem = targets
+                    .iter()
+                    .filter(|n| Some(v.note_rect(&n.data()).x) == stem);
+                let drawn: HashMap<NoteUid, f64> = on_stem
+                    .map(|n| (n.note.id, lane.y_to_velocity(ly)))
+                    .collect();
+                let mut step = DragStep::default();
+                let out = step.replace(doc, |project| self.velocity_edit(project, &drawn));
+                self.sync_own(doc.project());
                 self.gesture = Some(Gesture::Velocity {
                     last: (lx, ly),
                     ids: targets.iter().map(|n| n.note.id).collect(),
                     grabbed: hit.map(|i| targets[i].note.id),
+                    drawn,
+                    step,
                 });
-                let _ = env;
-                out
+                Outcome { view: true, ..out }
             }
             Area::Corner => Outcome::default(),
             Area::Lanes => unreachable!("handled by press_lane"),
         }
     }
 
+    /// The edit that gives the notes of `drawn` the velocities drawn so
+    /// far in a drag over the velocity lane.
+    fn velocity_edit(
+        &self,
+        project: &Project,
+        drawn: &HashMap<NoteUid, f64>,
+    ) -> Option<Box<dyn Command>> {
+        let before = layer::placed(&self.layers(project), |n| drawn.contains_key(&n.id));
+        let mut after = before.clone();
+        for n in &mut after {
+            n.note.velocity = drawn[&n.note.id];
+        }
+        commands::change(&before, &after)
+    }
+
+    /// The edit that puts the notes of a drag where the pointer `p` now
+    /// has them: a change of the notes that are in `project`, or the
+    /// adding of the note the gesture drew where it is not.
+    fn note_drag_edit(
+        &self,
+        project: &Project,
+        d: &NoteDrag,
+        p: Pointer,
+    ) -> Option<Box<dyn Command>> {
+        let layers = self.layers(project);
+        let wanted: HashSet<NoteUid> = d.ids.iter().copied().collect();
+        let before = layer::placed(&layers, |n| wanted.contains(&n.id));
+        // The grid as the grabbed note's home sees it (or any dragged
+        // note's, if that one is gone).
+        let by_grabbed = before.iter().find(|n| n.note.id == d.grabbed);
+        let origin = match (by_grabbed.or(before.first()), &d.drawn) {
+            (Some(n), _) => n.origin,
+            (None, Some((home, _))) => layers.iter().find(|l| l.home == *home)?.origin,
+            (None, None) => return None,
+        };
+        let meter = self.meter(project);
+        let grid = self.grid();
+        let snap = match (&grid, p.alt) {
+            (Some(g), false) => Some(NoteSnap::new(g, &meter, origin)),
+            _ => None,
+        };
+        let (lx, ly) = self.local(p.x, p.y);
+        let data = d.drag.update(&self.grid_view(), lx, ly, snap.as_ref());
+        if before.is_empty() {
+            let (home, note) = d.drawn.clone()?;
+            let mut drawn = Placed { home, origin, note };
+            drawn.set_data(*data.first()?);
+            let notes = vec![drawn.note];
+            return Some(Box::new(AddNotes { home, notes }));
+        }
+        let to: HashMap<NoteUid, _> = d.ids.iter().copied().zip(data).collect();
+        let mut after = before.clone();
+        for n in &mut after {
+            n.note.set_data(to[&n.note.id]);
+        }
+        commands::change(&before, &after)
+    }
+
     pub fn motion(&mut self, doc: &mut Document, p: Pointer) -> Outcome {
         if let Some(o) = self.drag_lane(doc, p) {
             return o;
         }
-        let Some(g) = self.gesture.clone() else {
+        let Some(g) = self.gesture.take() else {
             return Outcome::default();
         };
         match g {
             Gesture::Pending { press, area, hit } => {
                 let dragged = self.reach.dragged((press.x, press.y), (p.x, p.y));
-                if !dragged || area != Area::Notes {
+                self.gesture = Some(Gesture::Pending { press, area, hit });
+                if !dragged {
                     return Outcome::default();
                 }
-                match hit {
-                    Some((id, part)) => {
-                        let (lx, ly) = self.local(press.x, press.y);
-                        let begun =
-                            self.begin_note_drag(doc.project(), id, |view, grabbed, sel| {
-                                Drag::begin(part.into(), view, lx, ly, grabbed, sel)
-                            });
-                        if !begun {
-                            return Outcome::default();
-                        }
-                    }
-                    None => {
-                        self.gesture = Some(Gesture::Band {
-                            x0: press.x,
-                            y0: press.y,
-                            x1: press.x,
-                            y1: press.y,
-                            base: self.selection.clone(),
-                        });
-                    }
-                }
-                self.motion(doc, p)
-            }
-            Gesture::Drawn { id } => {
                 let project = doc.project();
-                let layers = self.layers(project);
-                let Some((layer, note)) = layer::find(&layers, id) else {
+                let (lx, ly) = self.local(press.x, press.y);
+                let begun = match (area, hit) {
+                    (Area::Notes, Some((id, part))) => self
+                        .note_drag(project, id, None, |view, grabbed, sel| {
+                            Drag::begin(part.into(), view, lx, ly, grabbed, sel)
+                        })
+                        .map(|drag| Gesture::Notes {
+                            drag,
+                            step: DragStep::default(),
+                        }),
+                    (Area::Notes, None) => Some(Gesture::Band {
+                        x0: press.x,
+                        y0: press.y,
+                        x1: press.x,
+                        y1: press.y,
+                        base: self.selection.clone(),
+                    }),
+                    (Area::Ruler, _) => Some(self.begin_range_drag(project, press)),
+                    _ => None,
+                };
+                let Some(begun) = begun else {
                     return Outcome::default();
                 };
+                self.gesture = Some(begun);
+                self.motion(doc, p)
+            }
+            Gesture::Drawn { home, note, step } => {
                 // The note keeps its length while the pointer is inside it,
                 // however the hand wobbles; past its end, the end follows
                 // the pointer.
-                let end = layer.in_song(note).end();
-                if self.view.x_to_tick(self.local(p.x, p.y).0) <= end {
-                    return Outcome::default();
+                let project = doc.project();
+                let layers = self.layers(project);
+                let end = layer::find(&layers, note.id).map(|(l, n)| l.in_song(n).end());
+                let past_end =
+                    end.is_some_and(|end| self.view.x_to_tick(self.local(p.x, p.y).0) > end);
+                let drag = match (past_end, end) {
+                    (true, Some(end)) => {
+                        let drawn = Some((home, note.clone()));
+                        self.note_drag(project, note.id, drawn, |_, grabbed, sel| {
+                            Drag::begin_at(DragKind::ResizeEnd, end, grabbed.key, grabbed, sel)
+                        })
+                    }
+                    _ => None,
+                };
+                match drag {
+                    Some(drag) => {
+                        self.gesture = Some(Gesture::Notes { drag, step });
+                        self.motion(doc, p)
+                    }
+                    None => {
+                        self.gesture = Some(Gesture::Drawn { home, note, step });
+                        Outcome::default()
+                    }
                 }
-                let begun = self.begin_note_drag(project, id, |_, grabbed, sel| {
-                    Drag::begin_at(DragKind::ResizeEnd, end, grabbed.key, grabbed, sel)
-                });
-                if !begun {
-                    return Outcome::default();
-                }
-                self.motion(doc, p)
             }
             Gesture::Keys => {
+                self.gesture = Some(Gesture::Keys);
                 if self.layers(doc.project()).is_empty() {
                     return Outcome::default();
                 }
@@ -340,81 +483,54 @@ impl PianoRoll {
                 }
                 Outcome::default()
             }
-            Gesture::Notes { drag, ids, grabbed } => {
-                let project = doc.project();
-                let wanted: HashSet<NoteUid> = ids.iter().copied().collect();
-                let dragged = layer::placed(&self.layers(project), |n| wanted.contains(&n.id));
-                // The grabbed note's home, or any dragged note's if it is
-                // gone.
-                let by_grabbed = dragged.iter().find(|p| p.note.id == grabbed);
-                let Some(origin) = by_grabbed.or(dragged.first()).map(|p| p.origin) else {
-                    return Outcome::default();
-                };
-                let mut by_id: HashMap<NoteUid, Placed> =
-                    dragged.into_iter().map(|p| (p.note.id, p)).collect();
-                let meter = self.meter(project);
-                let grid = self.grid();
-                // The grid as the grabbed note's home sees it.
-                let snap = match (&grid, p.alt) {
-                    (Some(g), false) => Some(NoteSnap::new(g, &meter, origin)),
-                    _ => None,
-                };
-                let v = self.grid_view();
-                let (lx, ly) = self.local(p.x, p.y);
-                let data = drag.update(&v, lx, ly, snap.as_ref());
-                let mut before: Vec<Placed> = Vec::with_capacity(ids.len());
-                let mut after: Vec<Placed> = Vec::with_capacity(ids.len());
-                for (id, d) in ids.iter().zip(data) {
-                    if let Some(n) = by_id.remove(id) {
-                        let mut moved = n.clone();
-                        moved.note.set_data(d);
-                        before.push(n);
-                        after.push(moved);
-                    }
-                }
+            Gesture::Notes { drag, mut step } => {
+                let out = step.replace(doc, |project| self.note_drag_edit(project, &drag, p));
+                self.sync_own(doc.project());
                 // Follow the grabbed note to its new key; moving in time
                 // alone keeps the note sounding as it is.
-                if let Some(n) = after.iter().find(|n| n.note.id == grabbed)
-                    && self.audition.is_some_and(|a| a.key != n.note.key)
+                if let Some((_, n)) = layer::find(&self.layers(doc.project()), drag.grabbed)
+                    && self.audition.is_some_and(|a| a.key != n.key)
                 {
-                    self.audition = Some(Self::audition_note(&n.note));
+                    self.audition = Some(Self::audition_note(n));
                 }
-                self.execute_drag(doc, &before, &after)
+                self.gesture = Some(Gesture::Notes { drag, step });
+                out
             }
             Gesture::Band { x0, y0, base, .. } => {
-                self.gesture = Some(Gesture::Band {
-                    x0,
-                    y0,
-                    x1: p.x,
-                    y1: p.y,
-                    base: base.clone(),
-                });
-                let layers = self.layers(doc.project());
-                if layers.is_empty() {
-                    return outcome_view();
-                }
                 let (ax, ay) = self.local(x0, y0);
                 let (bx, by) = self.local(p.x, p.y);
                 let band = Rect::spanning(ax, ay, bx, by);
                 let v = self.grid_view();
-                self.selection = base;
-                for l in &layers {
+                let (from, to) = (v.time.x_to_tick(band.x), v.time.x_to_tick(band.right()));
+                self.selection = base.clone();
+                for l in &self.layers(doc.project()) {
+                    let l = l.cut(from, TickTime(to.0 + 1));
                     let touched = v.notes_in_rect(l.song_notes(), &band);
                     self.selection
                         .extend(touched.into_iter().map(|i| l.notes[i].id));
                 }
+                let (x1, y1) = (p.x, p.y);
+                self.gesture = Some(Gesture::Band {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    base,
+                });
                 outcome_view()
             }
-            Gesture::Velocity { last, ids, grabbed } => {
-                let layers = self.layers(doc.project());
-                if layers.is_empty() {
-                    return Outcome::default();
-                }
+            Gesture::Velocity {
+                last,
+                ids,
+                grabbed,
+                mut drawn,
+                mut step,
+            } => {
                 let (lx, _) = self.local(p.x, p.y);
                 let (top, lane) = self.velocity_lane();
                 let ly = p.y - top;
                 let v = self.grid_view();
-                let before = layer::placed(&layers, |n| ids.contains(&n.id));
+                let before = layer::placed(&self.layers(doc.project()), |n| ids.contains(&n.id));
                 let mut targets = before.clone();
                 lane.draw_line(&v, &mut targets, last, (lx, ly));
                 // The pressed stem follows the pointer even when it is not
@@ -431,14 +547,77 @@ impl PianoRoll {
                         }
                     }
                 }
-                let grabbed = grabbed.filter(|_| stem.is_some());
+                let changed = before.iter().zip(&targets);
+                let changed = changed.filter(|(b, t)| b.note.velocity != t.note.velocity);
+                drawn.extend(changed.map(|(_, t)| (t.note.id, t.note.velocity)));
+                let out = step.replace(doc, |project| self.velocity_edit(project, &drawn));
+                self.sync_own(doc.project());
                 self.gesture = Some(Gesture::Velocity {
                     last: (lx, ly),
                     ids,
-                    grabbed,
+                    grabbed: grabbed.filter(|_| stem.is_some()),
+                    drawn,
+                    step,
                 });
-                self.execute_drag(doc, &before, &targets)
+                out
             }
+            Gesture::Range { from, before } => {
+                let to = self.ruler_tick(doc.project(), p);
+                let out = self.select_time_range(doc.project(), from, to);
+                self.gesture = Some(Gesture::Range { from, before });
+                out
+            }
+            Gesture::RangeMove {
+                grab,
+                range,
+                starts,
+                mut step,
+            } => {
+                let project = doc.project();
+                // The start of the stretch is what snaps; nothing goes
+                // before the start of the song.
+                let raw = self.view.x_to_tick(p.x - self.keyboard_width).0 - grab.0;
+                let to = TickTime(range.0.0 + raw);
+                let to = match self.grid() {
+                    Some(g) if !p.alt => g.snap(to, &self.meter(project)),
+                    _ => to,
+                };
+                let dt = to.max(TickTime(0)).0 - range.0.0;
+                let out = step.replace(doc, |project| self.range_move_edit(project, &starts, dt));
+                self.sync_own(doc.project());
+                // A refused move left the notes where they were.
+                let moved = if out.error.is_none() { dt } else { 0 };
+                self.follow_time_range(Some(range), moved);
+                self.gesture = Some(Gesture::RangeMove {
+                    grab,
+                    range,
+                    starts,
+                    step,
+                });
+                Outcome { view: true, ..out }
+            }
+        }
+    }
+
+    /// What a drag that began with `press` on the ruler becomes: a move of
+    /// the time range when it takes hold of it, or else a new range.
+    fn begin_range_drag(&self, project: &Project, press: Pointer) -> Gesture {
+        let grab = self.view.x_to_tick(press.x - self.keyboard_width);
+        match self.range {
+            Some(range) if self.in_time_range(grab) && !press.shift && !press.ctrl => {
+                let selected = self.selected_in_song(project);
+                let starts = selected.iter().map(|n| (n.note.id, n.data().start));
+                Gesture::RangeMove {
+                    grab,
+                    range,
+                    starts: starts.collect(),
+                    step: DragStep::default(),
+                }
+            }
+            _ => Gesture::Range {
+                from: self.ruler_tick(project, press),
+                before: (self.selection.clone(), self.range),
+            },
         }
     }
 
@@ -449,6 +628,19 @@ impl PianoRoll {
         }
         let mut out = match self.gesture.take() {
             Some(Gesture::Band { .. }) => outcome_view(),
+            // A click on the ruler moves the playhead there and ends the
+            // time range.
+            Some(Gesture::Pending {
+                press,
+                area: Area::Ruler,
+                ..
+            }) => {
+                self.clear_time_range();
+                Outcome {
+                    locate: Some(self.ruler_tick(doc.project(), press)),
+                    ..outcome_view()
+                }
+            }
             // A click (no drag) on a note of a larger selection selects
             // only it, as in the arrange view.
             Some(Gesture::Pending {
@@ -462,7 +654,20 @@ impl PianoRoll {
             Some(Gesture::Pending { .. } | Gesture::Drawn { .. } | Gesture::Keys) | None => {
                 Outcome::default()
             }
-            Some(g @ (Gesture::Notes { .. } | Gesture::Velocity { .. })) => {
+            // A new range starts playback from its start. A drag that
+            // came back to where it began is a click after all.
+            Some(Gesture::Range { from, before }) => {
+                if self.range.is_none() {
+                    self.selection = before.0;
+                }
+                Outcome {
+                    locate: Some(self.range.map_or(from, |(from, _)| from)),
+                    ..outcome_view()
+                }
+            }
+            Some(
+                g @ (Gesture::Notes { .. } | Gesture::Velocity { .. } | Gesture::RangeMove { .. }),
+            ) => {
                 // Apply the final position, then close the undo step.
                 self.gesture = Some(g);
                 let out = self.motion(doc, p);
@@ -476,33 +681,34 @@ impl PianoRoll {
         out
     }
 
-    /// Turns the gesture into a drag of the selection by note `id`, which
-    /// `begin` starts from the view, that note and the selected notes (as
-    /// they are stored). `false` if `id` is not a selected note.
-    fn begin_note_drag(
-        &mut self,
+    /// A drag of the selection by note `id`, which `begin` starts from the
+    /// view, that note and the selected notes (as they are stored). `None`
+    /// if `id` is not a selected note. `drawn` is that note, if the
+    /// gesture itself added it.
+    fn note_drag(
+        &self,
         project: &Project,
         id: NoteUid,
+        drawn: Option<(NoteHome, Note)>,
         begin: impl FnOnce(&PianoRollView, &Note, &[Note]) -> Drag,
-    ) -> bool {
-        let sel: Vec<Note> =
-            layer::placed(&self.layers(project), |n| self.selection.contains(&n.id))
-                .into_iter()
-                .map(|p| p.note)
-                .collect();
-        let Some(grabbed) = sel.iter().find(|n| n.id == id) else {
-            return false;
-        };
-        self.gesture = Some(Gesture::Notes {
+    ) -> Option<NoteDrag> {
+        let sel: Vec<Note> = self
+            .selected_in_song(project)
+            .into_iter()
+            .map(|p| p.note)
+            .collect();
+        let grabbed = sel.iter().find(|n| n.id == id)?;
+        Some(NoteDrag {
             drag: begin(&self.grid_view(), grabbed, &sel),
             ids: sel.iter().map(|n| n.id).collect(),
             grabbed: id,
-        });
-        true
+            drawn,
+        })
     }
 
-    /// Ends the gesture in progress, a note drag or a lane drag, so
-    /// another edit (an undo, a command from elsewhere) doesn't race it.
+    /// Ends the gesture in progress, a note drag or a lane drag, keeping
+    /// what it did, so another edit (an undo, a command from elsewhere)
+    /// doesn't race it.
     pub fn end_drag(&mut self, doc: &mut Document) {
         // Only a gesture that was going closes the undo step, so edits
         // that merge (a fader drag elsewhere) keep merging.
@@ -519,16 +725,33 @@ impl PianoRoll {
         self.gesture.is_some() || self.lanes.dragging().is_some()
     }
 
-    /// Escape: ends the gesture. A drag already applied stays (one undo
-    /// step), like the arrange view.
+    /// Escape: ends the gesture and takes back what it did, a note it
+    /// added included, like the arrange view.
     pub fn cancel(&mut self, doc: &mut Document) -> Outcome {
-        self.gesture = None;
         self.audition = None;
         if let Some(o) = self.lanes.cancel(doc) {
+            self.gesture = None;
             return o;
         }
+        let out = match self.gesture.take() {
+            Some(
+                Gesture::Notes { step, .. }
+                | Gesture::Velocity { step, .. }
+                | Gesture::Drawn { step, .. },
+            ) => step.cancel(doc),
+            Some(Gesture::RangeMove { range, step, .. }) => {
+                self.range = Some(range);
+                step.cancel(doc)
+            }
+            Some(Gesture::Range { before, .. }) => {
+                (self.selection, self.range) = before;
+                outcome_view()
+            }
+            _ => outcome_view(),
+        };
         doc.seal();
-        outcome_view()
+        self.sync_own(doc.project());
+        Outcome { view: true, ..out }
     }
 
     /// A double-click, which the front end sends after the second press and
@@ -571,19 +794,24 @@ impl PianoRoll {
         let Some(note) = note.map(glue::new_note) else {
             return Outcome::default();
         };
-        // A bare `AddNotes`, which takes in the resize that may follow, so
-        // the note and its length are one undo step.
+        // The step of the drag that may follow and set the note's length,
+        // so the note and its length are one undo step.
+        let home = target.home;
         let add = AddNotes {
-            home: target.home,
+            home,
             notes: vec![note.clone()],
         };
-        let out = self.execute(doc, Some(Box::new(add)));
-        if out.error.is_none() {
-            self.selection = BTreeSet::from([note.id]);
-            self.audition = Some(Self::audition_note(&note));
-            self.gesture = Some(Gesture::Drawn { id: note.id });
+        let mut step = DragStep::default();
+        let added = step.run(doc, Box::new(add));
+        self.sync_own(doc.project());
+        if let Err(e) = added {
+            return Outcome::refused(daw_arrange::Refusal::Edit(e));
         }
-        out
+        self.selection = BTreeSet::from([note.id]);
+        self.clear_time_range();
+        self.audition = Some(Self::audition_note(&note));
+        self.gesture = Some(Gesture::Drawn { home, note, step });
+        crate::outcome_document()
     }
 
     /// Whether a one-finger touch drag from `(x, y)` should scroll the view

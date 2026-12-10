@@ -99,9 +99,8 @@ pub fn compile_track(
 /// the single undoable command for them.
 ///
 /// The command is a [`Batch`] with the given label, so it never merges
-/// with the command before it. A [`drag`](Self::drag) step instead becomes
-/// a bare [`EditNotes`], which the undo stack merges with the next step of
-/// the same drag, so the whole drag undoes in one step.
+/// with the command before it. (A drag is one undo step because each of
+/// its steps replaces the one before, see `daw_arrange::DragStep`.)
 #[derive(Debug)]
 pub struct NoteEdit {
     home: NoteHome,
@@ -111,7 +110,6 @@ pub struct NoteEdit {
     /// Where each edited note is in `edit`.
     edited: HashMap<NoteUid, usize>,
     add: Vec<Note>,
-    drag: bool,
     any_changed: bool,
 }
 
@@ -124,22 +122,12 @@ impl NoteEdit {
             edit: Vec::new(),
             edited: HashMap::new(),
             add: Vec::new(),
-            drag: false,
             any_changed: false,
         }
     }
 
-    /// Marks this as one step of a drag gesture: the command merges with
-    /// the next step, and every note passed to [`changed`](Self::changed)
-    /// is sent even if unchanged, so the set of notes stays the same when
-    /// some of them stop at a limit (velocity 1, the shortest length).
-    pub fn drag(mut self) -> Self {
-        self.drag = true;
-        self
-    }
-
     /// Records every note in `after` that differs from the note with the
-    /// same ID in `before` (in a drag, every note in both). Notes not in
+    /// same ID in `before`. Notes not in
     /// `before` are ignored, and a note recorded before gets its new value.
     pub fn changed(mut self, before: &[Note], after: &[Note]) -> Self {
         let old: HashMap<NoteUid, &Note> = before.iter().map(|n| (n.id, n)).collect();
@@ -147,7 +135,7 @@ impl NoteEdit {
             let Some(o) = old.get(&n.id) else { continue };
             let differs = *o != n;
             self.any_changed |= differs;
-            if differs || self.drag {
+            if differs {
                 match self.edited.entry(n.id) {
                     Entry::Occupied(at) => self.edit[*at.get()] = n.clone(),
                     Entry::Vacant(at) => {
@@ -209,16 +197,8 @@ impl NoteEdit {
         if parts.is_empty() {
             return None;
         }
-        if self.drag && parts.len() == 1 && is_edit(&*parts[0]) {
-            // Unwrapped, so the undo stack can merge the drag's steps.
-            return parts.pop();
-        }
         Some(Box::new(Batch::new(self.label, parts)))
     }
-}
-
-fn is_edit(c: &dyn Command) -> bool {
-    c.downcast_ref::<EditNotes>().is_some()
 }
 
 /// Copies of the `notes` whose IDs are in `selected`, in the order given
@@ -429,26 +409,6 @@ mod tests {
     }
 
     #[test]
-    fn drag_edits_merge_into_one_step() {
-        let a = n(0, 100, 60);
-        let (mut doc, home) = doc_with_track(vec![a]);
-        for dt in [10, 10, 10] {
-            let before = stored(&doc, home);
-            let mut after = before.clone();
-            edit::nudge(&mut after, dt);
-            let cmd = NoteEdit::new(home, "Move")
-                .drag()
-                .changed(&before, &after)
-                .into_command()
-                .unwrap();
-            doc.execute_boxed(cmd).unwrap();
-        }
-        assert_eq!(notes(&doc, home)[0].start.0, 30);
-        doc.undo().unwrap();
-        assert_eq!(notes(&doc, home)[0].start.0, 0);
-    }
-
-    #[test]
     fn separate_edits_undo_separately_with_their_label() {
         let a = n(0, 100, 60);
         let id = a.id;
@@ -467,29 +427,6 @@ mod tests {
         doc.undo().unwrap();
         let after = &notes(&doc, home)[0];
         assert_eq!((after.key, after.velocity), (62, 0.8));
-    }
-
-    #[test]
-    fn a_drag_stays_one_step_when_a_note_hits_a_limit() {
-        let mut a = n(0, 100, 60);
-        a.velocity = 0.95;
-        let mut b = n(200, 100, 62);
-        b.velocity = 0.5;
-        let (mut doc, home) = doc_with_track(vec![a, b]);
-        let first = notes(&doc, home);
-        for _ in 0..3 {
-            let before = stored(&doc, home);
-            let mut after = before.clone();
-            edit::scale_velocity(&mut after, 1.2);
-            let cmd = NoteEdit::new(home, "Velocity")
-                .drag()
-                .changed(&before, &after)
-                .into_command()
-                .unwrap();
-            doc.execute_boxed(cmd).unwrap();
-        }
-        doc.undo().unwrap();
-        assert_eq!(notes(&doc, home), first);
     }
 
     #[test]

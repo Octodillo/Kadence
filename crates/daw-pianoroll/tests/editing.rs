@@ -267,25 +267,56 @@ fn a_wobble_inside_a_held_new_note_keeps_its_length() {
 }
 
 #[test]
-fn escape_ends_a_held_new_note_and_closes_its_undo_step() {
+fn escape_takes_back_a_held_new_note() {
     let mut r = Rig::new(vec![]);
     let steps = r.doc.history().undo_len();
     let (x, y) = (r.x(Q / 4 + 30), r.y(64));
     r.press(x, y);
     r.pr.double_click(&mut r.doc, Pointer::left(x, y));
-    r.pr.cancel(&mut r.doc);
+    assert_eq!(r.notes().len(), 1);
+    let out = r.pr.cancel(&mut r.doc);
+    assert!(out.document);
     assert_eq!(r.pr.audition(), None);
-    // The pointer is still down, but no longer sets the length.
+    assert_eq!(r.notes(), []);
+    assert!(r.pr.selection.is_empty());
+    // The pointer is still down, but draws nothing any more.
     let far = Pointer::left(r.x(2 * Q), y);
     r.pr.motion(&mut r.doc, far);
     r.pr.release(&mut r.doc, far);
-    assert_eq!(r.notes(), [NoteData::new(Q / 4, Q / 4, 64, 0.8)]);
-    // Resizing it afterwards is a step of its own.
-    r.drag((r.x(Q / 2 - 2), y), (r.x(Q), y));
-    assert_eq!(r.notes(), [NoteData::new(Q / 4, Q - Q / 4, 64, 0.8)]);
-    assert_eq!(r.doc.history().undo_len(), steps + 2);
-    r.doc.undo().unwrap();
-    assert_eq!(r.notes(), [NoteData::new(Q / 4, Q / 4, 64, 0.8)]);
+    assert_eq!(r.notes(), []);
+    // Nothing is left to undo or to redo.
+    assert_eq!(r.doc.history().undo_len(), steps);
+    assert!(r.doc.redo().unwrap().is_none());
+
+    // The same once the note's length was being dragged.
+    r.press(x, y);
+    r.pr.double_click(&mut r.doc, Pointer::left(x, y));
+    r.pr.motion(&mut r.doc, far);
+    assert_eq!(r.notes()[0].length.0, 2 * Q - Q / 4);
+    r.pr.cancel(&mut r.doc);
+    assert_eq!(r.notes(), []);
+    assert_eq!(r.doc.history().undo_len(), steps);
+}
+
+#[test]
+fn escape_takes_back_a_drag_of_notes() {
+    let mut r = Rig::new(vec![n(0, Q, 60), n(2 * Q, Q, 62)]);
+    let before = r.notes();
+    let steps = r.doc.history().undo_len();
+    r.pr.select_all(r.doc.project());
+    r.press(r.x(Q / 2), r.y(60));
+    for dx in [20.0, 60.0, 100.0] {
+        let p = Pointer::left(r.x(Q / 2) + dx, r.y(63));
+        r.pr.motion(&mut r.doc, p);
+    }
+    assert_ne!(r.notes(), before);
+    assert_eq!(r.doc.history().undo_len(), steps + 1);
+    r.pr.cancel(&mut r.doc);
+    assert_eq!(r.notes(), before);
+    assert_eq!(r.doc.history().undo_len(), steps);
+    // A drag back to where it began leaves no step either.
+    r.drag((r.x(Q / 2), r.y(60)), (r.x(Q / 2) + 1.0, r.y(60)));
+    assert_eq!(r.doc.history().undo_len(), steps);
 }
 
 #[test]
@@ -586,7 +617,11 @@ fn ruler_click_locates_snapped() {
         loop_range: None,
     };
     let x = r.pr.keyboard_width + r.pr.view.tick_to_x(TickTime(Q + 10));
+    // The playhead moves when the button comes up: a drag from here
+    // selects a stretch of time instead.
     let out = r.pr.press(&mut r.doc, &env, Pointer::left(x, 5.0));
+    assert_eq!(out.locate, None);
+    let out = r.pr.release(&mut r.doc, Pointer::left(x, 5.0));
     assert_eq!(out.locate, Some(TickTime(Q)));
 }
 
@@ -723,7 +758,7 @@ fn a_deleted_instrument_gives_way_to_the_next_one() {
 }
 
 #[test]
-fn showing_another_instrument_keeps_the_view_and_drops_the_selection() {
+fn showing_another_instrument_keeps_the_view_and_the_selection() {
     let mut r = Rig::new(vec![n(0, Q, 60)]);
     let mut other = Track::new(TrackKind::Instrument, "bass");
     other.notes = vec![n(3 * Q, Q, 36)].into();
@@ -739,7 +774,8 @@ fn showing_another_instrument_keeps_the_view_and_drops_the_selection() {
     r.pr.show(r.doc.project(), other_id);
     assert_eq!(r.pr.track(r.doc.project()), Some(other_id));
     assert_eq!(r.notes(), [n(2 * Q, Q, 36).data()]);
-    assert!(r.pr.selection.is_empty());
+    // Both instruments show, so their notes stay selected.
+    assert_eq!(r.pr.selection.len(), 2);
     assert_eq!((r.pr.view.scroll_x, r.pr.scroll_y), (123.0, scroll_y));
     // A track without notes cannot be shown.
     r.pr.show(r.doc.project(), audio_id);

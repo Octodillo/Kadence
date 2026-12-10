@@ -395,14 +395,14 @@ Item {
             check(Exporter.running, "export started");
         },
         () => {
-            Transport.toggleLoop();
+            Transport.toggleLoop(false);
             check(Transport.looping, "loop on");
             Transport.togglePlay();
         },
         () => {
             check(Transport.timeText !== "0:00.0", "playhead moves while playing");
             Transport.togglePlay();
-            Transport.toggleLoop();
+            Transport.toggleLoop(false);
             shoot(window.title, "arrange-played");
         },
         () => {
@@ -675,7 +675,14 @@ Item {
                   && strip.name === Tracks.get(roll.stripRow).name, "the Edit page shows the instrument's strip");
             check(strip !== null && strip.edge === Qt.LeftEdge
                   && Math.abs(edit.trackStrip.width - edit.stripWidth.pixels) < 1, "the track strip has its own width");
-            const stripToggle = edit.editActions[22];
+            // The list of instruments at the other side can be put away.
+            const listToggle = edit.editActions[23];
+            const rollWidth = roll.width;
+            listToggle.trigger();
+            check(!edit.instrumentsShown && !edit.instrumentList.visible && roll.width > rollWidth, "hide the list of instruments");
+            listToggle.trigger();
+            check(edit.instrumentsShown && edit.instrumentList.visible && roll.width === rollWidth, "show the list of instruments again");
+            const stripToggle = edit.editActions[24];
             stripToggle.trigger();
             check(!edit.stripShown && !edit.trackStrip.shown && edit.trackStrip.width === 0, "hide the track strip");
             stripToggle.trigger();
@@ -692,7 +699,7 @@ Item {
             check(roll.laneCount === lanes + 1 && roll.lanesHeight > 0
                   && roll.lanesHeight <= roll.laneCount * roll.laneHeight,
                   "the Edit page shows the track's automation lanes");
-            const lanesToggle = edit.editActions[24];
+            const lanesToggle = edit.editActions[26];
             lanesToggle.trigger();
             check(!edit.lanesShown && roll.lanesHeight === 0, "hide the automation lanes");
             lanesToggle.trigger();
@@ -704,15 +711,29 @@ Item {
             // resets its rows, and the strip must survive that.
             test.stripRow = roll.stripRow;
             addTrackInFront("Strip Test");
-            // The roll shows the selected instrument, now the new one;
-            // the chooser in the header selects the demo's again.
+            // The current instrument is the selected track's, now the new
+            // one; the list beside the notes makes the demo's current again.
             roll.refresh();
-            check(roll.trackIndex === 0 && roll.instrumentName === "Strip Test", "a new instrument shows in the roll");
-            check(edit.instruments.length === 2 && edit.instruments[1].row === test.stripRow + 1,
+            check(roll.trackIndex === 0 && roll.instrumentName === "Strip Test", "a new instrument is the current one");
+            const instruments = edit.instrumentRows();
+            check(instruments.length === 2 && instruments[1] === test.stripRow + 1,
                   "the Edit page lists the instruments");
-            Arrangement.selectTrack(edit.instruments[1].row);
+            // Its notes fade and come back, and are shown again when it
+            // becomes the current instrument.
+            const list = edit.instrumentList;
+            list.setView(instruments[1], InstrumentList.Faded);
+            check(roll.noteView(instruments[1]) === InstrumentList.Faded, "fade an instrument's notes");
+            list.setView(0, InstrumentList.Hidden);
+            check(roll.noteView(0) === InstrumentList.Shown, "the current instrument always shows");
+            list.showOnly(instruments[1]);
             roll.refresh();
-            check(roll.trackIndex === test.stripRow + 1, "choosing an instrument shows its notes");
+            check(roll.trackIndex === test.stripRow + 1 && roll.noteView(instruments[1]) === InstrumentList.Shown
+                  && roll.noteView(0) === InstrumentList.Faded, "show only one instrument");
+            list.showOnly(instruments[1]);
+            check(roll.noteView(0) === InstrumentList.Shown, "and the others again");
+            Arrangement.selectTrack(instruments[1]);
+            roll.refresh();
+            check(roll.trackIndex === test.stripRow + 1, "choosing an instrument makes it the current one");
             // Dragging the velocity lane's edge up makes it taller, but
             // never so tall the notes lose their last three rows.
             const velocity = window.pageStack.currentItem.velocitySize;
@@ -745,7 +766,7 @@ Item {
             Project.undo();
             check(TestHelper.pianoNoteCount() === notes, "undo removes it");
             // The toolbar spells the black keys either way.
-            const flatsToggle = edit.editActions[25];
+            const flatsToggle = edit.editActions[27];
             const flats = AppSettings.flatNoteNames;
             flatsToggle.trigger();
             check(AppSettings.flatNoteNames === !flats && roll.flatNoteNames === !flats, "toggle flat note names");

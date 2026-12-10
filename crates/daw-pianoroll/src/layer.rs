@@ -13,13 +13,14 @@
 //! far left it can go) is asked of the note as stored, with the grid seen
 //! from its home ([`Layer::snap`]), because a home's start is the limit.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use daw_core::time::TickTime;
 use daw_midi::edit::Snap;
 use daw_midi::grid::{Grid, Meter};
 use daw_midi::{EditNote, NoteData};
-use daw_model::{Note, NoteHome, NoteUid, Track, TrackId};
+use daw_model::{Note, NoteHome, NoteUid, Project, Track, TrackId};
 
 /// One home's notes, placed on the song timeline.
 #[derive(Copy, Clone, Debug)]
@@ -31,6 +32,10 @@ pub(crate) struct Layer<'a> {
     pub origin: TickTime,
     /// The stored notes, timed from `origin`.
     pub notes: &'a [Note],
+    /// The length of the longest of the home's notes, where it is known
+    /// (see [`Longest`]): what tells how far back a note that reaches a
+    /// stretch of time can start.
+    pub longest: Option<TickTime>,
 }
 
 impl<'a> Layer<'a> {
@@ -42,7 +47,28 @@ impl<'a> Layer<'a> {
             track: track.id,
             origin: TickTime(0),
             notes: &track.notes,
+            longest: None,
         })
+    }
+
+    /// The layer with only the notes that can sound in the stretch of the
+    /// song from `from` to `to`: those that start before `to` and, where
+    /// the longest length is known, late enough to reach `from`. Notes are
+    /// kept sorted by start, so they are found without visiting the rest,
+    /// which is what keeps drawing and hit tests on a long song as cheap
+    /// as on a short one. Some of the notes it keeps may end before
+    /// `from`.
+    pub fn cut(&self, from: TickTime, to: TickTime) -> Self {
+        let (from, to) = (self.home_time(from), self.home_time(to));
+        let end = self.notes.partition_point(|n| n.start < to);
+        let begin = match self.longest {
+            Some(longest) => self.notes[..end].partition_point(|n| n.start.0 + longest.0 <= from.0),
+            None => 0,
+        };
+        Self {
+            notes: &self.notes[begin..end],
+            ..*self
+        }
     }
 
     /// A stored note's data at its song position.
@@ -66,13 +92,6 @@ impl<'a> Layer<'a> {
         Snap::new(grid, meter, self.origin)
     }
 
-    /// The stored notes that start before the song position `t`: a home
-    /// keeps its notes sorted by start, so the rest come after it too.
-    pub fn starting_before(&self, t: TickTime) -> &'a [Note] {
-        let before = self.home_time(t);
-        &self.notes[..self.notes.partition_point(|n| n.start < before)]
-    }
-
     pub fn note(&self, id: NoteUid) -> Option<&'a Note> {
         self.notes.iter().find(|n| n.id == id)
     }
@@ -88,6 +107,41 @@ fn in_song(origin: TickTime, note: &Note) -> NoteData {
     let mut d = note.data();
     d.start.0 += origin.0;
     d
+}
+
+/// The longest note length of each instrument's notes, kept from one look
+/// at the project to the next: finding it visits every note, so it is done
+/// once per change of an instrument's notes, not once per picture.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Longest(HashMap<TrackId, (Arc<Vec<Note>>, TickTime)>);
+
+impl Longest {
+    /// Brings the lengths in line with `project`, and says whether any
+    /// instrument's notes changed, came or went since the last time. A
+    /// track's notes are shared until they change, so unchanged ones cost
+    /// one comparison.
+    pub fn sync(&mut self, project: &Project) -> bool {
+        let known = self.0.len();
+        self.0.retain(|id, _| project.track(*id).is_some());
+        let mut changed = self.0.len() != known;
+        for track in project.tracks.iter().filter(|t| t.kind.takes_notes()) {
+            let known = self.0.get(&track.id);
+            if known.is_none_or(|(notes, _)| !Arc::ptr_eq(notes, &track.notes)) {
+                let longest = track.notes.iter().map(|n| n.length).max();
+                let entry = (track.notes.clone(), longest.unwrap_or_default());
+                self.0.insert(track.id, entry);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The longest length among the notes of `track`, if they are the
+    /// notes last looked at.
+    pub fn of(&self, track: &Track) -> Option<TickTime> {
+        let (notes, longest) = self.0.get(&track.id)?;
+        Arc::ptr_eq(notes, &track.notes).then_some(*longest)
+    }
 }
 
 /// A copy of a stored note that knows where its home is.
@@ -190,9 +244,53 @@ mod tests {
         assert_eq!(starts, [PPQ, PPQ + 50]);
         assert_eq!(layer.home_time(TickTime(PPQ + 50)), TickTime(PPQ + 50));
         assert_eq!(layer.ids(|n| n.key == 62), [t.notes[1].id]);
-        assert_eq!(layer.starting_before(TickTime(PPQ + 50)).len(), 1);
-        assert_eq!(layer.starting_before(TickTime(PPQ + 51)).len(), 2);
+        assert_eq!(layer.cut(TickTime(0), TickTime(PPQ + 50)).notes.len(), 1);
+        assert_eq!(layer.cut(TickTime(0), TickTime(PPQ + 51)).notes.len(), 2);
         assert!(Layer::of_track(&Track::new(TrackKind::Audio, "vocals")).is_none());
+    }
+
+    #[test]
+    fn a_cut_layer_keeps_the_notes_that_can_reach_the_stretch() {
+        let mut long = note(0, 60);
+        long.length = TickTime(4 * PPQ);
+        let mut project = Project::new("t");
+        let t = track(vec![
+            long,
+            note(PPQ, 62),
+            note(2 * PPQ, 64),
+            note(3 * PPQ, 65),
+        ]);
+        project.tracks.push(Arc::new(t));
+        let t = &project.tracks[0];
+        let keys = |l: Layer| l.notes.iter().map(|n| n.key).collect::<Vec<_>>();
+        let (from, to) = (TickTime(2 * PPQ), TickTime(3 * PPQ));
+
+        // Without the longest length, every note before the end may reach.
+        let layer = Layer::of_track(t).unwrap();
+        assert_eq!(keys(layer.cut(from, to)), [60, 62, 64]);
+
+        let mut longest = Longest::default();
+        assert_eq!(longest.of(t), None);
+        longest.sync(&project);
+        assert_eq!(longest.of(t), Some(TickTime(4 * PPQ)));
+        let layer = Layer {
+            longest: longest.of(t),
+            ..layer
+        };
+        assert_eq!(keys(layer.cut(from, to)), [60, 62, 64]);
+        // With short notes only, the ones that ended are left out.
+        let short = Layer {
+            notes: &layer.notes[1..],
+            longest: Some(TickTime(100)),
+            ..layer
+        };
+        assert_eq!(keys(short.cut(from, to)), [64]);
+        assert_eq!(keys(short.cut(TickTime(PPQ + 99), to)), [62, 64]);
+
+        // Changed notes are not the notes that were measured.
+        let mut changed = (**t).clone();
+        std::sync::Arc::make_mut(&mut changed.notes).pop();
+        assert_eq!(longest.of(&changed), None);
     }
 
     /// A layer whose home starts later in the song, as a region's will.

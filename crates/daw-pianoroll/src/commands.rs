@@ -16,14 +16,34 @@ use daw_model::{Command, Document, Note, NoteUid, Project};
 use crate::layer::{self, Layer, Placed};
 use crate::{PianoRoll, outcome_document, outcome_view};
 
-/// One command for `parts`: the only one as it is (so a drag's steps can
-/// merge), several as one step under the first one's name.
+/// One command for `parts`: the only one as it is, several as one step
+/// under the first one's name.
 fn one_step(mut parts: Vec<Box<dyn Command>>) -> Option<Box<dyn Command>> {
     if parts.len() > 1 {
         let name = parts[0].label();
         return Some(Box::new(Batch::new(name, parts)));
     }
     parts.pop()
+}
+
+/// The edit that turns the notes `before` into `after`, which holds the
+/// same notes in the same order: one command for all their homes, or
+/// `None` when nothing differs.
+pub(crate) fn change(before: &[Placed], after: &[Placed]) -> Option<Box<dyn Command>> {
+    change_as("Edit Notes", before, after)
+}
+
+/// [`change`] under the undo name `label`.
+fn change_as(label: &str, before: &[Placed], after: &[Placed]) -> Option<Box<dyn Command>> {
+    let parts = layer::homes(before).into_iter().filter_map(|home| {
+        let (before, after) = (
+            layer::stored_in(before, home),
+            layer::stored_in(after, home),
+        );
+        let edit = NoteEdit::new(home, label).changed(&before, &after);
+        edit.into_command()
+    });
+    one_step(parts.collect())
 }
 
 impl PianoRoll {
@@ -35,33 +55,9 @@ impl PianoRoll {
                     Ok(_) => outcome_document(),
                     Err(e) => Outcome::refused(Refusal::Edit(e)),
                 };
-                self.sync(doc.project(), None);
+                self.sync_own(doc.project());
                 out
             }
-        }
-    }
-
-    /// Applies one step of a drag: `after` holds the new values of the
-    /// notes `before`. Every step names the same notes, so the steps of
-    /// one drag merge into one undo step (see [`NoteEdit::drag`]).
-    pub(crate) fn execute_drag(
-        &mut self,
-        doc: &mut Document,
-        before: &[Placed],
-        after: &[Placed],
-    ) -> Outcome {
-        let steps = layer::homes(before).into_iter().filter_map(|home| {
-            NoteEdit::new(home, "Edit Notes")
-                .drag()
-                .changed(
-                    &layer::stored_in(before, home),
-                    &layer::stored_in(after, home),
-                )
-                .into_command()
-        });
-        match one_step(steps.collect()) {
-            Some(cmd) => self.execute(doc, Some(cmd)),
-            None => Outcome::default(),
         }
     }
 
@@ -108,17 +104,40 @@ impl PianoRoll {
         out
     }
 
+    /// Runs an edit on the whole selection at once, where what happens to
+    /// a note depends on the notes of the other instruments too. `op` gets
+    /// the selected notes of every layer at their song positions.
+    fn edit_selected_together(
+        &mut self,
+        doc: &mut Document,
+        label: &str,
+        op: impl FnOnce(&mut [Placed]),
+    ) -> Outcome {
+        let before = self.selected_in_song(doc.project());
+        let mut after = before.clone();
+        op(&mut after);
+        doc.seal();
+        let out = match change_as(label, &before, &after) {
+            Some(cmd) => self.execute(doc, Some(cmd)),
+            None => Outcome::default(),
+        };
+        doc.seal();
+        out
+    }
+
     pub fn select_all(&mut self, project: &Project) -> Outcome {
         let layers = self.layers(project);
         if !layers.is_empty() {
             self.selection = layer::note_ids(&layers).into_iter().collect();
         }
+        self.clear_time_range();
         self.lanes.clear_selection();
         outcome_view()
     }
 
     pub fn select_none(&mut self) -> Outcome {
         self.selection.clear();
+        self.clear_time_range();
         self.lanes.clear_selection();
         outcome_view()
     }
@@ -151,7 +170,7 @@ impl PianoRoll {
     }
 
     /// Moves the selection one grid step (a beat with snapping off) left
-    /// for `steps < 0` or right.
+    /// for `steps < 0` or right, and the time range with it.
     pub fn nudge(&mut self, doc: &mut Document, steps: i32) -> Outcome {
         let first = self.selected_in_song(doc.project());
         let first = first
@@ -164,9 +183,16 @@ impl PianoRoll {
             Some(g) => g.step_at(first, &meter),
             None => PPQ,
         };
-        self.edit_selected(doc, "Nudge", |_, n| {
-            edit::nudge(n, step * i64::from(steps));
-        })
+        // Every instrument's notes move as far as the first of them can.
+        let dt = (step * i64::from(steps)).max(-first.0);
+        let range = self.time_range();
+        let out = self.edit_selected(doc, "Nudge", |_, n| {
+            edit::nudge(n, dt);
+        });
+        if out.document {
+            self.follow_time_range(range, dt);
+        }
+        out
     }
 
     pub fn set_velocity(&mut self, doc: &mut Document, velocity: f64) -> Outcome {
@@ -193,18 +219,22 @@ impl PianoRoll {
         (!selected.is_empty()).then(|| selected.iter().all(|p| p.note.muted))
     }
 
+    /// Lengthens each selected note to the next one of its own
+    /// instrument: a line is an instrument's, not the selection's.
     pub fn legato(&mut self, doc: &mut Document) -> Outcome {
         self.edit_selected(doc, "Legato", |_, n| edit::legato(n))
     }
 
+    /// Nudges the selected notes' timing and velocity at random: every
+    /// note its own way, whichever instrument it is on.
     pub fn humanize(&mut self, doc: &mut Document, seed: u64) -> Outcome {
-        self.edit_selected(doc, "Humanize", |_, n| {
-            edit::humanize(n, PPQ / 32, 0.08, seed)
-        })
+        self.edit_selected_together(doc, "Humanize", |n| edit::humanize(n, PPQ / 32, 0.08, seed))
     }
 
+    /// Mirrors the selection in time inside its span in the song, so the
+    /// instruments stay together.
     pub fn reverse(&mut self, doc: &mut Document) -> Outcome {
-        self.edit_selected(doc, "Reverse", |_, n| edit::reverse(n))
+        self.edit_selected_together(doc, "Reverse", edit::reverse)
     }
 
     pub fn glue(&mut self, doc: &mut Document) -> Outcome {
@@ -225,7 +255,8 @@ impl PianoRoll {
     }
 
     /// Duplicates the selection right after itself and selects the copies:
-    /// the selected automation points, or else the selected notes.
+    /// the selected automation points, or else the selected notes. With a
+    /// time range, the copies start where it ends.
     pub fn duplicate(&mut self, doc: &mut Document) -> Outcome {
         if self.lanes.points_selected(doc.project()) {
             let frame = self.selected_frame(doc.project());
@@ -236,17 +267,25 @@ impl PianoRoll {
         if selected.is_empty() {
             return Outcome::default();
         }
-        // One offset for every layer, from the whole selection's span in
-        // the song.
-        let meter = self.meter(doc.project());
-        let grid = self.grid();
-        let snap = grid.as_ref().map(|g| NoteSnap::new(g, &meter, TickTime(0)));
-        let offset = edit::duplicate_offset(&self.selected_in_song(doc.project()), snap.as_ref());
+        // One offset for every layer: the length of the time range, or
+        // else the whole selection's span in the song.
+        let range = self.time_range();
+        let offset = range.map(|(from, to)| to.0 - from.0).unwrap_or_else(|| {
+            let meter = self.meter(doc.project());
+            let grid = self.grid();
+            let snap = grid.as_ref().map(|g| NoteSnap::new(g, &meter, TickTime(0)));
+            edit::duplicate_offset(&self.selected_in_song(doc.project()), snap.as_ref())
+        });
         let copies = selected
             .iter()
             .filter_map(|(l, ids)| glue::duplicate_selection(l.home, l.notes, ids, offset));
         let (parts, ids): (Vec<_>, Vec<_>) = copies.unzip();
-        self.add_notes(doc, one_step(parts), ids.concat())
+        let out = self.add_notes(doc, one_step(parts), ids.concat());
+        // The stretch goes with the copies, so duplicating again goes on.
+        if out.document {
+            self.follow_time_range(range, offset);
+        }
+        out
     }
 
     /// Runs an edit that adds the notes `ids` and selects them.
@@ -264,6 +303,7 @@ impl PianoRoll {
         doc.seal();
         if out.error.is_none() {
             self.selection = ids.into_iter().collect();
+            self.clear_time_range();
         }
         out
     }

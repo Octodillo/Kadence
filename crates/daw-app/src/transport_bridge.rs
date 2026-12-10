@@ -16,7 +16,7 @@ use cxx_qt_lib::QString;
 use crate::kconfig::KConfigStore;
 use daw_frontend::settings::{self, ClickSettings, SettingsStore};
 use daw_frontend::state::{self, AppState};
-use daw_frontend::transport::TransportMark;
+use daw_frontend::transport::{LoopOver, TransportMark};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -87,9 +87,10 @@ pub mod qobject {
         #[qinvokable]
         fn next_bar(self: Pin<&mut Transport>);
         /// Turns looping on (over the selection, or the four bars from the
-        /// playhead) or off.
+        /// playhead) or off. The selection is the note editor's time range
+        /// with `in_notes`, for the Edit page, and else the selected clips.
         #[qinvokable]
-        fn toggle_loop(self: Pin<&mut Transport>);
+        fn toggle_loop(self: Pin<&mut Transport>, in_notes: bool);
         /// Sets the tempo at the playhead. Calls in a row are one undo step.
         #[qinvokable]
         fn set_tempo(self: Pin<&mut Transport>, bpm: f64);
@@ -212,8 +213,13 @@ impl qobject::Transport {
         self.edit(AppState::next_bar);
     }
 
-    fn toggle_loop(self: Pin<&mut Self>) {
-        self.edit(AppState::toggle_loop);
+    fn toggle_loop(self: Pin<&mut Self>, in_notes: bool) {
+        let over = if in_notes {
+            LoopOver::TimeRange
+        } else {
+            LoopOver::Clips
+        };
+        self.edit(|s| s.toggle_loop(over));
     }
 
     fn tap(self: Pin<&mut Self>) {

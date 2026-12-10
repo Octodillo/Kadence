@@ -261,34 +261,12 @@ Column {
                 onChosen: (device, channel) => Tracks.setMidiInput(header.index, device, channel)
             }
 
-            // Audio and instrument tracks record. Breeze's record icon is
-            // always red, so draw the light: a ring when off, filled red when
-            // armed.
-            QQC2.ToolButton {
-                id: armButton
+            // Audio and instrument tracks record.
+            ArmButton {
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.canRecord
-                contentItem: Item {
-                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
-                    implicitHeight: Kirigami.Units.iconSizes.smallMedium
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: Math.round(parent.width * 0.6)
-                        height: width
-                        radius: width / 2
-                        color: armButton.checked ? Kirigami.Theme.negativeTextColor : "transparent"
-                        border.width: 2
-                        border.color: armButton.checked ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
-                    }
-                }
-                checkable: true
-                checked: row.armed
-                display: QQC2.AbstractButton.IconOnly
-                text: i18nc("@action:button arm track for recording", "Arm")
-                onToggled: Tracks.setArmed(header.index, checked)
-                QQC2.ToolTip.text: i18nc("@info:tooltip", "Arm for recording. An armed instrument track plays what you play live.")
-                QQC2.ToolTip.visible: hovered
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                track: header.index
+                armed: row.armed
             }
 
             // The audio input: which inputs to record and whether to monitor.
@@ -354,31 +332,17 @@ Column {
                 }
             }
 
-            QQC2.ToolButton {
+            MuteButton {
                 Layout.alignment: Qt.AlignVCenter
-                icon.name: "audio-volume-muted"
-                checkable: true
-                checked: row.muted
-                display: QQC2.AbstractButton.IconOnly
-                text: i18nc("@action:button", "Mute")
-                onToggled: Tracks.setMuted(header.index, checked)
-                QQC2.ToolTip.text: text
-                QQC2.ToolTip.visible: hovered
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                track: header.index
+                muted: row.muted
             }
 
-            QQC2.ToolButton {
+            SoloButton {
                 Layout.alignment: Qt.AlignVCenter
                 Layout.rightMargin: Kirigami.Units.smallSpacing
-                icon.name: "audio-headphones"
-                checkable: true
-                checked: row.soloed
-                display: QQC2.AbstractButton.IconOnly
-                text: i18nc("@action:button", "Solo")
-                onToggled: Tracks.setSoloed(header.index, checked)
-                QQC2.ToolTip.text: text
-                QQC2.ToolTip.visible: hovered
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                track: header.index
+                soloed: row.soloed
             }
         }
 

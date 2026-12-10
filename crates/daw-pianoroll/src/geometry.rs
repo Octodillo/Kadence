@@ -60,7 +60,7 @@ impl PianoRoll {
     }
 
     /// Keeps the playhead over the note grid while playing (see
-    /// [`TimelineView::follow`]). Returns whether the view moved.
+    /// [`daw_arrange::TimelineView::follow`]). Returns whether the view moved.
     pub fn follow(&mut self, playhead: TickTime) -> bool {
         let width = self.notes_rect().w;
         self.view.follow(playhead, width)

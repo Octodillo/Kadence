@@ -1043,3 +1043,25 @@ fn a_failed_save_of_a_version_4_file_keeps_no_copy_of_it() {
         old
     );
 }
+
+#[test]
+fn view_settings_are_kept_beside_the_project_and_default_when_unreadable() {
+    use daw_model::{NoteView, ViewSettings};
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = Document::new(sample_project());
+    doc.save_as(dir.path().join("B")).unwrap();
+    let bundle = doc.bundle().unwrap();
+    assert_eq!(bundle.load_view(), ViewSettings::default(), "none saved");
+
+    let mut view = ViewSettings::default();
+    let track = doc.project().tracks[0].id;
+    view.set_view(track, NoteView::Faded);
+    bundle.save_view(&view).unwrap();
+    assert_eq!(bundle.load_view(), view);
+    // They are no part of the project: it is not another version of it.
+    assert_eq!(bundle.backups().unwrap(), Vec::<std::path::PathBuf>::new());
+    assert_eq!(bundle.load().unwrap(), *doc.project());
+
+    std::fs::write(bundle.view_file(), "not json").unwrap();
+    assert_eq!(bundle.load_view(), ViewSettings::default());
+}

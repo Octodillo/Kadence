@@ -125,6 +125,9 @@ pub struct AppState {
     unsaved_fallback: TempFolder,
     /// The (`doc_serial`, revision) last written to `scratch`.
     scratch_saved: Option<(u64, u64)>,
+    /// The note editor's view settings as the project's bundle holds them
+    /// (see `note_views.rs`).
+    pub(crate) note_views_saved: daw_model::ViewSettings,
     /// Held on the open bundle so other Kadence windows know it is in use.
     bundle_lock: Option<DirLock>,
     /// Unsaved work earlier sessions left, newest first, to offer.
@@ -300,6 +303,7 @@ impl AppState {
             scratch: None,
             unsaved_fallback: TempFolder::new(),
             scratch_saved: None,
+            note_views_saved: Default::default(),
             bundle_lock: None,
             recovery: Vec::new(),
             shut_down: false,
@@ -783,6 +787,7 @@ impl AppState {
     /// autosave so the next start doesn't offer it, and the scratch folder.
     pub fn shutdown(&mut self) {
         self.shut_down = true;
+        self.keep_note_views();
         self.discard_autosave();
         self.bundle_lock = None;
         if let Some(s) = self.scratch.take() {
@@ -1289,7 +1294,9 @@ impl AppState {
     /// take in progress goes on and is an unsaved change once it stops.
     pub fn save(&mut self) -> Result<(), FormatError> {
         self.store_plugin_states();
-        self.doc.save()
+        self.doc.save()?;
+        self.save_note_views();
+        Ok(())
     }
 
     /// Saves into a new bundle at `path`, its directory or the project file
@@ -1321,6 +1328,7 @@ impl AppState {
         }
         self.relock();
         self.remember();
+        self.save_note_views();
         // Relative audio paths are inside the new bundle now.
         self.resync();
         if was_untitled {
@@ -1342,6 +1350,7 @@ impl AppState {
         self.discard_recording();
         self.discard_autosave();
         self.remove_unsaved_audio();
+        self.keep_note_views();
         self.play_from = None;
         if let Some(s) = self.engine.session_mut() {
             let _ = s.stop();
@@ -1371,6 +1380,7 @@ impl AppState {
         self.arrange.scroll_y = 0.0;
         self.scratch_saved = None;
         self.relock();
+        self.load_note_views();
         self.resync();
     }
 

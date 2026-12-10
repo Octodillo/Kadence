@@ -464,6 +464,7 @@ Kirigami.ApplicationWindow {
     ArrangePage {
         id: arrangePage
         visible: false
+        notesInFront: root.pageStack.currentItem === editPage
         transportActions: [root.playAction, root.recordAction]
         onRecentActivated: (index) => root.openRecent(index)
     }
