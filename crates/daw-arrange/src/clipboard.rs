@@ -54,6 +54,9 @@ pub enum PasteRefusal {
     WrongTrackKind(TrackId),
     /// Notes need an instrument track to go on.
     NoInstrument,
+    /// Notes of several instruments go back each to its own, and the
+    /// project has no instrument track that is this one or has its name.
+    NoSuchInstrument(String),
     /// Points need a lane to go on: none was worked on, or it no longer
     /// shows.
     NoLane,

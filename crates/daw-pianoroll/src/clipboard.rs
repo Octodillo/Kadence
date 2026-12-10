@@ -4,18 +4,25 @@
 //! As in the arrange view (see `daw_arrange::clipboard`), the front end
 //! keeps the [`Clipboard`] between a copy and a paste, the selected points
 //! come before the selected notes, and each of these is one undo step.
-//! Pasted notes start at a time on the project's timeline, usually the
-//! playhead, and go to the current instrument.
+//!
+//! Notes are copied with their instruments. Pasted notes start at a time
+//! on the project's timeline, usually the playhead. Those of one
+//! instrument go to the current instrument, so a line can be given to
+//! another one; those of several go back each to its own, found by its
+//! track's ID or else by its name, and nothing is pasted if one of them is
+//! not there. With a time range, the stretch is copied with its notes: the
+//! paste is as long as the stretch and the range moves onto it.
 
 use daw_arrange::Outcome;
 use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome};
 use daw_core::time::TickTime;
 use daw_midi::model as glue;
-use daw_model::clipboard::{Clipboard, Content};
-use daw_model::{Document, Project};
+use daw_model::clipboard::{Clipboard, Content, CopiedNoteSet, CopiedNotes};
+use daw_model::{Document, NoteView, Project, Track, TrackId};
 
 use crate::PianoRoll;
-use crate::layer::{Layer, Placed};
+use crate::commands::one_step;
+use crate::layer::{self, Layer};
 
 impl PianoRoll {
     /// The selection for the clipboard: the selected automation points, or
@@ -25,8 +32,19 @@ impl PianoRoll {
             let frame = self.selected_frame(project);
             return self.lanes.copy_points(project, frame.as_ref());
         }
-        let selected = self.selected_in_song(project);
-        Clipboard::notes(selected.into_iter().map(Placed::into_song_note))
+        // By instrument, in the order of the tracks.
+        let instruments = project.tracks.iter().filter_map(|track| {
+            let selected = |n: &daw_model::Note| self.selection.contains(&n.id);
+            let layers = [Layer::of_track(track)?];
+            let notes = layer::placed(&layers, selected).into_iter();
+            let notes = notes.map(layer::Placed::into_song_note).collect();
+            (self.note_view(track.id) == NoteView::Shown)
+                .then(|| CopiedNotes::new(track.id, track.name.clone(), notes))
+        });
+        match self.time_range() {
+            Some((from, to)) => Clipboard::note_stretch(from, to, instruments),
+            None => Clipboard::notes(instruments),
+        }
     }
 
     /// Copies the selection (see [`copy`](Self::copy)) and deletes it.
@@ -56,8 +74,8 @@ impl PianoRoll {
     ) -> Result<(), PasteRefusal> {
         match clipboard.content() {
             Content::Clips(_) => return Err(PasteRefusal::NotForThisView),
-            Content::Notes(_) => {
-                self.note_place(project)?;
+            Content::Notes(notes) => {
+                self.note_places(project, notes)?;
             }
             Content::Points(_) => {
                 self.lanes
@@ -67,12 +85,13 @@ impl PianoRoll {
         check_paste_time(at)
     }
 
-    /// Pastes `clipboard` with its earliest item at `at` on the timeline
-    /// (the playhead) and selects what was pasted: notes onto the current
-    /// instrument, points onto the lane last worked on. Notes land beside
-    /// any already there, as drawn ones do. The outcome's `locate` is
-    /// where a paste that follows this one belongs: the end of the pasted
-    /// notes.
+    /// Pastes `clipboard` with its earliest item, or the start of its
+    /// stretch, at `at` on the timeline (the playhead) and selects what
+    /// was pasted: notes onto their instruments (see the module
+    /// documentation), which show from then on, and points onto the lane
+    /// last worked on. Notes land beside any already there, as drawn ones
+    /// do. The outcome's `locate` is where a paste that follows this one
+    /// belongs: the end of what was pasted.
     pub fn paste(
         &mut self,
         doc: &mut Document,
@@ -84,13 +103,26 @@ impl PianoRoll {
         match clipboard.content() {
             Content::Clips(_) => Err(PasteRefusal::NotForThisView),
             Content::Notes(notes) => {
-                let home = self.note_place(doc.project())?;
-                let end = notes.iter().map(|n| n.start.0 + n.length.0).max();
-                let next = at.0.saturating_add(end.unwrap_or(0));
-                let rel = home.home_time(at);
-                let (edit, ids) = glue::paste_notes(home.home, notes, rel).unzip();
-                let o = self.add_notes(doc, edit, ids.unwrap_or_default());
-                let o = paste_outcome(o, TickTime(next))?;
+                let project = doc.project();
+                let next = TickTime(at.0.saturating_add(clipboard.span().0));
+                let places = self.note_places(project, notes)?;
+                let pasted = places.iter().filter_map(|(layer, copied)| {
+                    glue::paste_notes(layer.home, &copied.notes, layer.home_time(at))
+                });
+                let (edits, ids): (Vec<_>, Vec<_>) = pasted.unzip();
+                let tracks: Vec<TrackId> = places.iter().map(|(layer, _)| layer.track).collect();
+                // What was pasted is to be seen, and selected.
+                if tracks.iter().any(|t| self.note_view(*t) != NoteView::Shown) {
+                    for track in tracks {
+                        self.settings.set_view(track, NoteView::Shown);
+                    }
+                    self.only = None;
+                }
+                let o = self.add_notes(doc, one_step(edits), ids.concat());
+                let o = paste_outcome(o, next)?;
+                // The stretch comes with its notes, so the next paste, a
+                // move or Duplicate carries on from it.
+                self.follow_time_range(notes.stretch.map(|_| (at, next)), 0);
                 // Notes and points aren't selected together.
                 self.lanes.clear_selection();
                 Ok(o)
@@ -110,8 +142,26 @@ impl PianoRoll {
         }
     }
 
-    /// Where pasted notes go: the layer that takes new notes.
-    fn note_place<'p>(&self, project: &'p Project) -> Result<Layer<'p>, PasteRefusal> {
-        self.current(project).ok_or(PasteRefusal::NoInstrument)
+    /// Where the notes of each copied instrument go.
+    fn note_places<'p, 'c>(
+        &self,
+        project: &'p Project,
+        notes: &'c CopiedNoteSet,
+    ) -> Result<Vec<(Layer<'p>, &'c CopiedNotes)>, PasteRefusal> {
+        let current = self.current(project).ok_or(PasteRefusal::NoInstrument)?;
+        if let [only] = notes.instruments.as_slice() {
+            return Ok(vec![(current, only)]);
+        }
+        let instruments = || project.tracks.iter().filter(|t| t.kind.takes_notes());
+        let place = |copied: &'c CopiedNotes| {
+            let by_id = instruments().find(|t| t.id == copied.track);
+            let by_name = || instruments().find(|t| t.name == copied.name);
+            let track: &'p Track = by_id
+                .or_else(by_name)
+                .ok_or_else(|| PasteRefusal::NoSuchInstrument(copied.name.clone()))?;
+            let layer = Layer::of_track(track).ok_or(PasteRefusal::NoInstrument)?;
+            Ok((layer, copied))
+        };
+        notes.instruments.iter().map(place).collect()
     }
 }

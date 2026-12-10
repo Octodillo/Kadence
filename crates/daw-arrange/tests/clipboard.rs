@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use daw_arrange::{Arrange, Button, Input, LaneScale, Outcome, PasteRefusal, Pointer, Snap};
 use daw_arrange::{Env, Surface};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
-use daw_model::clipboard::{Clipboard, Content};
+use daw_model::clipboard::{Clipboard, Content, CopiedNotes};
 use daw_model::commands::{AddClip, AddTrack, LaneField, SetLane};
 use daw_model::{
     AutomationPoint, AutomationTarget, Clip, ClipId, Document, LaneId, Note, Project, Track,
@@ -283,7 +283,8 @@ fn a_paste_with_nowhere_to_go_changes_nothing_and_says_why() {
     refused(&mut r, &one, PasteRefusal::NoTrackSelected);
 
     // Notes belong in the piano roll.
-    let notes = Clipboard::notes([Note::new(TickTime(0), TickTime(BEAT), 60, 0.8)]).unwrap();
+    let note = Note::new(TickTime(0), TickTime(BEAT), 60, 0.8);
+    let notes = Clipboard::notes([CopiedNotes::new(r.tracks[2], "keys", vec![note])]).unwrap();
     r.arrange.selected_track = Some(r.tracks[2]);
     refused(&mut r, &notes, PasteRefusal::NotForThisView);
 

@@ -18,7 +18,7 @@ use crate::{PianoRoll, outcome_document, outcome_view};
 
 /// One command for `parts`: the only one as it is, several as one step
 /// under the first one's name.
-fn one_step(mut parts: Vec<Box<dyn Command>>) -> Option<Box<dyn Command>> {
+pub(crate) fn one_step(mut parts: Vec<Box<dyn Command>>) -> Option<Box<dyn Command>> {
     if parts.len() > 1 {
         let name = parts[0].label();
         return Some(Box::new(Batch::new(name, parts)));

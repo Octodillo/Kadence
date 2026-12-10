@@ -13,6 +13,10 @@
 //! are those of the originals: pasting gives every copy fresh ones, since
 //! the originals are usually still in the project.
 //!
+//! Notes keep the instrument they came from, so that notes of several
+//! instruments go back each to its own. A track is found again by its ID
+//! and, in another project, by its name.
+//!
 //! An audio clip names its file as the project it came from does, and a
 //! path relative to that project's bundle means the same file only there.
 //! So [`to_json`](Clipboard::to_json) takes the folder such paths start
@@ -28,7 +32,10 @@ use daw_core::time::TickTime;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ModelError;
-use crate::model::{AutomationPoint, AutomationTarget, Clip, Note, check_points, invalid};
+use crate::id::TrackId;
+use crate::model::{
+    AutomationPoint, AutomationTarget, Clip, Note, check_length, check_points, invalid,
+};
 
 /// The MIME type of [`Clipboard::to_json`] on the system clipboard.
 pub const MIME_TYPE: &str = "application/x-kadence-clipboard+json";
@@ -37,11 +44,14 @@ pub const MIME_TYPE: &str = "application/x-kadence-clipboard+json";
 /// than anyone selects, and few enough to check and paste at once.
 pub const MAX_ITEMS: usize = 1 << 16;
 
+/// The longest instrument name [`Clipboard::from_json`] takes, in bytes.
+const MAX_NAME_BYTES: usize = 1 << 12;
+
 /// What [`Envelope::format`] says, so other JSON is told apart at once.
 const FORMAT: &str = "kadence-clipboard";
 /// Raised when the JSON changes shape. Another version is refused: both
 /// ends of a paste are usually the same build.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// A clip on the clipboard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,6 +84,64 @@ pub struct CopiedPoints {
     pub points: Vec<CopiedPoint>,
 }
 
+/// The notes of one instrument on a clipboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CopiedNotes {
+    /// The instrument track they were on.
+    pub track: TrackId,
+    /// That track's name then: how the instrument is found where no track
+    /// has the ID (another project), and what a message calls it.
+    pub name: String,
+    /// The notes, sorted as a track keeps them.
+    pub notes: Vec<Note>,
+}
+
+impl CopiedNotes {
+    pub fn new(track: TrackId, name: impl Into<String>, notes: Vec<Note>) -> Self {
+        Self {
+            track,
+            name: name.into(),
+            notes,
+        }
+    }
+}
+
+/// The notes on a clipboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CopiedNoteSet {
+    /// The length of the stretch of time they were copied with, which they
+    /// then count from the start of, however much of it they fill; `None`
+    /// for notes copied on their own, which count from the earliest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<TickTime>,
+    /// The instruments that had notes copied, in the order of their tracks;
+    /// none of them without notes.
+    pub instruments: Vec<CopiedNotes>,
+}
+
+impl CopiedNoteSet {
+    /// Every note, whatever its instrument.
+    pub fn notes(&self) -> impl Iterator<Item = &Note> {
+        self.instruments.iter().flat_map(|i| i.notes.iter())
+    }
+
+    /// The instruments without those that have no notes, each one's notes
+    /// sorted and moved `by` ticks earlier.
+    fn tidy(instruments: impl IntoIterator<Item = CopiedNotes>, by: i64) -> Vec<CopiedNotes> {
+        let mut instruments: Vec<CopiedNotes> = instruments
+            .into_iter()
+            .filter(|i| !i.notes.is_empty())
+            .collect();
+        for i in &mut instruments {
+            for n in &mut i.notes {
+                n.start.0 -= by;
+            }
+            crate::notes::sort(&mut i.notes);
+        }
+        instruments
+    }
+}
+
 /// The things on a clipboard: never none of them, and counted from tick 0
 /// and row 0.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,8 +149,8 @@ pub struct CopiedPoints {
 pub enum Content {
     /// Clips of the arrangement, in track and then time order.
     Clips(Vec<CopiedClip>),
-    /// Notes of one instrument, sorted as a track keeps them.
-    Notes(Vec<Note>),
+    /// Notes, of one instrument or several.
+    Notes(CopiedNoteSet),
     /// Points of one automation lane.
     Points(CopiedPoints),
 }
@@ -131,15 +199,35 @@ impl Clipboard {
         Some(Self(Content::Clips(items)))
     }
 
-    /// Notes of one clip. `None` without any.
-    pub fn notes(notes: impl IntoIterator<Item = Note>) -> Option<Self> {
-        let mut notes: Vec<Note> = notes.into_iter().collect();
-        let first = notes.iter().map(|n| n.start.0).min()?;
-        for n in &mut notes {
-            n.start.0 -= first;
-        }
-        crate::notes::sort(&mut notes);
-        Some(Self(Content::Notes(notes)))
+    /// Notes at their song positions, by instrument. `None` without any.
+    pub fn notes(instruments: impl IntoIterator<Item = CopiedNotes>) -> Option<Self> {
+        let instruments: Vec<CopiedNotes> = instruments.into_iter().collect();
+        let starts = instruments.iter().flat_map(|i| i.notes.iter());
+        let first = starts.map(|n| n.start.0).min()?;
+        Some(Self(Content::Notes(CopiedNoteSet {
+            stretch: None,
+            instruments: CopiedNoteSet::tidy(instruments, first),
+        })))
+    }
+
+    /// Notes at their song positions, by instrument, copied with the
+    /// stretch of the song from `from` to `to` that they start in: a paste
+    /// puts the start of the stretch at the paste position and is as long
+    /// as the stretch. `None` without any note, or without a stretch.
+    pub fn note_stretch(
+        from: TickTime,
+        to: TickTime,
+        instruments: impl IntoIterator<Item = CopiedNotes>,
+    ) -> Option<Self> {
+        let instruments = CopiedNoteSet::tidy(instruments, from.0);
+        let starts = instruments.iter().flat_map(|i| i.notes.iter());
+        let first = starts.map(|n| n.start.0).min()?;
+        (from < to && first >= 0).then(|| {
+            Self(Content::Notes(CopiedNoteSet {
+                stretch: Some(TickTime(to.0 - from.0)),
+                instruments,
+            }))
+        })
     }
 
     /// Points of one lane, which automates `target`, each with its
@@ -170,7 +258,10 @@ impl Clipboard {
     pub fn span(&self) -> TickTime {
         let end = match &self.0 {
             Content::Clips(c) => c.iter().map(|c| c.clip.start.0 + c.clip.length.0).max(),
-            Content::Notes(n) => n.iter().map(|n| n.start.0 + n.length.0).max(),
+            Content::Notes(n) => match n.stretch {
+                Some(stretch) => Some(stretch.0),
+                None => n.notes().map(|n| n.start.0 + n.length.0).max(),
+            },
             Content::Points(p) => p.points.iter().map(|p| p.point.tick.0).max(),
         };
         TickTime(end.unwrap_or(0))
@@ -181,7 +272,7 @@ impl Clipboard {
     pub fn len(&self) -> usize {
         match &self.0 {
             Content::Clips(c) => c.len(),
-            Content::Notes(n) => n.len(),
+            Content::Notes(n) => n.notes().count(),
             Content::Points(p) => p.points.len(),
         }
     }
@@ -257,11 +348,23 @@ impl Clipboard {
                 }
                 Self::clips(items.into_iter().map(|c| (c.row, c.clip)))
             }
-            Content::Notes(notes) => {
-                for n in &notes {
+            Content::Notes(CopiedNoteSet {
+                stretch,
+                instruments,
+            }) => {
+                for n in instruments.iter().flat_map(|i| i.notes.iter()) {
                     n.check()?;
                 }
-                Self::notes(notes)
+                if instruments.iter().any(|i| i.name.len() > MAX_NAME_BYTES) {
+                    return Err(invalid("instrument name is too long"));
+                }
+                match stretch {
+                    Some(stretch) => {
+                        check_length(stretch, "clipboard stretch")?;
+                        Self::note_stretch(TickTime(0), stretch, instruments)
+                    }
+                    None => Self::notes(instruments),
+                }
             }
             Content::Points(CopiedPoints { target, points }) => {
                 if points.iter().any(|p| !(0.0..=1.0).contains(&p.height)) {
@@ -303,6 +406,15 @@ mod tests {
         clip(start, 2 * PPQ, "audio/take.wav")
     }
 
+    /// Notes of one instrument, "Keys".
+    fn keys(notes: impl IntoIterator<Item = Note>) -> Option<Clipboard> {
+        Clipboard::notes([CopiedNotes::new(
+            TrackId::new(),
+            "Keys",
+            notes.into_iter().collect(),
+        )])
+    }
+
     fn round_trip(c: &Clipboard) -> Clipboard {
         Clipboard::from_json(&c.to_json(None)).expect("reads its own JSON")
     }
@@ -326,7 +438,7 @@ mod tests {
 
     #[test]
     fn notes_and_points_count_from_the_first() {
-        let n = Clipboard::notes([
+        let n = keys([
             Note::new(TickTime(700), TickTime(100), 64, 0.5),
             Note::new(TickTime(500), TickTime(50), 60, 0.8),
         ])
@@ -334,7 +446,7 @@ mod tests {
         let Content::Notes(notes) = n.content() else {
             panic!("notes");
         };
-        let placed: Vec<(i64, u8)> = notes.iter().map(|n| (n.start.0, n.key)).collect();
+        let placed: Vec<(i64, u8)> = notes.notes().map(|n| (n.start.0, n.key)).collect();
         assert_eq!(placed, [(0, 60), (200, 64)]);
         assert_eq!(n.span(), TickTime(300));
 
@@ -359,6 +471,7 @@ mod tests {
     fn nothing_copied_is_no_clipboard() {
         assert_eq!(Clipboard::clips([]), None);
         assert_eq!(Clipboard::notes([]), None);
+        assert_eq!(keys([]), None);
         assert_eq!(Clipboard::points(AutomationTarget::Volume, []), None);
     }
 
@@ -371,7 +484,13 @@ mod tests {
         bent.step = true;
         for c in [
             Clipboard::clips([(0, audio_clip(0)), (1, audio_clip(PPQ))]).unwrap(),
-            Clipboard::notes([note]).unwrap(),
+            keys([note.clone()]).unwrap(),
+            Clipboard::note_stretch(
+                TickTime(0),
+                TickTime(PPQ),
+                [CopiedNotes::new(TrackId::new(), "Bass", vec![note])],
+            )
+            .unwrap(),
             Clipboard::points(AutomationTarget::Volume, [(bent, 0.75)]).unwrap(),
         ] {
             assert_eq!(round_trip(&c), c);
@@ -390,9 +509,10 @@ mod tests {
             );
         }
         // Another version is named, whatever shape its content has.
-        let newer = r#"{"format":"kadence-clipboard","version":3,"kind":"sounds","items":7}"#;
-        assert_eq!(Clipboard::from_json(newer), Err(ClipboardError::Version(3)));
-        // Version 1 had MIDI clips, which nothing can take any more.
+        let newer = r#"{"format":"kadence-clipboard","version":4,"kind":"sounds","items":7}"#;
+        assert_eq!(Clipboard::from_json(newer), Err(ClipboardError::Version(4)));
+        // Version 1 had MIDI clips, which nothing can take any more, and
+        // version 2 notes without their instruments.
         let older = r#"{"format":"kadence-clipboard","version":1,"kind":"notes","items":[]}"#;
         assert_eq!(Clipboard::from_json(older), Err(ClipboardError::Version(1)));
     }
@@ -412,7 +532,7 @@ mod tests {
                 "{text}"
             );
         };
-        let notes = Clipboard::notes([Note::new(TickTime(0), TickTime(100), 64, 0.5)]).unwrap();
+        let notes = keys([Note::new(TickTime(0), TickTime(100), 64, 0.5)]).unwrap();
         invalid(tampered(&notes, "\"key\":64", "\"key\":200"));
         invalid(tampered(&notes, "\"length\":100", "\"length\":0"));
         invalid(tampered(&notes, "\"velocity\":0.5", "\"velocity\":7.0"));
@@ -438,13 +558,13 @@ mod tests {
             Err(ClipboardError::Malformed(_))
         ));
 
-        for empty in ["clips", "notes"] {
-            invalid(format!(
-                r#"{{"format":"kadence-clipboard","version":2,"kind":"{empty}","items":[]}}"#
-            ));
-        }
+        invalid(r#"{"format":"kadence-clipboard","version":3,"kind":"clips","items":[]}"#.into());
         invalid(
-            r#"{"format":"kadence-clipboard","version":2,"kind":"points","items":{"target":{"type":"pan"},"points":[]}}"#
+            r#"{"format":"kadence-clipboard","version":3,"kind":"notes","items":{"instruments":[]}}"#
+                .into(),
+        );
+        invalid(
+            r#"{"format":"kadence-clipboard","version":3,"kind":"points","items":{"target":{"type":"pan"},"points":[]}}"#
                 .to_owned(),
         );
     }
@@ -452,9 +572,9 @@ mod tests {
     #[test]
     fn more_items_than_anyone_selects_are_refused() {
         let note = |i: usize| Note::new(TickTime(i as i64), TickTime(1), 60, 0.5);
-        let most = Clipboard::notes((0..MAX_ITEMS).map(note)).unwrap();
+        let most = keys((0..MAX_ITEMS).map(note)).unwrap();
         assert_eq!(round_trip(&most).len(), MAX_ITEMS);
-        let more = Clipboard::notes((0..=MAX_ITEMS).map(note)).unwrap();
+        let more = keys((0..=MAX_ITEMS).map(note)).unwrap();
         assert!(matches!(
             Clipboard::from_json(&more.to_json(None)),
             Err(ClipboardError::Invalid(_))
@@ -481,12 +601,64 @@ mod tests {
 
     #[test]
     fn read_content_counts_from_zero_whatever_it_said() {
-        let notes = Clipboard::notes([Note::new(TickTime(0), TickTime(100), 64, 0.5)]).unwrap();
+        let notes = keys([Note::new(TickTime(0), TickTime(100), 64, 0.5)]).unwrap();
         let moved = tampered(&notes, "\"start\":0", "\"start\":480");
         assert_eq!(Clipboard::from_json(&moved), Ok(notes));
 
         let clips = Clipboard::clips([(0, audio_clip(0))]).unwrap();
         let lower = tampered(&clips, "\"row\":0", "\"row\":3");
         assert_eq!(Clipboard::from_json(&lower), Ok(clips));
+    }
+
+    #[test]
+    fn notes_keep_their_instruments_and_a_stretch_its_length() {
+        let (keys, bass) = (TrackId::new(), TrackId::new());
+        let note = |start: i64, key: u8| Note::new(TickTime(start), TickTime(100), key, 0.5);
+        let parts = || {
+            [
+                CopiedNotes::new(keys, "Keys", vec![note(900, 64), note(700, 60)]),
+                CopiedNotes::new(TrackId::new(), "Pad", vec![]),
+                CopiedNotes::new(bass, "Bass", vec![note(500, 40)]),
+            ]
+        };
+        let placed = |c: &Clipboard| -> Vec<(TrackId, Vec<i64>)> {
+            let Content::Notes(set) = c.content() else {
+                panic!("notes");
+            };
+            let starts = |i: &CopiedNotes| i.notes.iter().map(|n| n.start.0).collect();
+            set.instruments
+                .iter()
+                .map(|i| (i.track, starts(i)))
+                .collect()
+        };
+        // On their own, they count from the earliest of all instruments,
+        // and an instrument without notes is left out.
+        let c = Clipboard::notes(parts()).unwrap();
+        assert_eq!(placed(&c), [(keys, vec![200, 400]), (bass, vec![0])]);
+        assert_eq!(c.span(), TickTime(500));
+        assert_eq!(c.len(), 3);
+        // With a stretch, from its start, and the paste is as long as it.
+        let c = Clipboard::note_stretch(TickTime(400), TickTime(2000), parts()).unwrap();
+        assert_eq!(placed(&c), [(keys, vec![300, 500]), (bass, vec![100])]);
+        assert_eq!(c.span(), TickTime(1600));
+        assert_eq!(round_trip(&c), c);
+        // A stretch holds the notes that start in it.
+        assert_eq!(
+            Clipboard::note_stretch(TickTime(600), TickTime(2000), parts()),
+            None
+        );
+        assert_eq!(
+            Clipboard::note_stretch(TickTime(400), TickTime(400), parts()),
+            None
+        );
+
+        let invalid = |text: String| {
+            assert!(
+                matches!(Clipboard::from_json(&text), Err(ClipboardError::Invalid(_))),
+                "{text}"
+            );
+        };
+        invalid(tampered(&c, "\"stretch\":1600", "\"stretch\":0"));
+        invalid(tampered(&c, "Keys", &"k".repeat(5000)));
     }
 }
