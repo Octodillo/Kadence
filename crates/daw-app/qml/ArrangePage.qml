@@ -123,14 +123,14 @@ Kirigami.Page {
         }
     }
 
-    // Gated on page.visible: the Edit page uses the same shortcuts, and two
-    // enabled actions on one key make Qt treat it as ambiguous.
     readonly property ClipboardActions clipboard: ClipboardActions {
         target: Arrangement
         active: page.visible
         hasSelection: Arrangement.hasSelection
     }
 
+    // Gated on page.visible: the Edit page uses the same shortcuts, and two
+    // enabled actions on one key make Qt treat it as ambiguous.
     readonly property list<Kirigami.Action> editActions: [
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Split at Playhead")

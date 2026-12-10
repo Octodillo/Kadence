@@ -44,6 +44,11 @@ pub const MIME_TYPE: &str = "application/x-kadence-clipboard+json";
 /// than anyone selects, and few enough to check and paste at once.
 pub const MAX_ITEMS: usize = 1 << 16;
 
+/// The longest text [`Clipboard::from_json`] reads: far more than
+/// [`MAX_ITEMS`] items take, and little enough to read in one go when
+/// another program puts something under our type.
+pub const MAX_TEXT_BYTES: usize = 1 << 26;
+
 /// The longest instrument name [`Clipboard::from_json`] takes, in bytes.
 const MAX_NAME_BYTES: usize = 1 << 12;
 
@@ -213,21 +218,22 @@ impl Clipboard {
     /// Notes at their song positions, by instrument, copied with the
     /// stretch of the song from `from` to `to` that they start in: a paste
     /// puts the start of the stretch at the paste position and is as long
-    /// as the stretch. `None` without any note, or without a stretch.
+    /// as the stretch. `None` without any note, without a stretch, or with
+    /// a note that starts outside it.
     pub fn note_stretch(
         from: TickTime,
         to: TickTime,
         instruments: impl IntoIterator<Item = CopiedNotes>,
     ) -> Option<Self> {
         let instruments = CopiedNoteSet::tidy(instruments, from.0);
-        let starts = instruments.iter().flat_map(|i| i.notes.iter());
-        let first = starts.map(|n| n.start.0).min()?;
-        (from < to && first >= 0).then(|| {
-            Self(Content::Notes(CopiedNoteSet {
-                stretch: Some(TickTime(to.0 - from.0)),
-                instruments,
-            }))
-        })
+        let length = to.0.checked_sub(from.0)?;
+        let mut starts = instruments.iter().flat_map(|i| i.notes.iter());
+        starts.clone().next()?;
+        let inside = starts.all(|n| (0..length).contains(&n.start.0));
+        inside.then_some(Self(Content::Notes(CopiedNoteSet {
+            stretch: Some(TickTime(length)),
+            instruments,
+        })))
     }
 
     /// Points of one lane, which automates `target`, each with its
@@ -322,6 +328,9 @@ impl Clipboard {
     /// this machine: it is only ever read as audio.
     pub fn from_json(text: &str) -> Result<Self, ClipboardError> {
         let malformed = |e: serde_json::Error| ClipboardError::Malformed(e.to_string());
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(ClipboardError::Malformed("too long".into()));
+        }
         // The header first: another version's content need not parse.
         let header: Envelope<serde::de::IgnoredAny> =
             serde_json::from_str(text).map_err(malformed)?;
@@ -357,6 +366,12 @@ impl Clipboard {
                 }
                 if instruments.iter().any(|i| i.name.len() > MAX_NAME_BYTES) {
                     return Err(invalid("instrument name is too long"));
+                }
+                // An instrument has its notes once: a paste gives each
+                // one a track of its own.
+                let mut tracks = std::collections::BTreeSet::new();
+                if !instruments.iter().all(|i| tracks.insert(i.track)) {
+                    return Err(invalid("clipboard names an instrument twice"));
                 }
                 match stretch {
                     Some(stretch) => {
@@ -659,6 +674,20 @@ mod tests {
             );
         };
         invalid(tampered(&c, "\"stretch\":1600", "\"stretch\":0"));
+        // Its last note starts 500 ticks in.
+        invalid(tampered(&c, "\"stretch\":1600", "\"stretch\":500"));
+        assert_eq!(
+            Clipboard::note_stretch(TickTime(400), TickTime(900), parts()),
+            None
+        );
+        // An instrument has its notes once.
+        let id = |track: TrackId| serde_json::to_string(&track).unwrap();
+        invalid(tampered(&c, &id(bass), &id(keys)));
+        let long = format!("{}{}", c.to_json(None), " ".repeat(MAX_TEXT_BYTES));
+        assert!(matches!(
+            Clipboard::from_json(&long),
+            Err(ClipboardError::Malformed(_))
+        ));
         invalid(tampered(&c, "Keys", &"k".repeat(5000)));
     }
 }

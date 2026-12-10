@@ -8,7 +8,7 @@ use daw_midi::NoteData;
 use daw_midi::grid::Grid;
 use daw_midi::model::{NoteEdit, new_note};
 use daw_model::clipboard::{Clipboard, Content};
-use daw_model::commands::{AddLane, AddTrack, RemoveTrack};
+use daw_model::commands::{AddLane, AddTrack, RemoveTrack, SetTrack, TrackField};
 use daw_model::{
     AutomationLane, AutomationPoint, AutomationTarget, Clip, Document, LaneId, Note, NoteHome,
     NoteUid, NoteView, Project, Track, TrackId, TrackKind,
@@ -432,4 +432,102 @@ fn a_time_range_is_copied_with_its_length_and_pasted_as_a_range() {
     assert_eq!(r.notes_of(r.keys).len(), 2);
     assert_eq!(r.pr.time_range(), Some((TickTime(9 * Q), TickTime(13 * Q))));
     assert_eq!(r.undo_label().as_deref(), Some("Cut Notes"));
+}
+
+/// Names need not be unique, and each copied instrument still gets a
+/// track of its own.
+#[test]
+fn instruments_of_one_name_each_take_a_track_of_their_own() {
+    let mut r = two_instruments();
+    let rename = |r: &mut Rig, track: TrackId| {
+        let name = TrackField::Name("pad".into());
+        r.doc.execute(SetTrack::new(track, name)).unwrap();
+    };
+    let (keys, bass) = (r.keys, r.next);
+    rename(&mut r, keys);
+    rename(&mut r, bass);
+    r.pr.sync(r.doc.project(), None);
+    let copied = r.pr.copy(r.doc.project()).unwrap();
+    // As another project reads it: two new instruments of that name.
+    let clipboard = Clipboard::from_json(&copied.to_json(None)).unwrap();
+    let mut pads = Vec::new();
+    for at in [2, 3] {
+        let pad = Track::new(TrackKind::Instrument, "pad");
+        pads.push(pad.id);
+        r.doc.execute(AddTrack::new(at, pad)).unwrap();
+    }
+    for track in [r.keys, r.next] {
+        r.doc.execute(RemoveTrack::new(track)).unwrap();
+    }
+    r.pr.sync(r.doc.project(), Some(pads[0]));
+    r.paste(&clipboard, Q).unwrap();
+    assert_eq!(r.notes_of(pads[0]), [(0, Q, 60), (Q, Q, 64)]);
+    assert_eq!(r.notes_of(pads[1]), [(Q, Q, 40)]);
+
+    // With one of them gone there is a track too few, not two on one.
+    r.doc.execute(RemoveTrack::new(pads[1])).unwrap();
+    r.pr.sync(r.doc.project(), Some(pads[0]));
+    let missing = PasteRefusal::NoSuchInstrument("pad".into());
+    assert_eq!(r.paste(&clipboard, 9 * Q), Err(missing));
+    assert_eq!(r.notes_of(pads[0]).len(), 2);
+}
+
+/// A name finds a track only when no copied instrument is that track.
+#[test]
+fn a_namesake_of_a_missing_instrument_keeps_its_own_notes_only() {
+    let mut r = two_instruments();
+    let clipboard = r.pr.copy(r.doc.project()).unwrap();
+    let name = TrackField::Name("keys".into());
+    let keys = r.doc.project().track(r.keys).unwrap().name.clone();
+    assert_eq!(keys, "keys", "the rig's first instrument");
+    // Bass is gone, and nothing else is called bass: keys must not get
+    // both.
+    r.doc.execute(RemoveTrack::new(r.next)).unwrap();
+    let other = Track::new(TrackKind::Instrument, "other");
+    let id = other.id;
+    r.doc.execute(AddTrack::new(1, other)).unwrap();
+    r.doc.execute(SetTrack::new(id, name)).unwrap();
+    r.pr.sync(r.doc.project(), None);
+    let missing = PasteRefusal::NoSuchInstrument("bass".into());
+    assert_eq!(r.paste(&clipboard, 9 * Q), Err(missing));
+}
+
+/// What a paste shows it shows once the notes are in.
+#[test]
+fn a_refused_paste_leaves_the_instruments_as_they_showed() {
+    let mut r = two_instruments();
+    let clipboard = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.set_note_view(r.doc.project(), r.next, NoteView::Hidden);
+    let steps = r.doc.history().undo_len();
+    // The last tick of a song: the notes' ends have no room.
+    let at = daw_model::MAX_PROJECT_TICK.0;
+    assert!(r.paste(&clipboard, at).is_err());
+    assert_eq!(r.pr.note_view(r.next), NoteView::Hidden);
+    assert_eq!(r.doc.history().undo_len(), steps);
+
+    r.paste(&clipboard, 9 * Q).unwrap();
+    assert_eq!(r.pr.note_view(r.next), NoteView::Shown);
+}
+
+/// A time range is a stretch with every note that starts in it, so a
+/// pasted one takes the notes it lands on too, and stays a range.
+#[test]
+fn a_range_pasted_over_notes_selects_them_with_its_own() {
+    let mut r = two_instruments();
+    r.pr.select_time_range(r.doc.project(), TickTime(0), TickTime(4 * Q));
+    let clipboard = r.pr.copy(r.doc.project()).unwrap();
+    // Half a bar on: over keys' second note and bass' one.
+    r.paste(&clipboard, 2 * Q).unwrap();
+    let range = Some((TickTime(2 * Q), TickTime(6 * Q)));
+    assert_eq!(r.pr.time_range(), range);
+    assert_eq!(r.pr.selection.len(), 5, "three pasted, two that were there");
+    r.pr.transpose(&mut r.doc, 1);
+    assert_eq!(r.pr.time_range(), range, "an edit of the range keeps it");
+
+    // Undo takes the paste back and ends the range.
+    r.doc.undo().unwrap();
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    assert_eq!(r.pr.time_range(), None);
+    assert_eq!(r.notes_of(r.keys).len(), 2);
 }

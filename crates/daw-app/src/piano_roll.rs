@@ -84,9 +84,9 @@ pub mod qobject {
         /// The `Mixer` row of the instrument's track; -1 without one.
         #[qproperty(i32, strip_row)]
         #[qproperty(bool, has_selection)]
-        /// The clipboard holds notes or automation points that Paste has
-        /// a place for at the playhead.
-        #[qproperty(bool, can_paste)]
+        /// There is something to paste. Whether it has a place here
+        /// `paste` finds out, and says if not.
+        #[qproperty(bool, has_clipboard)]
         /// Automation points are selected (Delete deletes them first).
         #[qproperty(bool, has_points)]
         /// A Qt::CursorShape for the pointer's position.
@@ -285,7 +285,7 @@ pub struct PianoRollRust {
     hover_instrument: QString,
     strip_row: i32,
     has_selection: bool,
-    can_paste: bool,
+    has_clipboard: bool,
     has_points: bool,
     cursor_shape: i32,
     scene: DisplayList,
@@ -325,7 +325,7 @@ impl Default for PianoRollRust {
             hover_instrument: QString::default(),
             strip_row: -1,
             has_selection: false,
-            can_paste: false,
+            has_clipboard: false,
             has_points: false,
             cursor_shape: 0,
             scene: DisplayList::default(),
@@ -371,7 +371,7 @@ impl qobject::PianoRoll {
             instrument_name: Option<String>,
             selection_muted: bool,
             has_selection: bool,
-            can_paste: bool,
+            has_clipboard: bool,
             has_points: bool,
             strip_row: i32,
             lanes_height: f64,
@@ -415,7 +415,7 @@ impl qobject::PianoRoll {
                 instrument_name: p.instrument_name(project),
                 selection_muted: p.selection_muted(project) == Some(true),
                 has_selection: !p.selection.is_empty(),
-                can_paste: s.can_paste(ClipboardPage::Notes),
+                has_clipboard: s.holds_clipboard(),
                 has_points: p.lanes.points_selected(project),
                 strip_row: track
                     .and_then(|t| strip_row(project, t))
@@ -438,7 +438,7 @@ impl qobject::PianoRoll {
         ));
         self.as_mut().set_selection_muted(shown.selection_muted);
         self.as_mut().set_has_selection(shown.has_selection);
-        self.as_mut().set_can_paste(shown.can_paste);
+        self.as_mut().set_has_clipboard(shown.has_clipboard);
         self.as_mut().set_has_points(shown.has_points);
         self.as_mut().set_strip_row(shown.strip_row);
         self.as_mut().set_lanes_height(shown.lanes_height);

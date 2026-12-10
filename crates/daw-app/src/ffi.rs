@@ -47,7 +47,8 @@ mod bridge {
 
         /// The system clipboard changed, or the app started: `ours` says
         /// whether it holds data of Kadence's type, and `text` is that
-        /// data. Called from the event loop, never from inside an edit.
+        /// data. Qt calls it while `set_clipboard` runs, too: so that is
+        /// never called with the app's state held.
         #[cxx_name = "systemClipboardChanged"]
         fn system_clipboard_changed(ours: bool, text: &[u8]);
     }

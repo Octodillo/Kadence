@@ -237,16 +237,18 @@ before anything else.
 
 - Paste puts things at the **playhead**, the earliest of them right on it,
   and moves the playhead to their end, so pasting again carries on from
-  there.
+  there. While the song plays, the playhead is left alone.
 - Clips go to the selected track and, when they came from several tracks,
   to the tracks below it in the same order. They need audio tracks there.
 - Notes of one instrument go to the current instrument, whichever they
   came from. Notes of several instruments go back each to its own; an
-  instrument that was faded or hidden shows again. If one of the
-  instruments is gone, nothing is pasted.
+  instrument that was faded or hidden shows again. In another project
+  each goes to an instrument of the same name. If one of the instruments
+  is gone, nothing is pasted, and Kadence names it.
 - A copied **time range** keeps its length, with the room before its
   first note and after its last. Pasted, it is the selected time range
-  again, so Ctrl+V several times lays the stretch end to end.
+  again, so Ctrl+V several times lays the stretch end to end. Like any
+  time range it takes the notes that already started there, too.
 - Automation points go to the lane you last clicked or selected a point
   in, and replace what the stretch they cover held. On a control of another
   kind they keep their heights, not their values.

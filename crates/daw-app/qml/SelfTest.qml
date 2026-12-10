@@ -777,14 +777,14 @@ Item {
             // Copy, paste at the playhead, cut: each one undo step.
             check(edit.clipboard.copy.enabled && edit.clipboard.cut.enabled, "selected notes can be copied");
             edit.clipboard.copy.trigger();
-            check(roll.canPaste && edit.clipboard.paste.enabled, "copied notes can be pasted");
+            check(roll.hasClipboard && edit.clipboard.paste.enabled, "copied notes can be pasted");
             edit.clipboard.paste.trigger();
             check(TestHelper.pianoNoteCount() === notes * 2, "paste adds the copied notes");
             Project.undo();
             check(TestHelper.pianoNoteCount() === notes, "undo the paste");
             roll.selectAll();
             edit.clipboard.cut.trigger();
-            check(TestHelper.pianoNoteCount() === 0 && roll.canPaste, "cut takes the notes");
+            check(TestHelper.pianoNoteCount() === 0 && roll.hasClipboard, "cut takes the notes");
             Project.undo();
             check(TestHelper.pianoNoteCount() === notes, "undo the cut");
             test.transportKeys.toStart.trigger();
@@ -823,11 +823,12 @@ Item {
             check(TestHelper.pianoKeySum() === keys, "undo the transpose");
             window.pageActions[0].trigger();
             check(window.pageStack.currentItem.title === i18nc("@title", "Arrange"), "back to Arrange");
-            // The notes cut on the Edit page have no place here.
+            // The notes cut on the Edit page have no place here, and
+            // Paste says so.
             const clipboard = window.pageStack.currentItem.clipboard;
-            check(!Arrangement.canPaste && !clipboard.paste.enabled, "notes cannot be pasted in Arrange");
+            check(Arrangement.hasClipboard && clipboard.paste.enabled, "Paste is there for the notes");
             Project.clearStatus();
-            Arrangement.paste();
+            clipboard.paste.trigger();
         },
         () => {
             if (Project.status.context === undefined && test.waits < 10) {
@@ -850,7 +851,6 @@ Item {
             Arrangement.selectTrack(audio);
             check(clipboard.copy.enabled, "selected clips can be copied");
             clipboard.copy.trigger();
-            check(Arrangement.canPaste, "copied clips can be pasted");
             clipboard.paste.trigger();
             check(TestHelper.clipCount() === clips * 2, "paste adds the copied clips");
             Project.undo();

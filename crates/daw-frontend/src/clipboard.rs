@@ -54,42 +54,47 @@ impl AppState {
     /// Copies the selection of `page` and deletes it, as one undo step.
     /// Returns as [`copy`](Self::copy) does.
     pub fn cut(&mut self, page: ClipboardPage) -> Option<String> {
-        let (cut, outcome): Cut = match page {
-            ClipboardPage::Arrange => self.arrange.cut(&mut self.doc),
-            ClipboardPage::Notes => self.piano.cut(&mut self.doc),
-        };
-        self.apply(outcome);
+        let mut cut = None;
+        self.edit(|s| {
+            let (taken, outcome): Cut = match page {
+                ClipboardPage::Arrange => s.arrange.cut(&mut s.doc),
+                ClipboardPage::Notes => s.piano.cut(&mut s.doc),
+            };
+            s.apply(outcome);
+            cut = taken;
+        });
         self.hold(cut?)
     }
 
-    /// Whether Paste on `page` has something to paste and somewhere to
-    /// put it, for enabling the action.
-    pub fn can_paste(&self, page: ClipboardPage) -> bool {
-        self.clipboard.as_ref().is_some_and(|held| {
-            let (project, at) = (self.doc.project(), self.playhead());
-            match page {
-                ClipboardPage::Arrange => self.arrange.can_paste(project, &held.clipboard, at),
-                ClipboardPage::Notes => self.piano.can_paste(project, &held.clipboard, at),
-            }
-            .is_ok()
-        })
+    /// Whether there is anything to paste. Whether it has a place on a
+    /// page [`paste`](Self::paste) finds out, and says if not.
+    pub fn holds_clipboard(&self) -> bool {
+        self.clipboard.is_some()
     }
 
     /// Pastes the clipboard at the playhead on `page`, and reports why not
     /// if it has no place there. Does nothing with an empty clipboard.
+    /// While the song plays the playhead is left to it.
     pub fn paste(&mut self, page: ClipboardPage) {
         let Some(held) = self.clipboard.clone() else {
             return;
         };
-        let at = self.playhead();
-        let pasted = match page {
-            ClipboardPage::Arrange => self.arrange.paste(&mut self.doc, &held.clipboard, at),
-            ClipboardPage::Notes => self.piano.paste(&mut self.doc, &held.clipboard, at),
-        };
-        match pasted {
-            Ok(outcome) => self.apply(outcome),
-            Err(refusal) => self.report_paste(refusal),
-        }
+        self.edit(|s| {
+            let at = s.playhead();
+            let pasted = match page {
+                ClipboardPage::Arrange => s.arrange.paste(&mut s.doc, &held.clipboard, at),
+                ClipboardPage::Notes => s.piano.paste(&mut s.doc, &held.clipboard, at),
+            };
+            match pasted {
+                Ok(mut outcome) => {
+                    if s.engine.is_playing() {
+                        outcome.locate = None;
+                    }
+                    s.apply(outcome);
+                }
+                Err(refusal) => s.report_paste(refusal),
+            }
+        });
     }
 
     /// The system clipboard changed: `text` is what it holds under
@@ -109,8 +114,11 @@ impl AppState {
     }
 
     fn hold(&mut self, clipboard: Clipboard) -> Option<String> {
-        // Whole paths: a relative one means its file only in this project.
+        // Whole paths: a relative one means its file only in this project,
+        // and another may be open by the time of the paste. So what is
+        // held is what the text says, as another window would read it.
         let text = clipboard.to_json(Some(&self.media_root()));
+        let clipboard = Clipboard::from_json(&text).unwrap_or(clipboard);
         self.clipboard = Some(Held {
             clipboard,
             text: text.clone(),
@@ -134,6 +142,12 @@ mod tests {
     use daw_core::time::{PPQ, TickTime};
     use daw_model::commands::AddTrack;
     use daw_model::{Note, Track, TrackId, TrackKind};
+
+    use std::path::Path;
+
+    use daw_core::time::SampleTime;
+    use daw_model::Clip;
+    use daw_model::commands::AddClip;
 
     use super::ClipboardPage::{Arrange, Notes};
     use crate::engine::StubEngine;
@@ -164,12 +178,11 @@ mod tests {
     #[test]
     fn paste_puts_the_copy_at_the_playhead_and_moves_on() {
         let (mut s, keys, bass) = state();
-        assert!(!s.can_paste(Notes));
+        assert!(!s.holds_clipboard());
         assert_eq!(s.copy(Notes), None, "nothing is selected");
         s.piano.select_all(s.doc.project());
         let text = s.copy(Notes).expect("two notes are selected");
-        assert!(s.can_paste(Notes));
-        assert!(!s.can_paste(Arrange), "notes have no place there");
+        assert!(s.holds_clipboard());
 
         s.locate(TickTime(8 * PPQ));
         s.paste(Notes);
@@ -183,16 +196,16 @@ mod tests {
         // The system clipboard giving our own text back changes nothing;
         // anything else copied elsewhere empties the clipboard.
         s.system_clipboard_changed(Some(&text));
-        assert!(s.can_paste(Notes));
+        assert!(s.holds_clipboard());
         s.system_clipboard_changed(None);
-        assert!(!s.can_paste(Notes));
+        assert!(!s.holds_clipboard());
         s.paste(Notes);
         assert_eq!(starts(&s, keys).len(), 3);
         // Another window's copy arrives as text.
         s.system_clipboard_changed(Some("not a clipboard"));
-        assert!(!s.can_paste(Notes));
+        assert!(!s.holds_clipboard());
         s.system_clipboard_changed(Some(&text));
-        assert!(s.can_paste(Notes));
+        assert!(s.holds_clipboard());
     }
 
     #[test]
@@ -218,7 +231,6 @@ mod tests {
             .unwrap();
         s.sync();
         s.sync_piano();
-        assert!(!s.can_paste(Notes));
         s.paste(Notes);
         let said = s.status.take().expect("a message");
         assert_eq!(
@@ -226,5 +238,65 @@ mod tests {
             (Context::Paste, Reason::PasteInstrumentGone, "bass")
         );
         assert_eq!(starts(&s, keys), [] as [i64; 0]);
+    }
+
+    /// A clip names its file by its place in its project, which means
+    /// another file, or none, once another project is open.
+    #[test]
+    fn a_copied_clip_still_plays_its_file_after_another_project_is_opened() {
+        let mut s = AppState::with_engine(Box::new(StubEngine::default()));
+        let audio = |s: &mut AppState| {
+            let track = Track::new(TrackKind::Audio, "voice");
+            let id = track.id;
+            s.doc.execute(AddTrack::new(0, track)).unwrap();
+            s.sync();
+            s.arrange.selected_track = Some(id);
+            id
+        };
+        let track = audio(&mut s);
+        let take = Path::new("audio/take-1.wav");
+        let clip = Clip::new("take", TickTime(0), TickTime(PPQ), take, SampleTime(0));
+        s.doc.execute(AddClip::new(track, clip)).unwrap();
+        s.arrange.select_all(s.doc.project());
+        let whole = s.media_root().join(take);
+        assert!(s.copy(Arrange).is_some());
+
+        s.new_document();
+        let track = audio(&mut s);
+        s.paste(Arrange);
+        let pasted = &s.doc.project().track(track).unwrap().clips;
+        assert_eq!(pasted.len(), 1);
+        assert_eq!(pasted[0].source, whole);
+    }
+
+    /// Paste asks the page whether the clipboard has a place there, so
+    /// each refusal reaches the user as a message.
+    #[test]
+    fn clips_without_an_audio_track_to_go_to_say_so() {
+        let (mut s, keys, _) = state();
+        let track = Track::new(TrackKind::Audio, "voice");
+        let voice = track.id;
+        s.doc.execute(AddTrack::new(2, track)).unwrap();
+        let clip = Clip::new("take", TickTime(0), TickTime(PPQ), "a.wav", SampleTime(0));
+        s.doc.execute(AddClip::new(voice, clip)).unwrap();
+        s.sync();
+        s.arrange.select_all(s.doc.project());
+        assert!(s.copy(Arrange).is_some() && s.holds_clipboard());
+
+        let steps = s.doc.history().undo_len();
+        for (selected, reason) in [
+            (None, Reason::PasteNeedsTrack),
+            (Some(keys), Reason::PasteNotOnTrack),
+        ] {
+            s.arrange.selected_track = selected;
+            s.status = None;
+            s.paste(Arrange);
+            let said = s.status.take().expect("a message");
+            assert_eq!((said.context, said.reason), (Context::Paste, reason));
+        }
+        s.paste(Notes);
+        let said = s.status.take().expect("a message");
+        assert_eq!(said.reason, Reason::PasteElsewhere);
+        assert_eq!(s.doc.history().undo_len(), steps);
     }
 }

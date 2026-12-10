@@ -75,7 +75,7 @@ Kirigami.Page {
 
     readonly property ClipboardActions clipboard: ClipboardActions {
         target: roll
-        active: page.visible && roll.hasInstrument
+        active: page.visible
         hasSelection: roll.hasSelection || roll.hasPoints
     }
 

@@ -484,6 +484,25 @@ fn a_ctrl_drag_leaves_copies_where_it_ends_as_one_step() {
     r.doc.undo().unwrap();
     assert_eq!(r.starts(0), [BAR, 3 * BAR]);
     assert_eq!(r.doc.history().undo_len(), steps);
+    // The copies were the selection, and are gone.
+    assert!(!r.arrange.clips_selected(r.doc.project()));
+}
+
+#[test]
+fn a_ctrl_drag_onto_a_track_that_takes_no_clips_copies_along_its_own() {
+    let mut r = Rig::new();
+    let a = r.clip(1, BAR, BAR);
+    let keys = Track::new(TrackKind::Instrument, "keys");
+    r.doc.execute(AddTrack::new(2, keys)).unwrap();
+    r.doc.seal();
+    r.arrange.resize(r.doc.project(), 4000.0, 400.0);
+    let (x, y) = (r.x(BAR + BAR / 2), r.y(1));
+    r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
+    r.motion(x + 128.0, r.y(2));
+    r.release(x + 128.0, r.y(2));
+    assert_eq!(r.starts(1), [BAR, 2 * BAR]);
+    assert!(r.doc.project().tracks[2].clips.is_empty());
+    assert!(!r.arrange.selection.contains(&a));
 }
 
 #[test]

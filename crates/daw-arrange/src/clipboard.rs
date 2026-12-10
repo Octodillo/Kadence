@@ -326,8 +326,8 @@ impl Arrange {
     }
 
     /// Whether [`paste`](Self::paste) of `clipboard` at `at` has somewhere
-    /// to go, for enabling the action; `Err` says why not. (The model may
-    /// still refuse the edit itself.)
+    /// to go; `Err` says why not. (The model may still refuse the edit
+    /// itself.)
     pub fn can_paste(
         &self,
         project: &Project,

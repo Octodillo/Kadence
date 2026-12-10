@@ -13,6 +13,8 @@
 //! not there. With a time range, the stretch is copied with its notes: the
 //! paste is as long as the stretch and the range moves onto it.
 
+use std::collections::BTreeSet;
+
 use daw_arrange::Outcome;
 use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome};
 use daw_core::time::TickTime;
@@ -64,8 +66,8 @@ impl PianoRoll {
     }
 
     /// Whether [`paste`](Self::paste) of `clipboard` at `at` has somewhere
-    /// to go, for enabling the action; `Err` says why not. (The model may
-    /// still refuse the edit itself.)
+    /// to go; `Err` says why not. (The model may still refuse the edit
+    /// itself.)
     pub fn can_paste(
         &self,
         project: &Project,
@@ -111,18 +113,21 @@ impl PianoRoll {
                 });
                 let (edits, ids): (Vec<_>, Vec<_>) = pasted.unzip();
                 let tracks: Vec<TrackId> = places.iter().map(|(layer, _)| layer.track).collect();
-                // What was pasted is to be seen, and selected.
+                let o = self.add_notes(doc, one_step(edits), ids.concat());
+                let o = paste_outcome(o, next)?;
+                // What was pasted is to be seen.
                 if tracks.iter().any(|t| self.note_view(*t) != NoteView::Shown) {
                     for track in tracks {
                         self.settings.set_view(track, NoteView::Shown);
                     }
                     self.only = None;
                 }
-                let o = self.add_notes(doc, one_step(edits), ids.concat());
-                let o = paste_outcome(o, next)?;
                 // The stretch comes with its notes, so the next paste, a
-                // move or Duplicate carries on from it.
-                self.follow_time_range(notes.stretch.map(|_| (at, next)), 0);
+                // move or Duplicate carries on from it. As a time range it
+                // takes the notes that were there already too.
+                if notes.stretch.is_some() {
+                    self.select_time_range(doc.project(), at, next);
+                }
                 // Notes and points aren't selected together.
                 self.lanes.clear_selection();
                 Ok(o)
@@ -153,15 +158,29 @@ impl PianoRoll {
             return Ok(vec![(current, only)]);
         }
         let instruments = || project.tracks.iter().filter(|t| t.kind.takes_notes());
-        let place = |copied: &'c CopiedNotes| {
-            let by_id = instruments().find(|t| t.id == copied.track);
-            let by_name = || instruments().find(|t| t.name == copied.name);
-            let track: &'p Track = by_id
-                .or_else(by_name)
+        // Each takes a track of its own: the one it was copied from, or
+        // else the first of its name that is no other's own and not taken
+        // yet.
+        let own = |copied: &CopiedNotes| instruments().find(|t| t.id == copied.track);
+        let mut taken: BTreeSet<TrackId> = notes
+            .instruments
+            .iter()
+            .filter_map(own)
+            .map(|t| t.id)
+            .collect();
+        let mut place = |copied: &'c CopiedNotes| {
+            let mut by_name = || {
+                let free =
+                    instruments().find(|t| t.name == copied.name && !taken.contains(&t.id))?;
+                taken.insert(free.id);
+                Some(free)
+            };
+            let track: &'p Track = own(copied)
+                .or_else(&mut by_name)
                 .ok_or_else(|| PasteRefusal::NoSuchInstrument(copied.name.clone()))?;
             let layer = Layer::of_track(track).ok_or(PasteRefusal::NoInstrument)?;
             Ok((layer, copied))
         };
-        notes.instruments.iter().map(place).collect()
+        notes.instruments.iter().map(&mut place).collect()
     }
 }

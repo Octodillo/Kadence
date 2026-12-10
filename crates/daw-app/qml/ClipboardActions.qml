@@ -9,7 +9,7 @@ QtObject {
     id: clipboard
 
     // What they act on: Arrangement or a PianoRoll, which have cut(),
-    // copy(), paste() and canPaste.
+    // copy(), paste() and hasClipboard.
     required property QtObject target
     // The page is the one in front, so its keys count.
     required property bool active
@@ -36,7 +36,8 @@ QtObject {
         text: i18nc("@action:inmenu", "Paste")
         icon.name: "edit-paste"
         shortcut: StandardKey.Paste
-        enabled: clipboard.active && clipboard.target.canPaste
+        // Whatever was copied: where it has no place, Paste says why.
+        enabled: clipboard.active && clipboard.target.hasClipboard
         displayHint: Kirigami.DisplayHint.AlwaysHide
         tooltip: i18nc("@info:tooltip", "Paste at the playhead")
         onTriggered: clipboard.target.paste()
