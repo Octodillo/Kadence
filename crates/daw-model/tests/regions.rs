@@ -983,3 +983,255 @@ fn a_version_5_file_has_no_regions() {
     assert_eq!(&back, r.project());
     assert_eq!(bundle::SCHEMA_VERSION, 6);
 }
+
+#[test]
+fn a_step_reports_notes_only_where_they_may_sound_differently() {
+    let mut r = Rig::new();
+    let (region, id) = r.region(&[r.keys, r.bass], 1, vec![note(0, PPQ, 60)], 0);
+    let (keys, bass) = (Change::Notes(r.keys), Change::Notes(r.bass));
+
+    let renamed = r.run(EditRegions::one(RegionEdit::SetRegion(
+        region,
+        RegionField::Name("Bridge".into()),
+    )));
+    assert!(renamed.contains(&Change::Region(region)));
+    assert!(!renamed.contains(&keys) && !renamed.contains(&bass));
+
+    let only_keys = exception(0, PPQ, (0, 127), &[r.keys]);
+    let left_out = r.run(EditRegions::one(RegionEdit::AddException(id, only_keys)));
+    assert!(left_out.contains(&Change::InstanceList));
+    assert!(left_out.contains(&keys) && !left_out.contains(&bass));
+
+    let moved = r.run(EditRegions::one(RegionEdit::MoveInstance(
+        id,
+        TickTime(BAR),
+    )));
+    assert!(moved.contains(&keys) && moved.contains(&bass));
+}
+
+/// Regions nested as deep as allowed, outermost first, with one instance
+/// of the outermost at the start of the song.
+fn four_deep(r: &mut Rig) -> Vec<RegionId> {
+    let mut chain: Vec<Region> = (0..MAX_REGION_DEPTH as i64)
+        .map(|depth| {
+            let length = TickTime((8 - depth) * BAR);
+            let mut region = Region::new(format!("R{depth}"), Color(0, 0, 0), length, [r.keys]);
+            region.parts[0] = RegionPart::new(r.keys, vec![note(0, PPQ, 60 + depth as u8)]);
+            region
+        })
+        .collect();
+    for i in 0..chain.len() - 1 {
+        chain[i].nested = vec![NestedInstance::new(chain[i + 1].id, TickTime(0))];
+    }
+    let ids = chain.iter().map(|r| r.id).collect();
+    let top = Instance::new(chain[0].id, TickTime(0));
+    let regions = chain
+        .into_iter()
+        .map(|r| RegionEdit::AddRegion(Arc::new(r)));
+    let mut edits: Vec<RegionEdit> = regions.collect();
+    edits.push(RegionEdit::AddInstance(top));
+    r.edit(edits).unwrap();
+    ids
+}
+
+#[test]
+fn a_note_source_sees_the_innermost_region() {
+    let mut r = Rig::new();
+    let chain = four_deep(&mut r);
+    let innermost = *chain.last().unwrap();
+    let source = |r: &Rig| r.project().note_source(r.keys).unwrap();
+    let before = source(&r);
+    r.run(EditRegions::one(RegionEdit::SetRegion(
+        innermost,
+        RegionField::Name("Deep".into()),
+    )));
+    assert!(before.same(&source(&r)), "a name changes no notes");
+    let added = r.run(AddNotes {
+        home: NoteHome::Region(innermost, r.keys),
+        notes: vec![note(PPQ, PPQ, 90)],
+    });
+    assert!(added.contains(&Change::Notes(r.keys)));
+    assert!(!before.same(&source(&r)));
+    assert_eq!(r.heard(r.keys).len(), 5);
+}
+
+#[test]
+fn only_a_drag_merges() {
+    let mut r = Rig::new();
+    let (region, id) = r.region(&[r.keys], 2, vec![note(0, PPQ, 60)], 0);
+    let e = exception(0, PPQ, (0, 127), &[r.keys]);
+    r.edit(vec![RegionEdit::AddException(id, e.clone())])
+        .unwrap();
+    let steps = |r: &Rig| r.doc.history().undo_len();
+    let run = |r: &mut Rig, command: EditRegions| r.doc.execute(command).unwrap();
+    let one = EditRegions::one;
+
+    // Each of these set the same thing twice: one step.
+    let drags = [
+        |_, at| RegionEdit::SetRegion(at, RegionField::Length(TickTime(3 * BAR))),
+        |_, at| RegionEdit::SetRegion(at, RegionField::Color(Color(7, 7, 7))),
+    ];
+    for drag in drags {
+        let before = steps(&r);
+        run(&mut r, one(drag(id, region)));
+        run(&mut r, one(drag(id, region)));
+        assert_eq!(steps(&r), before + 1);
+        r.doc.seal();
+    }
+    let before = steps(&r);
+    for length in [2 * PPQ, 3 * PPQ] {
+        let longer = Exception {
+            length: TickTime(length),
+            ..e.clone()
+        };
+        run(&mut r, one(RegionEdit::SetException(longer)));
+    }
+    assert_eq!(steps(&r), before + 1);
+    r.doc.seal();
+
+    // A name typed twice is two steps, and so is muting twice.
+    let before = steps(&r);
+    for name in ["A", "B"] {
+        let field = RegionField::Name(name.into());
+        run(&mut r, one(RegionEdit::SetRegion(region, field)));
+    }
+    for muted in [true, false] {
+        let field = InstanceField::Muted(muted);
+        run(&mut r, one(RegionEdit::SetInstance(id, field)));
+    }
+    assert_eq!(steps(&r), before + 4);
+    r.doc.seal();
+
+    // A move under another name is not part of a drag that follows.
+    let before = steps(&r);
+    let moved = |at| vec![RegionEdit::MoveInstance(id, TickTime(at))];
+    run(&mut r, EditRegions::new("Nudge", moved(BAR)));
+    run(&mut r, one(moved(2 * BAR).remove(0)));
+    assert_eq!(steps(&r), before + 2);
+    r.round_trip();
+}
+
+#[test]
+fn a_new_region_needs_an_instance() {
+    let mut r = Rig::new();
+    let region = Region::new("Verse", Color(1, 1, 1), TickTime(BAR), [r.keys]);
+    let steps = r.doc.history().undo_len();
+    assert!(
+        r.edit(vec![RegionEdit::AddRegion(Arc::new(region))])
+            .is_err()
+    );
+    assert_eq!(r.doc.history().undo_len(), steps);
+    assert!(r.project().regions.is_empty());
+}
+
+#[test]
+fn an_id_in_use_is_refused() {
+    let mut r = Rig::new();
+    let taken = note(0, PPQ, 60);
+    r.run(AddNotes {
+        home: NoteHome::Track(r.bass),
+        notes: vec![taken.clone()],
+    });
+    let (region, id) = r.region(&[r.keys], 1, vec![note(0, PPQ, 60)], 0);
+    // A new region with a note that is already on a track.
+    let mut again = Region::new("Verse", Color(1, 1, 1), TickTime(BAR), [r.keys]);
+    again.parts[0] = RegionPart::new(r.keys, vec![taken.clone()]);
+    let instance = Instance::new(again.id, TickTime(4 * BAR));
+    let edits = vec![
+        RegionEdit::AddRegion(Arc::new(again)),
+        RegionEdit::AddInstance(instance),
+    ];
+    assert!(r.edit(edits).is_err());
+    // The same through a replaced list of parts.
+    let parts = vec![RegionPart::new(r.keys, vec![taken])];
+    let field = RegionField::Parts(parts);
+    assert!(r.edit(vec![RegionEdit::SetRegion(region, field)]).is_err());
+    // An instance may be taken out and put back in one step.
+    let back = r.project().instance(id).unwrap().clone();
+    r.edit(vec![
+        RegionEdit::RemoveInstance(id),
+        RegionEdit::AddInstance(back),
+    ])
+    .unwrap();
+    r.round_trip();
+}
+
+#[test]
+fn nesting_cannot_multiply_without_end() {
+    // Each level holds 64 of the next: one instance is 64 * 64 * 64 boxes
+    // of the innermost region, about half of what a project may hold.
+    let mut r = Rig::new();
+    let mut inner = Region::new("R3", Color(0, 0, 0), TickTime(1), [r.keys]);
+    inner.parts[0] = RegionPart::new(r.keys, vec![note(0, 1, 60)]);
+    let mut edits = Vec::new();
+    for level in 0..3 {
+        let length = inner.length.0 * 64;
+        let mut outer = Region::new(
+            format!("R{level}"),
+            Color(0, 0, 0),
+            TickTime(length),
+            [r.keys],
+        );
+        let starts = (0..64).map(|i| TickTime(i * inner.length.0));
+        outer.nested = starts.map(|s| NestedInstance::new(inner.id, s)).collect();
+        edits.push(RegionEdit::AddRegion(Arc::new(inner)));
+        inner = outer;
+    }
+    let (top, length) = (inner.id, inner.length.0);
+    edits.push(RegionEdit::AddRegion(Arc::new(inner)));
+    edits.push(RegionEdit::AddInstance(Instance::new(top, TickTime(0))));
+    r.edit(edits).unwrap();
+    assert_eq!(r.heard(r.keys).len(), 64 * 64 * 64);
+
+    let second = Instance::new(top, TickTime(length));
+    let refused = r.edit(vec![RegionEdit::AddInstance(second.clone())]);
+    assert!(refused.is_err());
+    // A file made by hand is held to the same.
+    let mut project = r.project().clone();
+    project.instances.push(second);
+    assert!(project.validate().is_err());
+}
+
+#[test]
+fn lengths_out_of_range_are_refused_cleanly() {
+    let mut r = Rig::new();
+    let (outer, _) = r.region(&[r.keys], 2, vec![note(0, PPQ, 60)], 0);
+    let endless = Region::new("Endless", Color(0, 0, 0), TickTime(i64::MAX), [r.keys]);
+    let nested = vec![NestedInstance::new(endless.id, TickTime(PPQ))];
+    let edits = vec![
+        RegionEdit::AddRegion(Arc::new(endless.clone())),
+        RegionEdit::SetRegion(outer, RegionField::Nested(nested)),
+    ];
+    assert!(r.edit(edits).is_err());
+    let far = Instance::new(endless.id, TickTime(i64::MAX));
+    let edits = vec![
+        RegionEdit::AddRegion(Arc::new(endless.clone())),
+        RegionEdit::AddInstance(far.clone()),
+    ];
+    assert!(r.edit(edits).is_err());
+    assert!(link(r.project(), endless.clone(), far).is_err());
+    let first = Instance::new(endless.id, TickTime(4 * BAR));
+    assert!(link(r.project(), endless, first).is_err());
+}
+
+#[test]
+fn a_region_starts_with_an_instance_that_plays_all_of_it() {
+    let mut r = Rig::new();
+    r.run(AddNotes {
+        home: NoteHome::Track(r.keys),
+        notes: vec![note(0, PPQ, 60)],
+    });
+    let region = Region::new("Verse", Color(9, 9, 9), TickTime(BAR), [r.keys]);
+    let plain = Instance::new(region.id, TickTime(0));
+    let muted = Instance {
+        muted: true,
+        ..plain.clone()
+    };
+    assert!(link(r.project(), region.clone(), muted).is_err());
+    let with_exception = Instance {
+        exceptions: vec![exception(0, PPQ, (0, 127), &[r.keys])],
+        ..plain.clone()
+    };
+    assert!(link(r.project(), region.clone(), with_exception).is_err());
+    assert!(link(r.project(), region, plain).is_ok());
+}

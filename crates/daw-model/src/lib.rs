@@ -38,8 +38,8 @@ pub use id::{
 pub use model::*;
 pub use notes::{HeardNote, Linked, NoteHome};
 pub use regions::{
-    Exception, Instance, MAX_REGION_DEPTH, NestedInstance, NoteSource, Region, RegionPart,
-    RegionState, RemovedNote,
+    Exception, Instance, MAX_LINKED_ITEMS, MAX_REGION_DEPTH, NestedInstance, NoteSource, Region,
+    RegionPart, RemovedNote,
 };
 pub use snapshot::ProjectSnapshot;
 pub use undo::UndoStack;

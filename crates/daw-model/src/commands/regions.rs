@@ -20,7 +20,9 @@ use std::mem::discriminant;
 use std::sync::Arc;
 
 use daw_core::time::TickTime;
+use uuid::Uuid;
 
+use super::check_ids_free;
 use crate::change::ChangeSet;
 use crate::command::Command;
 use crate::error::ModelError;
@@ -92,14 +94,17 @@ impl RegionEdit {
         }
     }
 
-    /// Whether this may bring an ID into the project.
-    fn adds_ids(&self) -> bool {
+    /// What this does to the IDs in the project.
+    fn ids(&self) -> NewIds {
         match self {
-            Self::AddRegion(_) | Self::AddInstance(_) | Self::AddException(..) => true,
-            Self::SetRegion(_, field) => {
-                matches!(field, RegionField::Parts(_) | RegionField::Nested(_))
+            Self::AddRegion(region) => NewIds::These(region.ids().collect()),
+            Self::AddInstance(instance) => NewIds::These(instance.ids().collect()),
+            Self::AddException(_, e) => NewIds::These(vec![e.id.0]),
+            Self::SetRegion(_, RegionField::Parts(_) | RegionField::Nested(_)) => NewIds::Unknown,
+            Self::RemoveRegion(_) | Self::RemoveInstance(_) | Self::RemoveException(_) => {
+                NewIds::Frees
             }
-            _ => false,
+            _ => NewIds::None,
         }
     }
 
@@ -167,6 +172,17 @@ impl RegionEdit {
     }
 }
 
+/// What an edit does to the IDs in the project.
+enum NewIds {
+    None,
+    /// It adds exactly these.
+    These(Vec<Uuid>),
+    /// It takes IDs out, which a later edit of the step may use again.
+    Frees,
+    /// It replaces a list, which may bring in any.
+    Unknown,
+}
+
 fn take_instance(state: &mut RegionState, id: InstanceId) -> Result<Instance, ModelError> {
     let at = state.instances.iter().position(|i| i.id == id);
     let at = at.ok_or(ModelError::InstanceNotFound(id))?;
@@ -221,13 +237,39 @@ impl EditRegions {
             edit.run(&mut state)?;
         }
         state.drop_unused();
-        state.swap(project);
-        let mut checked = project.check_regions();
-        if checked.is_ok() && self.edits.iter().any(RegionEdit::adds_ids) {
-            checked = project.check_unique_ids();
+        let added = self.edits.iter().filter_map(|edit| match edit {
+            RegionEdit::AddRegion(region) => Some(region.id),
+            _ => None,
+        });
+        if added.into_iter().any(|id| state.region(id).is_none()) {
+            return Err(invalid("a new region needs an instance"));
         }
+        let ids = self.check_new_ids(project);
+        state.swap(project);
+        let checked = ids.unwrap_or_else(|| project.check_unique_ids());
+        let checked = checked.and_then(|()| project.check_regions());
         state.swap(project);
         checked.map(|()| state)
+    }
+
+    /// Checks the IDs the step adds against the project as it is, which
+    /// does not go through every ID of the project twice as
+    /// [`Project::check_unique_ids`] does. `None` if only that check can
+    /// tell: the step also frees IDs or replaces a list.
+    fn check_new_ids(&self, project: &Project) -> Option<Result<(), ModelError>> {
+        let mut new = Vec::new();
+        for edit in &self.edits {
+            match edit.ids() {
+                NewIds::None => {}
+                NewIds::These(ids) => new.extend(ids),
+                NewIds::Frees | NewIds::Unknown => return None,
+            }
+        }
+        Some(if new.is_empty() {
+            Ok(())
+        } else {
+            check_ids_free(project, &new)
+        })
     }
 
     fn exchange(&mut self, mut other: RegionState, project: &mut Project) -> ChangeSet {
@@ -264,8 +306,10 @@ impl Command for EditRegions {
         let Some(next) = next.downcast_ref::<Self>() else {
             return false;
         };
+        // Only steps of one edit under the same name: a step built by
+        // `new` with a name of its own is not part of a drag.
         let continues = match (self.edits.as_slice(), next.edits.as_slice()) {
-            ([mine], [theirs]) => mine.continues_into(theirs),
+            ([mine], [theirs]) => self.label == next.label && mine.continues_into(theirs),
             _ => false,
         };
         if continues {

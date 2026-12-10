@@ -18,7 +18,9 @@
 //! - On one instrument, the boxes of two instances are apart, or one is
 //!   nested in the other's region. A nested box lies fully inside its
 //!   outer region, on instruments the outer region has too.
-//! - Nesting goes at most [`MAX_REGION_DEPTH`] deep and never in a circle.
+//! - Nesting goes at most [`MAX_REGION_DEPTH`] deep and never in a circle,
+//!   and all instances together come to at most [`MAX_LINKED_ITEMS`]
+//!   boxes and notes.
 //!
 //! What a track plays, with the linked notes of every instance, is
 //! [`Project::heard_notes`].
@@ -39,6 +41,12 @@ use crate::notes::{self, HeardNote, Linked, NoteHome};
 /// How deep regions may nest, counting the outermost one: a region in a
 /// region in a region in a region.
 pub const MAX_REGION_DEPTH: usize = 4;
+
+/// The most boxes and linked notes the instances of a project may come
+/// to together, a nested one counted in every place it shows. Nesting
+/// multiplies: without a limit a small file could ask for more notes than
+/// there is memory.
+pub const MAX_LINKED_ITEMS: u64 = 1 << 20;
 
 /// A named, coloured stretch of notes for a set of instruments.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -304,13 +312,17 @@ pub fn sounding_id(instance: InstanceId, path: &[NestedId], note: NoteUid) -> No
 /// The regions and instances of a project, as one value: what a region
 /// command works on, and keeps to put back.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct RegionState {
-    pub regions: Vec<Arc<Region>>,
-    pub instances: Vec<Instance>,
+pub(crate) struct RegionState {
+    pub(crate) regions: Vec<Arc<Region>>,
+    pub(crate) instances: Vec<Instance>,
+}
+
+fn find(regions: &[Arc<Region>], id: RegionId) -> Option<&Arc<Region>> {
+    regions.iter().find(|r| r.id == id)
 }
 
 impl RegionState {
-    pub fn of(project: &Project) -> Self {
+    pub(crate) fn of(project: &Project) -> Self {
         Self {
             regions: project.regions.clone(),
             instances: project.instances.clone(),
@@ -323,8 +335,8 @@ impl RegionState {
         std::mem::swap(&mut self.instances, &mut project.instances);
     }
 
-    pub fn region(&self, id: RegionId) -> Option<&Arc<Region>> {
-        self.regions.iter().find(|r| r.id == id)
+    pub(crate) fn region(&self, id: RegionId) -> Option<&Arc<Region>> {
+        find(&self.regions, id)
     }
 
     /// Mutable access to a region. Copies it if a snapshot still shares it.
@@ -359,23 +371,9 @@ impl RegionState {
         }
     }
 
-    /// The regions an instance uses, directly or nested. Ends on a
-    /// circle of regions too.
-    fn used(&self) -> HashSet<RegionId> {
-        let mut next: Vec<RegionId> = self.instances.iter().map(|i| i.region).collect();
-        let mut used = HashSet::new();
-        while let Some(id) = next.pop() {
-            if used.insert(id) {
-                let nested = self.region(id).into_iter().flat_map(|r| &r.nested);
-                next.extend(nested.map(|n| n.region));
-            }
-        }
-        used
-    }
-
     /// Takes away the regions no instance uses, directly or nested.
     pub(crate) fn drop_unused(&mut self) {
-        let used = self.used();
+        let used = Linking::new(&self.regions, &self.instances).used();
         self.regions.retain(|r| used.contains(&r.id));
     }
 
@@ -406,32 +404,41 @@ impl RegionState {
 
     /// What differs between this state and `other`, in either direction:
     /// each region that is not the same in both, the instance list if it
-    /// differs, and the notes of every track that may play differently.
+    /// differs, and the notes of each track that plays differently.
     pub(crate) fn changes(&self, other: &Self) -> ChangeSet {
         let mut changes = ChangeSet::new();
+        // The tracks whose notes an edit may have reached.
         let mut tracks: Vec<TrackId> = Vec::new();
-        for (a, b) in [(self, other), (other, self)] {
+        let sides = [
+            (self, Linking::new(&other.regions, &other.instances)),
+            (other, Linking::new(&self.regions, &self.instances)),
+        ];
+        for (a, b) in &sides {
+            let instances: HashMap<InstanceId, &Instance> =
+                b.instances.iter().map(|i| (i.id, i)).collect();
             for region in &a.regions {
-                if b.region(region.id).is_some_and(|r| Arc::ptr_eq(r, region)) {
-                    continue;
+                if !b.region(region.id).is_some_and(|r| Arc::ptr_eq(r, region)) {
+                    changes.push(Change::Region(region.id));
+                    tracks.extend(region.tracks());
                 }
-                changes.push(Change::Region(region.id));
-                tracks.extend(region.tracks());
             }
             for instance in &a.instances {
-                if b.instances.iter().any(|i| i == instance) {
-                    continue;
+                if instances.get(&instance.id) != Some(&instance) {
+                    let region = a.region(instance.region);
+                    tracks.extend(region.iter().flat_map(|r| r.tracks()));
                 }
-                changes.push(Change::InstanceList);
-                tracks.extend(a.region(instance.region).iter().flat_map(|r| r.tracks()));
             }
         }
         if self.instances != other.instances {
-            // Also the same instances in another order.
             changes.push(Change::InstanceList);
         }
+        tracks.sort();
+        tracks.dedup();
+        let [(_, theirs), (_, mine)] = &sides;
         for track in tracks {
-            changes.push(Change::Notes(track));
+            if !mine.source(track).same(&theirs.source(track)) {
+                changes.push(Change::Notes(track));
+            }
         }
         changes
     }
@@ -441,15 +448,39 @@ impl RegionState {
 /// [same](Self::same) give the same notes, and telling is cheap, so a
 /// player or a picture is only made again after a change that reaches
 /// its track: an edit of a region's notes for another instrument does
-/// not.
+/// not, and neither does a new name or colour.
 #[derive(Clone, Debug)]
 pub struct NoteSource {
     /// The track's own notes.
     notes: Arc<Vec<Note>>,
+    linked: LinkedSource,
+}
+
+impl NoteSource {
+    /// Whether both hold the very same note lists (compared as pointers)
+    /// and equal instances, top-level and nested.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.notes, &other.notes) && self.linked.same(&other.linked)
+    }
+}
+
+/// What a track's linked notes were worked out from.
+#[derive(Clone, Debug)]
+struct LinkedSource {
     /// What each region that plays on the track has for it.
     parts: Vec<PartSource>,
-    /// The instances that play on the track.
+    /// The instances that play on the track, each with the exceptions
+    /// that cover the track.
     instances: Vec<Instance>,
+}
+
+impl LinkedSource {
+    fn same(&self, other: &Self) -> bool {
+        let mut parts = self.parts.iter().zip(&other.parts);
+        self.parts.len() == other.parts.len()
+            && parts.all(|(a, b)| a.same(b))
+            && self.instances == other.instances
+    }
 }
 
 /// What one region gives a track's heard notes.
@@ -465,35 +496,101 @@ impl PartSource {
     }
 }
 
-impl NoteSource {
-    /// Whether both hold the very same note lists (compared as pointers)
-    /// and equal instances, top-level and nested.
-    pub fn same(&self, other: &Self) -> bool {
-        let mut parts = self.parts.iter().zip(&other.parts);
-        Arc::ptr_eq(&self.notes, &other.notes)
-            && self.parts.len() == other.parts.len()
-            && parts.all(|(a, b)| a.same(b))
-            && self.instances == other.instances
-    }
-}
-
 impl Project {
     pub fn region(&self, id: RegionId) -> Option<&Arc<Region>> {
-        self.regions.iter().find(|r| r.id == id)
+        find(&self.regions, id)
     }
 
     pub fn instance(&self, id: InstanceId) -> Option<&Instance> {
         self.instances.iter().find(|i| i.id == id)
     }
 
+    /// The project's regions and instances, for a pass over them.
+    pub(crate) fn linking(&self) -> Linking<'_> {
+        Linking::new(&self.regions, &self.instances)
+    }
+
+    /// What `track`'s [heard notes](Self::heard_notes) come from; `None`
+    /// for a track that is not there.
+    pub fn note_source(&self, track: TrackId) -> Option<NoteSource> {
+        let notes = self.track(track)?.notes.clone();
+        let linked = self.linking().source(track);
+        Some(NoteSource { notes, linked })
+    }
+
+    /// Every linked note `instance` puts on `track`, at song positions,
+    /// in no particular order: muted notes too, but not what the instance
+    /// leaves out. Whether the instance is muted is not looked at.
+    pub fn instance_notes(&self, instance: &Instance, track: TrackId) -> Vec<HeardNote> {
+        self.linking().instance_notes(instance, track)
+    }
+
+    /// Checks the rules of linked regions (see the [module](self) text).
+    /// Every command keeps them true, and loading a file checks them.
+    pub fn check_regions(&self) -> Result<(), ModelError> {
+        if self.regions.is_empty() && self.instances.is_empty() {
+            return Ok(());
+        }
+        self.linking().check(self)
+    }
+}
+
+/// Whether the regions nested in a region at `depth` are looked at, where
+/// an instance's own region is at depth 1. Every pass asks this, so a
+/// file that nests deeper, or in a circle, cannot make one run on, and
+/// all of them see the same regions.
+fn nests_at(depth: usize) -> bool {
+    depth < MAX_REGION_DEPTH
+}
+
+/// The regions and instances of a project (or of a [`RegionState`]), with
+/// the regions found by ID: what every pass over them reads.
+pub(crate) struct Linking<'a> {
+    regions: &'a [Arc<Region>],
+    by_id: HashMap<RegionId, &'a Arc<Region>>,
+    instances: &'a [Instance],
+}
+
+impl<'a> Linking<'a> {
+    pub(crate) fn new(regions: &'a [Arc<Region>], instances: &'a [Instance]) -> Self {
+        Self {
+            regions,
+            by_id: regions.iter().map(|r| (r.id, r)).collect(),
+            instances,
+        }
+    }
+
+    fn region(&self, id: RegionId) -> Option<&'a Arc<Region>> {
+        self.by_id.get(&id).copied()
+    }
+
+    fn find(&self, id: RegionId) -> Result<&'a Arc<Region>, ModelError> {
+        self.region(id).ok_or(ModelError::RegionNotFound(id))
+    }
+
+    /// The regions an instance uses, directly or nested. Ends on a
+    /// circle of regions too.
+    fn used(&self) -> HashSet<RegionId> {
+        let mut next: Vec<RegionId> = self.instances.iter().map(|i| i.region).collect();
+        let mut used = HashSet::new();
+        while let Some(id) = next.pop() {
+            if used.insert(id) {
+                let nested = self.region(id).into_iter().flat_map(|r| &r.nested);
+                next.extend(nested.map(|n| n.region));
+            }
+        }
+        used
+    }
+
     /// The regions that play on `track` through `region`: it and those
     /// nested in it, each once, outermost first. A region without the
     /// track has nothing for it, nested or not, as a nested region's
     /// instruments are all in the outer one.
-    fn family(&self, region: RegionId, track: TrackId) -> Vec<&Arc<Region>> {
+    fn family(&self, region: RegionId, track: TrackId) -> Vec<&'a Arc<Region>> {
         let mut found: Vec<&Arc<Region>> = Vec::new();
         let mut level = vec![region];
-        for _ in 0..MAX_REGION_DEPTH {
+        let mut depth = 1;
+        loop {
             let mut next = Vec::new();
             for id in level {
                 let region = self.region(id).filter(|r| r.has_track(track));
@@ -503,23 +600,28 @@ impl Project {
                 found.push(region);
                 next.extend(region.nested.iter().map(|n| n.region));
             }
+            if next.is_empty() || !nests_at(depth) {
+                return found;
+            }
             level = next;
+            depth += 1;
         }
-        found
     }
 
-    /// What `track`'s [heard notes](Self::heard_notes) come from; `None`
-    /// for a track that is not there.
-    pub fn note_source(&self, track: TrackId) -> Option<NoteSource> {
-        let notes = self.track(track)?.notes.clone();
+    /// What `track`'s linked notes come from.
+    fn source(&self, track: TrackId) -> LinkedSource {
         let mut regions: Vec<&Arc<Region>> = Vec::new();
         let mut instances = Vec::new();
-        for instance in &self.instances {
+        for instance in self.instances {
             let family = self.family(instance.region, track);
             if family.is_empty() {
                 continue;
             }
-            instances.push(instance.clone());
+            let covers = |e: &&Exception| e.tracks.contains(&track);
+            instances.push(Instance {
+                exceptions: instance.exceptions.iter().filter(covers).cloned().collect(),
+                ..instance.clone()
+            });
             for region in family {
                 if !regions.iter().any(|r| r.id == region.id) {
                     regions.push(region);
@@ -532,19 +634,15 @@ impl Project {
                 nested: r.nested.clone(),
             })
         };
-        Some(NoteSource {
-            notes,
+        LinkedSource {
             parts: regions.iter().filter_map(part).collect(),
             instances,
-        })
+        }
     }
 
-    /// Every linked note `instance` puts on `track`, at song positions,
-    /// in no particular order: muted notes too, but not what the instance
-    /// leaves out. Whether the instance is muted is not looked at.
-    pub fn instance_notes(&self, instance: &Instance, track: TrackId) -> Vec<HeardNote> {
+    fn instance_notes(&self, instance: &Instance, track: TrackId) -> Vec<HeardNote> {
         let mut walk = Walk {
-            project: self,
+            linking: self,
             track,
             instance,
             path: Vec::new(),
@@ -556,59 +654,62 @@ impl Project {
 
     /// The linked notes `track` plays, unsorted: those of every instance
     /// that is not muted.
-    pub(crate) fn linked_notes(&self, track: TrackId) -> impl Iterator<Item = HeardNote> + '_ {
+    pub(crate) fn heard(&self, track: TrackId) -> impl Iterator<Item = HeardNote> + '_ {
         let playing = self.instances.iter().filter(|i| !i.muted);
         playing
             .flat_map(move |i| self.instance_notes(i, track))
             .filter(|h| notes::sounds(&h.note))
     }
 
-    /// The tick after everything a region's instance at tick 0 shows or
-    /// plays: the box, its notes that run past it, and nested ones.
-    fn region_end(&self, region: &Region, depth: usize) -> i64 {
+    /// The tick after everything an instance of `region` at tick 0 shows
+    /// or plays: the box, its notes that run past it, and nested ones.
+    /// Worked out once per region, in `ends`.
+    fn region_end(&self, region: &Region, depth: usize, ends: &mut HashMap<RegionId, i64>) -> i64 {
+        if let Some(end) = ends.get(&region.id) {
+            return *end;
+        }
         let notes = region.parts.iter().flat_map(|p| p.notes.iter());
-        let notes = notes.map(|n| n.start.0 + n.length.0);
-        let nested = region.nested.iter().filter(|_| depth < MAX_REGION_DEPTH);
-        let nested = nested.filter_map(|n| {
-            let inner = self.region(n.region)?;
-            Some(n.start.0 + self.region_end(inner, depth + 1))
-        });
-        notes.chain(nested).fold(region.length.0, i64::max)
+        let mut end = notes.fold(region.length.0, |end, n| end.max(n.start.0 + n.length.0));
+        for nested in region.nested.iter().filter(|_| nests_at(depth)) {
+            if let Some(inner) = self.region(nested.region) {
+                end = end.max(nested.start.0 + self.region_end(inner, depth + 1, ends));
+            }
+        }
+        ends.insert(region.id, end);
+        end
     }
 
     /// The tick after the last region box or linked note, muted and left
     /// out ones too: 0 without instances.
-    pub(crate) fn regions_end(&self) -> TickTime {
+    pub(crate) fn end(&self) -> TickTime {
+        let mut region_ends = HashMap::new();
         let ends = self.instances.iter().filter_map(|i| {
             let region = self.region(i.region)?;
-            Some(i.start.0 + self.region_end(region, 1))
+            Some(i.start.0 + self.region_end(region, 1, &mut region_ends))
         });
         TickTime(ends.max().unwrap_or(0))
     }
 
-    /// Checks the rules of linked regions (see the [module](self) text).
-    /// Every command keeps them true, and loading a file checks them.
-    pub fn check_regions(&self) -> Result<(), ModelError> {
-        let regions: HashMap<RegionId, &Region> =
-            self.regions.iter().map(|r| (r.id, &**r)).collect();
-        if regions.len() != self.regions.len() {
+    fn check(&self, project: &Project) -> Result<(), ModelError> {
+        if self.by_id.len() != self.regions.len() {
             return Err(invalid("two regions share an ID"));
         }
-        let find = |id: RegionId| {
-            let region = regions.get(&id).copied();
-            region.ok_or(ModelError::RegionNotFound(id))
-        };
-        for region in regions.values() {
+        // Each region by itself first, so that what follows adds up
+        // lengths and starts that are in range.
+        for region in self.regions {
             region.check()?;
             for track in region.tracks() {
-                let found = self.track(track).ok_or(ModelError::TrackNotFound(track))?;
+                let found = project.track(track);
+                let found = found.ok_or(ModelError::TrackNotFound(track))?;
                 if !found.kind.takes_notes() {
                     return Err(invalid("only an instrument track can be in a region"));
                 }
             }
+        }
+        for region in self.regions {
             let mut boxes = Vec::new();
             for nested in &region.nested {
-                let inner = find(nested.region)?;
+                let inner = self.find(nested.region)?;
                 check_tick(nested.start, "nested instance start")?;
                 if nested.start.0 + inner.length.0 > region.length.0 {
                     return Err(invalid("a nested region must lie inside the outer one"));
@@ -622,14 +723,16 @@ impl Project {
             }
             check_apart(boxes)?;
         }
-        check_depth(&regions)?;
+        self.check_depth()?;
 
         if !self.instances.is_sorted_by_key(|i| i.start) {
             return Err(invalid("region instances are not sorted"));
         }
         let mut boxes = Vec::new();
-        for instance in &self.instances {
-            let region = find(instance.region)?;
+        let mut sizes = HashMap::new();
+        let mut size: u64 = 0;
+        for instance in self.instances {
+            let region = self.find(instance.region)?;
             check_tick(instance.start, "instance start")?;
             let end = TickTime(instance.start.0 + region.length.0);
             check_tick(end, "instance end")?;
@@ -641,12 +744,65 @@ impl Project {
                 return Err(invalid("a removed note's path is too long"));
             }
             boxes.extend(region.tracks().map(|t| (t, instance.start, region.length)));
+            size = size.saturating_add(self.size(region, &mut sizes));
         }
         check_apart(boxes)?;
-        if RegionState::of(self).used().len() != regions.len() {
+        if size > MAX_LINKED_ITEMS {
+            return Err(invalid(format!(
+                "the region instances come to more than {MAX_LINKED_ITEMS} boxes and notes"
+            )));
+        }
+        if self.used().len() != self.regions.len() {
             return Err(invalid("a region has no instance"));
         }
         Ok(())
+    }
+
+    /// Checks that no region nests deeper than [`MAX_REGION_DEPTH`],
+    /// which also rules out a region inside itself.
+    fn check_depth(&self) -> Result<(), ModelError> {
+        // A region's depth is one more than its deepest nested region's.
+        // Each round carries that one level further up, until nothing
+        // rises. In a circle of regions the depths rise for ever, so they
+        // pass the limit.
+        let mut depth: HashMap<RegionId, usize> = self.by_id.keys().map(|id| (*id, 1)).collect();
+        loop {
+            let mut raised = false;
+            for region in self.regions {
+                let inner = region.nested.iter().filter_map(|n| depth.get(&n.region));
+                let deep = 1 + inner.max().copied().unwrap_or(0);
+                if deep > MAX_REGION_DEPTH {
+                    return Err(invalid(format!(
+                        "regions nest more than {MAX_REGION_DEPTH} deep, or one is inside itself"
+                    )));
+                }
+                if deep > depth[&region.id] {
+                    depth.insert(region.id, deep);
+                    raised = true;
+                }
+            }
+            if !raised {
+                return Ok(());
+            }
+        }
+    }
+
+    /// How many boxes and notes one instance of `region` comes to, with
+    /// everything nested in it. Worked out once per region, in `sizes`.
+    /// Only for regions whose [depth is checked](Self::check_depth).
+    fn size(&self, region: &Region, sizes: &mut HashMap<RegionId, u64>) -> u64 {
+        if let Some(size) = sizes.get(&region.id) {
+            return *size;
+        }
+        let notes: usize = region.parts.iter().map(|p| p.notes.len()).sum();
+        let mut size = 1 + notes as u64;
+        for nested in &region.nested {
+            if let Some(inner) = self.region(nested.region) {
+                size = size.saturating_add(self.size(inner, sizes));
+            }
+        }
+        sizes.insert(region.id, size);
+        size
     }
 }
 
@@ -664,37 +820,9 @@ fn check_apart(mut boxes: Vec<(TrackId, TickTime, TickTime)>) -> Result<(), Mode
     Ok(())
 }
 
-/// Checks that no region nests deeper than [`MAX_REGION_DEPTH`], which
-/// also rules out a region inside itself.
-fn check_depth(regions: &HashMap<RegionId, &Region>) -> Result<(), ModelError> {
-    // A region's depth is one more than its deepest nested region's. Each
-    // round carries that one level further up, until nothing rises. In a
-    // circle of regions the depths rise for ever, so they pass the limit.
-    let mut depth: HashMap<RegionId, usize> = regions.keys().map(|id| (*id, 1)).collect();
-    loop {
-        let mut raised = false;
-        for region in regions.values() {
-            let inner = region.nested.iter().filter_map(|n| depth.get(&n.region));
-            let deep = 1 + inner.max().copied().unwrap_or(0);
-            if deep > MAX_REGION_DEPTH {
-                return Err(invalid(format!(
-                    "regions nest more than {MAX_REGION_DEPTH} deep, or one is inside itself"
-                )));
-            }
-            if deep > depth[&region.id] {
-                depth.insert(region.id, deep);
-                raised = true;
-            }
-        }
-        if !raised {
-            return Ok(());
-        }
-    }
-}
-
 /// Collects one track's linked notes of one top-level instance.
 struct Walk<'a> {
-    project: &'a Project,
+    linking: &'a Linking<'a>,
     track: TrackId,
     instance: &'a Instance,
     /// The nested instances gone through to get here.
@@ -708,7 +836,7 @@ impl Walk<'_> {
     /// nested or not, as a nested region's instruments are all in the
     /// outer one.
     fn region(&mut self, region: RegionId, origin: TickTime) {
-        let Some(region) = self.project.region(region) else {
+        let Some(region) = self.linking.region(region) else {
             return;
         };
         let Some(part) = region.part(self.track) else {
@@ -738,7 +866,8 @@ impl Walk<'_> {
                 },
             });
         }
-        if self.path.len() + 1 >= MAX_REGION_DEPTH {
+        // This region is as deep as the path to it is long, and one more.
+        if !nests_at(self.path.len() + 1) {
             return;
         }
         for nested in &region.nested {

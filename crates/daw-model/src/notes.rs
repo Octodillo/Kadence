@@ -187,7 +187,7 @@ impl Project {
                 note: n.clone(),
             })
             .collect();
-        heard.extend(self.linked_notes(track));
+        heard.extend(self.linking().heard(track));
         heard.sort_by_key(|h| sort_key(&h.note));
         heard
     }
@@ -196,7 +196,7 @@ impl Project {
     /// [end](Track::content_end) of any track, region box or linked note.
     pub fn content_end(&self) -> TickTime {
         let ends = self.all_tracks().map(|t| t.content_end());
-        ends.chain([self.regions_end()])
+        ends.chain([self.linking().end()])
             .max()
             .unwrap_or(TickTime(0))
     }

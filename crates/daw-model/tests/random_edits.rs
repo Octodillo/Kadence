@@ -51,6 +51,13 @@ enum Op {
     RegionNote(usize, usize, i64, u8),
     Exception(usize, i64, i64, u8, u8),
     Nest(usize, usize, i64),
+    NestNew(usize, i64),
+    RemoveRegion(usize),
+    RegionInstrument(usize, usize),
+    RemoveRegionNote(usize, usize),
+    MoveException(usize, i64, u8),
+    RemoveException(usize),
+    RemoveInInstance(usize, usize),
     Undo,
     Seal,
 }
@@ -122,17 +129,24 @@ fn bars() -> impl Strategy<Value = i64> {
 fn region_op() -> impl Strategy<Value = Op> {
     let i = || 0usize..64;
     prop_oneof![
-        (i(), i(), bars(), 1i64..4).prop_map(|(a, b, s, l)| Op::Link(a, b, s, l * BAR)),
-        i().prop_map(Op::Unlink),
-        (i(), -10i64..3 * BAR).prop_map(|(a, l)| Op::ResizeRegion(a, l)),
-        (i(), bars()).prop_map(|(a, s)| Op::AddInstance(a, s)),
-        (i(), bars()).prop_map(|(a, s)| Op::MoveInstance(a, s)),
-        i().prop_map(Op::RemoveInstance),
-        (i(), any::<bool>()).prop_map(|(a, b)| Op::MuteInstance(a, b)),
-        (i(), i(), 0i64..2 * BAR, 40u8..80).prop_map(|(a, b, s, k)| Op::RegionNote(a, b, s, k)),
-        (i(), 0i64..2 * BAR, -10i64..2 * BAR, 0u8..140, 0u8..140)
+        1 => (i(), i(), bars(), 1i64..4).prop_map(|(a, b, s, l)| Op::Link(a, b, s, l * BAR)),
+        1 => i().prop_map(Op::Unlink),
+        1 => (i(), -10i64..3 * BAR).prop_map(|(a, l)| Op::ResizeRegion(a, l)),
+        1 => (i(), bars()).prop_map(|(a, s)| Op::AddInstance(a, s)),
+        1 => (i(), bars()).prop_map(|(a, s)| Op::MoveInstance(a, s)),
+        1 => i().prop_map(Op::RemoveInstance),
+        1 => (i(), any::<bool>()).prop_map(|(a, b)| Op::MuteInstance(a, b)),
+        1 => (i(), i(), 0i64..2 * BAR, 40u8..80).prop_map(|(a, b, s, k)| Op::RegionNote(a, b, s, k)),
+        1 => (i(), 0i64..2 * BAR, -10i64..2 * BAR, 0u8..140, 0u8..140)
             .prop_map(|(a, s, l, lo, hi)| Op::Exception(a, s, l, lo, hi)),
-        (i(), i(), 0i64..2 * BAR).prop_map(|(a, b, s)| Op::Nest(a, b, s)),
+        1 => (i(), i(), 0i64..2 * BAR).prop_map(|(a, b, s)| Op::Nest(a, b, s)),
+        2 => (i(), 0i64..8).prop_map(|(a, s)| Op::NestNew(a, s * BAR / 4)),
+        1 => i().prop_map(Op::RemoveRegion),
+        1 => (i(), i()).prop_map(|(a, b)| Op::RegionInstrument(a, b)),
+        1 => (i(), i()).prop_map(|(a, b)| Op::RemoveRegionNote(a, b)),
+        1 => (i(), 0i64..2 * BAR, 0u8..100).prop_map(|(a, s, k)| Op::MoveException(a, s, k)),
+        1 => i().prop_map(Op::RemoveException),
+        1 => (i(), i()).prop_map(|(a, b)| Op::RemoveInInstance(a, b)),
     ]
 }
 
@@ -167,6 +181,10 @@ fn instruments(p: &Project) -> Vec<TrackId> {
 
 fn region_ids(p: &Project) -> Vec<RegionId> {
     p.regions.iter().map(|r| r.id).collect()
+}
+
+fn exceptions(p: &Project) -> Vec<&Exception> {
+    p.instances.iter().flat_map(|i| &i.exceptions).collect()
 }
 
 fn instance_ids(p: &Project) -> Vec<InstanceId> {
@@ -451,6 +469,78 @@ fn build(p: &Project, op: &Op) -> Option<Box<dyn Command>> {
             nested.push(NestedInstance::new(pick(&regions, j)?, TickTime(start)));
             let field = RegionField::Nested(nested);
             Box::new(EditRegions::one(RegionEdit::SetRegion(outer.id, field)))
+        }
+        Op::NestNew(i, start) => {
+            // A small new region inside an existing one, on its first
+            // instrument: unlike `Nest`, it usually fits.
+            let outer = p.region(pick(&region_ids(p), i)?)?;
+            let track = outer.tracks().next()?;
+            let mut inner = Region::new("Fill", Color(3, 2, 1), TickTime(BAR / 4), [track]);
+            let fill = Note::new(TickTime(0), TickTime(BAR / 8), 64, 0.6);
+            inner.parts[0] = RegionPart::new(track, vec![fill]);
+            let mut nested = outer.nested.clone();
+            nested.push(NestedInstance::new(inner.id, TickTime(start)));
+            let edits = vec![
+                RegionEdit::AddRegion(std::sync::Arc::new(inner)),
+                RegionEdit::SetRegion(outer.id, RegionField::Nested(nested)),
+            ];
+            Box::new(EditRegions::new("Nest", edits))
+        }
+        Op::RemoveRegion(i) => {
+            let id = pick(&region_ids(p), i)?;
+            Box::new(EditRegions::one(RegionEdit::RemoveRegion(id)))
+        }
+        Op::RegionInstrument(i, j) => {
+            // Takes the instrument out of the region if it is in, and
+            // puts it in if not.
+            let region = p.region(pick(&region_ids(p), i)?)?;
+            let track = pick(&instruments(p), j)?;
+            let mut parts = region.parts.clone();
+            match parts.iter().position(|part| part.track == track) {
+                Some(at) => drop(parts.remove(at)),
+                None => parts.push(RegionPart::new(track, Vec::new())),
+            }
+            let field = RegionField::Parts(parts);
+            Box::new(EditRegions::one(RegionEdit::SetRegion(region.id, field)))
+        }
+        Op::RemoveRegionNote(i, j) => {
+            let region = p.region(pick(&region_ids(p), i)?)?;
+            let notes = region.parts.iter();
+            let notes = notes.flat_map(|part| part.notes.iter().map(|n| (part.track, n.id)));
+            let (track, note) = pick(&notes.collect::<Vec<_>>(), j)?;
+            let home = NoteHome::Region(region.id, track);
+            Box::new(RemoveNotes::new(home, vec![note]))
+        }
+        Op::MoveException(i, start, low_key) => {
+            let exception = pick(&exceptions(p), i)?;
+            Box::new(EditRegions::one(RegionEdit::SetException(Exception {
+                start: TickTime(start),
+                low_key,
+                ..exception.clone()
+            })))
+        }
+        Op::RemoveException(i) => {
+            let id = pick(&exceptions(p), i)?.id;
+            Box::new(EditRegions::one(RegionEdit::RemoveException(id)))
+        }
+        Op::RemoveInInstance(i, j) => {
+            // Leaves one of the instance's soundings out of it, nested
+            // ones included.
+            let instance = p.instance(pick(&instance_ids(p), i)?)?;
+            let region = p.region(instance.region)?;
+            let heard = region.tracks().flat_map(|t| p.instance_notes(instance, t));
+            let heard: Vec<HeardNote> = heard.collect();
+            let heard = pick(&heard.iter().collect::<Vec<_>>(), j)?;
+            let mut removed = instance.removed.clone();
+            removed.push(RemovedNote {
+                path: heard.linked.as_ref()?.path.to_vec(),
+                note: heard.stored,
+            });
+            let field = InstanceField::Removed(removed);
+            Box::new(EditRegions::one(RegionEdit::SetInstance(
+                instance.id,
+                field,
+            )))
         }
         Op::Undo | Op::Seal => return None,
     };

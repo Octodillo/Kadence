@@ -4,7 +4,12 @@
 //!
 //! None of them changes what is heard. A note that stops being linked
 //! becomes a plain note under the ID it had as a sounding, so a player
-//! holding it does not cut it and an undo is exact.
+//! holding it does not cut it and an undo is exact. Linking is the other
+//! way round and cannot keep the IDs a player knows: see [`link`].
+//!
+//! Each function reads the project and returns the step for the project
+//! as it is then. Run the step before anything else changes the notes or
+//! regions; built for an older state, it would move the wrong notes.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -16,7 +21,7 @@ use super::{AddNotes, Batch, RemoveNotes};
 use crate::command::Command;
 use crate::error::ModelError;
 use crate::id::{InstanceId, NoteUid, RegionId, TrackId};
-use crate::model::{Note, Project, invalid};
+use crate::model::{Note, Project, check_length, check_tick, invalid};
 use crate::notes::{HeardNote, NoteHome};
 use crate::regions::{Exception, Instance, Region};
 
@@ -24,8 +29,15 @@ use crate::regions::{Exception, Instance, Region};
 /// the plain notes of the region's instruments that start inside the
 /// instance's box, muted ones too. They keep their IDs.
 ///
-/// A box that takes in another region's box is refused when the step
-/// runs; nesting is an edit of its own.
+/// The instance must be a plain one, not muted and without exceptions
+/// or removed notes, as those would change what is heard. A box that
+/// takes in another region's box is refused when the step runs; nesting
+/// is an edit of its own.
+///
+/// The notes are heard as before, but under new sounding IDs
+/// ([`crate::regions::sounding_id`]), so a player that keys on them sees
+/// the notes of the box go and come: one that sounds across the step is
+/// cut and starts again only if the playhead reaches its start.
 pub fn link(
     project: &Project,
     mut region: Region,
@@ -35,6 +47,13 @@ pub fn link(
     if instance.region != region.id {
         return Err(invalid("the instance is of another region"));
     }
+    if instance.muted || !instance.exceptions.is_empty() || !instance.removed.is_empty() {
+        return Err(invalid(
+            "a region starts with an instance that plays all of it",
+        ));
+    }
+    check_tick(instance.start, "instance start")?;
+    check_length(region.length, "region length")?;
     let span = instance.start.0..instance.start.0 + region.length.0;
     let mut commands: Vec<Box<dyn Command>> = Vec::new();
     for part in &mut region.parts {

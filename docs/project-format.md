@@ -265,7 +265,12 @@ used by an instance, directly or nested; on one instrument the boxes of
 two instances never overlap, and neither do two nested boxes in one
 region; a nested box lies inside its outer region and has only instruments
 the outer region has; nesting is at most 4 deep and never circular; an
-exception lies inside its instance's box and covers member instruments.
+exception lies inside its instance's box and covers member instruments; an
+instance's box ends by the last tick of a project (2^40); the path of a
+removed note has at most 3 entries; and all instances together, a nested
+box counted in every place it shows, come to at most 2^20 boxes and linked
+notes (`MAX_LINKED_ITEMS`), so that a small file cannot unfold into a song
+too large to play.
 
 ## Versioning and migration
 
