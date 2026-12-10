@@ -4,6 +4,7 @@
 
 use daw_core::plugin::PluginFormatKind;
 use daw_core::time::{SampleTime, TickTime};
+use daw_model::commands::linking::{link, resize_region, unlink};
 use daw_model::commands::*;
 use daw_model::*;
 use proptest::prelude::*;
@@ -40,6 +41,23 @@ enum Op {
     LanePoints(usize, Vec<(i64, f64)>),
     Tempo(f64),
     Batch(Vec<(usize, f64)>),
+    Link(usize, usize, i64, i64),
+    Unlink(usize),
+    ResizeRegion(usize, i64),
+    AddInstance(usize, i64),
+    MoveInstance(usize, i64),
+    RemoveInstance(usize),
+    MuteInstance(usize, bool),
+    RegionNote(usize, usize, i64, u8),
+    Exception(usize, i64, i64, u8, u8),
+    Nest(usize, usize, i64),
+    NestNew(usize, i64),
+    RemoveRegion(usize),
+    RegionInstrument(usize, usize),
+    RemoveRegionNote(usize, usize),
+    MoveException(usize, i64, u8),
+    RemoveException(usize),
+    RemoveInInstance(usize, usize),
     Undo,
     Seal,
 }
@@ -52,7 +70,8 @@ fn value() -> impl Strategy<Value = f64> {
     ]
 }
 
-fn op() -> impl Strategy<Value = Op> {
+/// Edits of everything but linked regions.
+fn plain_op() -> impl Strategy<Value = Op> {
     let i = || 0usize..64;
     prop_oneof![
         (0u8..4, i()).prop_map(|(k, x)| Op::AddTrack(k, x)),
@@ -99,6 +118,42 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
+const BAR: i64 = 480;
+
+/// Box starts on a coarse grid, so boxes often meet and overlap.
+fn bars() -> impl Strategy<Value = i64> {
+    (-1i64..12).prop_map(|bar| bar * BAR)
+}
+
+/// Edits of linked regions and their notes.
+fn region_op() -> impl Strategy<Value = Op> {
+    let i = || 0usize..64;
+    prop_oneof![
+        1 => (i(), i(), bars(), 1i64..4).prop_map(|(a, b, s, l)| Op::Link(a, b, s, l * BAR)),
+        1 => i().prop_map(Op::Unlink),
+        1 => (i(), -10i64..3 * BAR).prop_map(|(a, l)| Op::ResizeRegion(a, l)),
+        1 => (i(), bars()).prop_map(|(a, s)| Op::AddInstance(a, s)),
+        1 => (i(), bars()).prop_map(|(a, s)| Op::MoveInstance(a, s)),
+        1 => i().prop_map(Op::RemoveInstance),
+        1 => (i(), any::<bool>()).prop_map(|(a, b)| Op::MuteInstance(a, b)),
+        1 => (i(), i(), 0i64..2 * BAR, 40u8..80).prop_map(|(a, b, s, k)| Op::RegionNote(a, b, s, k)),
+        1 => (i(), 0i64..2 * BAR, -10i64..2 * BAR, 0u8..140, 0u8..140)
+            .prop_map(|(a, s, l, lo, hi)| Op::Exception(a, s, l, lo, hi)),
+        1 => (i(), i(), 0i64..2 * BAR).prop_map(|(a, b, s)| Op::Nest(a, b, s)),
+        2 => (i(), 0i64..8).prop_map(|(a, s)| Op::NestNew(a, s * BAR / 4)),
+        1 => i().prop_map(Op::RemoveRegion),
+        1 => (i(), i()).prop_map(|(a, b)| Op::RegionInstrument(a, b)),
+        1 => (i(), i()).prop_map(|(a, b)| Op::RemoveRegionNote(a, b)),
+        1 => (i(), 0i64..2 * BAR, 0u8..100).prop_map(|(a, s, k)| Op::MoveException(a, s, k)),
+        1 => i().prop_map(Op::RemoveException),
+        1 => (i(), i()).prop_map(|(a, b)| Op::RemoveInInstance(a, b)),
+    ]
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![3 => plain_op(), 2 => region_op()]
+}
+
 fn pick<T: Copy>(items: &[T], i: usize) -> Option<T> {
     (!items.is_empty()).then(|| items[i % items.len()])
 }
@@ -117,6 +172,58 @@ fn notes(p: &Project) -> Vec<(TrackId, NoteUid)> {
     p.all_tracks()
         .flat_map(|t| t.notes.iter().map(|n| (t.id, n.id)))
         .collect()
+}
+
+fn instruments(p: &Project) -> Vec<TrackId> {
+    let takes_notes = p.tracks.iter().filter(|t| t.kind.takes_notes());
+    takes_notes.map(|t| t.id).collect()
+}
+
+fn region_ids(p: &Project) -> Vec<RegionId> {
+    p.regions.iter().map(|r| r.id).collect()
+}
+
+fn exceptions(p: &Project) -> Vec<&Exception> {
+    p.instances.iter().flat_map(|i| &i.exceptions).collect()
+}
+
+fn instance_ids(p: &Project) -> Vec<InstanceId> {
+    p.instances.iter().map(|i| i.id).collect()
+}
+
+/// What every track plays, as `(start, length, key, velocity)` in order.
+fn heard(p: &Project) -> Vec<Vec<(i64, i64, u8, u64)>> {
+    let spans = |t: &std::sync::Arc<Track>| {
+        let notes = p.heard_notes(t.id);
+        let span = |h: &HeardNote| {
+            let n = &h.note;
+            (n.start.0, n.length.0, n.key, n.velocity.to_bits())
+        };
+        let mut spans: Vec<_> = notes.iter().map(span).collect();
+        spans.sort();
+        spans
+    };
+    p.all_tracks().map(spans).collect()
+}
+
+/// An ID two heard notes of the project share, if any: the player tells
+/// soundings apart by it.
+fn repeated_sounding(p: &Project) -> Option<NoteUid> {
+    let mut seen = std::collections::HashSet::new();
+    let heard = p.all_tracks().flat_map(|t| p.heard_notes(t.id));
+    heard.map(|h| h.note.id).find(|id| !seen.insert(*id))
+}
+
+/// A track whose note source says nothing changed between the two
+/// projects although it plays other notes: a player would go stale.
+fn stale_source(before: &Project, after: &Project) -> Option<TrackId> {
+    let stale = |t: &std::sync::Arc<Track>| {
+        let Some((was, is)) = before.note_source(t.id).zip(after.note_source(t.id)) else {
+            return false;
+        };
+        was.same(&is) && before.heard_notes(t.id) != after.heard_notes(t.id)
+    };
+    after.all_tracks().find(|t| stale(t)).map(|t| t.id)
 }
 
 fn device_ids(p: &Project) -> Vec<DeviceId> {
@@ -300,6 +407,141 @@ fn build(p: &Project, op: &Op) -> Option<Box<dyn Command>> {
                 })
                 .collect(),
         )),
+        Op::Link(i, j, start, length) => {
+            let inst = instruments(p);
+            let mut tracks = vec![pick(&inst, i)?];
+            tracks.extend(pick(&inst, j).filter(|t| !tracks.contains(t)));
+            let region = Region::new("Region", Color(1, 2, 3), TickTime(length), tracks);
+            let instance = Instance::new(region.id, TickTime(start));
+            Box::new(link(p, region, instance).ok()?)
+        }
+        Op::Unlink(i) => Box::new(unlink(p, pick(&instance_ids(p), i)?).ok()?),
+        Op::ResizeRegion(i, length) => {
+            Box::new(resize_region(p, pick(&region_ids(p), i)?, TickTime(length)).ok()?)
+        }
+        Op::AddInstance(i, start) => {
+            let instance = Instance::new(pick(&region_ids(p), i)?, TickTime(start));
+            Box::new(EditRegions::one(RegionEdit::AddInstance(instance)))
+        }
+        Op::MoveInstance(i, start) => {
+            let id = pick(&instance_ids(p), i)?;
+            Box::new(EditRegions::one(RegionEdit::MoveInstance(
+                id,
+                TickTime(start),
+            )))
+        }
+        Op::RemoveInstance(i) => {
+            let id = pick(&instance_ids(p), i)?;
+            Box::new(EditRegions::one(RegionEdit::RemoveInstance(id)))
+        }
+        Op::MuteInstance(i, muted) => {
+            let id = pick(&instance_ids(p), i)?;
+            let field = InstanceField::Muted(muted);
+            Box::new(EditRegions::one(RegionEdit::SetInstance(id, field)))
+        }
+        Op::RegionNote(i, j, start, key) => {
+            let region = p.region(pick(&region_ids(p), i)?)?;
+            let tracks: Vec<TrackId> = region.tracks().collect();
+            Box::new(AddNotes {
+                home: NoteHome::Region(region.id, pick(&tracks, j)?),
+                notes: vec![Note::new(TickTime(start), TickTime(BAR), key, 0.7)],
+            })
+        }
+        Op::Exception(i, start, length, low_key, high_key) => {
+            let instance = p.instance(pick(&instance_ids(p), i)?)?;
+            let exception = Exception {
+                id: ExceptionId::new(),
+                start: TickTime(start),
+                length: TickTime(length),
+                low_key,
+                high_key,
+                tracks: p.region(instance.region)?.tracks().take(1).collect(),
+            };
+            Box::new(EditRegions::one(RegionEdit::AddException(
+                instance.id,
+                exception,
+            )))
+        }
+        Op::Nest(i, j, start) => {
+            let regions = region_ids(p);
+            let outer = p.region(pick(&regions, i)?)?;
+            let mut nested = outer.nested.clone();
+            nested.push(NestedInstance::new(pick(&regions, j)?, TickTime(start)));
+            let field = RegionField::Nested(nested);
+            Box::new(EditRegions::one(RegionEdit::SetRegion(outer.id, field)))
+        }
+        Op::NestNew(i, start) => {
+            // A small new region inside an existing one, on its first
+            // instrument: unlike `Nest`, it usually fits.
+            let outer = p.region(pick(&region_ids(p), i)?)?;
+            let track = outer.tracks().next()?;
+            let mut inner = Region::new("Fill", Color(3, 2, 1), TickTime(BAR / 4), [track]);
+            let fill = Note::new(TickTime(0), TickTime(BAR / 8), 64, 0.6);
+            inner.parts[0] = RegionPart::new(track, vec![fill]);
+            let mut nested = outer.nested.clone();
+            nested.push(NestedInstance::new(inner.id, TickTime(start)));
+            let edits = vec![
+                RegionEdit::AddRegion(std::sync::Arc::new(inner)),
+                RegionEdit::SetRegion(outer.id, RegionField::Nested(nested)),
+            ];
+            Box::new(EditRegions::new("Nest", edits))
+        }
+        Op::RemoveRegion(i) => {
+            let id = pick(&region_ids(p), i)?;
+            Box::new(EditRegions::one(RegionEdit::RemoveRegion(id)))
+        }
+        Op::RegionInstrument(i, j) => {
+            // Takes the instrument out of the region if it is in, and
+            // puts it in if not.
+            let region = p.region(pick(&region_ids(p), i)?)?;
+            let track = pick(&instruments(p), j)?;
+            let mut parts = region.parts.clone();
+            match parts.iter().position(|part| part.track == track) {
+                Some(at) => drop(parts.remove(at)),
+                None => parts.push(RegionPart::new(track, Vec::new())),
+            }
+            let field = RegionField::Parts(parts);
+            Box::new(EditRegions::one(RegionEdit::SetRegion(region.id, field)))
+        }
+        Op::RemoveRegionNote(i, j) => {
+            let region = p.region(pick(&region_ids(p), i)?)?;
+            let notes = region.parts.iter();
+            let notes = notes.flat_map(|part| part.notes.iter().map(|n| (part.track, n.id)));
+            let (track, note) = pick(&notes.collect::<Vec<_>>(), j)?;
+            let home = NoteHome::Region(region.id, track);
+            Box::new(RemoveNotes::new(home, vec![note]))
+        }
+        Op::MoveException(i, start, low_key) => {
+            let exception = pick(&exceptions(p), i)?;
+            Box::new(EditRegions::one(RegionEdit::SetException(Exception {
+                start: TickTime(start),
+                low_key,
+                ..exception.clone()
+            })))
+        }
+        Op::RemoveException(i) => {
+            let id = pick(&exceptions(p), i)?.id;
+            Box::new(EditRegions::one(RegionEdit::RemoveException(id)))
+        }
+        Op::RemoveInInstance(i, j) => {
+            // Leaves one of the instance's soundings out of it, nested
+            // ones included.
+            let instance = p.instance(pick(&instance_ids(p), i)?)?;
+            let region = p.region(instance.region)?;
+            let heard = region.tracks().flat_map(|t| p.instance_notes(instance, t));
+            let heard: Vec<HeardNote> = heard.collect();
+            let heard = pick(&heard.iter().collect::<Vec<_>>(), j)?;
+            let mut removed = instance.removed.clone();
+            removed.push(RemovedNote {
+                path: heard.linked.as_ref()?.path.to_vec(),
+                note: heard.stored,
+            });
+            let field = InstanceField::Removed(removed);
+            Box::new(EditRegions::one(RegionEdit::SetInstance(
+                instance.id,
+                field,
+            )))
+        }
         Op::Undo | Op::Seal => return None,
     };
     Some(cmd)
@@ -351,18 +593,24 @@ proptest! {
         let start = seed();
         let mut doc = Document::new(start.clone());
         for op in &ops {
+            let before = doc.project().clone();
             match op {
                 Op::Undo => { doc.undo().unwrap(); }
                 Op::Seal => doc.seal(),
                 _ => {
                     let Some(cmd) = build(doc.project(), op) else { continue };
-                    let before = doc.project().clone();
                     if doc.execute_boxed(cmd).is_err() {
                         prop_assert_eq!(doc.project(), &before, "failed command changed the model");
+                    } else if matches!(op, Op::Link(..) | Op::Unlink(_) | Op::ResizeRegion(..)) {
+                        // Linking, unlinking and resizing move notes between
+                        // tracks and regions without a change to the song.
+                        prop_assert_eq!(heard(doc.project()), heard(&before), "{:?}", op);
                     }
                 }
             }
             prop_assert_eq!(doc.project().validate(), Ok(()));
+            prop_assert_eq!(repeated_sounding(doc.project()), None);
+            prop_assert_eq!(stale_source(&before, doc.project()), None, "{:?}", op);
         }
         let end = doc.project().clone();
         let steps = doc.history().undo_len();

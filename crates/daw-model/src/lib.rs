@@ -21,6 +21,7 @@ pub mod files;
 pub mod id;
 pub mod model;
 pub mod notes;
+pub mod regions;
 mod serde_util;
 pub mod snapshot;
 pub mod undo;
@@ -31,8 +32,14 @@ pub use clipboard::Clipboard;
 pub use command::Command;
 pub use document::Document;
 pub use error::{FormatError, ModelError};
-pub use id::{ClipId, DeviceId, LaneId, NoteUid, SendId, TrackId};
+pub use id::{
+    ClipId, DeviceId, ExceptionId, InstanceId, LaneId, NestedId, NoteUid, RegionId, SendId, TrackId,
+};
 pub use model::*;
-pub use notes::{HeardNote, NoteHome};
+pub use notes::{HeardNote, Linked, NoteHome};
+pub use regions::{
+    Exception, Instance, MAX_LINKED_ITEMS, MAX_REGION_DEPTH, NestedInstance, NoteSource, Region,
+    RegionPart, RemovedNote,
+};
 pub use snapshot::ProjectSnapshot;
 pub use undo::UndoStack;

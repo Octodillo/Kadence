@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ModelError;
 use crate::id::{ClipId, DeviceId, LaneId, NoteUid, SendId, TrackId};
+use crate::regions::{Instance, Region};
 use crate::serde_util;
 
 /// The whole document.
@@ -30,6 +31,14 @@ pub struct Project {
     pub master: Arc<Track>,
     /// Ordinary tracks and buses, in display order.
     pub tracks: Vec<Arc<Track>>,
+    /// The linked regions (see [`crate::regions`]), in the order they
+    /// were made. Shared like the tracks.
+    #[serde(default)]
+    pub regions: Vec<Arc<Region>>,
+    /// The places regions are used on the timeline, sorted by start.
+    /// Those inside another region are in that region.
+    #[serde(default)]
+    pub instances: Vec<Instance>,
 }
 
 impl Default for Project {
@@ -47,6 +56,8 @@ impl Project {
             // Unnamed, so the UI can word it in the user's language.
             master: Arc::new(Track::new(TrackKind::Master, "")),
             tracks: Vec::new(),
+            regions: Vec::new(),
+            instances: Vec::new(),
         }
     }
 
@@ -57,7 +68,12 @@ impl Project {
 
     /// Every object ID in the project.
     pub fn all_ids(&self) -> impl Iterator<Item = uuid::Uuid> + '_ {
-        self.all_tracks().flat_map(|t| t.ids())
+        let regions = self.regions.iter().flat_map(|r| r.ids());
+        let instances = self.instances.iter().flat_map(|i| i.ids());
+        self.all_tracks()
+            .flat_map(|t| t.ids())
+            .chain(regions)
+            .chain(instances)
     }
 
     pub fn track_index(&self, id: TrackId) -> Option<usize> {
@@ -189,7 +205,8 @@ impl Project {
     }
 
     /// Checks referential integrity: unique IDs, valid routing with no loops,
-    /// clip types that match their tracks, and automation targets that exist.
+    /// clip types that match their tracks, automation targets that exist,
+    /// and the rules of linked regions.
     /// Every command keeps this true, and loading a file checks it.
     pub fn validate(&self) -> Result<(), ModelError> {
         let bad = |msg: String| Err(ModelError::Invalid(msg));
@@ -197,10 +214,7 @@ impl Project {
             return bad("master track has the wrong kind".into());
         }
         self.tempo.validate()?;
-        let mut ids = HashSet::new();
-        if let Some(dup) = self.all_ids().find(|id| !ids.insert(*id)) {
-            return bad(format!("duplicate id {dup}"));
-        }
+        self.check_unique_ids()?;
         for t in self.all_tracks() {
             if t.kind == TrackKind::Master && t.id != self.master.id {
                 return bad(format!("track {} is a second master", t.id));
@@ -221,7 +235,16 @@ impl Project {
         if has_cycle(&self.routing_edges()) {
             return bad("routing loop between tracks".into());
         }
-        Ok(())
+        self.check_regions()
+    }
+
+    /// Checks that no two objects share an ID.
+    pub(crate) fn check_unique_ids(&self) -> Result<(), ModelError> {
+        let mut ids = HashSet::new();
+        match self.all_ids().find(|id| !ids.insert(*id)) {
+            Some(dup) => Err(invalid(format!("duplicate id {dup}"))),
+            None => Ok(()),
+        }
     }
 
     fn check_target(&self, source: TrackId, target: TrackId) -> Result<(), ModelError> {

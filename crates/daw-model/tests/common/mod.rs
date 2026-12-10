@@ -6,9 +6,14 @@ use serde_json::{Map, Value, json};
 /// song, so tests of older versions can start from a project of today:
 /// a clip's audio fields go under `content`, and an instrument track's
 /// notes into one MIDI clip from the song's start (a second, muted one for
-/// its muted notes). The caller sets the version.
+/// its muted notes), and linked regions are left out. The caller sets the
+/// version.
 pub fn as_version_4(file: &mut Value) {
     let project = &mut file["project"];
+    // Linked regions came with version 6.
+    for key in ["regions", "instances"] {
+        project.as_object_mut().unwrap().remove(key);
+    }
     version_4_track(&mut project["master"]);
     for track in project["tracks"].as_array_mut().unwrap() {
         version_4_track(track);

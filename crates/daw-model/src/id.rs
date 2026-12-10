@@ -68,3 +68,19 @@ id_type!(
     /// `daw_core::event::NoteId`, which is the per-voice ID in event streams.
     NoteUid
 );
+id_type!(
+    /// Identifies a linked region: the notes its instances share.
+    RegionId
+);
+id_type!(
+    /// Identifies one use of a linked region on the timeline.
+    InstanceId
+);
+id_type!(
+    /// Identifies a use of a linked region inside another region.
+    NestedId
+);
+id_type!(
+    /// Identifies an exception of a region instance.
+    ExceptionId
+);

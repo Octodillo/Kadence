@@ -712,10 +712,12 @@ impl<'a> Builder<'a> {
             None => {
                 let (node, mut handle) = midi_player(MIDI_CAPTURE);
                 let rate = self.session.sample_rate();
-                let seq = compile_track(track, &self.session.tempo, rate);
+                let seq = compile_track(self.project, track.id, &self.session.tempo, rate);
                 // A fresh queue has room for the first sequence.
                 let _ = handle.set_sequence(seq);
-                self.built.midi_notes.insert(track.id, track.notes.clone());
+                if let Some(source) = self.project.note_source(track.id) {
+                    self.built.midi_notes.insert(track.id, source);
+                }
                 self.built.midi.insert(track.id, handle);
                 let name = format!("{} notes", track.name);
                 self.add(NodeKind::Device, name, Box::new(node), key)
