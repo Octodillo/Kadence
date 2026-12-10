@@ -1,0 +1,531 @@
+//! Several instruments in one piano roll: shown, faded and hidden notes,
+//! edits over more than one instrument, the time range, and what a long
+//! song costs to draw.
+
+use std::time::Instant;
+
+use daw_arrange::{Button, Env, Pointer, Prim, Snap};
+use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
+use daw_midi::NoteData;
+use daw_midi::grid::Grid;
+use daw_midi::model::new_note;
+use daw_model::commands::AddTrack;
+use daw_model::{Document, Note, NoteView, Project, Track, TrackId, TrackKind};
+use daw_pianoroll::PianoRoll;
+
+const Q: i64 = PPQ;
+const BAR: i64 = 4 * Q;
+
+fn n(start: i64, len: i64, key: u8) -> Note {
+    new_note(NoteData::new(start, len, key, 0.8))
+}
+
+struct Rig {
+    doc: Document,
+    pr: PianoRoll,
+    keys: TrackId,
+    bass: TrackId,
+    pad: TrackId,
+    tempo: SegmentTempoMap,
+}
+
+impl Rig {
+    /// Three instruments, "keys" the current one: keys plays C4 on beat 2
+    /// and E4 on beat 4, bass C3 on beat 2 and D3 on beat 6, pad G3 on
+    /// beat 3. 96 px per beat from the start of the song, key 72 in the
+    /// top row, sixteenth-note snapping.
+    fn new() -> Self {
+        Self::with(vec![
+            ("keys", vec![n(Q, Q, 60), n(3 * Q, Q, 64)]),
+            ("bass", vec![n(Q, Q, 48), n(5 * Q, Q, 50)]),
+            ("pad", vec![n(2 * Q, Q, 55)]),
+        ])
+    }
+
+    fn with(instruments: Vec<(&str, Vec<Note>)>) -> Self {
+        let mut doc = Document::new(Project::new("t"));
+        let mut ids = Vec::new();
+        for (i, (name, notes)) in instruments.into_iter().enumerate() {
+            let mut track = Track::new(TrackKind::Instrument, name);
+            track.notes = notes.into();
+            ids.push(track.id);
+            doc.execute(AddTrack::new(i, track)).unwrap();
+        }
+        doc.seal();
+        let mut pr = PianoRoll::new();
+        pr.snap = Snap::Fixed(Grid::note(16));
+        pr.resize(800.0, 600.0);
+        pr.open(doc.project(), ids[0], TickTime(0));
+        pr.key_height = PianoRoll::new().key_height;
+        pr.view.scroll_x = 0.0;
+        pr.scroll_y = (127.0 - 72.0) * pr.key_height;
+        pr.sync(doc.project(), None);
+        Self {
+            doc,
+            pr,
+            keys: ids[0],
+            bass: ids[1],
+            pad: ids[2],
+            tempo: SegmentTempoMap::new(120.0),
+        }
+    }
+
+    fn env(&self) -> Env<'_> {
+        Env {
+            tempo: &self.tempo,
+            sample_rate: 48_000.0,
+            root: None,
+            playhead: TickTime(0),
+            loop_range: None,
+        }
+    }
+
+    fn x(&self, t: i64) -> f64 {
+        self.pr.keyboard_width + self.pr.view.tick_to_x(TickTime(t))
+    }
+
+    fn y(&self, key: u8) -> f64 {
+        self.pr.ruler_height + (127.0 - key as f64) * self.pr.key_height - self.pr.scroll_y
+            + self.pr.key_height / 2.0
+    }
+
+    /// The notes of `track` as (start, key, velocity).
+    fn notes(&self, track: TrackId) -> Vec<(i64, u8, f64)> {
+        let notes = self.doc.project().track(track).unwrap().notes.iter();
+        notes.map(|n| (n.start.0, n.key, n.velocity)).collect()
+    }
+
+    fn starts(&self, track: TrackId) -> Vec<i64> {
+        self.notes(track).iter().map(|n| n.0).collect()
+    }
+
+    fn press(&mut self, p: Pointer) {
+        let tempo = self.tempo.clone();
+        let env = Env {
+            tempo: &tempo,
+            sample_rate: 48_000.0,
+            root: None,
+            playhead: TickTime(0),
+            loop_range: None,
+        };
+        self.pr.press(&mut self.doc, &env, p);
+    }
+
+    fn click(&mut self, x: f64, y: f64) {
+        self.press(Pointer::left(x, y));
+        self.pr.release(&mut self.doc, Pointer::left(x, y));
+    }
+
+    fn drag(&mut self, from: (f64, f64), to: (f64, f64)) {
+        self.press(Pointer::left(from.0, from.1));
+        for i in 1..=5 {
+            let f = f64::from(i) / 5.0;
+            let p = Pointer::left(from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f);
+            self.pr.motion(&mut self.doc, p);
+        }
+        self.pr.release(&mut self.doc, Pointer::left(to.0, to.1));
+    }
+
+    fn undo_steps(&self) -> usize {
+        self.doc.history().undo_len()
+    }
+
+    /// How many notes the picture draws with an outline, and how many
+    /// flat ones in the note grid's rows (the faded ones).
+    fn drawn(&self) -> (usize, usize) {
+        let scene = self.pr.scene(self.doc.project(), &self.env());
+        let outlined = |p: &&Prim| matches!(p, Prim::RoundRect { radius, .. } if *radius > 0.0);
+        let rows = self.pr.notes_rect();
+        let flat = |p: &&Prim| match p {
+            Prim::Rect { r, .. } => r.h == self.pr.key_height - 1.0 && r.x >= rows.x && r.w < 200.0,
+            _ => false,
+        };
+        (
+            scene.prims.iter().filter(outlined).count(),
+            scene.prims.iter().filter(flat).count(),
+        )
+    }
+}
+
+#[test]
+fn every_shown_instrument_is_drawn_and_edited_and_the_current_one_takes_new_notes() {
+    let mut r = Rig::new();
+    assert_eq!(r.drawn(), (5, 0));
+    r.pr.select_all(r.doc.project());
+    assert_eq!(r.pr.selection.len(), 5);
+
+    // A click picks a note of any shown instrument, and says whose it is.
+    let (x, y) = (r.x(Q + Q / 2), r.y(48));
+    r.click(x, y);
+    assert_eq!(r.pr.selected_data(r.doc.project())[0].key, 48);
+    assert_eq!(r.pr.instrument_at(r.doc.project(), x, y), Some(r.bass));
+    assert_eq!(r.pr.instrument_at(r.doc.project(), x, r.y(70)), None);
+    // That does not change which instrument is the current one.
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.keys));
+    let p = Pointer::left(r.x(6 * Q + 10), r.y(67));
+    r.press(p);
+    r.pr.double_click(&mut r.doc, p);
+    r.pr.release(&mut r.doc, p);
+    assert_eq!(r.starts(r.keys), [Q, 3 * Q, 6 * Q]);
+
+    // Commands reach every instrument with selected notes, in one step.
+    r.pr.select_all(r.doc.project());
+    let steps = r.undo_steps();
+    r.pr.transpose(&mut r.doc, 1);
+    assert_eq!(r.notes(r.bass)[0].1, 49);
+    assert_eq!(r.notes(r.pad)[0].1, 56);
+    assert_eq!(r.undo_steps(), steps + 1);
+}
+
+#[test]
+fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
+    let mut r = Rig::new();
+    r.pr.select_all(r.doc.project());
+    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Faded);
+    assert_eq!(r.pr.note_view(r.bass), NoteView::Faded);
+    // Its notes leave the selection, and are drawn flat behind the rest.
+    assert_eq!(r.pr.selection.len(), 3);
+    assert_eq!(r.drawn(), (3, 2));
+
+    // The pointer goes through them: a click selects nothing, a rubber
+    // band and Select All pass them by, a double click adds a note of the
+    // current instrument on top instead of deleting.
+    let (x, y) = (r.x(Q + Q / 2), r.y(48));
+    r.click(x, y);
+    assert!(r.pr.selection.is_empty());
+    assert!(r.pr.touch_pans(r.doc.project(), x, y));
+    r.drag((r.x(Q / 2), r.y(40)), (r.x(7 * Q), r.y(70)));
+    assert_eq!(r.pr.selection.len(), 3);
+    r.pr.select_all(r.doc.project());
+    assert_eq!(r.pr.selection.len(), 3);
+    r.pr.delete_selection(&mut r.doc);
+    assert_eq!(r.starts(r.bass), [Q, 5 * Q]);
+    assert!(r.starts(r.keys).is_empty());
+
+    // But the roll can say whose note it is, for the status line and for
+    // the menu that offers to show it.
+    assert_eq!(r.pr.faded_at(r.doc.project(), x, y), Some(r.bass));
+    assert_eq!(r.pr.instrument_at(r.doc.project(), x, y), Some(r.bass));
+    assert_eq!(r.pr.faded_at(r.doc.project(), x, r.y(70)), None);
+    let mut right = Pointer::left(x, y);
+    right.button = Button::Right;
+    r.press(right);
+    assert!(r.pr.take_menu_request());
+    assert!(r.pr.selection.is_empty());
+
+    assert_eq!(r.drawn(), (0, 2));
+    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Hidden);
+    assert_eq!(r.drawn(), (0, 0));
+    assert_eq!(r.pr.instrument_at(r.doc.project(), x, y), None);
+
+    // The current instrument always shows, and making a faded or hidden
+    // instrument the current one shows it.
+    r.pr.set_note_view(r.doc.project(), r.keys, NoteView::Hidden);
+    assert_eq!(r.pr.note_view(r.keys), NoteView::Shown);
+    r.pr.show(r.doc.project(), r.bass);
+    assert_eq!(r.pr.note_view(r.bass), NoteView::Shown);
+    assert_eq!(r.pr.view_settings().current, Some(r.bass));
+}
+
+#[test]
+fn show_only_fades_the_others_and_asked_again_brings_them_back() {
+    let mut r = Rig::new();
+    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Hidden);
+    r.pr.show_only(r.doc.project(), r.bass);
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.bass));
+    let views = |r: &Rig| [r.keys, r.bass, r.pad].map(|t| r.pr.note_view(t));
+    // A hidden one stays hidden.
+    assert_eq!(
+        views(&r),
+        [NoteView::Faded, NoteView::Shown, NoteView::Hidden]
+    );
+    r.pr.show_only(r.doc.project(), r.bass);
+    assert_eq!(
+        views(&r),
+        [NoteView::Shown, NoteView::Shown, NoteView::Hidden]
+    );
+    assert_eq!(r.pr.track(r.doc.project()), Some(r.bass));
+
+    // Once the views were changed by hand, there is nothing to bring back.
+    r.pr.show_only(r.doc.project(), r.keys);
+    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Shown);
+    r.pr.show_only(r.doc.project(), r.keys);
+    assert_eq!(
+        views(&r),
+        [NoteView::Shown, NoteView::Faded, NoteView::Faded]
+    );
+}
+
+#[test]
+fn saved_view_settings_are_taken_over_and_follow_the_tracks() {
+    let mut r = Rig::new();
+    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Faded);
+    r.pr.show(r.doc.project(), r.bass);
+    let saved = r.pr.view_settings().clone();
+
+    let mut again = PianoRoll::new();
+    again.set_view_settings(r.doc.project(), saved);
+    assert_eq!(again.track(r.doc.project()), Some(r.bass));
+    assert_eq!(again.note_view(r.pad), NoteView::Faded);
+
+    // With the current instrument gone, a shown one takes over before a
+    // faded one is brought out.
+    let mut project = r.doc.project().clone();
+    project.tracks.retain(|t| t.id != r.bass);
+    project.tracks.reverse();
+    again.sync(&project, None);
+    assert_eq!(again.track(&project), Some(r.keys));
+    assert_eq!(again.note_view(r.pad), NoteView::Faded);
+}
+
+#[test]
+fn a_drag_over_two_instruments_is_one_undo_step() {
+    let mut r = Rig::new();
+    r.pr.select_all(r.doc.project());
+    let steps = r.undo_steps();
+    // By the bass note, a beat later and two keys up.
+    r.drag((r.x(Q + Q / 2), r.y(48)), (r.x(2 * Q + Q / 2), r.y(50)));
+    assert_eq!(r.notes(r.keys)[0], (2 * Q, 62, 0.8));
+    assert_eq!(r.notes(r.bass)[0], (2 * Q, 50, 0.8));
+    assert_eq!(r.notes(r.pad)[0], (3 * Q, 57, 0.8));
+    assert_eq!(r.undo_steps(), steps + 1);
+    r.doc.undo().unwrap();
+    assert_eq!(r.starts(r.keys), [Q, 3 * Q]);
+    assert_eq!(r.starts(r.bass), [Q, 5 * Q]);
+    assert_eq!(r.starts(r.pad), [2 * Q]);
+
+    // Escape takes the whole of it back.
+    r.pr.sync(r.doc.project(), None);
+    r.pr.select_all(r.doc.project());
+    let steps = r.undo_steps();
+    r.press(Pointer::left(r.x(Q + Q / 2), r.y(48)));
+    let p = Pointer::left(r.x(3 * Q), r.y(50));
+    r.pr.motion(&mut r.doc, p);
+    assert_eq!(r.starts(r.pad), [2 * Q + Q + Q / 2]);
+    r.pr.cancel(&mut r.doc);
+    assert_eq!(r.starts(r.pad), [2 * Q]);
+    assert_eq!(r.starts(r.bass), [Q, 5 * Q]);
+    assert_eq!(r.undo_steps(), steps);
+}
+
+#[test]
+fn the_velocity_lane_draws_on_the_selection_or_else_the_current_instrument() {
+    let mut r = Rig::new();
+    let lane = r.pr.velocity_rect();
+    let (top, bottom) = (lane.y + 6.0, lane.bottom() - 2.0);
+    let steps = r.undo_steps();
+    // Nothing selected: a line across everything changes only the keys.
+    r.drag((r.x(0), bottom), (r.x(7 * Q), bottom));
+    assert!(r.notes(r.keys).iter().all(|n| n.2 < 0.2));
+    assert!(r.notes(r.bass).iter().all(|n| n.2 == 0.8));
+    assert!(r.notes(r.pad).iter().all(|n| n.2 == 0.8));
+    assert_eq!(r.undo_steps(), steps + 1);
+
+    // With notes of two instruments selected, it changes those, in one
+    // undo step.
+    let keep: Vec<_> = {
+        let project = r.doc.project();
+        let of = |t: TrackId| project.track(t).unwrap().notes.iter().map(|n| n.id);
+        of(r.bass).chain(of(r.pad)).collect()
+    };
+    r.pr.selection = keep.into_iter().collect();
+    r.drag((r.x(0), top), (r.x(7 * Q), top));
+    assert!(r.notes(r.keys).iter().all(|n| n.2 < 0.2));
+    assert!(r.notes(r.bass).iter().all(|n| n.2 > 0.9));
+    assert!(r.notes(r.pad).iter().all(|n| n.2 > 0.9));
+    assert_eq!(r.undo_steps(), steps + 2);
+    r.doc.undo().unwrap();
+    assert!(r.notes(r.bass).iter().all(|n| n.2 == 0.8));
+    assert!(r.notes(r.pad).iter().all(|n| n.2 == 0.8));
+
+    // Escape takes back what a line has drawn so far.
+    r.pr.sync(r.doc.project(), None);
+    r.press(Pointer::left(r.x(0), top));
+    let p = Pointer::left(r.x(7 * Q), top);
+    r.pr.motion(&mut r.doc, p);
+    assert!(r.notes(r.bass).iter().all(|n| n.2 > 0.9));
+    r.pr.cancel(&mut r.doc);
+    assert!(r.notes(r.bass).iter().all(|n| n.2 == 0.8));
+    assert_eq!(r.undo_steps(), steps + 1);
+}
+
+#[test]
+fn dragging_in_the_ruler_selects_a_stretch_of_time_with_its_notes() {
+    let mut r = Rig::new();
+    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Faded);
+    // From a little after beat 2 back to beat 1: on the grid, either way
+    // round, and the notes that start in it, whatever their key.
+    r.press(Pointer::left(r.x(3 * Q + 5), 5.0));
+    let p = Pointer::left(r.x(Q + 3), 5.0);
+    r.pr.motion(&mut r.doc, p);
+    let out = r.pr.release(&mut r.doc, p);
+    assert_eq!(r.pr.time_range(), Some((TickTime(Q), TickTime(3 * Q))));
+    assert_eq!(out.locate, Some(TickTime(Q)));
+    let keys: Vec<u8> =
+        r.pr.selected_data(r.doc.project())
+            .iter()
+            .map(|n| n.key)
+            .collect();
+    // Keys' C4 and bass' C3; not the faded pad, nor keys' E4 on beat 4,
+    // which starts where the stretch ends.
+    assert_eq!(keys, [48, 60]);
+    // The stretch is in the picture, on the ruler and behind the notes.
+    let scene = r.pr.scene(r.doc.project(), &r.env());
+    let wide = 2.0 * 96.0;
+    let bands = scene
+        .prims
+        .iter()
+        .filter(|p| matches!(p, Prim::Rect { r, .. } if r.w == wide));
+    assert_eq!(bands.count(), 2);
+
+    // The commands act on those notes.
+    r.pr.transpose(&mut r.doc, 12);
+    assert_eq!(r.notes(r.keys)[0].1, 72);
+    assert_eq!(r.notes(r.bass)[0].1, 60);
+    assert_eq!(r.pr.time_range(), Some((TickTime(Q), TickTime(3 * Q))));
+
+    // A click in the ruler ends the range and moves the playhead; the
+    // notes stay selected. So does picking notes another way.
+    r.press(Pointer::left(r.x(5 * Q), 5.0));
+    let p = Pointer::left(r.x(5 * Q), 5.0);
+    let out = r.pr.release(&mut r.doc, p);
+    assert_eq!(out.locate, Some(TickTime(5 * Q)));
+    assert_eq!(r.pr.time_range(), None);
+    assert_eq!(r.pr.selection.len(), 2);
+    r.pr.select_time_range(r.doc.project(), TickTime(0), TickTime(BAR));
+    assert_eq!(r.pr.selection.len(), 3);
+    r.click(r.x(3 * Q + 10), r.y(64));
+    assert_eq!(r.pr.time_range(), None);
+    assert_eq!(r.pr.selection.len(), 1);
+    // An empty stretch is none.
+    r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(Q));
+    assert_eq!(r.pr.time_range(), None);
+    assert!(r.pr.selection.is_empty());
+}
+
+#[test]
+fn dragging_the_time_range_moves_its_notes_in_one_undo_step() {
+    let mut r = Rig::new();
+    r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(3 * Q));
+    let steps = r.undo_steps();
+    // Two beats and a bit later: the start of the stretch snaps.
+    r.drag((r.x(2 * Q), 5.0), (r.x(4 * Q + 7), 5.0));
+    assert_eq!(r.pr.time_range(), Some((TickTime(3 * Q), TickTime(5 * Q))));
+    assert_eq!(r.starts(r.keys), [3 * Q, 3 * Q]);
+    assert_eq!(r.starts(r.bass), [3 * Q, 5 * Q]);
+    assert_eq!(r.starts(r.pad), [4 * Q]);
+    assert_eq!(r.undo_steps(), steps + 1);
+    // The notes that came along are the ones it took, not the ones that
+    // now happen to be in the stretch.
+    assert_eq!(r.pr.selection.len(), 3);
+
+    // It stops at the start of the song, as one.
+    r.drag((r.x(4 * Q), 5.0), (r.x(-8 * Q), 5.0));
+    assert_eq!(r.pr.time_range(), Some((TickTime(0), TickTime(2 * Q))));
+    assert_eq!(r.starts(r.pad), [Q]);
+    assert_eq!(r.starts(r.bass), [0, 5 * Q]);
+
+    // Escape puts the notes and the stretch back.
+    let steps = r.undo_steps();
+    r.press(Pointer::left(r.x(Q), 5.0));
+    let p = Pointer::left(r.x(3 * Q), 5.0);
+    r.pr.motion(&mut r.doc, p);
+    assert_eq!(r.starts(r.pad), [3 * Q]);
+    r.pr.cancel(&mut r.doc);
+    assert_eq!(r.starts(r.pad), [Q]);
+    assert_eq!(r.pr.time_range(), Some((TickTime(0), TickTime(2 * Q))));
+    assert_eq!(r.undo_steps(), steps);
+}
+
+#[test]
+fn duplicate_and_nudge_take_the_time_range_along() {
+    let mut r = Rig::new();
+    // One bar from the start: every note but bass' D3 on beat 6.
+    r.pr.select_time_range(r.doc.project(), TickTime(0), TickTime(BAR));
+    assert_eq!(r.pr.selection.len(), 4);
+    let steps = r.undo_steps();
+    r.pr.duplicate(&mut r.doc);
+    // The copies are a bar later, not right after the last note, and the
+    // stretch is on them: duplicating again carries on.
+    assert_eq!(r.starts(r.keys), [Q, 3 * Q, BAR + Q, BAR + 3 * Q]);
+    assert_eq!(r.starts(r.bass), [Q, BAR + Q, 5 * Q]);
+    assert_eq!(r.starts(r.pad), [2 * Q, BAR + 2 * Q]);
+    assert_eq!(r.pr.time_range(), Some((TickTime(BAR), TickTime(2 * BAR))));
+    assert_eq!(r.pr.selection.len(), 4);
+    assert_eq!(r.undo_steps(), steps + 1);
+    r.pr.duplicate(&mut r.doc);
+    assert_eq!(r.starts(r.pad), [2 * Q, BAR + 2 * Q, 2 * BAR + 2 * Q]);
+
+    r.pr.nudge(&mut r.doc, -1);
+    let step = Q / 4;
+    assert_eq!(r.starts(r.pad)[2], 2 * BAR + 2 * Q - step);
+    assert_eq!(
+        r.pr.time_range(),
+        Some((TickTime(2 * BAR - step), TickTime(3 * BAR - step)))
+    );
+
+    // Delete empties the stretch and leaves it where it is.
+    r.pr.delete_selection(&mut r.doc);
+    assert_eq!(r.starts(r.pad), [2 * Q, BAR + 2 * Q]);
+    assert!(r.pr.time_range().is_some());
+}
+
+#[test]
+fn nudging_several_instruments_stops_them_together_at_the_start_of_the_song() {
+    let mut r = Rig::with(vec![
+        ("keys", vec![n(Q / 8, Q, 60)]),
+        ("bass", vec![n(Q, Q, 48)]),
+        ("pad", vec![]),
+    ]);
+    r.pr.select_all(r.doc.project());
+    r.pr.nudge(&mut r.doc, -1);
+    assert_eq!(r.starts(r.keys), [0]);
+    assert_eq!(r.starts(r.bass), [Q - Q / 8]);
+}
+
+#[test]
+fn a_long_song_costs_no_more_to_draw_or_to_point_at_than_what_is_in_view() {
+    // Eight instruments with 25 000 notes each, 3 000 bars: more than any
+    // song has. Drawing and the pointer visit the notes on screen only.
+    let instrument = |i: usize| {
+        let key = 50 + i as u8 * 2;
+        let notes = (0..25_000i64).map(|k| n(k * Q / 2, Q / 2, key + (k % 5) as u8));
+        notes.collect::<Vec<_>>()
+    };
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let instruments = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (*name, instrument(i)));
+    let mut r = Rig::with(instruments.collect());
+    r.pr.resize(1280.0, 800.0);
+    r.pr.view.scroll_x = 96.0 * 4.0 * 1_500.0;
+    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Faded);
+    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Hidden);
+    r.pr.select_time_range(
+        r.doc.project(),
+        TickTime(1_500 * BAR),
+        TickTime(1_502 * BAR),
+    );
+
+    let start = Instant::now();
+    let mut prims = 0;
+    for _ in 0..60 {
+        r.pr.view.scroll_x += 5.0;
+        prims = r.pr.scene(r.doc.project(), &r.env()).prims.len();
+    }
+    let per_frame = start.elapsed() / 60;
+    let start = Instant::now();
+    for i in 0..600 {
+        let (x, y) = (100.0 + f64::from(i), 100.0 + f64::from(i % 400));
+        std::hint::black_box(r.pr.cursor(r.doc.project(), x, y));
+    }
+    let per_move = start.elapsed() / 600;
+    eprintln!("{prims} primitives, {per_frame:?} per frame, {per_move:?} per pointer move");
+    // About 26 notes a row of beats for each of seven instruments.
+    assert!(prims < 2_500, "{prims} primitives for one screen");
+    // Generous for debug builds on slow CI (some forty times what it
+    // takes), and still less than visiting all 200 000 notes would.
+    assert!(per_frame.as_millis() < 3, "{per_frame:?} per frame");
+    assert!(per_move.as_micros() < 500, "{per_move:?} per pointer move");
+}

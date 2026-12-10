@@ -1,4 +1,5 @@
-//! Note commands and how they share undo steps.
+//! Note commands: each is an undo step of its own (a drag is one step
+//! because it replaces its step, see `daw_arrange::DragStep`).
 
 use daw_core::time::TickTime;
 use daw_model::commands::{AddNotes, AddTrack, EditNotes};
@@ -33,38 +34,6 @@ fn resized(n: &Note, length: i64) -> Note {
         length: TickTime(length),
         ..n.clone()
     }
-}
-
-#[test]
-fn edits_of_added_notes_join_the_step_that_added_them() {
-    let old = note(0, 10, 60);
-    let (mut doc, home) = doc_with_track(vec![old.clone()]);
-    let (a, b) = (note(100, 10, 64), note(100, 10, 67));
-    let add = AddNotes {
-        home,
-        notes: vec![a.clone(), b.clone()],
-    };
-    doc.execute(add).unwrap();
-    // A drag of one of them, in two moves.
-    for length in [50, 80] {
-        let notes = vec![resized(&a, length)];
-        doc.execute(EditNotes { home, notes }).unwrap();
-    }
-    let after = vec![old.clone(), resized(&a, 80), b];
-    assert_eq!(notes_of(&doc, home), after);
-    assert_eq!(doc.history().undo_len(), 1);
-
-    doc.undo().unwrap();
-    assert_eq!(notes_of(&doc, home), [old]);
-    doc.redo().unwrap();
-    assert_eq!(
-        notes_of(&doc, home),
-        after,
-        "redo adds them as they ended up"
-    );
-    doc.undo().unwrap();
-    doc.redo().unwrap();
-    assert_eq!(notes_of(&doc, home), after, "and again");
 }
 
 #[test]

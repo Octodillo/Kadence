@@ -15,8 +15,11 @@
 //! bottom.
 //!
 //! The grid and the pointer work in song ticks. The notes shown are a list
-//! of layers (see `layer.rs`), each one home's notes placed in the song; for
-//! now there is one, the current instrument's, along the whole song.
+//! of layers (see `layer.rs`), each one home's notes placed in the song:
+//! one per instrument track, drawn in the track's colour. An instrument is
+//! shown, faded or hidden ([`NoteView`]). The pointer and every command
+//! work on the shown ones; faded ones are scenery behind them. The current
+//! instrument takes new notes and is drawn on top.
 //!
 //! Gestures, with the same modifiers as the arrange view:
 //! - click a note to select only it, Ctrl+click toggles it, Shift+click
@@ -31,7 +34,9 @@
 //! - drag in the velocity lane to draw velocities;
 //! - edit the current instrument's automation lanes under its notes, as
 //!   in the arrange view (see [`lanes`]);
-//! - click the ruler to move the playhead.
+//! - click the ruler to move the playhead; drag in it to select a stretch
+//!   of time with the notes of every shown instrument in it, and drag that
+//!   stretch to move them (see `range.rs`).
 //!
 //! Pressing a key or a note, holding a new note, and dragging a note up or
 //! down, auditions its pitch: [`PianoRoll::audition`] says which note should
@@ -44,6 +49,7 @@ mod geometry;
 mod gestures;
 pub mod lanes;
 mod layer;
+mod range;
 mod view;
 
 use std::collections::BTreeSet;
@@ -58,10 +64,16 @@ use daw_midi::grid::{Grid, Meter};
 use daw_midi::model as glue;
 use daw_midi::player::Preview;
 use daw_midi::{EditNote, NoteData};
-use daw_model::{Document, Note, NoteHome, NoteUid, Project, Track, TrackId};
+use daw_model::{
+    Document, Note, NoteHome, NoteUid, NoteView, Project, Track, TrackId, ViewSettings,
+};
 
 use crate::gestures::Gesture;
-use crate::layer::{Layer, Placed};
+use crate::layer::{Layer, Longest, Placed};
+
+/// How far beside the visible stretch of the song a note can start and
+/// still be reached or seen, in pixels.
+const REACH_MARGIN: f64 = 48.0;
 
 /// Smallest and largest key row height in logical pixels.
 pub const MIN_KEY_HEIGHT: f64 = 6.0;
@@ -84,10 +96,20 @@ pub enum Area {
 /// The piano roll's state. See the crate docs.
 #[derive(Clone, Debug)]
 pub struct PianoRoll {
-    /// The current instrument: the instrument track whose notes show and
-    /// that takes new notes. [`sync`](Self::sync) has it follow the track
-    /// selected in the app and moves it to another when it is gone.
-    pub instrument: Option<TrackId>,
+    /// How each instrument's notes are drawn, and the current instrument:
+    /// the one that takes new notes and is drawn on top.
+    /// [`sync`](Self::sync) has it follow the track selected in the app
+    /// and moves it to another when it is gone. The front end saves these
+    /// with the project (see [`ViewSettings`]).
+    settings: ViewSettings,
+    /// The views that "show only this" faded the others from, to bring
+    /// back, and the instrument it was asked for.
+    only: Option<(TrackId, ViewSettings)>,
+    /// The longest note of each instrument, as of the last
+    /// [`sync`](Self::sync).
+    longest: Longest,
+    /// The selected stretch of time (see `range.rs`).
+    range: Option<(TickTime, TickTime)>,
     pub view: TimelineView,
     /// Pixels from the top of key 127's row to the top of the note grid.
     pub scroll_y: f64,
@@ -159,7 +181,10 @@ fn outcome_document() -> Outcome {
 impl PianoRoll {
     pub fn new() -> Self {
         Self {
-            instrument: None,
+            settings: ViewSettings::default(),
+            only: None,
+            longest: Longest::default(),
+            range: None,
             view: TimelineView {
                 px_per_beat: 96.0,
                 scroll_x: 0.0,
@@ -195,20 +220,109 @@ impl PianoRoll {
 
     /// The current instrument's track, while it exists.
     fn instrument_track<'a>(&self, project: &'a Project) -> Option<&'a Track> {
-        let track = project.track(self.instrument?)?;
+        let track = project.track(self.settings.current?)?;
         track.kind.takes_notes().then_some(&**track)
     }
 
-    /// The note layers, bottom first: for now the current instrument's.
+    /// The layers of the instruments drawn as `view`, bottom first: in the
+    /// order of the tracks, with the current instrument's on top.
+    fn layers_drawn<'a>(&self, project: &'a Project, view: NoteView) -> Vec<Layer<'a>> {
+        let drawn = |t: &&'a std::sync::Arc<Track>| self.settings.view(t.id) == view;
+        let tracks = project.tracks.iter().filter(drawn);
+        let layer = |t: &'a std::sync::Arc<Track>| {
+            let longest = self.longest.of(t);
+            Layer::of_track(t).map(|l| Layer { longest, ..l })
+        };
+        let mut layers: Vec<_> = tracks.filter_map(layer).collect();
+        // Stable, so the others keep the order of the tracks.
+        layers.sort_by_key(|l| Some(l.track) == self.settings.current);
+        layers
+    }
+
+    /// The note layers the pointer and the commands work on, bottom first:
+    /// those of the instruments that are [`NoteView::Shown`].
     pub(crate) fn layers<'a>(&self, project: &'a Project) -> Vec<Layer<'a>> {
-        let layer = self.instrument_track(project).and_then(Layer::of_track);
-        layer.into_iter().collect()
+        self.layers_drawn(project, NoteView::Shown)
+    }
+
+    /// The layers of the [`NoteView::Faded`] instruments: drawn behind the
+    /// others, and nothing else.
+    pub(crate) fn scenery<'a>(&self, project: &'a Project) -> Vec<Layer<'a>> {
+        self.layers_drawn(project, NoteView::Faded)
+    }
+
+    /// `layers` with only the notes the pointer can reach or the picture
+    /// can show: those that may sound in the stretch of the song in view.
+    pub(crate) fn in_view<'a>(&self, layers: Vec<Layer<'a>>) -> Vec<Layer<'a>> {
+        let seen = self.view.visible(self.notes_rect().w);
+        // A finger reaches a note end from beside it, and the shortest
+        // note is drawn a little wider than it is.
+        let beside = TickTime((REACH_MARGIN / self.view.px_per_tick()).ceil() as i64);
+        let (from, to) = (seen.start.0 - beside.0, seen.end.0 + beside.0);
+        let cut = |l: Layer<'a>| l.cut(TickTime(from), TickTime(to));
+        layers.into_iter().map(cut).collect()
     }
 
     /// The one of `layers` that new notes go to.
     pub(crate) fn current_of<'l, 'a>(&self, layers: &'l [Layer<'a>]) -> Option<&'l Layer<'a>> {
-        let home = NoteHome::Track(self.instrument?);
+        let home = NoteHome::Track(self.settings.current?);
         layers.iter().find(|l| l.home == home)
+    }
+
+    /// How the notes of each instrument are drawn and which is current,
+    /// for the front end to save.
+    pub fn view_settings(&self) -> &ViewSettings {
+        &self.settings
+    }
+
+    /// Takes over saved view settings, of a project just opened.
+    pub fn set_view_settings(&mut self, project: &Project, settings: ViewSettings) {
+        self.settings = settings;
+        self.only = None;
+        self.selection.clear();
+        self.sync(project, None);
+    }
+
+    /// How the notes of the instrument `track` are drawn.
+    pub fn note_view(&self, track: TrackId) -> NoteView {
+        self.settings.view(track)
+    }
+
+    /// Draws the notes of `track` as `view`. Notes that can no longer be
+    /// picked leave the selection. The current instrument stays shown.
+    pub fn set_note_view(&mut self, project: &Project, track: TrackId, view: NoteView) -> Outcome {
+        if self.settings.set_view(track, view) {
+            self.only = None;
+            self.sync(project, None);
+        }
+        outcome_view()
+    }
+
+    /// Fades every instrument but `track`, which becomes the current one;
+    /// asked again for the same instrument with nothing changed since, it
+    /// brings the earlier views back.
+    pub fn show_only(&mut self, project: &Project, track: TrackId) -> Outcome {
+        match self.only.take() {
+            Some((only, before)) if only == track => {
+                let current = self.settings.current;
+                self.settings = before;
+                if let Some(current) = current {
+                    self.settings.set_current(current);
+                }
+            }
+            _ => {
+                let before = self.settings.clone();
+                self.show(project, track);
+                for other in project.tracks.iter().filter(|t| t.kind.takes_notes()) {
+                    if self.settings.view(other.id) == NoteView::Shown {
+                        self.settings.set_view(other.id, NoteView::Faded);
+                    }
+                }
+                self.only = Some((track, before));
+            }
+        }
+        self.sync(project, None);
+        outcome_view()
     }
 
     /// The layer new notes go to.
@@ -227,16 +341,17 @@ impl PianoRoll {
         self.instrument_track(project).map(|t| t.name.clone())
     }
 
-    /// Makes `track` the current instrument, keeping the view where it is.
-    /// The selection goes: it was of another instrument's notes. Does
-    /// nothing for a track that holds no notes, or the current one.
+    /// Makes `track` the current instrument, and shown if it was not,
+    /// keeping the view where it is and the selected notes selected. The
+    /// selected automation points go: the lanes are another track's now.
+    /// Does nothing for a track that holds no notes, or the current one.
     pub fn show(&mut self, project: &Project, track: TrackId) {
         let takes_notes = project.track(track).is_some_and(|t| t.kind.takes_notes());
-        if !takes_notes || self.instrument == Some(track) {
+        if !takes_notes || self.settings.current == Some(track) {
             return;
         }
-        self.instrument = Some(track);
-        self.selection.clear();
+        self.settings.set_current(track);
+        self.only = None;
         self.lanes.clear_selection();
         self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
         self.gesture = None;
@@ -273,10 +388,14 @@ impl PianoRoll {
         if let Some(track) = selected {
             self.show(project, track);
         }
-        if self.instrument_track(project).is_none() {
-            let first = project.tracks.iter().find(|t| t.kind.takes_notes());
-            self.instrument = None;
-            match first {
+        self.longest.sync(project);
+        self.settings.prune(project);
+        if self.settings.current.is_none() {
+            // The first that shows already, before one would have to be
+            // brought out for it.
+            let instruments = || project.tracks.iter().filter(|t| t.kind.takes_notes());
+            let shown = instruments().find(|t| self.settings.view(t.id) == NoteView::Shown);
+            match shown.or_else(|| instruments().next()) {
                 Some(track) => self.show(project, track.id),
                 None => self.selection.clear(),
             }
