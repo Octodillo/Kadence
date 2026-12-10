@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use daw_core::time::{SegmentTempoMap, TempoMap, TickTime, Timeline};
 use daw_model::commands::{AddNotes, Batch, EditNotes, RemoveNotes};
-use daw_model::{Command, Note, NoteHome, NoteUid, TempoData, Track};
+use daw_model::{Command, Note, NoteHome, NoteUid, Project, TempoData, TrackId};
 
 use crate::edit;
 use crate::grid::{Meter, MeterPoint};
@@ -82,11 +82,16 @@ pub fn tempo_map(tempo: &TempoData) -> SegmentTempoMap {
     map
 }
 
-/// Compiles the notes a track plays for its player.
-pub fn compile_track(track: &Track, tempo: &dyn TempoMap, sample_rate: f64) -> Sequence {
-    let heard = track
-        .heard_notes()
-        .map(|h| (note_uid(h.note.id), h.note.data()));
+/// Compiles the notes `track` plays, its own and those of linked regions,
+/// for its player.
+pub fn compile_track(
+    project: &Project,
+    track: TrackId,
+    tempo: &dyn TempoMap,
+    sample_rate: f64,
+) -> Sequence {
+    let heard = project.heard_notes(track);
+    let heard = heard.iter().map(|h| (note_uid(h.note.id), h.note.data()));
     compile(heard, tempo, sample_rate)
 }
 
@@ -601,8 +606,8 @@ mod tests {
         tempo.tempos[0].bpm = 60.0;
         let map = tempo_map(&tempo);
         let snap = doc.snapshot();
-        let track = &snap.project().tracks[0];
-        let seq = compile_track(track, &map, 48_000.0);
+        let track = snap.project().tracks[0].id;
+        let seq = compile_track(snap.project(), track, &map, 48_000.0);
         // The note starts on beat 2: one second at 60 bpm.
         assert_eq!(seq.notes()[0].start.0, 48_000);
         assert_eq!(seq.notes()[0].end.0, 96_000);

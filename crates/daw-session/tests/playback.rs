@@ -832,6 +832,53 @@ fn a_muted_note_is_silent_until_it_is_unmuted() {
     assert!(play(&mut rig) > 1e-3, "and plays again");
 }
 
+#[test]
+fn a_linked_region_plays_in_every_instance_without_a_rebuild() {
+    use daw_model::commands::{EditRegions, InstanceField, RegionEdit, linking};
+    use daw_model::{Color, Instance, Region};
+
+    let (mut rig, track) = synth_rig();
+    rig.run(BLOCK);
+    let swaps = rig.session.controller().graphs_swapped();
+    let sounds = |out: &[f32], from_beat: usize, to_beat: usize| {
+        peak(&out[from_beat * BEAT as usize + 6_000..to_beat * BEAT as usize]) > 1e-3
+    };
+    let play = |rig: &mut Rig| {
+        rig.sync();
+        rig.session.locate(TickTime(0)).unwrap();
+        rig.session.play().unwrap();
+        let out = rig.run(12 * BEAT as usize);
+        rig.session.stop().unwrap();
+        out
+    };
+
+    // The note of beats 1 to 3 goes into a one-bar region, used again
+    // from beat 8.
+    let region = Region::new("Verse", Color(1, 2, 3), TickTime(4 * PPQ), [track]);
+    let first = Instance::new(region.id, TickTime(0));
+    let second = Instance::new(region.id, TickTime(8 * PPQ));
+    let (first_id, second_id) = (first.id, second.id);
+    let link = linking::link(rig.doc.project(), region, first).unwrap();
+    rig.doc.execute(link).unwrap();
+    let add = EditRegions::one(RegionEdit::AddInstance(second));
+    rig.doc.execute(add).unwrap();
+    let out = play(&mut rig);
+    assert!(sounds(&out, 1, 3) && sounds(&out, 9, 11), "both instances");
+    assert!(peak(&out[4 * BEAT as usize..9 * BEAT as usize]) < 1e-4);
+
+    // A moved box and a muted one reach the player too.
+    let moved = RegionEdit::MoveInstance(second_id, TickTime(4 * PPQ));
+    rig.doc.execute(EditRegions::one(moved)).unwrap();
+    let muted = RegionEdit::SetInstance(first_id, InstanceField::Muted(true));
+    rig.doc.execute(EditRegions::one(muted)).unwrap();
+    let out = play(&mut rig);
+    assert!(peak(&out[..5 * BEAT as usize]) < 1e-4, "the first is muted");
+    assert!(sounds(&out, 5, 7), "the second plays where it was moved");
+    assert!(peak(&out[8 * BEAT as usize..]) < 1e-4);
+    let swapped = rig.session.controller().graphs_swapped();
+    assert_eq!(swapped, swaps, "no rebuild");
+}
+
 /// Issue #178: a sampler is given its sample through its saved state, as
 /// the device panel does, with the file relative to the project. The
 /// running session picks the change up, and undo takes it back.

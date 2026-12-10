@@ -1,7 +1,7 @@
 //! Descriptions of what a command changed, so the UI can refresh only what's
 //! affected and the engine knows whether to recompile its graph.
 
-use crate::id::{ClipId, DeviceId, LaneId, SendId, TrackId};
+use crate::id::{ClipId, DeviceId, LaneId, RegionId, SendId, TrackId};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Change {
@@ -16,8 +16,16 @@ pub enum Change {
     ClipList(TrackId),
     /// A clip's properties.
     Clip(ClipId),
-    /// The notes of a track.
+    /// The notes a track holds or plays: its own, or those it gets from
+    /// linked regions (a note of a region, an instance, an exception).
     Notes(TrackId),
+    /// A linked region was added, removed or changed: its name, colour,
+    /// length, instruments or nested regions. Changes to its notes are
+    /// reported as [`Change::Notes`] of their tracks.
+    Region(RegionId),
+    /// Region instances were added, removed, moved or changed (muted,
+    /// exceptions).
+    InstanceList,
     /// Devices were added, removed or reordered on a track.
     DeviceList(TrackId),
     Device(DeviceId),

@@ -826,7 +826,34 @@ fn project_with_every_key() -> Project {
         .push(AutomationLane::new(AutomationTarget::Volume));
     inst.automation
         .push(AutomationLane::new(AutomationTarget::Pan));
+    let inst = inst.id;
     p.tracks = tracks;
+    // A linked region with a nested one, and an instance that leaves
+    // things out.
+    let mut note = Note::new(TickTime(0), TickTime(120), 60, 0.5);
+    note.muted = true;
+    let mut fill = Region::new("Fill", Color(4, 5, 6), TickTime(480), [inst]);
+    fill.parts[0] = RegionPart::new(inst, vec![note.clone()]);
+    let nested = NestedInstance::new(fill.id, TickTime(480));
+    let mut verse = Region::new("Verse", Color(7, 8, 9), TickTime(1920), [inst]);
+    verse.nested.push(nested);
+    let mut instance = Instance::new(verse.id, TickTime(1 << 20));
+    instance.muted = true;
+    instance.exceptions.push(Exception {
+        id: ExceptionId::new(),
+        start: TickTime(0),
+        length: TickTime(480),
+        low_key: 0,
+        high_key: 127,
+        tracks: vec![inst],
+    });
+    instance.removed.push(RemovedNote {
+        path: vec![nested.id],
+        note: note.id,
+    });
+    p.regions = vec![fill.into(), verse.into()];
+    p.instances = vec![instance];
+    assert_eq!(p.validate(), Ok(()));
     p
 }
 
@@ -924,7 +951,8 @@ fn version_4_midi_clips_become_the_notes_that_were_heard() {
         ]
     );
     assert!(p.tracks[0].clips.is_empty());
-    let heard: Vec<i64> = p.tracks[0].heard_notes().map(|h| h.note.start.0).collect();
+    let heard = p.heard_notes(p.tracks[0].id);
+    let heard: Vec<i64> = heard.iter().map(|h| h.note.start.0).collect();
     assert_eq!(heard, [1000, 1200, 1450]);
     // What it becomes is a project of today.
     assert_eq!(bundle::from_json(&bundle::to_json(&p).unwrap()).unwrap(), p);

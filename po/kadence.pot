@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-08 08:59+0000\n"
+"POT-Creation-Date: 2026-12-10 15:06+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1156,6 +1156,21 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Add Exception"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Add Instance"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Add Linked Region"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Add Note"
 msgstr ""
 
@@ -1191,6 +1206,11 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Change Exception"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Change MIDI Input"
 msgstr ""
 
@@ -1216,6 +1236,11 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Change Nested Regions"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Change Pan"
 msgstr ""
 
@@ -1227,6 +1252,16 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Change Plugin State"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Change Region Color"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Change Region Instruments"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -1281,6 +1316,11 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Create Linked Region"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Cut Automation"
 msgstr ""
 
@@ -1307,6 +1347,26 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Delete Clips"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Delete Exception"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Delete in This Instance"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Delete Instance"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Delete Linked Region"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -1396,12 +1456,22 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Move Instance"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Move Track"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Mute Clip"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Mute Instance"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -1496,6 +1566,11 @@ msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
+msgid "Rename Linked Region"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
 msgid "Rename Project"
 msgstr ""
 
@@ -1512,6 +1587,11 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Resize Clip"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Resize Linked Region"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -1557,6 +1637,16 @@ msgstr ""
 #: crates/daw-app/qml/EditNames.qml
 msgctxt "@item:inmenu name of an edit"
 msgid "Transpose"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Unlink"
+msgstr ""
+
+#: crates/daw-app/qml/EditNames.qml
+msgctxt "@item:inmenu name of an edit"
+msgid "Unmute Instance"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
