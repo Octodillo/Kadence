@@ -2,7 +2,7 @@
 //! not at all, which is the current one, and the selected stretch of time.
 //!
 //! How the instruments show belongs to the project but is no edit of it:
-//! it is kept in its own file in the bundle ([`ViewSettings`]), read when
+//! it is kept in its own file in the bundle ([`daw_model::ViewSettings`]), read when
 //! a project opens and written when it is saved and when it is closed.
 //! Changing it is no undo step and leaves the project unmodified.
 
