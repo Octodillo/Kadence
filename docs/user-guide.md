@@ -25,6 +25,10 @@ JACK. If your server listens somewhere else, start Kadence with
 `KADENCE_AUDIO=server` to connect anyway. Kadence then cannot tell when a
 server that went away comes back: apply the audio settings to reconnect.
 
+Kadence plays on your default output device and moves with it when you
+change the default, for example by plugging in headphones. An output you
+have rewired yourself in a patchbay stays where you put it.
+
 ### MIDI
 
 Plug in a MIDI keyboard or controller before or after starting Kadence. The

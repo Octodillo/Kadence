@@ -2,7 +2,7 @@
 //! source, connected whenever the source is there) and how it reports audio
 //! that stopped working.
 
-use daw_backend::{DummyBackend, Pacing, PortDirection, PortKind};
+use daw_backend::{DummyBackend, DummySystem, Pacing, PortDirection, PortKind};
 use daw_session::host::{AudioHost, HostConfig, HostHealth, HostKind, PretendServer};
 
 fn host() -> (AudioHost, daw_backend::DummySystem) {
@@ -302,4 +302,71 @@ fn restarts_follow_the_server_as_it_goes_and_comes_back() {
     assert_eq!(host.kind(), HostKind::Jack);
     assert_eq!(host.sample_rate(), 44_100, "the server's rate");
     assert_eq!(host.health(), HostHealth::Ok);
+}
+
+/// Headphones are plugged in and become the default device, whose ports
+/// PipeWire lists first.
+fn headphones_become_default(system: &DummySystem) {
+    for port in ["headphones:playback_1", "headphones:playback_2"] {
+        system.add_port(port, PortKind::Audio, PortDirection::Input, true);
+    }
+    system.prefer("headphones");
+}
+
+#[test]
+fn audio_follows_the_default_output() {
+    let (mut host, system) = host();
+    headphones_become_default(&system);
+    host.follow_default_output();
+    for n in [1, 2] {
+        let out = format!("Kadence:audio_out_{n}");
+        assert!(linked(&system, &out, &format!("headphones:playback_{n}")));
+        assert!(!linked(&system, &out, &format!("system:playback_{n}")));
+    }
+}
+
+#[test]
+fn audio_follows_when_the_device_it_plays_on_goes_away() {
+    let (mut host, system) = host();
+    headphones_become_default(&system);
+    host.follow_default_output();
+    system.remove_port("headphones:playback_1");
+    system.remove_port("headphones:playback_2");
+    host.follow_default_output();
+    assert!(linked(&system, "Kadence:audio_out_1", "system:playback_1"));
+    assert!(linked(&system, "Kadence:audio_out_2", "system:playback_2"));
+}
+
+#[test]
+fn an_output_the_user_rewired_stays_put() {
+    let (mut host, system) = host();
+    system.add_port("rec:in", PortKind::Audio, PortDirection::Input, false);
+    system.rewire("Kadence:audio_out_1", "system:playback_1", "rec:in");
+    headphones_become_default(&system);
+    host.follow_default_output();
+    assert!(linked(&system, "Kadence:audio_out_1", "rec:in"));
+    assert!(!linked(
+        &system,
+        "Kadence:audio_out_1",
+        "headphones:playback_1"
+    ));
+    assert!(linked(
+        &system,
+        "Kadence:audio_out_2",
+        "headphones:playback_2"
+    ));
+}
+
+#[test]
+fn a_host_that_connects_nothing_follows_nothing() {
+    let dummy = DummyBackend::new(Pacing::RealTime);
+    let system = dummy.system();
+    let config = HostConfig {
+        use_server: false,
+        ..HostConfig::quiet("Kadence")
+    };
+    let mut host = AudioHost::with_backend(Box::new(dummy), &config).unwrap();
+    headphones_become_default(&system);
+    host.follow_default_output();
+    assert!(system.connections().is_empty());
 }

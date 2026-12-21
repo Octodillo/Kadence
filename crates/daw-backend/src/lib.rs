@@ -25,7 +25,7 @@ mod listening;
 mod stats;
 
 pub use alloc::RtAllocCounter;
-pub use connect::{MAIN_MIDI_INPUT, MAIN_MIDI_OUTPUT, connect_physical};
+pub use connect::{MAIN_MIDI_INPUT, MAIN_MIDI_OUTPUT, connect_physical, default_outputs};
 pub use cycle::BackendCycle;
 pub(crate) use cycle::{MidiInputs, MidiInputsControl, midi_inputs};
 pub use dummy::{DummyBackend, DummySystem, MidiInjector, MidiTap, Pacing};
@@ -195,6 +195,10 @@ pub trait AudioBackend: Send {
     fn connect(&mut self, from: &str, to: &str) -> Result<(), BackendError>;
 
     fn disconnect(&mut self, from: &str, to: &str) -> Result<(), BackendError>;
+
+    /// Whether the output port `from` is connected to the input port `to`,
+    /// both by full name. `false` when either is not there.
+    fn is_connected(&self, from: &str, to: &str) -> bool;
 
     /// Counters shared with the real-time thread. Cheap; safe to poll from a
     /// UI timer.
