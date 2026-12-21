@@ -14,6 +14,8 @@ use daw_model::{
     AudioInput, AutomationTarget, InputChannels, MidiInput, Monitoring, Track, TrackId,
     TrackKind as ModelKind,
 };
+use daw_plugin_host::Realtime;
+use daw_session::PluginStatus;
 
 use crate::device_panel::ParamDesc;
 use crate::instrument::{self, InstrumentChoice};
@@ -85,6 +87,35 @@ pub struct HeaderRow {
     /// A device heading whose plugin is still loading on another thread:
     /// its parameters are not known yet.
     pub loading: bool,
+    /// The device an Instrument or effect heading stands for; `None` for
+    /// other rows, and for an Instrument heading without one.
+    pub device: Option<DeviceHead>,
+}
+
+/// What a device's heading shows and switches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceHead {
+    pub id: daw_model::DeviceId,
+    /// Off means bypassed: audio goes around it.
+    pub enabled: bool,
+    /// How its plugin is doing; `None` for a built-in device.
+    pub status: Option<PluginStatus>,
+    /// Its plugin got no real-time priority, so it may drop out.
+    pub not_realtime: bool,
+}
+
+/// A plugin's status as QML tells them apart; empty for a built-in device.
+pub fn status_name(status: Option<&PluginStatus>) -> &'static str {
+    match status {
+        None => "",
+        Some(PluginStatus::Running) => "running",
+        Some(PluginStatus::Crashed) => "crashed",
+        Some(PluginStatus::Missing) => "missing",
+        Some(PluginStatus::Waiting) => "waiting",
+        Some(PluginStatus::Failed(_)) => "failed",
+        Some(PluginStatus::NoLoader) => "unavailable",
+        Some(PluginStatus::Loading) => "loading",
+    }
 }
 
 /// One track, as its header shows it.
@@ -189,12 +220,17 @@ impl AppState {
                         Group::Device(id) => instrument::effect_index(t, id),
                         _ => None,
                     },
-                    loading: match g {
-                        Group::Instrument => t.devices.first().map(|d| d.id),
-                        Group::Device(id) => Some(id),
-                        _ => None,
-                    }
-                    .is_some_and(|id| self.plugin_is_loading(id)),
+                    loading: heading_device(t, g).is_some_and(|d| self.plugin_is_loading(d.id)),
+                    device: heading_device(t, g).map(|d| {
+                        let session = self.engine.session();
+                        DeviceHead {
+                            id: d.id,
+                            enabled: d.enabled,
+                            status: session.and_then(|s| s.plugin_status(d.id)),
+                            not_realtime: session.and_then(|s| s.plugin_realtime(d.id))
+                                == Some(Realtime::Refused),
+                        }
+                    }),
                 },
                 RowKind::Control(target) => {
                     // Under its device's heading (or the fold of the rest
@@ -255,6 +291,30 @@ impl AppState {
                 _ => None,
             },
             loading: false,
+            device: None,
+        }
+    }
+
+    /// Switches a device on, or off (bypassed), as an undo step.
+    pub fn set_device_enabled(&mut self, id: daw_model::DeviceId, on: bool) {
+        let mut panel = crate::device_panel::DevicePanel::default();
+        panel.open(id);
+        self.doc.seal();
+        if let Err(e) = panel.set_enabled(&mut self.doc, on) {
+            self.report(e);
+        }
+        self.sync();
+    }
+
+    /// Restarts a device's crashed plugin with its state.
+    pub fn reload_plugin(&mut self, id: daw_model::DeviceId) {
+        if self
+            .engine
+            .session_mut()
+            .is_some_and(|s| s.reload_plugin(id))
+        {
+            self.view_revision += 1;
+            self.touch();
         }
     }
 
@@ -263,7 +323,7 @@ impl AppState {
         self.engine
             .session()
             .and_then(|s| s.plugin_status(id))
-            .is_some_and(|s| s == daw_session::PluginStatus::Loading)
+            .is_some_and(|s| s == PluginStatus::Loading)
     }
 
     /// Hardware inputs the running audio engine has.
@@ -445,6 +505,15 @@ impl AppState {
     }
 }
 
+/// The device the heading of group `g` on track `t` stands for.
+fn heading_device(t: &daw_model::Track, g: Group) -> Option<&daw_model::Device> {
+    match g {
+        Group::Instrument => t.devices.first(),
+        Group::Device(id) => t.devices.iter().find(|d| d.id == id),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,5 +691,49 @@ mod tests {
         assert_eq!(items(LaneKind::Device), [Some(0), Some(1)]);
         assert_eq!(items(LaneKind::Send), [Some(0)]);
         assert_eq!(items(LaneKind::Volume), [None]);
+    }
+
+    #[test]
+    fn device_headings_carry_their_device_and_bypass_it() {
+        let mut s = state();
+        s.add_track(TrackKind::Instrument, "Keys".into());
+        s.set_lanes_expanded(0, true);
+        let heading = |s: &AppState| {
+            s.header_rows(0)
+                .into_iter()
+                .find(|r| r.device.is_some())
+                .and_then(|r| r.device)
+                .unwrap()
+        };
+        let synth = s.doc.project().tracks[0].devices[0].id;
+        assert_eq!(heading(&s).id, synth);
+        assert!(heading(&s).enabled);
+
+        s.set_device_enabled(synth, false);
+        assert!(!heading(&s).enabled);
+        assert_eq!(
+            s.doc.history().undo_label().as_deref(),
+            Some("Bypass Device")
+        );
+        s.doc.undo().unwrap();
+        assert!(heading(&s).enabled, "one undo step");
+    }
+
+    #[test]
+    fn a_plugins_status_has_a_name_qml_can_tell_apart() {
+        use daw_session::PluginStatus as S;
+        let names = [
+            (None, ""),
+            (Some(S::Running), "running"),
+            (Some(S::Crashed), "crashed"),
+            (Some(S::Missing), "missing"),
+            (Some(S::Waiting), "waiting"),
+            (Some(S::Failed("no".into())), "failed"),
+            (Some(S::NoLoader), "unavailable"),
+            (Some(S::Loading), "loading"),
+        ];
+        for (status, name) in names {
+            assert_eq!(status_name(status.as_ref()), name);
+        }
     }
 }

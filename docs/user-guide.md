@@ -454,9 +454,12 @@ page does:
 - The **+** on **Effects** adds an effect (a built-in one, or a plugin from
   the browser) at the end of the chain; the **+** on **Sends** adds a send
   to a bus.
-- An effect's heading has buttons to show its settings and to remove it.
-  The **Instrument** heading shows the instrument's settings; pick another
-  instrument with the instrument button in the track header.
+- The **Instrument** heading and each effect's heading have a switch that
+  bypasses the device, and for a plugin with a window of its own, a button
+  to show it. An icon appears if the plugin isn't playing or may drop out:
+  hover it to see why; click it to **Reload Plugin** after a crash.
+- An effect's heading also removes it. Pick another instrument with the
+  instrument button on the **Instrument** heading.
 - Right-click a send's row to remove it or to take it **Pre-Fader**.
 - Right-click the track header and choose **Output** to send the track to
   the master or to a bus.

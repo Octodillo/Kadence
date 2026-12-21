@@ -948,6 +948,10 @@ impl AppState {
             self.touch();
         }
         self.record_plugin_changes(report.state_changed);
+        // A warning may be a crash, which the device's heading shows.
+        if !report.warnings.is_empty() {
+            self.view_revision += 1;
+        }
         if let Some(w) = report.warnings.into_iter().next() {
             self.report(Message::Warning(w));
         }
