@@ -437,7 +437,7 @@ Item {
             test.transportKeys.toStart.trigger();
             // The selected track's keys.
             const arrange = window.pageStack.currentItem;
-            const [mute, muteOthers, arm] = Array.from(arrange.trackSwitchActions);
+            const [mute, solo, arm] = Array.from(arrange.trackSwitchActions);
             const [previousTrack, nextTrack] = Array.from(arrange.trackStepActions);
             Arrangement.selectTrack(-1);
             check(!mute.enabled, "no track selected: nothing to mute");
@@ -453,10 +453,10 @@ Item {
             mute.trigger();
             arm.trigger();
             check(!Tracks.get(0).muted && !Tracks.get(0).armed, "and flip them back");
-            muteOthers.trigger();
-            check(!Tracks.get(0).muted && Tracks.get(1).muted, "mute the other tracks");
-            muteOthers.trigger();
-            check(!Tracks.get(1).muted, "and bring them back");
+            solo.trigger();
+            check(Tracks.get(0).soloed && !Tracks.get(1).muted, "solo changes no other track");
+            solo.trigger();
+            check(!Tracks.get(0).soloed, "and ends");
         },
         () => {
             // The export's notification would cover the screenshots below.
@@ -718,12 +718,12 @@ Item {
             check(roll.noteView(instruments[1]) === InstrumentList.Faded, "fade an instrument's notes");
             list.setView(0, InstrumentList.Hidden);
             check(roll.noteView(0) === InstrumentList.Shown, "the current instrument always shows");
-            list.showOnly(instruments[1]);
-            roll.refresh();
-            check(roll.trackIndex === test.stripRow + 1 && roll.noteView(instruments[1]) === InstrumentList.Shown
-                  && roll.noteView(0) === InstrumentList.Faded, "show only one instrument");
-            list.showOnly(instruments[1]);
-            check(roll.noteView(0) === InstrumentList.Shown, "and the others again");
+            list.setView(instruments[1], InstrumentList.Shown);
+            list.toggleFocus(0);
+            check(roll.isFocused(0) && roll.noteView(instruments[1]) === InstrumentList.Faded
+                  && roll.noteSetting(instruments[1]) === InstrumentList.Shown, "focus fades the others without setting them");
+            list.toggleFocus(0);
+            check(!roll.isFocused(0) && roll.noteView(instruments[1]) === InstrumentList.Shown, "and the others again");
             Arrangement.selectTrack(instruments[1]);
             roll.refresh();
             check(roll.trackIndex === test.stripRow + 1, "choosing an instrument makes it the current one");

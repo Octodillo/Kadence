@@ -94,8 +94,10 @@ pub mod qobject {
         fn rename(self: Pin<&mut Tracks>, row: i32, name: &QString);
         #[qinvokable]
         fn set_muted(self: Pin<&mut Tracks>, row: i32, muted: bool);
+        /// Solo: while any track is soloed, the tracks that are not are
+        /// silent, whatever their mute buttons say.
         #[qinvokable]
-        fn mute_others(self: Pin<&mut Tracks>, row: i32);
+        fn set_soloed(self: Pin<&mut Tracks>, row: i32, soloed: bool);
         /// Arms the track for recording, or disarms it.
         #[qinvokable]
         fn set_armed(self: Pin<&mut Tracks>, row: i32, armed: bool);
@@ -103,6 +105,9 @@ pub mod qobject {
         /// any page. Nothing with no track selected.
         #[qinvokable]
         fn toggle_selected_muted(self: Pin<&mut Tracks>);
+        /// The same for solo.
+        #[qinvokable]
+        fn toggle_selected_soloed(self: Pin<&mut Tracks>);
         /// The same for arming; nothing for a bus, which does not record.
         #[qinvokable]
         fn toggle_selected_armed(self: Pin<&mut Tracks>);
@@ -429,8 +434,10 @@ impl qobject::Tracks {
         });
     }
 
-    fn mute_others(self: Pin<&mut Self>, row: i32) {
-        self.edit(row, |s, row| s.mute_others(row));
+    fn set_soloed(self: Pin<&mut Self>, row: i32, soloed: bool) {
+        self.edit(row, |s, row| {
+            s.set_track_field(row, TrackField::Solo(soloed))
+        });
     }
 
     fn set_armed(self: Pin<&mut Self>, row: i32, armed: bool) {
@@ -441,6 +448,10 @@ impl qobject::Tracks {
 
     fn toggle_selected_muted(self: Pin<&mut Self>) {
         self.edit_all(|s| s.toggle_selected_track(TrackSwitch::Mute));
+    }
+
+    fn toggle_selected_soloed(self: Pin<&mut Self>) {
+        self.edit_all(|s| s.toggle_selected_track(TrackSwitch::Solo));
     }
 
     fn toggle_selected_armed(self: Pin<&mut Self>) {

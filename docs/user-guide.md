@@ -196,16 +196,17 @@ Shift+F10 on a focused header or timeline. The page menu also has **Rename
 Track…** (F2), **Move Track Up** and **Down** (Alt+Up, Alt+Down) and **Delete
 Track** for the selected track.
 On the Arrange page, Up and Down select the track above or below, and
-**Mute Track** (M), **Mute Other Tracks** (S) and **Arm Track for Recording**
+**Mute Track** (M), **Solo Track** (S) and **Arm Track for Recording**
 (Shift+R) switch the selected track; they are in the track's menu too.
 A soloed track plays even while it is muted, and is muted again when its
 solo ends. That goes for the track's own mute only: through a muted bus it
 stays silent.
 
-A track header has one **mute** button. Ctrl+click it to mute every other
-track instead, and Ctrl+click again to bring them back. Buses are left
-alone, so what you keep is still heard through them. The Mix page also has
-**Solo**; muting the others ends any solo.
+A track header has one **mute** button. Ctrl+click it to **solo** the
+track instead: while any track is soloed, the tracks that are not are
+silent, and none of their own mute buttons change. A soloed track shows
+headphones in place of the speaker; Ctrl+click again ends the solo. The Mix
+page has a Solo button too.
 
 ## Recording
 
@@ -353,9 +354,11 @@ screen:
   them by. Click it again to show them. Right-click a faded note and choose
   **Show Notes of …** to bring its instrument back.
 - Right-click a row (or hold a finger on it) for **Hide Notes**, which
-  takes the notes out of the picture, and **Show Only This**, which fades
-  every other instrument; Ctrl+click on a row's eye button does the
-  same. Choosing it again brings the others back.
+  takes the notes out of the picture, and **Focus**; Ctrl+click on a row's
+  eye button does the same. While any instruments are in focus, the others
+  show faded, without changing how they are set, and they come back as
+  they were when the focus ends. A focused instrument's eye button is
+  highlighted; the current instrument shows either way.
 - The current instrument shows for as long as it is the current one,
   then goes back to faded or hidden if you had set it so. Fading and
   hiding change what you see and edit, never what plays: that is what mute

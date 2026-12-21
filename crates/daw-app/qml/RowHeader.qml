@@ -32,6 +32,11 @@ Rectangle {
     // Whether the track has an instrument, whose settings its Instrument
     // heading shows.
     property bool hasInstrument: false
+    // The instrument's name and its row among the Instruments, which its
+    // heading offers to change: changing it is rare, so the track's own
+    // header leaves it out.
+    property string instrument: ""
+    property int instrumentChoice: -1
 
     // An Automation.LaneKind; -1 for no row.
     readonly property int kind: info ? info.kind : -1
@@ -121,6 +126,8 @@ Rectangle {
     readonly property string paramControl: info ? info.control : ""
     readonly property string paramUnit: info ? info.unit : ""
     readonly property var paramChoices: info ? info.choices : []
+    // An option parameter is chosen from a list, not slid along.
+    readonly property bool isChoice: isControl && paramControl === "choice" && paramChoices.length > 0
 
     function readValue(): void {
         if (!isControl) {
@@ -181,6 +188,7 @@ Rectangle {
 
     // Closes the row's menus, if open.
     function dismiss(): void {
+        instrumentButton.dismiss();
         rowMenu.dismiss();
         effectMenu.dismiss();
         sendMenu.dismiss();
@@ -241,6 +249,20 @@ Rectangle {
                     font: Kirigami.Theme.smallFont
                 }
             }
+        }
+
+        // The instrument under the Instrument heading, and a menu of the
+        // ones to change it to.
+        InstrumentButton {
+            id: instrumentButton
+            visible: rowHeader.kind === Automation.InstrumentGroup
+            Layout.alignment: Qt.AlignVCenter
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 9
+            instrument: rowHeader.instrument
+            currentChoice: rowHeader.instrumentChoice
+            onChosen: (choice, revision) => Tracks.setInstrument(rowHeader.track, choice, revision)
+            onBrowseRequested: applicationWindow().browseInstrumentPlugins(Mixer.get(rowHeader.strip).stripId)
+            onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(rowHeader.track))
         }
 
         // A heading's actions, as buttons. (A send's are in its menu: the
@@ -308,8 +330,8 @@ Rectangle {
         // slider elsewhere. It follows its lane while the lane plays.
         QQC2.Slider {
             id: slider
-            visible: rowHeader.isControl
-            Layout.preferredWidth: Kirigami.Units.gridUnit * 5
+            visible: rowHeader.isControl && !rowHeader.isChoice
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 4.5
             Layout.alignment: Qt.AlignVCenter
             from: 0
             to: 1
@@ -342,6 +364,43 @@ Rectangle {
             QQC2.ToolTip.text: rowHeader.valueText
             QQC2.ToolTip.visible: hovered || pressed
             QQC2.ToolTip.delay: pressed ? 0 : Kirigami.Units.toolTipDelay
+        }
+
+        // The value in words and its unit, as the device panel words it,
+        // beside the slider.
+        QQC2.Label {
+            visible: rowHeader.isControl && !rowHeader.isChoice
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 3
+            horizontalAlignment: Text.AlignRight
+            text: rowHeader.valueText
+            elide: Text.ElideRight
+            font: Kirigami.Theme.smallFont
+            opacity: rowHeader.mode === Automation.LaneOff ? 0.6 : 1
+        }
+
+        // An option parameter: its choices, by name. Choosing moves the
+        // control to that step on its scale, as one undo step.
+        QQC2.ComboBox {
+            id: choiceBox
+            visible: rowHeader.isChoice
+            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
+            font: Kirigami.Theme.smallFont
+            model: rowHeader.paramChoices.map(c => DeviceNames.name(c))
+            currentIndex: Math.round(rowHeader.value)
+            onActivated: (i) => {
+                const last = rowHeader.paramChoices.length - 1;
+                Automation.beginRowControl(rowHeader.track, rowHeader.index);
+                Automation.setRowPosition(rowHeader.track, rowHeader.index, last > 0 ? i / last : 0);
+                Automation.endRowControl(rowHeader.track, rowHeader.index);
+                rowHeader.readValue();
+                // Keep following the control, as it may refuse the choice.
+                currentIndex = Qt.binding(() => Math.round(rowHeader.value));
+            }
+            Accessible.name: rowHeader.name
+            Accessible.description: rowHeader.valueText
         }
 
         QQC2.ComboBox {
