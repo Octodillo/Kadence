@@ -531,3 +531,82 @@ fn a_range_pasted_over_notes_selects_them_with_its_own() {
     assert_eq!(r.pr.time_range(), None);
     assert_eq!(r.notes_of(r.keys).len(), 2);
 }
+
+impl Rig {
+    /// Copies every note, then puts the pointer a little into the cell of
+    /// `tick` (from beat 1) on the row of `key`.
+    fn copy_and_point(&mut self, tick: i64, key: u8) -> Clipboard {
+        self.pr.select_all(self.doc.project());
+        let copied = self.pr.copy(self.doc.project()).unwrap();
+        let x = self.pr.keyboard_width + self.pr.view.tick_to_x(TickTime(Q + tick)) + 1.0;
+        let y = self.pr.ruler_height + (f64::from(127 - key) + 0.5) * self.pr.key_height
+            - self.pr.scroll_y;
+        self.pr.pointer = Some((x, y));
+        copied
+    }
+}
+
+/// An E above a later C: the E is the lowest note of the earliest moment.
+fn phrase() -> [NoteData; 3] {
+    let note = |start, key| NoteData {
+        start: TickTime(start),
+        length: TickTime(Q),
+        key,
+        velocity: 0.8,
+        channel: 0,
+        muted: false,
+    };
+    [note(0, 64), note(0, 67), note(Q, 60)]
+}
+
+#[test]
+fn the_pointer_gives_the_time_on_the_grid_and_the_pitches_stay() {
+    let mut rig = Rig::new(&phrase(), &[]);
+    let copied = rig.copy_and_point(4 * Q, 72);
+    let (at, semitones) = rig
+        .pr
+        .pointer_place(rig.doc.project(), &copied, false)
+        .unwrap();
+    assert_eq!((at, semitones), (TickTime(5 * Q), 0));
+}
+
+#[test]
+fn to_the_row_moves_the_lowest_of_the_earliest_notes_under_the_pointer() {
+    let mut rig = Rig::new(&phrase(), &[]);
+    let copied = rig.copy_and_point(4 * Q, 66);
+    let (at, semitones) = rig
+        .pr
+        .pointer_place(rig.doc.project(), &copied, true)
+        .unwrap();
+    assert_eq!((at, semitones), (TickTime(5 * Q), 2));
+    rig.pr
+        .paste_transposed(&mut rig.doc, &copied, at, semitones)
+        .unwrap();
+    let pasted: Vec<_> = rig.notes().into_iter().filter(|n| n.0 >= 4 * Q).collect();
+    assert_eq!(pasted, [(4 * Q, Q, 66), (4 * Q, Q, 69), (5 * Q, Q, 62)]);
+}
+
+#[test]
+fn a_transposed_paste_keeps_its_intervals_at_the_end_of_the_keyboard() {
+    let mut rig = Rig::new(&phrase(), &[]);
+    let copied = rig.copy_and_point(4 * Q, 66);
+    rig.pr
+        .paste_transposed(&mut rig.doc, &copied, TickTime(5 * Q), 100)
+        .unwrap();
+    let pasted: Vec<_> = rig.notes().into_iter().filter(|n| n.0 >= 4 * Q).collect();
+    assert_eq!(pasted, [(4 * Q, Q, 124), (4 * Q, Q, 127), (5 * Q, Q, 120)]);
+}
+
+#[test]
+fn with_no_pointer_on_the_timeline_there_is_no_place() {
+    let mut rig = Rig::new(&phrase(), &[]);
+    let copied = rig.copy_and_point(4 * Q, 66);
+    let y = rig.pr.pointer.unwrap().1;
+    for pointer in [None, Some((1.0, y))] {
+        rig.pr.pointer = pointer;
+        assert_eq!(
+            rig.pr.pointer_place(rig.doc.project(), &copied, false),
+            None
+        );
+    }
+}
