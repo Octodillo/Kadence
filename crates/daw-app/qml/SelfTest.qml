@@ -437,7 +437,7 @@ Item {
             test.transportKeys.toStart.trigger();
             // The selected track's keys.
             const arrange = window.pageStack.currentItem;
-            const [mute, solo, arm] = Array.from(arrange.trackSwitchActions);
+            const [mute, muteOthers, arm] = Array.from(arrange.trackSwitchActions);
             const [previousTrack, nextTrack] = Array.from(arrange.trackStepActions);
             Arrangement.selectTrack(-1);
             check(!mute.enabled, "no track selected: nothing to mute");
@@ -447,14 +447,16 @@ Item {
             previousTrack.trigger();
             check(Arrangement.selectedTrack === 0 && mute.enabled, "the track keys step from the first track and stop there");
             mute.trigger();
-            solo.trigger();
             arm.trigger();
             const track = Tracks.get(0);
-            check(track.muted && track.soloed && track.armed, "the keys flip the selected track's switches");
+            check(track.muted && track.armed, "the keys flip the selected track's switches");
             mute.trigger();
-            solo.trigger();
             arm.trigger();
-            check(!Tracks.get(0).muted && !Tracks.get(0).soloed && !Tracks.get(0).armed, "and flip them back");
+            check(!Tracks.get(0).muted && !Tracks.get(0).armed, "and flip them back");
+            muteOthers.trigger();
+            check(!Tracks.get(0).muted && Tracks.get(1).muted, "mute the other tracks");
+            muteOthers.trigger();
+            check(!Tracks.get(1).muted, "and bring them back");
         },
         () => {
             // The export's notification would cover the screenshots below.

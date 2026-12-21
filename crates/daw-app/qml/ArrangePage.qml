@@ -294,17 +294,12 @@ Kirigami.Page {
             }
         },
         Kirigami.Action {
-            text: i18nc("@action:inmenu", "Solo Track")
+            text: i18nc("@action:inmenu", "Mute Other Tracks")
             icon.name: "audio-headphones"
             shortcut: page.keys.letters ? "" : "S"
             enabled: page.visible && page.trackSelected
-            checkable: true
-            checked: page.selectedInfo?.soloed ?? false
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: {
-                Tracks.toggleSelectedSoloed();
-                checked = Qt.binding(() => page.selectedInfo?.soloed ?? false);
-            }
+            onTriggered: Tracks.muteOthers(Arrangement.selectedTrack)
         },
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Arm Track for Recording")

@@ -196,11 +196,16 @@ Shift+F10 on a focused header or timeline. The page menu also has **Rename
 Track…** (F2), **Move Track Up** and **Down** (Alt+Up, Alt+Down) and **Delete
 Track** for the selected track.
 On the Arrange page, Up and Down select the track above or below, and
-**Mute Track** (M), **Solo Track** (S) and **Arm Track for Recording**
+**Mute Track** (M), **Mute Other Tracks** (S) and **Arm Track for Recording**
 (Shift+R) switch the selected track; they are in the track's menu too.
 A soloed track plays even while it is muted, and is muted again when its
 solo ends. That goes for the track's own mute only: through a muted bus it
 stays silent.
+
+A track header has one **mute** button. Ctrl+click it to mute every other
+track instead, and Ctrl+click again to bring them back. Buses are left
+alone, so what you keep is still heard through them. The Mix page also has
+**Solo**; muting the others ends any solo.
 
 ## Recording
 
@@ -333,7 +338,7 @@ at the same place in the song, each with its own zoom.
 
 The **Instruments** list at the left has a header for each instrument track,
 the same one as on the Arrange page: instrument, MIDI input, record arm,
-mute, solo and the button that shows the track's controls (volume, pan,
+mute and the button that shows the track's controls (volume, pan,
 effects and sends). **Instruments** in the
 toolbar puts the list away and brings it back, for more room on a small
 screen:
@@ -349,12 +354,12 @@ screen:
   **Show Notes of …** to bring its instrument back.
 - Right-click a row (or hold a finger on it) for **Hide Notes**, which
   takes the notes out of the picture, and **Show Only This**, which fades
-  every other instrument; Alt+click on a row or its eye button does the
+  every other instrument; Ctrl+click on a row's eye button does the
   same. Choosing it again brings the others back.
 - The current instrument shows for as long as it is the current one,
   then goes back to faded or hidden if you had set it so. Fading and
   hiding change what you see and edit, never what plays: that is what mute
-  and solo are for.
+  is for.
 - With the pointer on a note, the line under the list names its instrument.
 
 How the instruments show is remembered with the project. It is not an
