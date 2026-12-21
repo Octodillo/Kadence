@@ -130,5 +130,12 @@ QQC2.Pane {
             }
         }
 
+        Kirigami.Separator {
+            Layout.fillWidth: true
+        }
+        MasterRows {
+            Layout.fillWidth: true
+            maximumRowsHeight: list.height / 2
+        }
     }
 }

@@ -21,6 +21,7 @@ use crate::automation_bridge::{lane_kind_value, lane_mode_value};
 use crate::model_roles;
 use crate::paint::to_qcolor;
 use crate::qt_lists::{ModelRole, role_map, row, string_list};
+use daw_frontend::lanes::MASTER_ROW;
 use daw_frontend::state::{self, AppState};
 use daw_frontend::tracks::status_name;
 use daw_frontend::tracks::{HeaderRow, TrackKind, TrackRow, TrackSwitch};
@@ -32,6 +33,8 @@ pub mod qobject {
         // define its casts twice.
         include!("cxx-qt-lib/qstringlist.h");
         type QStringList = cxx_qt_lib::QStringList;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
         include!("cxx-qt-lib/qurl.h");
         type QUrl = cxx_qt_lib::QUrl;
         include!(<QtCore/QAbstractListModel>);
@@ -69,6 +72,8 @@ pub mod qobject {
         #[qproperty(i32, input_count)]
         /// How many tracks the list holds, for code that is not a view.
         #[qproperty(i32, count)]
+        #[qproperty(QList_QVariant, master_rows)]
+        #[qproperty(i32, master_track)]
         type Tracks = super::TracksRust;
 
         /// Re-reads the tracks if anything about them changed elsewhere.
@@ -261,11 +266,26 @@ model_roles!(
     }
 );
 
-#[derive(Default)]
 pub struct TracksRust {
     input_count: i32,
     count: i32,
     rows: Vec<TrackRow>,
+    master: Vec<HeaderRow>,
+    master_rows: QList<QVariant>,
+    master_track: i32,
+}
+
+impl Default for TracksRust {
+    fn default() -> Self {
+        Self {
+            input_count: 0,
+            count: 0,
+            rows: Vec::new(),
+            master: Vec::new(),
+            master_rows: QList::default(),
+            master_track: MASTER_ROW,
+        }
+    }
 }
 
 fn qml_kind(kind: TrackKind) -> QmlKind {
@@ -423,8 +443,18 @@ impl qobject::Tracks {
     /// end, and every row whose track is now different, or differently
     /// set, is signalled.
     fn reload(mut self: Pin<&mut Self>) {
-        let (rows, inputs) = state::with(|s| (s.track_rows(), i32::from(s.input_count())));
+        let (rows, inputs, master) = state::with(|s| {
+            (
+                s.track_rows(),
+                i32::from(s.input_count()),
+                s.master_rows(),
+            )
+        });
         self.as_mut().set_input_count(inputs);
+        if master != self.master {
+            self.as_mut().set_master_rows(row_list(&master));
+            self.as_mut().rust_mut().master = master;
+        }
         if rows == self.rows {
             return;
         }

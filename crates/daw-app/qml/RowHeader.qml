@@ -766,6 +766,9 @@ Rectangle {
                 }
             }
             QQC2.MenuItem {
+                // The master's rows close from its own header.
+                visible: rowHeader.track >= 0
+                height: visible ? implicitHeight : 0
                 text: i18nc("@action:inmenu", "Hide Controls")
                 icon.name: "arrow-right"
                 onTriggered: Automation.setExpanded(rowHeader.track, false)

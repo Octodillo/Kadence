@@ -395,6 +395,10 @@ pub struct Lanes {
     values_read: Option<Instant>,
 }
 
+/// The track index that names the master, which is not in the track list:
+/// whatever takes a track index for its rows and controls takes this too.
+pub const MASTER_ROW: i32 = -2;
+
 impl AppState {
     /// Brings what the lanes know of plugin parameters up to date with the
     /// session: which plugins are loaded and, for parameters a lane
@@ -446,6 +450,9 @@ impl AppState {
     }
 
     fn track_at_index(&self, index: i32) -> Option<&std::sync::Arc<Track>> {
+        if index == MASTER_ROW {
+            return Some(&self.doc.project().master);
+        }
         usize::try_from(index)
             .ok()
             .and_then(|i| self.doc.project().tracks.get(i))
@@ -1143,5 +1150,35 @@ mod tests {
             ("EQ", &first.name.param)
         );
         assert_eq!(kept.mode, LaneMode::Write);
+    }
+
+    #[test]
+    fn the_master_has_rows_that_work_like_a_tracks() {
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        let master = s.doc.project().master.id;
+        s.doc
+            .execute(AddDevice {
+                track: master,
+                index: 0,
+                device: eq_device(),
+            })
+            .unwrap();
+        s.sync();
+        let kinds = |s: &AppState| -> Vec<LaneKind> {
+            s.master_rows().iter().map(|r| r.name.kind).collect()
+        };
+        // Volume and the Effects heading: no pan, instrument or sends.
+        assert_eq!(kinds(&s), [LaneKind::Volume, LaneKind::Effects]);
+
+        s.set_row_open(MASTER_ROW, 1, true);
+        let rows = s.master_rows();
+        assert_eq!(rows[2].name.detail, "EQ");
+        assert!(rows[2].device.is_some());
+
+        let volume = s.row_target(MASTER_ROW, 0).unwrap();
+        s.begin_control(MASTER_ROW, volume);
+        s.set_control(MASTER_ROW, volume, 0.25);
+        s.end_control(MASTER_ROW, volume);
+        assert!(s.doc.project().master.volume_db < 0.0);
     }
 }

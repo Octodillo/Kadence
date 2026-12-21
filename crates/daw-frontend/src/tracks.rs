@@ -7,6 +7,7 @@
 //! (`Tracks`, in the Plasma front end) can tell which rows changed. The edits
 //! a header makes are here too, each one undo step.
 
+use crate::lanes::MASTER_ROW;
 use daw_arrange::Rgba;
 use daw_arrange::rows::{Group, LaneRow, RowKind};
 use daw_model::commands::{MoveTrack, RemoveTrack, SetTrack, TrackField};
@@ -210,6 +211,15 @@ impl AppState {
         let Some(t) = self.doc.project().tracks.get(row) else {
             return Vec::new();
         };
+        self.rows_of_track(row as i32, t)
+    }
+
+    /// The master's rows, which show under it as a track's do.
+    pub fn master_rows(&self) -> Vec<HeaderRow> {
+        self.rows_of_track(MASTER_ROW, &self.doc.project().master)
+    }
+
+    fn rows_of_track(&self, row: i32, t: &daw_model::Track) -> Vec<HeaderRow> {
         let rows = self.arrange.rows_of(t);
         // The headings above the current row, outermost first.
         let mut headings: Vec<&LaneRow> = Vec::new();
@@ -271,7 +281,7 @@ impl AppState {
         };
         let lanes = t.automation.iter();
         lanes
-            .map(|l| self.control_row(row, t, l.target, false))
+            .map(|l| self.control_row(row as i32, t, l.target, false))
             .collect()
     }
 
@@ -280,7 +290,7 @@ impl AppState {
     /// which names the device for it.
     fn control_row(
         &self,
-        row: usize,
+        row: i32,
         t: &Track,
         target: AutomationTarget,
         under_device: bool,
@@ -295,8 +305,8 @@ impl AppState {
             depth: 0,
             open: false,
             lane,
-            mode: lane.map_or(LaneMode::Read, |l| self.lane_mode(row as i32, l as i32)),
-            param: self.target_param(row as i32, target),
+            mode: lane.map_or(LaneMode::Read, |l| self.lane_mode(row, l as i32)),
+            param: self.target_param(row, target),
             item: match target {
                 AutomationTarget::SendLevel { send } => t.sends.iter().position(|s| s.id == send),
                 _ => None,
