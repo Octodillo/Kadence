@@ -137,17 +137,31 @@ impl PianoRoll {
         clipboard: &Clipboard,
         at: TickTime,
     ) -> Result<Outcome, PasteRefusal> {
-        self.paste_transposed(doc, clipboard, at, 0)
+        self.paste_notes_moved(doc, clipboard, at, 0, false)
     }
 
-    /// [`paste`](Self::paste) with the notes moved by `semitones`, or by as
-    /// near to it as keeps all of them on the keyboard.
-    pub fn paste_transposed(
+    /// [`paste`](Self::paste) where the pointer is, with the notes moved by
+    /// `semitones`, or by as near to it as keeps all of them on the
+    /// keyboard. The pointer may not have moved since the last paste, so a
+    /// note already there, the same in pitch, start and length, is selected
+    /// and not pasted over: the copy would hide under it.
+    pub fn paste_at_pointer(
         &mut self,
         doc: &mut Document,
         clipboard: &Clipboard,
         at: TickTime,
         semitones: i32,
+    ) -> Result<Outcome, PasteRefusal> {
+        self.paste_notes_moved(doc, clipboard, at, semitones, true)
+    }
+
+    fn paste_notes_moved(
+        &mut self,
+        doc: &mut Document,
+        clipboard: &Clipboard,
+        at: TickTime,
+        semitones: i32,
+        skip_twins: bool,
     ) -> Result<Outcome, PasteRefusal> {
         self.end_drag(doc);
         self.can_paste(doc.project(), clipboard, at)?;
@@ -162,17 +176,31 @@ impl PianoRoll {
                     .flat_map(|(_, c)| c.notes.iter().map(|n| i32::from(n.key)));
                 let (low, high) = (keys.clone().min(), keys.max());
                 let semitones = semitones.clamp(-low.unwrap_or(0), 127 - high.unwrap_or(127));
+                let mut there = Vec::new();
                 let pasted = places.iter().filter_map(|(layer, copied)| {
                     let mut moved = copied.notes.to_vec();
                     for note in &mut moved {
                         note.key = (i32::from(note.key) + semitones) as u8;
                     }
-                    glue::paste_notes(layer.home, &moved, layer.home_time(at))
+                    let start = layer.home_time(at);
+                    moved.retain(|note| {
+                        let twin = layer.notes.iter().filter(|_| skip_twins).find(|n| {
+                            n.key == note.key
+                                && n.length == note.length
+                                && n.start.0 == note.start.0 + start.0
+                        });
+                        there.extend(twin.map(|n| n.id));
+                        twin.is_none()
+                    });
+                    glue::paste_notes(layer.home, &moved, start)
                 });
                 let (edits, ids): (Vec<_>, Vec<_>) = pasted.unzip();
                 let tracks: Vec<TrackId> = places.iter().map(|(layer, _)| layer.track).collect();
-                let o = self.add_notes(doc, one_step(edits), ids.concat());
+                let ids = ids.concat();
+                let o = self.add_notes(doc, one_step(edits), ids.clone());
                 let o = paste_outcome(o, next)?;
+                self.selection = ids.into_iter().chain(there).collect();
+                self.clear_time_range();
                 // What was pasted is to be seen.
                 if tracks.iter().any(|t| self.note_view(*t) != NoteView::Shown) {
                     for track in tracks {

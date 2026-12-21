@@ -580,7 +580,7 @@ fn to_the_row_moves_the_lowest_of_the_earliest_notes_under_the_pointer() {
         .unwrap();
     assert_eq!((at, semitones), (TickTime(5 * Q), 2));
     rig.pr
-        .paste_transposed(&mut rig.doc, &copied, at, semitones)
+        .paste_at_pointer(&mut rig.doc, &copied, at, semitones)
         .unwrap();
     let pasted: Vec<_> = rig.notes().into_iter().filter(|n| n.0 >= 4 * Q).collect();
     assert_eq!(pasted, [(4 * Q, Q, 66), (4 * Q, Q, 69), (5 * Q, Q, 62)]);
@@ -591,7 +591,7 @@ fn a_transposed_paste_keeps_its_intervals_at_the_end_of_the_keyboard() {
     let mut rig = Rig::new(&phrase(), &[]);
     let copied = rig.copy_and_point(4 * Q, 66);
     rig.pr
-        .paste_transposed(&mut rig.doc, &copied, TickTime(5 * Q), 100)
+        .paste_at_pointer(&mut rig.doc, &copied, TickTime(5 * Q), 100)
         .unwrap();
     let pasted: Vec<_> = rig.notes().into_iter().filter(|n| n.0 >= 4 * Q).collect();
     assert_eq!(pasted, [(4 * Q, Q, 124), (4 * Q, Q, 127), (5 * Q, Q, 120)]);
@@ -609,4 +609,20 @@ fn with_no_pointer_on_the_timeline_there_is_no_place() {
             None
         );
     }
+}
+
+#[test]
+fn pasting_twice_in_one_place_stacks_nothing() {
+    let mut rig = Rig::new(&phrase(), &[]);
+    let copied = rig.copy_and_point(4 * Q, 66);
+    let at = TickTime(5 * Q);
+    rig.pr
+        .paste_at_pointer(&mut rig.doc, &copied, at, 0)
+        .unwrap();
+    let (notes, undo) = (rig.notes(), rig.doc.history().undo_len());
+    rig.pr
+        .paste_at_pointer(&mut rig.doc, &copied, at, 0)
+        .unwrap();
+    assert_eq!(rig.notes(), notes);
+    assert_eq!(rig.doc.history().undo_len(), undo);
 }

@@ -276,6 +276,8 @@ before anything else.
 - **Paste at Pointer Pitch** (Ctrl+Shift+V) also moves the pitches: the
   lowest of the earliest notes lands on the pointer's row and the others
   keep their intervals to it, stopping at the ends of the keyboard.
+- At the pointer, a note already there with the same pitch, start and
+  length is not pasted over, so pasting twice in one place stacks nothing.
 - Otherwise, Paste puts things at the **playhead**, the earliest of them
   right on it, and moves the playhead to their end, so pasting again
   carries on from there. While the song plays, the playhead is left alone.

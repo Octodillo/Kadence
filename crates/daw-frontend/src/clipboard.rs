@@ -92,9 +92,11 @@ impl AppState {
             let (at, semitones) = place.unwrap_or_else(|| (s.playhead(), 0));
             let pasted = match page {
                 Page::Arrange => s.arrange.paste(&mut s.doc, &held.clipboard, at),
-                Page::Notes => s
-                    .piano
-                    .paste_transposed(&mut s.doc, &held.clipboard, at, semitones),
+                Page::Notes if place.is_some() => {
+                    s.piano
+                        .paste_at_pointer(&mut s.doc, &held.clipboard, at, semitones)
+                }
+                Page::Notes => s.piano.paste(&mut s.doc, &held.clipboard, at),
             };
             match pasted {
                 Ok(mut outcome) => {
