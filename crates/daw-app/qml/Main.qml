@@ -441,6 +441,14 @@ Kirigami.ApplicationWindow {
         ]
     }
 
+    // Collapsed to icons, the drawer has no room beside them for its scroll
+    // bar, which would lie over them. A finger or the wheel still scrolls.
+    Binding {
+        target: (root.globalDrawer.contentItem?.contentItem as QQC2.ScrollView)?.QQC2.ScrollBar.vertical ?? null
+        property: "policy"
+        value: root.globalDrawer.collapsed ? QQC2.ScrollBar.AlwaysOff : QQC2.ScrollBar.AsNeeded
+    }
+
     pageStack.initialPage: arrangePage
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
