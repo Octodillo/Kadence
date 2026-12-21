@@ -1,0 +1,58 @@
+# Kadence
+
+A DAW for KDE Plasma: Rust engine, Qt 6 / Kirigami front end through CXX-Qt.
+See [README.md](README.md) for the overview and [docs/](docs/) for the user
+guide, testing, packaging and releasing.
+
+## Where things live
+
+| Area | Crates |
+|---|---|
+| Contract types, project model | `daw-core`, `daw-model` |
+| Engine, session, audio and MIDI | `daw-engine`, `daw-session`, `daw-backend`, `daw-midi`, `daw-media`, `daw-devices` |
+| Plugins | `daw-plugin*` |
+| Editors (scene and input) | `daw-arrange`, `daw-pianoroll` |
+| Application logic, no toolkit | `daw-frontend` |
+| Qt bridges and QML | `daw-app` |
+
+Only `daw-app` may depend on Qt (`ci/check-toolkit-free.py`). Decisions go in
+`daw-frontend` or below, where they can be tested; bridges and QML show them.
+See [docs/toolkit-neutrality.md](docs/toolkit-neutrality.md).
+
+## Building and checking
+
+```sh
+cargo build --release -p daw-app       # target/release/kadence
+cargo test --workspace                 # CI uses cargo nextest run
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+ci/check-toolkit-free.py
+po/extract-messages.sh --check         # run without --check to update
+target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
+```
+
+- On SteamOS, build inside an Arch distrobox. A session may already be inside
+  one (`/run/.containerenv` exists), where the `distrobox` command is absent.
+- Run `--smoke-test` with `QT_QPA_PLATFORM=offscreen` when no window is
+  wanted. `--screenshot-dir <dir>` added to it saves a picture of each page,
+  which is how to check a layout change.
+- JACK tests are `#[ignore]`d and need a server; see
+  [docs/testing.md](docs/testing.md).
+
+## Changing things
+
+- Behaviour a user can see goes in [docs/user-guide.md](docs/user-guide.md)
+  in the same change.
+- New or changed UI text needs `po/kadence.pot` updated.
+- A UI change that moves or removes something usually means updating
+  `qml/SelfTest.qml`, which finds toolbar actions by index.
+- New QML files are listed in `crates/daw-app/build.rs`.
+- QML is compiled ahead of time and is stricter than at run time: no default
+  parameter values in functions, no inline objects in an `actions: [...]` list.
+- Kadence must work on any Plasma setup: no device-specific paths or
+  assumptions.
+
+## Running it for someone
+
+- Ask before closing a running Kadence: it may hold unsaved work.
+- A rebuild does not change a window that is already open.
