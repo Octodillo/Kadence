@@ -525,19 +525,24 @@ impl AppState {
         }
     }
 
-    /// Sets the device parameter in row `row` back to its default, as one
-    /// undo step. Nothing for other rows.
+    /// Sets the control in row `row` back to its default (a device
+    /// parameter's own, 0 dB, or pan centre), as one undo step. Nothing for
+    /// other rows.
     pub fn reset_row(&mut self, track: i32, row: i32) {
         let Some(target) = self.row_target(track, row) else {
             return;
         };
-        let Some(param) = self.target_param(track, target) else {
-            return;
+        let default = match target {
+            AutomationTarget::Volume | AutomationTarget::Pan => 0.0,
+            _ => match self.target_param(track, target) {
+                Some(param) => param.default,
+                None => return,
+            },
         };
         let Some(t) = self.track_at_index(track) else {
             return;
         };
-        let norm = lane_scale(self.arrange.params.as_ref(), t, target).to_norm(param.default);
+        let norm = lane_scale(self.arrange.params.as_ref(), t, target).to_norm(default);
         self.begin_control(track, target);
         self.set_control(track, target, norm);
         self.end_control(track, target);
@@ -1180,5 +1185,29 @@ mod tests {
         s.set_control(MASTER_ROW, volume, 0.25);
         s.end_control(MASTER_ROW, volume);
         assert!(s.doc.project().master.volume_db < 0.0);
+    }
+
+    #[test]
+    fn volume_and_pan_rows_reset_like_parameters() {
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        s.add_track(crate::tracks::TrackKind::Audio, "A".into());
+        s.set_lanes_expanded(0, true);
+        for row in [0, 1] {
+            let target = s.row_target(0, row).unwrap();
+            s.begin_control(0, target);
+            s.set_control(0, target, 0.2);
+            s.end_control(0, target);
+        }
+        let values = |s: &AppState| {
+            let t = &s.doc.project().tracks[0];
+            (t.volume_db, t.pan)
+        };
+        assert!(values(&s).0 < 0.0 && values(&s).1 < 0.0);
+
+        s.reset_row(0, 0);
+        s.reset_row(0, 1);
+        assert_eq!(values(&s), (0.0, 0.0));
+        s.doc.undo().unwrap();
+        assert!(values(&s).1 < 0.0, "each reset is one undo step");
     }
 }
