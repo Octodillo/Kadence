@@ -57,5 +57,10 @@ target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
 
 ## Running it for someone
 
-- Ask before closing a running Kadence: it may hold unsaved work.
+- While working with the maintainer: when a new build is ready, save, close and
+  reopen their Kadence without asking, then say what changed. Never close it
+  without a successful save. Start it with `KADENCE_SAVE_ON_SIGUSR1=1`, so that
+  `kill -USR1 <pid>` saves; check that the `.autosave` file is gone before
+  closing it.
+- Otherwise, ask before closing a running Kadence: it may hold unsaved work.
 - A rebuild does not change a window that is already open.

@@ -635,3 +635,18 @@ fn loading_another_sample_keeps_the_first_and_either_can_be_chosen() {
     assert_eq!(chosen(&s), Some(0.0));
     assert_eq!(names(&s), ["kick", "snare"]);
 }
+
+#[test]
+fn a_requested_save_writes_a_project_that_has_a_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = state();
+    // Never saved: there is nowhere to write, so it stays modified.
+    s.set_bpm(90.0).unwrap();
+    s.save_on_request();
+    assert!(s.doc.is_modified() && s.doc.bundle().is_none());
+
+    s.save_as(&dir.path().join("Song")).unwrap();
+    s.set_bpm(100.0).unwrap();
+    s.save_on_request();
+    assert!(!s.doc.is_modified());
+}
