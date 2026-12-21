@@ -308,6 +308,8 @@ fn row_map(lane: &HeaderRow) -> QVariant {
         "notRealtime",
         QVariant::from(&device.is_some_and(|d| d.not_realtime)),
     );
+    put("count", QVariant::from(&index_or_none(lane.count)));
+    put("on", QVariant::from(&index_or_none(lane.on)));
     put("lane", QVariant::from(&index_or_none(lane.lane)));
     put("mode", QVariant::from(&lane_mode_value(lane.mode)));
     put("item", QVariant::from(&index_or_none(lane.item)));

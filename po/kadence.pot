@@ -3473,6 +3473,18 @@ msgid "Locate…"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info %1 of %2 effects are switched on"
+msgid "%1 of %2 on"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info"
+msgid "%1 send"
+msgid_plural "%1 sends"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/daw-app/qml/RowHeader.qml
 msgctxt "@action"
 msgid "Add Effect"
 msgstr ""
