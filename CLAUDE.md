@@ -64,8 +64,8 @@ target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
 When a procedure for working on the project changes (how to test, build,
 run or hand over), record it in this file.
 
-Keep open proposals and design decisions in `HANDOFF.md` as they are made,
-not only in conversation.
+Record bugs, requests and ideas in `ISSUES.md` as they come up, and mark them
+done there. Keep design decisions and the current state in `HANDOFF.md`.
 
 ## Running it for someone
 
