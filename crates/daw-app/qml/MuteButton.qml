@@ -8,20 +8,19 @@ import io.github.octodillo.daw
 
 // Mutes the track in row `track` of Tracks. Ctrl+click solos it instead,
 // or ends its solo: while any track is soloed the tracks that are not are
-// silent, and none of their own settings change. A soloed track shows
-// headphones in place of the speaker, so the state reads at a glance.
+// silent, and none of their own settings change. The icon is the state: a
+// speaker, a crossed speaker when muted, headphones when soloed.
 QQC2.ToolButton {
     required property int track
     required property bool muted
     required property bool soloed
 
-    icon.name: soloed ? "audio-headphones" : "audio-volume-muted"
-    checkable: true
-    checked: muted
-    highlighted: soloed
+    icon.name: soloed ? "headphones" : muted ? "audio-volume-muted" : "audio-volume-high"
     display: QQC2.AbstractButton.IconOnly
     text: i18nc("@action:button", "Mute")
-    onToggled: Tracks.setMuted(track, checked)
+    onClicked: Tracks.setMuted(track, !muted)
+    Accessible.checkable: true
+    Accessible.checked: muted
     QQC2.ToolTip.text: soloed
         ? i18nc("@info:tooltip", "Soloed: the other tracks are silent (Ctrl+click: end the solo)")
         : i18nc("@info:tooltip", "Mute (Ctrl+click: solo)")

@@ -80,6 +80,9 @@ pub mod qobject {
         /// a lane one, to record into.
         #[qinvokable]
         fn set_row_mode(self: Pin<&mut Automation>, track: i32, row: i32, mode: LaneMode);
+        /// Sets the device parameter in the row back to its default.
+        #[qinvokable]
+        fn reset_row(self: Pin<&mut Automation>, track: i32, row: i32);
         #[qinvokable]
         fn set_lane_mode(self: Pin<&mut Automation>, track: i32, lane: i32, mode: LaneMode);
         #[qinvokable]
@@ -214,6 +217,10 @@ impl qobject::Automation {
 
     fn set_row_open(self: Pin<&mut Self>, track: i32, row: i32, on: bool) {
         self.edit(|s| s.set_row_open(track, row, on));
+    }
+
+    fn reset_row(self: Pin<&mut Self>, track: i32, row: i32) {
+        self.edit(|s| s.reset_row(track, row));
     }
 
     fn set_row_mode(self: Pin<&mut Self>, track: i32, row: i32, mode: qobject::LaneMode) {

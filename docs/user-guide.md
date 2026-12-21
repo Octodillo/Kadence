@@ -191,8 +191,9 @@ On the Arrange page, Up and Down select the track above or below, and
 
 A track header has one **mute** button. Ctrl+click it to **solo** the
 track instead: while any track is soloed, the tracks that are not are
-silent, and none of their own mute buttons change. A soloed track shows
-headphones in place of the speaker; Ctrl+click again ends the solo. The Mix
+silent, and none of their own mute buttons change. The button's icon is
+the track's state: a speaker, a crossed speaker when muted, headphones when
+soloed; Ctrl+click again ends the solo. The Mix
 page has a Solo button too.
 
 ## Recording
@@ -337,8 +338,10 @@ screen:
   takes the notes out of the picture, and **Focus**; Ctrl+click on a row's
   eye button does the same. While any instruments are in focus, the others
   show faded, without changing how they are set, and they come back as
-  they were when the focus ends. A focused instrument's eye button is
-  highlighted; the current instrument shows either way.
+  they were when the focus ends. The eye button shows the instrument's own
+  state (open: shown, closed: faded, crossed: hidden) and a target while it
+  is in focus; another instrument's focus never changes it. The current
+  instrument shows either way.
 - The current instrument shows for as long as it is the current one,
   then goes back to faded or hidden if you had set it so. Fading and
   hiding change what you see and edit, never what plays: that is what mute

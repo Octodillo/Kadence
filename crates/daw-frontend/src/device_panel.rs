@@ -293,6 +293,14 @@ impl BuiltinParams {
 }
 
 impl ParamCatalog for BuiltinParams {
+    fn listed(&self, device: &Device) -> Vec<ParamId> {
+        Self::specs(device).iter().map(|s| s.id).collect()
+    }
+
+    fn can_automate(&self, device: &Device, param: ParamId) -> bool {
+        Self::spec(device, param).is_none_or(|s| s.automatable)
+    }
+
     fn automatable(&self, device: &Device) -> Vec<ParamId> {
         Self::specs(device)
             .iter()

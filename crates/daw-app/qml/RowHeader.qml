@@ -127,6 +127,13 @@ Rectangle {
     readonly property string paramUnit: info ? info.unit : ""
     readonly property var paramChoices: info ? info.choices : []
     // An option parameter is chosen from a list, not slid along.
+    // Whether a lane may automate the control (a plugin may refuse), and
+    // what it is set to by default.
+    readonly property bool automatable: info ? info.automatable : true
+    readonly property real paramDefault: info ? info.default : 0
+    // A control with no lane can be put back to its default.
+    readonly property bool canReset: isControl && lane < 0 && kind === Automation.DeviceParamLane
+        && editable && Math.abs(value - paramDefault) > 1e-6
     readonly property bool isChoice: isControl && paramControl === "choice" && paramChoices.length > 0
 
     function readValue(): void {
@@ -405,6 +412,7 @@ Rectangle {
 
         QQC2.ComboBox {
             visible: rowHeader.isControl
+            enabled: rowHeader.automatable
             Layout.alignment: Qt.AlignVCenter
             Layout.maximumWidth: Kirigami.Units.gridUnit * 4.5
             flat: true
@@ -428,18 +436,24 @@ Rectangle {
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
 
-        // Keeps its place without a lane, so the controls stay in line.
+        // With a lane, removes it; without one, puts the control back to
+        // its default. Keeps its place when neither applies, so the
+        // controls stay in line.
         QQC2.ToolButton {
+            readonly property bool removes: rowHeader.lane >= 0
             visible: rowHeader.isControl
-            enabled: rowHeader.lane >= 0
+            enabled: removes || rowHeader.canReset
             opacity: enabled ? 1 : 0
             Layout.alignment: Qt.AlignVCenter
-            icon.name: "list-remove"
+            icon.name: removes ? "list-remove" : "edit-undo"
             display: QQC2.AbstractButton.IconOnly
-            text: i18nc("@action:button", "Remove Automation")
-            onClicked: Automation.removeLane(rowHeader.track, rowHeader.lane)
+            text: removes ? i18nc("@action:button", "Remove Automation")
+                          : i18nc("@action:button put a control back to its default value", "Reset to Default")
+            onClicked: removes ? Automation.removeLane(rowHeader.track, rowHeader.lane)
+                               : Automation.resetRow(rowHeader.track, rowHeader.index)
             Accessible.ignored: !enabled
-            QQC2.ToolTip.text: text
+            QQC2.ToolTip.text: removes ? text : i18nc("@info:tooltip %1 is a value", "Reset to %1",
+                ValueText.param(rowHeader.paramDefault, rowHeader.paramControl, rowHeader.paramUnit, rowHeader.paramChoices))
             QQC2.ToolTip.visible: hovered
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }

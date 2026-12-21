@@ -318,29 +318,30 @@ Column {
                 Keys.onEscapePressed: visible = false
             }
 
-            // How the notes show in the editor. The current instrument
-            // shows while it is that, so its plain click does nothing.
-            // Ctrl+click puts the instrument in focus, which fades the
-            // instruments that are not, without changing how they are set;
-            // the button is highlighted while it is. It stays enabled, or
-            // Ctrl+click could not end the focus on the current instrument.
+            // How the notes show in the editor. The icon is this
+            // instrument's own state, so another's focus never changes it:
+            // an open eye when shown, a closed one when faded, a crossed
+            // one when hidden, and a target while it is in focus (which
+            // fades the instruments that are not, whatever their icons
+            // say). The current instrument shows while it is that, so its
+            // plain click does nothing. Ctrl+click puts the instrument in
+            // focus, or ends it; the button stays enabled for that.
             QQC2.ToolButton {
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.noteView >= 0
-                checkable: true
-                checked: row.focused
-                icon.name: row.noteView === InstrumentList.Hidden ? "view-hidden" : "view-visible"
-                opacity: row.noteView === InstrumentList.Faded ? 0.45 : 1
+                icon.name: row.focused ? "zoom-select"
+                    : row.noteSetting === InstrumentList.Hidden ? "view-visible-off"
+                    : row.noteSetting === InstrumentList.Faded ? "view-hidden" : "view-visible"
                 display: QQC2.AbstractButton.IconOnly
                 text: row.noteSetting === InstrumentList.Shown
                     ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
                     : i18nc("@action:button show an instrument's notes again", "Show Notes")
-                onToggled: {
-                    // Checking is the focus' business, not the click's.
-                    checked = Qt.binding(() => row.focused);
+                onClicked: {
                     if (!row.current)
                         row.viewRequested(row.noteSetting === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown);
                 }
+                Accessible.checkable: true
+                Accessible.checked: row.focused
                 QQC2.ToolTip.text: row.focused
                     ? i18nc("@info:tooltip", "In focus: the other instruments are faded (Ctrl+click: end the focus)")
                     : row.current

@@ -74,7 +74,7 @@ Item {
     // The first track header's Mute button, once it is laid out.
     function findMute(): bool {
         const text = i18nc("@action:button", "Mute");
-        const buttons = find(arrange.trackHeaders, i => i.checkable === true && i.text === text && i.visible);
+        const buttons = find(arrange.trackHeaders, i => i.Accessible.checkable === true && i.text === text && i.visible);
         mute = buttons.length > 0 ? buttons[0] : null;
         return mute !== null && mute.width > 0;
     }
@@ -166,7 +166,7 @@ Item {
         },
         {
             what: "a tap that slides a little presses a track header's button",
-            expect: () => mute.checked && arrange.view.scrollY === 0
+            expect: () => mute.Accessible.checked && arrange.view.scrollY === 0
         },
         {
             // Slid well past that, the finger scrolls the tracks instead.
@@ -178,7 +178,7 @@ Item {
         },
         {
             what: "a long slide over a button scrolls the tracks and leaves the button alone",
-            expect: () => arrange.view.scrollY > 0 && mute.checked
+            expect: () => arrange.view.scrollY > 0 && mute.Accessible.checked
         },
         {
             act: () => {
