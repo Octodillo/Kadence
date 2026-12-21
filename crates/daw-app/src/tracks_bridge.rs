@@ -351,6 +351,8 @@ fn row_map(lane: &HeaderRow) -> QVariant {
         "sampleMissing",
         QVariant::from(&sample.is_some_and(|s| s.missing)),
     );
+    put("count", QVariant::from(&index_or_none(lane.count)));
+    put("on", QVariant::from(&index_or_none(lane.on)));
     put("lane", QVariant::from(&index_or_none(lane.lane)));
     put("mode", QVariant::from(&lane_mode_value(lane.mode)));
     put("item", QVariant::from(&index_or_none(lane.item)));
@@ -443,13 +445,8 @@ impl qobject::Tracks {
     /// end, and every row whose track is now different, or differently
     /// set, is signalled.
     fn reload(mut self: Pin<&mut Self>) {
-        let (rows, inputs, master) = state::with(|s| {
-            (
-                s.track_rows(),
-                i32::from(s.input_count()),
-                s.master_rows(),
-            )
-        });
+        let (rows, inputs, master) =
+            state::with(|s| (s.track_rows(), i32::from(s.input_count()), s.master_rows()));
         self.as_mut().set_input_count(inputs);
         if master != self.master {
             self.as_mut().set_master_rows(row_list(&master));

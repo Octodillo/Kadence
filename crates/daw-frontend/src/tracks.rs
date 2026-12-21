@@ -91,6 +91,10 @@ pub struct HeaderRow {
     /// The device an Instrument or effect heading stands for; `None` for
     /// other rows, and for an Instrument heading without one.
     pub device: Option<DeviceHead>,
+    /// How many an Effects or Sends heading holds.
+    pub count: Option<usize>,
+    /// How many of an Effects heading's are switched on.
+    pub on: Option<usize>,
     /// Set on a sampler's Sample parameter, which also offers files.
     pub sample: Option<SampleRow>,
 }
@@ -252,6 +256,13 @@ impl AppState {
                         }
                     }),
                     sample: None,
+                    count: match g {
+                        Group::Effects => Some(effects(t).count()),
+                        Group::Sends => Some(t.sends.len()),
+                        _ => None,
+                    },
+                    on: matches!(g, Group::Effects)
+                        .then(|| effects(t).filter(|d| d.enabled).count()),
                 },
                 RowKind::Control(target) => {
                     // Under its device's heading (or the fold of the rest
@@ -313,6 +324,8 @@ impl AppState {
             },
             loading: false,
             device: None,
+            count: None,
+            on: None,
             sample: self.sample_row(t, target),
         }
     }
@@ -543,6 +556,12 @@ impl AppState {
         }
         self.doc.seal();
     }
+}
+
+/// The track's effects: every device but an instrument track's instrument.
+fn effects(t: &daw_model::Track) -> impl Iterator<Item = &daw_model::Device> {
+    let instrument = usize::from(t.kind == daw_model::TrackKind::Instrument);
+    t.devices.iter().skip(instrument)
 }
 
 /// The device the heading of group `g` on track `t` stands for.
@@ -821,5 +840,43 @@ mod tests {
                 missing: false
             }]
         );
+    }
+
+    #[test]
+    fn effects_and_sends_headings_count_what_is_there() {
+        let mut s = state();
+        s.add_track(TrackKind::Bus, "Verb".into());
+        s.add_track(TrackKind::Instrument, "Keys".into());
+        let keys = 1;
+        let track = s.doc.project().tracks[keys].id;
+        s.set_lanes_expanded(keys as i32, true);
+        let counts = |s: &AppState| -> Vec<(Option<usize>, Option<usize>)> {
+            let rows = s.header_rows(keys).into_iter();
+            rows.filter(|r| r.count.is_some() || r.on.is_some())
+                .map(|r| (r.on, r.count))
+                .collect()
+        };
+        // Effects (the instrument is not one), then Sends.
+        assert_eq!(counts(&s), [(Some(0), Some(0)), (None, Some(0))]);
+
+        for (index, kind) in [(1, "daw.eq"), (2, "daw.delay")] {
+            let device = daw_model::Device::new(
+                kind,
+                daw_model::DeviceSource::Builtin { kind: kind.into() },
+            );
+            let id = device.id;
+            s.doc
+                .execute(daw_model::commands::AddDevice {
+                    track,
+                    index,
+                    device,
+                })
+                .unwrap();
+            if index == 2 {
+                s.set_device_enabled(id, false);
+            }
+        }
+        s.sync();
+        assert_eq!(counts(&s), [(Some(1), Some(2)), (None, Some(0))]);
     }
 }

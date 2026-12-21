@@ -38,6 +38,14 @@ Rectangle {
     property string instrument: ""
     property int instrumentChoice: -1
 
+    readonly property string summary: {
+        if (!info || info.count <= 0) {
+            return "";
+        }
+        return info.on >= 0
+            ? i18nc("@info %1 of %2 effects are switched on", "%1 of %2 on", info.on, info.count)
+            : i18ncp("@info", "%1 send", "%1 sends", info.count);
+    }
     // An Automation.LaneKind; -1 for no row.
     readonly property int kind: info ? info.kind : -1
     readonly property bool isControl: kind >= 0 && kind <= Automation.DeviceParamLane
@@ -314,6 +322,14 @@ Rectangle {
                     text: rowHeader.name
                     elide: Text.ElideRight
                     font: Kirigami.Theme.smallFont
+                }
+                // How many effects there are and are on, or how many sends.
+                QQC2.Label {
+                    visible: text !== ""
+                    Layout.alignment: Qt.AlignVCenter
+                    text: rowHeader.summary
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.6
                 }
             }
         }
