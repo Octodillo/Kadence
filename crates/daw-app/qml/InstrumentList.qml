@@ -80,6 +80,28 @@ QQC2.Pane {
             Accessible.name: i18nc("@info:accessible", "Instruments")
             QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
 
+            // Whose note the pointer is on: the instruments are not told
+            // apart by colour alone. It floats over the list's end, so it
+            // takes no room while there is nothing to say.
+            QQC2.Label {
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    bottom: parent.bottom
+                }
+                z: 2
+                visible: list.roll.hoverInstrument !== ""
+                padding: Kirigami.Units.smallSpacing
+                leftPadding: Kirigami.Units.largeSpacing
+                text: i18nc("@info:status %1 is the name of the instrument track whose note is under the pointer", "Note of %1", list.roll.hoverInstrument)
+                textFormat: Text.PlainText
+                font: Kirigami.Theme.smallFont
+                elide: Text.ElideRight
+                background: Rectangle {
+                    color: Kirigami.Theme.backgroundColor
+                }
+            }
+
             delegate: TrackHeader {
                 id: entry
 
@@ -108,22 +130,5 @@ QQC2.Pane {
             }
         }
 
-        Kirigami.Separator {
-            Layout.fillWidth: true
-        }
-        // Whose note the pointer is on: the instruments are not told apart
-        // by colour alone.
-        QQC2.Label {
-            Layout.fillWidth: true
-            Layout.margins: Kirigami.Units.smallSpacing
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            text: list.roll.hoverInstrument !== ""
-                ? i18nc("@info:status %1 is the name of the instrument track whose note is under the pointer", "Note of %1", list.roll.hoverInstrument)
-                : " "
-            textFormat: Text.PlainText
-            font: Kirigami.Theme.smallFont
-            elide: Text.ElideRight
-            Accessible.ignored: list.roll.hoverInstrument === ""
-        }
     }
 }
