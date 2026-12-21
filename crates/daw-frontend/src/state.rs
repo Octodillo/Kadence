@@ -935,6 +935,9 @@ impl AppState {
     /// is done with. Called on the UI clock's beat, about 30 times a
     /// second.
     pub fn tick_engine(&mut self) {
+        if crate::save_request::take() {
+            self.save_on_request();
+        }
         let Some(session) = self.engine.session_mut() else {
             return;
         };
@@ -1300,6 +1303,19 @@ impl AppState {
         self.doc.save()?;
         self.save_note_views();
         Ok(())
+    }
+
+    /// [`save`](Self::save) for a [`save_request`](crate::save_request):
+    /// a project never saved has nowhere to go and is left alone.
+    pub fn save_on_request(&mut self) {
+        if self.doc.bundle().is_none() {
+            return;
+        }
+        match self.save() {
+            Ok(()) => log::info!("saved on request"),
+            Err(e) => log::error!("save on request failed: {e}"),
+        }
+        self.touch();
     }
 
     /// Saves into a new bundle at `path`, its directory or the project file
