@@ -80,7 +80,6 @@ QQC2.Pane {
             Accessible.name: i18nc("@info:accessible", "Instruments")
             QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
 
-            // Alt+click on a row shows only its instrument.
             delegate: TrackHeader {
                 id: entry
 

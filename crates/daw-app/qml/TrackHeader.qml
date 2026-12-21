@@ -10,7 +10,7 @@ import io.github.octodillo.daw
 
 // One row of the track list beside the timeline: colour, drag handle,
 // name, instrument (on instrument tracks), MIDI input, record arm, audio
-// input, mute, solo, and the button that shows the track's controls: the
+// input, mute, and the button that shows the track's controls: the
 // rows under it (volume, pan and the groups the rest fold into), whose
 // headers follow under this one. It is a delegate of the Tracks
 // model: what it shows are the model's roles, and its edits go to Tracks by
@@ -32,7 +32,6 @@ Column {
     required property int kind
     required property color color
     required property bool muted
-    required property bool soloed
     required property bool armed
     required property bool canRecord
     required property int input
@@ -102,14 +101,9 @@ Column {
             }
         },
         Kirigami.Action {
-            text: i18nc("@action:inmenu", "Solo Track")
+            text: i18nc("@action:inmenu", "Mute Other Tracks")
             icon.name: "audio-headphones"
-            checkable: true
-            checked: row.soloed
-            onTriggered: {
-                Tracks.toggleSelectedSoloed();
-                checked = Qt.binding(() => row.soloed);
-            }
+            onTriggered: Tracks.muteOthers(row.index)
         },
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Arm Track for Recording")
@@ -351,7 +345,7 @@ Column {
                 onClicked: row.viewRequested(row.noteView === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown)
                 QQC2.ToolTip.text: row.current
                     ? i18nc("@info:tooltip", "The current instrument always shows")
-                    : i18nc("@info:tooltip %1 is the button's action, Fade Notes or Show Notes", "%1 (Alt+click: show only this instrument)", text)
+                    : i18nc("@info:tooltip %1 is the button's action, Fade Notes or Show Notes", "%1 (Ctrl+click: fade the other instruments)", text)
                 QQC2.ToolTip.visible: viewHover.hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 
@@ -360,7 +354,7 @@ Column {
                     id: viewHover
                 }
                 // Instead of the button's own click.
-                AltClickArea {
+                CtrlClickArea {
                     onClicked: row.showOnlyRequested()
                 }
             }
@@ -438,15 +432,9 @@ Column {
 
             MuteButton {
                 Layout.alignment: Qt.AlignVCenter
-                track: header.index
-                muted: row.muted
-            }
-
-            SoloButton {
-                Layout.alignment: Qt.AlignVCenter
                 Layout.rightMargin: Kirigami.Units.smallSpacing
                 track: header.index
-                soloed: row.soloed
+                muted: row.muted
             }
         }
 
