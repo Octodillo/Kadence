@@ -432,6 +432,50 @@ fn a_plugin_device_loads_plays_and_takes_params() {
     assert_eq!(value, Some(0.5));
 }
 
+/// Ticks as the app's timer would until the plugin has loaded, within a generous time.
+fn wait_until_running(rig: &mut Rig) {
+    let start = Instant::now();
+    while rig.status() != Some(PluginStatus::Running) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "the plugin did not arrive: {:?}",
+            rig.status()
+        );
+        rig.session.tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_plugin_loaded_in_the_background_joins_when_it_arrives() {
+    let mut rig = Rig::loading_with(Box::new(loader().in_background()));
+    // The sync did not wait for it: the device is bypassed meanwhile.
+    assert_eq!(rig.status(), Some(PluginStatus::Loading));
+    assert!(rig.session.plugin_params(rig.device).is_none());
+    wait_until_running(&mut rig);
+    let params = rig.session.plugin_params(rig.device).unwrap();
+    assert!(params.iter().any(|p| p.id == GAIN && p.name == "Gain"));
+    rig.settles_at(LEVEL);
+    assert!(
+        rig.session.warnings().is_empty(),
+        "{:?}",
+        rig.session.warnings()
+    );
+}
+
+#[test]
+fn a_device_removed_while_its_plugin_loads_does_not_get_it() {
+    let mut rig = Rig::loading_with(Box::new(loader().in_background()));
+    assert_eq!(rig.status(), Some(PluginStatus::Loading));
+    rig.doc.execute(RemoveDevice::new(rig.device)).unwrap();
+    rig.sync();
+    for _ in 0..50 {
+        rig.session.tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(rig.status(), None);
+}
+
 #[test]
 fn plugin_params_follow_automation() {
     let mut rig = Rig::new();

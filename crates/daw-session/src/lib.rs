@@ -725,6 +725,10 @@ impl Session {
             .retry
             .is_some_and(|(_, at)| std::time::Instant::now() >= at);
         let mut state_changed = Vec::new();
+        // Plugins that arrived from loading on another thread join the graph.
+        if self.plugins.poll_loading() {
+            rebuild = true;
+        }
         for (&device, slot) in &mut self.plugins.slots {
             let plugins::Slot::Live(l) = slot else {
                 continue;
@@ -773,7 +777,7 @@ impl Session {
             .iter()
             .filter_map(|(&device, slot)| match slot {
                 plugins::Slot::Live(l) => Some((device, l.due()?)),
-                plugins::Slot::Failed { .. } => None,
+                plugins::Slot::Failed { .. } | plugins::Slot::Loading(_) => None,
             })
             .collect();
         for (device, state) in due {
@@ -999,7 +1003,7 @@ impl Session {
                     }
                     Some(PluginState { device, state })
                 }
-                plugins::Slot::Failed { .. } => None,
+                plugins::Slot::Failed { .. } | plugins::Slot::Loading(_) => None,
             })
             .collect();
         out.sort_by_key(|s| s.device.0);

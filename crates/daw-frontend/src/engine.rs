@@ -282,7 +282,7 @@ macro_rules! host_midi {
 /// plugins are installed from the plugin catalog, through
 /// [`Session::set_known_plugins`].
 fn plugin_loader() -> Option<Box<dyn PluginLoader>> {
-    Some(Box::new(sandbox_loader(|c| c)?))
+    Some(Box::new(sandbox_loader(|c| c)?.in_background()))
 }
 
 /// [`plugin_loader`] for an export, which renders faster than real time,

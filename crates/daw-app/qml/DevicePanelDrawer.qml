@@ -206,7 +206,7 @@ Kirigami.OverlayDrawer {
             readonly property string status: DevicePanel.pluginStatus
             visible: status !== "" && status !== "running"
             type: status === "crashed" || status === "failed" ? Kirigami.MessageType.Error
-                  : status === "waiting" ? Kirigami.MessageType.Information
+                  : status === "waiting" || status === "loading" ? Kirigami.MessageType.Information
                                          : Kirigami.MessageType.Warning
             text: {
                 switch (status) {
@@ -220,6 +220,8 @@ Kirigami.OverlayDrawer {
                            : i18nc("@info", "The plugin couldn't be loaded, so it is bypassed.");
                 case "waiting":
                     return i18nc("@info", "Kadence is still looking for the installed plugins. This one is bypassed until it is found.");
+                case "loading":
+                    return i18nc("@info", "The plugin is loading. It is bypassed until it is ready.");
                 case "unavailable":
                     return i18nc("@info", "Plugins can't be loaded right now, so this one is bypassed.");
                 }

@@ -134,6 +134,10 @@ Rectangle {
     // A control with no lane can be put back to its default.
     readonly property bool canReset: isControl && lane < 0 && kind === Automation.DeviceParamLane
         && editable && Math.abs(value - paramDefault) > 1e-6
+    // A toggle parameter is a switch.
+    readonly property bool isToggle: isControl && paramControl === "toggle"
+    // A heading whose plugin is still loading.
+    readonly property bool loading: info ? info.loading === true : false
     readonly property bool isChoice: isControl && paramControl === "choice" && paramChoices.length > 0
 
     function readValue(): void {
@@ -272,6 +276,19 @@ Rectangle {
             onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(rowHeader.track))
         }
 
+        // The plugin loads on another thread, a moment after its device
+        // is added or its project opens; its parameters come with it.
+        QQC2.BusyIndicator {
+            visible: rowHeader.loading
+            running: visible
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            QQC2.ToolTip.text: i18nc("@info:tooltip", "The plugin is loading")
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
         // A heading's actions, as buttons. (A send's are in its menu: the
         // control's row has no room for them.)
         QQC2.ToolButton {
@@ -337,7 +354,7 @@ Rectangle {
         // slider elsewhere. It follows its lane while the lane plays.
         QQC2.Slider {
             id: slider
-            visible: rowHeader.isControl && !rowHeader.isChoice
+            visible: rowHeader.isControl && !rowHeader.isChoice && !rowHeader.isToggle
             Layout.preferredWidth: Kirigami.Units.gridUnit * 4.5
             Layout.alignment: Qt.AlignVCenter
             from: 0
@@ -376,7 +393,7 @@ Rectangle {
         // The value in words and its unit, as the device panel words it,
         // beside the slider.
         QQC2.Label {
-            visible: rowHeader.isControl && !rowHeader.isChoice
+            visible: rowHeader.isControl && !rowHeader.isChoice && !rowHeader.isToggle
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 3
             horizontalAlignment: Text.AlignRight
@@ -384,6 +401,27 @@ Rectangle {
             elide: Text.ElideRight
             font: Kirigami.Theme.smallFont
             opacity: rowHeader.mode === Automation.LaneOff ? 0.6 : 1
+        }
+
+        // A toggle parameter: a switch, on or off, as one undo step.
+        QQC2.Switch {
+            id: toggleSwitch
+            visible: rowHeader.isToggle
+            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            Layout.alignment: Qt.AlignVCenter
+            Layout.fillWidth: true
+            checked: rowHeader.value >= 0.5
+            text: rowHeader.valueText
+            font: Kirigami.Theme.smallFont
+            onToggled: {
+                Automation.beginRowControl(rowHeader.track, rowHeader.index);
+                Automation.setRowPosition(rowHeader.track, rowHeader.index, checked ? 1 : 0);
+                Automation.endRowControl(rowHeader.track, rowHeader.index);
+                rowHeader.readValue();
+                // Keep following the control, as it may refuse the change.
+                checked = Qt.binding(() => rowHeader.value >= 0.5);
+            }
+            Accessible.name: rowHeader.name
         }
 
         // An option parameter: its choices, by name. Choosing moves the
