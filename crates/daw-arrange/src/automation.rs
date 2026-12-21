@@ -159,6 +159,16 @@ pub trait ParamCatalog: Send + Sync {
     /// The parameters of `device` to offer a new lane for, in display
     /// order. (A lane can exist for one that is not offered.)
     fn automatable(&self, device: &Device) -> Vec<ParamId>;
+    /// Every parameter of `device` to show a control for, in display
+    /// order: the automatable ones, and those a plugin does not let a host
+    /// automate, which a row can still set.
+    fn listed(&self, device: &Device) -> Vec<ParamId> {
+        self.automatable(device)
+    }
+    /// Whether a lane may automate `param` of `device`.
+    fn can_automate(&self, _device: &Device, _param: ParamId) -> bool {
+        true
+    }
     /// The range of one parameter, if `device` has it.
     fn scale(&self, device: &Device, param: ParamId) -> Option<LaneScale>;
     /// The value a parameter has when the document doesn't store one: the
@@ -445,6 +455,20 @@ impl Arrange {
         track: TrackId,
         target: AutomationTarget,
     ) -> Result<LaneId, daw_model::ModelError> {
+        // A parameter the plugin does not let a host automate has a
+        // control, but no lane.
+        if let AutomationTarget::DeviceParam { device, param } = target
+            && let Some(catalog) = &self.params
+            && let Some(d) = doc
+                .project()
+                .track(track)
+                .and_then(|t| t.devices.iter().find(|d| d.id == device))
+            && !catalog.can_automate(d, param)
+        {
+            return Err(daw_model::ModelError::Invalid(
+                "this parameter cannot be automated".into(),
+            ));
+        }
         let lane = AutomationLane::new(target);
         let id = lane.id;
         doc.seal();

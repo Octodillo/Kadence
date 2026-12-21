@@ -130,7 +130,7 @@ impl Rows<'_> {
     /// doesn't list (a plugin's that is not loaded, say) always shows,
     /// after the listed ones.
     fn params(&mut self, depth: u8, device: &Device, all: bool) {
-        let listed = self.params.map_or_else(Vec::new, |c| c.automatable(device));
+        let listed = self.params.map_or_else(Vec::new, |c| c.listed(device));
         let target = |param| AutomationTarget::DeviceParam {
             device: device.id,
             param,

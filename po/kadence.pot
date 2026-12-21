@@ -3555,6 +3555,16 @@ msgid "Remove Automation"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
+msgctxt "@action:button put a control back to its default value"
+msgid "Reset to Default"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info:tooltip %1 is a value"
+msgid "Reset to %1"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
 msgctxt "@action:inmenu a group of controls"
 msgid "Close"
 msgstr ""

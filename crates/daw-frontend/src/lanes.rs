@@ -96,6 +96,9 @@ struct PluginLanes {
     params: HashMap<ParamId, ParamDesc>,
     /// Those the plugin lets a host automate, in its own order.
     automatable: Vec<ParamId>,
+    /// All it described that a lane can show, in its own order: the
+    /// rows list these, and only the automatable ones take a lane.
+    listed: Vec<ParamId>,
     /// The plugin's own values for parameters the document doesn't store,
     /// where they were read ([`LaneParams::set_value`]).
     values: HashMap<ParamId, f64>,
@@ -110,10 +113,12 @@ impl PluginLanes {
             .map(|p| (p.id, p))
             .collect();
         let automatable = Self::automatable_of(infos, &params);
+        let listed = Self::listed_of(infos, &params);
         Self {
             described: infos.len(),
             params,
             automatable,
+            listed,
             values: HashMap::new(),
         }
     }
@@ -132,6 +137,20 @@ impl PluginLanes {
             .collect()
     }
 
+    /// The parameters of `infos` a lane can show (those in `params`),
+    /// automatable or not, in the plugin's order, each once.
+    fn listed_of(
+        infos: &[daw_core::plugin::ParamInfo],
+        params: &HashMap<ParamId, ParamDesc>,
+    ) -> Vec<ParamId> {
+        let mut seen = HashSet::new();
+        infos
+            .iter()
+            .filter(|i| params.contains_key(&i.id) && seen.insert(i.id))
+            .map(|i| i.id)
+            .collect()
+    }
+
     /// Whether this is still what `infos` describes. A plugin's parameters
     /// stay as they are while it is loaded (and there may be thousands), so
     /// they are described again only when they differ.
@@ -144,6 +163,7 @@ impl PluginLanes {
             })
             // In the same order: the rows list them so.
             && self.automatable == Self::automatable_of(infos, &self.params)
+            && self.listed == Self::listed_of(infos, &self.params)
     }
 }
 
@@ -240,6 +260,27 @@ impl ParamCatalog for LaneParams {
         plugins
             .get(&device.id)
             .map_or_else(Vec::new, |p| p.automatable.clone())
+    }
+
+    fn listed(&self, device: &Device) -> Vec<ParamId> {
+        if matches!(device.source, DeviceSource::Builtin { .. }) {
+            return self.builtin.listed(device);
+        }
+        let plugins = self.plugins.read().unwrap_or_else(PoisonError::into_inner);
+        plugins
+            .get(&device.id)
+            .map_or_else(Vec::new, |p| p.listed.clone())
+    }
+
+    fn can_automate(&self, device: &Device, param: ParamId) -> bool {
+        if matches!(device.source, DeviceSource::Builtin { .. }) {
+            return self.builtin.can_automate(device, param);
+        }
+        let plugins = self.plugins.read().unwrap_or_else(PoisonError::into_inner);
+        // Unknown ones keep a lane they have: there is no telling yet.
+        plugins
+            .get(&device.id)
+            .is_none_or(|p| p.automatable.contains(&param))
     }
 
     fn revision(&self) -> u64 {
@@ -478,6 +519,24 @@ impl AppState {
         if let Some(l) = lane {
             self.set_lane_mode(track, l as i32, mode);
         }
+    }
+
+    /// Sets the device parameter in row `row` back to its default, as one
+    /// undo step. Nothing for other rows.
+    pub fn reset_row(&mut self, track: i32, row: i32) {
+        let Some(target) = self.row_target(track, row) else {
+            return;
+        };
+        let Some(param) = self.target_param(track, target) else {
+            return;
+        };
+        let Some(t) = self.track_at_index(track) else {
+            return;
+        };
+        let norm = lane_scale(self.arrange.params.as_ref(), t, target).to_norm(param.default);
+        self.begin_control(track, target);
+        self.set_control(track, target, norm);
+        self.end_control(track, target);
     }
 
     // -----------------------------------------------------------------------
@@ -839,6 +898,10 @@ mod tests {
             "rows made before it loaded are made again"
         );
         assert_eq!(p.automatable(&plugin), [7]);
+        // Both get a row, in the plugin's order; only one takes a lane.
+        assert_eq!(p.listed(&plugin), [8, 7]);
+        assert!(p.can_automate(&plugin, 7));
+        assert!(!p.can_automate(&plugin, 8));
         let loaded_at = p.revision();
         let scale = p.scale(&plugin, 7).expect("a range");
         assert_eq!(scale.from_norm(0.0), 20.0);

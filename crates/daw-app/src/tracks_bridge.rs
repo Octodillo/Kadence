@@ -288,6 +288,12 @@ fn row_map(lane: &HeaderRow) -> QVariant {
     put("item", QVariant::from(&index_or_none(lane.item)));
     put("control", text(param.map_or("", |p| p.control_name())));
     put("unit", text(param.map_or("", |p| p.unit_name())));
+    // Whether a lane may automate it, and what it is set to without one.
+    put(
+        "automatable",
+        QVariant::from(&param.is_none_or(|p| p.automatable)),
+    );
+    put("default", QVariant::from(&param.map_or(0.0, |p| p.default)));
     let choices = param.map_or(&[][..], |p| p.choices());
     put("choices", QVariant::from(&string_list(choices)));
     QVariant::from(&map)
