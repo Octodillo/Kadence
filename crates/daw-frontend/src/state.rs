@@ -939,6 +939,14 @@ impl AppState {
             return;
         };
         let report = session.tick();
+        if report.plugins_loaded {
+            // Their parameters are known now: the rows list them, and
+            // headings stop showing the plugin as loading.
+            self.refresh_lane_params();
+            self.arrange.relayout(self.doc.project());
+            self.view_revision += 1;
+            self.touch();
+        }
         self.record_plugin_changes(report.state_changed);
         if let Some(w) = report.warnings.into_iter().next() {
             self.report(Message::Warning(w));

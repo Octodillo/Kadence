@@ -417,6 +417,9 @@ pub struct TickReport {
     /// the plugin noticed as its editor closed included), since the last tick. The app can record their new state
     /// ([`plugin_state`](Session::plugin_state)) as an edit.
     pub state_changed: Vec<DeviceId>,
+    /// A plugin loaded on another thread arrived since the last tick: what the app knows of
+    /// its parameters and status is out of date.
+    pub plugins_loaded: bool,
 }
 
 impl Session {
@@ -726,7 +729,8 @@ impl Session {
             .is_some_and(|(_, at)| std::time::Instant::now() >= at);
         let mut state_changed = Vec::new();
         // Plugins that arrived from loading on another thread join the graph.
-        if self.plugins.poll_loading() {
+        let plugins_loaded = self.plugins.poll_loading();
+        if plugins_loaded {
             rebuild = true;
         }
         for (&device, slot) in &mut self.plugins.slots {
@@ -801,6 +805,7 @@ impl Session {
             warnings: news,
             error,
             state_changed,
+            plugins_loaded,
         }
     }
 

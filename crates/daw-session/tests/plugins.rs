@@ -434,6 +434,7 @@ fn a_plugin_device_loads_plays_and_takes_params() {
 
 /// Ticks as the app's timer would until the plugin has loaded, within a generous time.
 fn wait_until_running(rig: &mut Rig) {
+    let mut loaded = false;
     let start = Instant::now();
     while rig.status() != Some(PluginStatus::Running) {
         assert!(
@@ -441,9 +442,10 @@ fn wait_until_running(rig: &mut Rig) {
             "the plugin did not arrive: {:?}",
             rig.status()
         );
-        rig.session.tick();
+        loaded |= rig.session.tick().plugins_loaded;
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(loaded, "the tick that took the plugin said so");
 }
 
 #[test]
