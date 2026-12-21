@@ -667,26 +667,17 @@ Item {
             const roll = window.pageStack.currentItem.roll;
             check(roll.hasInstrument && window.pageStack.currentItem.title === i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName),
                   "the piano roll shows the instrument with notes");
-            // Beside the notes: the mixer strip of the instrument (the
-            // demo's bus comes last, so its rows are track numbers).
+            // Beside the notes: the instruments, in the Arrange page's
+            // track headers.
             const edit = window.pageStack.currentItem;
-            const strip = edit.trackStrip.strip;
-            check(strip !== null && strip.index === roll.stripRow && strip.kind === Mixer.TrackStrip
-                  && strip.name === Tracks.get(roll.stripRow).name, "the Edit page shows the instrument's strip");
-            check(strip !== null && strip.edge === Qt.LeftEdge
-                  && Math.abs(edit.trackStrip.width - edit.stripWidth.pixels) < 1, "the track strip has its own width");
-            // The list of instruments at the other side can be put away.
+            check(edit.instrumentList.visible && edit.instrumentList.width > 0, "the Edit page lists the instruments");
+            // The list can be put away.
             const listToggle = edit.editActions[23];
             const rollWidth = roll.width;
             listToggle.trigger();
             check(!edit.instrumentsShown && !edit.instrumentList.visible && roll.width > rollWidth, "hide the list of instruments");
             listToggle.trigger();
             check(edit.instrumentsShown && edit.instrumentList.visible && roll.width === rollWidth, "show the list of instruments again");
-            const stripToggle = edit.editActions[24];
-            stripToggle.trigger();
-            check(!edit.stripShown && !edit.trackStrip.shown && edit.trackStrip.width === 0, "hide the track strip");
-            stripToggle.trigger();
-            check(edit.stripShown && edit.trackStrip.shown, "show the track strip again");
             // Under the velocity lane: the instrument's automation lanes,
             // named beside them, toggled from the toolbar.
             const lanes = roll.laneCount;
@@ -699,7 +690,7 @@ Item {
             check(roll.laneCount === lanes + 1 && roll.lanesHeight > 0
                   && roll.lanesHeight <= roll.laneCount * roll.laneHeight,
                   "the Edit page shows the track's automation lanes");
-            const lanesToggle = edit.editActions[26];
+            const lanesToggle = edit.editActions[25];
             lanesToggle.trigger();
             check(!edit.lanesShown && roll.lanesHeight === 0, "hide the automation lanes");
             lanesToggle.trigger();
@@ -766,7 +757,7 @@ Item {
             Project.undo();
             check(TestHelper.pianoNoteCount() === notes, "undo removes it");
             // The toolbar spells the black keys either way.
-            const flatsToggle = edit.editActions[27];
+            const flatsToggle = edit.editActions[26];
             const flats = AppSettings.flatNoteNames;
             flatsToggle.trigger();
             check(AppSettings.flatNoteNames === !flats && roll.flatNoteNames === !flats, "toggle flat note names");
@@ -793,27 +784,14 @@ Item {
         },
         () => {
             const edit = window.pageStack.currentItem;
-            const strip = edit.trackStrip.strip;
-            // The strip is chosen again just after each Mixer reset, which
-            // the Mixer's own clock can trigger at any moment.
-            if ((strip === null || strip.index !== edit.roll.stripRow) && test.waits < 10) {
-                return false;
-            }
-            test.waits = 0;
             check(edit.roll.stripRow === test.stripRow + 1,
                   "the instrument's track moved a row on (" + test.stripRow + " to " + edit.roll.stripRow + ")");
-            check(strip !== null && strip.index === edit.roll.stripRow
-                  && strip.name === Tracks.get(edit.roll.stripRow).name,
-                  "the strip follows its track to another row (strip "
-                  + (strip === null ? "none" : strip.index + " " + strip.name) + ")");
             Project.undo();
             Project.undo();
         },
         () => {
             const edit = window.pageStack.currentItem;
-            const strip = edit.trackStrip.strip;
-            check(edit.roll.stripRow === test.stripRow && strip !== null && strip.index === test.stripRow,
-                  "the strip follows undo");
+            check(edit.roll.stripRow === test.stripRow, "the instrument's row follows undo");
         },
         () => {
             const keys = TestHelper.pianoKeySum();

@@ -331,14 +331,16 @@ The **Edit** page shows the notes of every instrument along the whole
 song, one over the other, each in its track's colour. Edit and Arrange stay
 at the same place in the song, each with its own zoom.
 
-The **Instruments** list at the left has a row for each instrument track,
-with its instrument, mute, solo and record arm. **Instruments** in the
+The **Instruments** list at the left has a header for each instrument track,
+the same one as on the Arrange page: instrument, MIDI input, record arm,
+mute, solo and the button that shows the track's controls (volume, pan,
+effects and sends). **Instruments** in the
 toolbar puts the list away and brings it back, for more room on a small
 screen:
 
 - Click a row to make its instrument the **current** one: it takes the
   notes you add and the takes you record, its notes are drawn on top, and
-  its mixer strip and automation show. It is the selected track, so
+  its automation shows. It is the selected track, so
   selecting a track on the Arrange page, or double-clicking its row there
   to go straight to that bar, does the same.
 - The eye button **fades** an instrument's notes: they stay in sight,
