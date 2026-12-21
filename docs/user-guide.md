@@ -394,7 +394,8 @@ notes of several are selected:
   the drag zooms about where it began: right zooms time in, up zooms the
   keys in.
 - On a touch screen, a finger on the empty grid scrolls and two fingers
-  zoom; a finger on a note moves it, and holding still opens the menu.
+  zoom, along the line between them: side by side zooms time, one above the
+  other the keys, diagonally both; a finger on a note moves it, and holding still opens the menu.
   From the keyboard, Menu or Shift+F10 opens it.
 - **Flats** on the toolbar, also in the General settings, names the black
   keys as flats (B♭) instead of sharps (A♯).

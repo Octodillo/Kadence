@@ -1059,3 +1059,26 @@ fn muting_keeps_notes_and_silences_them() {
     assert!(muted(&r).iter().all(|m| *m));
     assert_eq!(played(&r), 0);
 }
+
+#[test]
+fn a_pinch_zooms_along_the_line_of_the_fingers() {
+    // Fingers side by side, one above the other, and diagonal; a little
+    // off straight still counts as straight.
+    for (dx, dy, time, keys) in [
+        (200.0, 0.0, 1.5, 1.0),
+        (200.0, 60.0, 1.5, 1.0),
+        (0.0, -200.0, 1.0, 1.5),
+        (-60.0, 200.0, 1.0, 1.5),
+        (150.0, 150.0, 1.5, 1.5),
+    ] {
+        let mut r = Rig::new(vec![n(0, Q, 60)]);
+        let (x, y) = (r.x(Q), r.y(60));
+        let (beat, key) = (r.pr.view.px_per_beat, r.pr.key_height);
+        r.pr.pinch_along(1.5, dx, dy, x, y);
+        assert_eq!(
+            (r.pr.view.px_per_beat / beat, r.pr.key_height / key),
+            (time, keys),
+            "fingers {dx}, {dy} apart"
+        );
+    }
+}
