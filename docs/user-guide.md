@@ -364,6 +364,9 @@ notes of several are selected:
   octave.
 - **Mute Notes** (M) silences the selected notes without deleting them;
   they are drawn grey. The same key lets them play again.
+- Drag with the middle mouse button to scroll in any direction. With Ctrl,
+  the drag zooms about where it began: right zooms time in, up zooms the
+  keys in.
 - On a touch screen, a finger on the empty grid scrolls and two fingers
   zoom; a finger on a note moves it, and holding still opens the menu.
   From the keyboard, Menu or Shift+F10 opens it.
