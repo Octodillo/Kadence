@@ -82,6 +82,9 @@ pub struct HeaderRow {
     /// its place among the strip's inserts, a send's level its place
     /// among the strip's sends.
     pub item: Option<usize>,
+    /// A device heading whose plugin is still loading on another thread:
+    /// its parameters are not known yet.
+    pub loading: bool,
 }
 
 /// One track, as its header shows it.
@@ -186,6 +189,12 @@ impl AppState {
                         Group::Device(id) => instrument::effect_index(t, id),
                         _ => None,
                     },
+                    loading: match g {
+                        Group::Instrument => t.devices.first().map(|d| d.id),
+                        Group::Device(id) => Some(id),
+                        _ => None,
+                    }
+                    .is_some_and(|id| self.plugin_is_loading(id)),
                 },
                 RowKind::Control(target) => {
                     // Under its device's heading (or the fold of the rest
@@ -245,7 +254,16 @@ impl AppState {
                 AutomationTarget::SendLevel { send } => t.sends.iter().position(|s| s.id == send),
                 _ => None,
             },
+            loading: false,
         }
+    }
+
+    /// Whether the plugin of device `id` is still loading on another thread.
+    fn plugin_is_loading(&self, id: daw_model::DeviceId) -> bool {
+        self.engine
+            .session()
+            .and_then(|s| s.plugin_status(id))
+            .is_some_and(|s| s == daw_session::PluginStatus::Loading)
     }
 
     /// Hardware inputs the running audio engine has.

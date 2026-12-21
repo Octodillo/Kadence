@@ -3523,6 +3523,11 @@ msgid "Open: show every control"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info:tooltip"
+msgid "The plugin is loading"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
 msgctxt "@item:inlistbox automation lane mode"
 msgid "Off"
 msgstr ""
