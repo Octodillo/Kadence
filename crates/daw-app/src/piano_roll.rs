@@ -185,6 +185,17 @@ pub mod qobject {
         /// could not.
         #[qinvokable]
         fn paste(self: Pin<&mut PianoRoll>);
+
+        /// Pastes at (x, y) instead of where the pointer is, as a menu
+        /// opened there does; (-1, -1) pastes at the playhead.
+        #[qinvokable]
+        #[cxx_name = "pasteAt"]
+        fn paste_at(self: Pin<&mut PianoRoll>, x: f64, y: f64);
+
+        /// Pastes with the pitches moved to the pointer's row.
+        #[qinvokable]
+        #[cxx_name = "pasteToRow"]
+        fn paste_to_row(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn delete_selection(self: Pin<&mut PianoRoll>);
         #[qinvokable]
@@ -515,6 +526,7 @@ impl qobject::PianoRoll {
     }
 
     fn hover(mut self: Pin<&mut Self>, x: f64, y: f64) {
+        set_pointer(x, y);
         let (c, instrument) = state::with(|s| {
             let project = s.doc.project();
             let instrument = s.piano.instrument_at(project, x, y);
@@ -679,6 +691,16 @@ impl qobject::PianoRoll {
         self.shown_again();
     }
 
+    fn paste_at(self: Pin<&mut Self>, x: f64, y: f64) {
+        set_pointer(x, y);
+        self.paste();
+    }
+
+    fn paste_to_row(self: Pin<&mut Self>) {
+        state::with(|s| s.paste_to_row());
+        self.refresh();
+    }
+
     fn paste(self: Pin<&mut Self>) {
         clipboard::paste(Page::Notes);
         self.shown_again();
@@ -734,4 +756,9 @@ impl qobject::PianoRoll {
             }
         });
     }
+}
+
+/// Where the pointer is over the piano roll; off it, `x` or `y` is negative.
+fn set_pointer(x: f64, y: f64) {
+    state::with(|s| s.piano.pointer = (x >= 0.0 && y >= 0.0).then_some((x, y)));
 }

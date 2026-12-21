@@ -111,6 +111,8 @@ pub struct PianoRoll {
     /// The selected stretch of time (see `range.rs`).
     range: Option<(TickTime, TickTime)>,
     pub view: TimelineView,
+    /// Where the pointer is over the item, if it is: where a paste goes.
+    pub pointer: Option<(f64, f64)>,
     /// Pixels from the top of key 127's row to the top of the note grid.
     pub scroll_y: f64,
     pub key_height: f64,
@@ -194,6 +196,7 @@ impl PianoRoll {
             only: None,
             longest: Longest::default(),
             range: None,
+            pointer: None,
             view: TimelineView {
                 px_per_beat: 96.0,
                 scroll_x: 0.0,

@@ -269,9 +269,16 @@ They take what is selected on the page in front: clips on the Arrange page,
 notes on the Edit page, and on either page the selected automation points
 before anything else.
 
-- Paste puts things at the **playhead**, the earliest of them right on it,
-  and moves the playhead to their end, so pasting again carries on from
-  there. While the song plays, the playhead is left alone.
+- On the Edit page, Paste puts things at the **mouse pointer's** time,
+  snapped to the grid, when the pointer is over the piano roll (not its
+  keyboard). Notes keep their pitches, and the playhead stays. From the
+  right-click menu it is where you clicked.
+- **Paste at Pointer Pitch** (Ctrl+Shift+V) also moves the pitches: the
+  lowest of the earliest notes lands on the pointer's row and the others
+  keep their intervals to it, stopping at the ends of the keyboard.
+- Otherwise, Paste puts things at the **playhead**, the earliest of them
+  right on it, and moves the playhead to their end, so pasting again
+  carries on from there. While the song plays, the playhead is left alone.
 - Clips go to the selected track and, when they came from several tracks,
   to the tracks below it in the same order. They need audio tracks there.
 - Notes of one instrument go to the current instrument, whichever they

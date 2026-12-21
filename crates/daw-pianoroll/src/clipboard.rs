@@ -22,9 +22,9 @@ use daw_midi::model as glue;
 use daw_model::clipboard::{Clipboard, Content, CopiedNoteSet, CopiedNotes};
 use daw_model::{Document, NoteView, Project, Track, TrackId};
 
-use crate::PianoRoll;
 use crate::commands::one_step;
 use crate::layer::{self, Layer};
+use crate::{Area, PianoRoll};
 
 impl PianoRoll {
     /// The selection for the clipboard: the selected automation points, or
@@ -87,6 +87,43 @@ impl PianoRoll {
         check_paste_time(at)
     }
 
+    /// Where the pointer says `clipboard` belongs: the time of the grid
+    /// cell under it, and how far to transpose. With `to_row` the lowest of
+    /// the earliest notes comes to the pointer's row; otherwise, and off the
+    /// note rows, pitches stay. `None` when the pointer is not over the
+    /// timeline.
+    pub fn pointer_place(
+        &self,
+        project: &Project,
+        clipboard: &Clipboard,
+        to_row: bool,
+    ) -> Option<(TickTime, i32)> {
+        let (x, y) = self.pointer?;
+        let area = self.area(x, y);
+        if matches!(area, Area::Keyboard | Area::Corner) {
+            return None;
+        }
+        let tick = self.view.x_to_tick(x - self.keyboard_width);
+        let at = match self.grid() {
+            Some(grid) => grid.floor(tick, &self.meter(project)),
+            None => tick,
+        };
+        let lowest = match clipboard.content() {
+            Content::Notes(notes) if to_row && area == Area::Notes => notes
+                .instruments
+                .iter()
+                .flat_map(|i| i.notes.iter())
+                .min_by_key(|n| (n.start, n.key))
+                .map(|n| n.key),
+            _ => None,
+        };
+        let semitones = lowest.map_or(0, |key| {
+            let row = self.grid_view().y_to_key(y - self.ruler_height);
+            i32::from(row) - i32::from(key)
+        });
+        Some((at, semitones))
+    }
+
     /// Pastes `clipboard` with its earliest item, or the start of its
     /// stretch, at `at` on the timeline (the playhead) and selects what
     /// was pasted: notes onto their instruments (see the module
@@ -100,6 +137,18 @@ impl PianoRoll {
         clipboard: &Clipboard,
         at: TickTime,
     ) -> Result<Outcome, PasteRefusal> {
+        self.paste_transposed(doc, clipboard, at, 0)
+    }
+
+    /// [`paste`](Self::paste) with the notes moved by `semitones`, or by as
+    /// near to it as keeps all of them on the keyboard.
+    pub fn paste_transposed(
+        &mut self,
+        doc: &mut Document,
+        clipboard: &Clipboard,
+        at: TickTime,
+        semitones: i32,
+    ) -> Result<Outcome, PasteRefusal> {
         self.end_drag(doc);
         self.can_paste(doc.project(), clipboard, at)?;
         match clipboard.content() {
@@ -108,8 +157,17 @@ impl PianoRoll {
                 let project = doc.project();
                 let next = TickTime(at.0.saturating_add(clipboard.span().0));
                 let places = self.note_places(project, notes)?;
+                let keys = places
+                    .iter()
+                    .flat_map(|(_, c)| c.notes.iter().map(|n| i32::from(n.key)));
+                let (low, high) = (keys.clone().min(), keys.max());
+                let semitones = semitones.clamp(-low.unwrap_or(0), 127 - high.unwrap_or(127));
                 let pasted = places.iter().filter_map(|(layer, copied)| {
-                    glue::paste_notes(layer.home, &copied.notes, layer.home_time(at))
+                    let mut moved = copied.notes.to_vec();
+                    for note in &mut moved {
+                        note.key = (i32::from(note.key) + semitones) as u8;
+                    }
+                    glue::paste_notes(layer.home, &moved, layer.home_time(at))
                 });
                 let (edits, ids): (Vec<_>, Vec<_>) = pasted.unzip();
                 let tracks: Vec<TrackId> = places.iter().map(|(layer, _)| layer.track).collect();

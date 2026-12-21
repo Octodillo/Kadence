@@ -63,22 +63,42 @@ impl AppState {
         self.clipboard.is_some()
     }
 
-    /// Pastes the clipboard at the playhead on `page`, and reports why not
-    /// if it has no place there. Does nothing with an empty clipboard.
-    /// While the song plays the playhead is left to it.
+    /// Pastes the clipboard on `page`, and reports why not if it has no
+    /// place there. Does nothing with an empty clipboard. In the piano roll
+    /// it goes where the pointer is, keeping its pitches, which leaves the
+    /// playhead alone. Otherwise it goes to the playhead and moves it on,
+    /// except while the song plays.
     pub fn paste(&mut self, page: Page) {
+        self.paste_placed(page, false);
+    }
+
+    /// As [`paste`](Self::paste) in the piano roll, with the lowest of the
+    /// earliest notes moved to the pointer's row.
+    pub fn paste_to_row(&mut self) {
+        self.paste_placed(Page::Notes, true);
+    }
+
+    fn paste_placed(&mut self, page: Page, to_row: bool) {
         let Some(held) = self.clipboard.clone() else {
             return;
         };
         self.edit(|s| {
-            let at = s.playhead();
+            let place = match page {
+                Page::Arrange => None,
+                Page::Notes => s
+                    .piano
+                    .pointer_place(s.doc.project(), &held.clipboard, to_row),
+            };
+            let (at, semitones) = place.unwrap_or_else(|| (s.playhead(), 0));
             let pasted = match page {
                 Page::Arrange => s.arrange.paste(&mut s.doc, &held.clipboard, at),
-                Page::Notes => s.piano.paste(&mut s.doc, &held.clipboard, at),
+                Page::Notes => s
+                    .piano
+                    .paste_transposed(&mut s.doc, &held.clipboard, at, semitones),
             };
             match pasted {
                 Ok(mut outcome) => {
-                    if s.engine.is_playing() {
+                    if place.is_some() || s.engine.is_playing() {
                         outcome.locate = None;
                     }
                     s.apply(outcome);
@@ -197,6 +217,20 @@ mod tests {
         assert!(!s.holds_clipboard());
         s.system_clipboard_changed(Some(&text));
         assert!(s.holds_clipboard());
+    }
+
+    #[test]
+    fn paste_at_the_pointer_leaves_the_playhead() {
+        let (mut s, keys, _) = state();
+        s.piano.resize(800.0, 600.0);
+        s.piano.select_all(s.doc.project());
+        s.copy(Notes).unwrap();
+        s.locate(TickTime(2 * PPQ));
+        let x = s.piano.keyboard_width + s.piano.view.tick_to_x(TickTime(2 * PPQ)) + 1.0;
+        s.piano.pointer = Some((x, s.piano.ruler_height + 1.0));
+        s.paste(Notes);
+        assert_eq!(starts(&s, keys), [PPQ, 2 * PPQ]);
+        assert_eq!(s.playhead(), TickTime(2 * PPQ));
     }
 
     #[test]
