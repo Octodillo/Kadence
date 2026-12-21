@@ -22,6 +22,7 @@ use crate::model_roles;
 use crate::paint::to_qcolor;
 use crate::qt_lists::{ModelRole, role_map, row, string_list};
 use daw_frontend::state::{self, AppState};
+use daw_frontend::tracks::status_name;
 use daw_frontend::tracks::{HeaderRow, TrackKind, TrackRow, TrackSwitch};
 
 #[cxx_qt::bridge]
@@ -130,6 +131,12 @@ pub mod qobject {
         /// empty when it has none.
         #[qinvokable]
         fn instrument_device(self: &Tracks, row: i32) -> QString;
+        /// Switches a device on, or off (bypassed), by its id.
+        #[qinvokable]
+        fn set_device_enabled(self: Pin<&mut Tracks>, id: &QString, on: bool);
+        /// Restarts a device's crashed plugin.
+        #[qinvokable]
+        fn reload_plugin(self: Pin<&mut Tracks>, id: &QString);
     }
 
     extern "RustQt" {
@@ -284,6 +291,23 @@ fn row_map(lane: &HeaderRow) -> QVariant {
     put("depth", QVariant::from(&i32::from(lane.depth)));
     put("open", QVariant::from(&lane.open));
     put("loading", QVariant::from(&lane.loading));
+    let device = lane.device.as_ref();
+    put(
+        "device",
+        text(&device.map_or_else(String::new, |d| d.id.to_string())),
+    );
+    put("enabled", QVariant::from(&device.is_none_or(|d| d.enabled)));
+    let status = device.and_then(|d| d.status.as_ref());
+    put("status", text(status_name(status)));
+    let error = match status {
+        Some(daw_session::PluginStatus::Failed(e)) => e.as_str(),
+        _ => "",
+    };
+    put("error", text(error));
+    put(
+        "notRealtime",
+        QVariant::from(&device.is_some_and(|d| d.not_realtime)),
+    );
     put("lane", QVariant::from(&index_or_none(lane.lane)));
     put("mode", QVariant::from(&lane_mode_value(lane.mode)));
     put("item", QVariant::from(&index_or_none(lane.item)));
@@ -453,6 +477,23 @@ impl qobject::Tracks {
         });
     }
 
+    fn set_device_enabled(self: Pin<&mut Self>, id: &QString, on: bool) {
+        let id = id.to_string();
+        self.edit_all(|s| {
+            if let Some(id) = s.device_by_id(&id) {
+                s.set_device_enabled(id, on);
+            }
+        });
+    }
+
+    fn reload_plugin(self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string();
+        self.edit_all(|s| {
+            if let Some(id) = s.device_by_id(&id) {
+                s.reload_plugin(id);
+            }
+        });
+    }
     fn toggle_selected_muted(self: Pin<&mut Self>) {
         self.edit_all(|s| s.toggle_selected_track(TrackSwitch::Mute));
     }

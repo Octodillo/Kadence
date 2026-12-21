@@ -77,6 +77,49 @@ Rectangle {
             ? Mixer.insertDevice(rowHeader.strip, rowHeader.item)
             : Mixer.instrumentDevice(rowHeader.strip))
     }
+    // The device an Instrument or effect heading stands for; empty for
+    // other rows.
+    readonly property string device: info ? info.device : ""
+    readonly property bool switchedOn: info ? info.enabled : true
+    // Why the device's plugin doesn't play, or may drop out; empty when
+    // all is well. Loading has its own spinner.
+    readonly property string status: info ? info.status : ""
+    readonly property string trouble: {
+        switch (status) {
+        case "crashed":
+            return i18nc("@info", "The plugin stopped working and is bypassed.");
+        case "missing":
+            return i18nc("@info", "The plugin isn't installed on this computer, so it is bypassed.");
+        case "failed":
+            return info.error
+                ? i18nc("@info %1 is the plugin's own error message", "The plugin couldn't be loaded, so it is bypassed: %1", info.error)
+                : i18nc("@info", "The plugin couldn't be loaded, so it is bypassed.");
+        case "waiting":
+            return i18nc("@info", "Kadence is still looking for the installed plugins. This one is bypassed until it is found.");
+        case "unavailable":
+            return i18nc("@info", "Plugins can't be loaded right now, so this one is bypassed.");
+        case "running":
+            return info.notRealtime
+                ? i18nc("@info", "This plugin got no real-time priority, so its sound may drop out while the computer is busy. RealtimeKit (rtkit) grants it to a limited number of programs; allowing your user real-time priority, often by joining the realtime or audio group, lifts the limit.")
+                : "";
+        }
+        return "";
+    }
+    readonly property Kirigami.Action windowAction: Kirigami.Action {
+        visible: rowHeader.device !== "" && PluginEditors.revision >= 0 && PluginEditors.hasEditor(rowHeader.device)
+        checkable: true
+        checked: PluginEditors.revision >= 0 && PluginEditors.isOpen(rowHeader.device)
+        icon.name: "window-new"
+        text: i18nc("@action", "Show Plugin Window")
+        onTriggered: {
+            if (PluginEditors.isOpen(rowHeader.device)) {
+                PluginEditors.close(rowHeader.device);
+            } else {
+                PluginEditors.show(rowHeader.device);
+            }
+            checked = Qt.binding(() => PluginEditors.revision >= 0 && PluginEditors.isOpen(rowHeader.device));
+        }
+    }
     readonly property Kirigami.Action removeAction: Kirigami.Action {
         visible: rowHeader.isEffect || rowHeader.isSend
         icon.name: "edit-delete-remove"
@@ -207,6 +250,7 @@ Rectangle {
     function dismiss(): void {
         instrumentButton.dismiss();
         rowMenu.dismiss();
+        troubleMenu.dismiss();
         effectMenu.dismiss();
         sendMenu.dismiss();
     }
@@ -295,6 +339,39 @@ Rectangle {
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
 
+        // What is wrong with the device's plugin: the icon says it on
+        // hover, and opens a menu with what can be done.
+        QQC2.ToolButton {
+            id: troubleButton
+            visible: rowHeader.isGroup && rowHeader.trouble !== ""
+            Layout.alignment: Qt.AlignVCenter
+            icon.name: rowHeader.status === "crashed" || rowHeader.status === "failed" ? "dialog-error"
+                : rowHeader.status === "waiting" ? "dialog-information" : "dialog-warning"
+            display: QQC2.AbstractButton.IconOnly
+            text: rowHeader.trouble
+            onClicked: troubleMenu.popup(troubleButton, 0, troubleButton.height)
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
+        // Off bypasses the device: audio goes around it.
+        QQC2.Switch {
+            visible: rowHeader.isGroup && rowHeader.device !== ""
+            Layout.alignment: Qt.AlignVCenter
+            checked: rowHeader.switchedOn
+            onToggled: {
+                Tracks.setDeviceEnabled(rowHeader.device, checked);
+                checked = Qt.binding(() => rowHeader.switchedOn);
+            }
+            Accessible.name: i18nc("@option:check %1 is a device", "%1 on", rowHeader.name)
+            QQC2.ToolTip.text: rowHeader.switchedOn
+                ? i18nc("@info:tooltip", "On. Switch off to bypass it.")
+                : i18nc("@info:tooltip", "Bypassed: audio goes around it")
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
         // A heading's actions, as buttons. (A send's are in its menu: the
         // control's row has no room for them.)
         QQC2.ToolButton {
@@ -308,7 +385,7 @@ Rectangle {
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
         Repeater {
-            model: [rowHeader.settingsAction, rowHeader.removeAction]
+            model: [rowHeader.windowAction, rowHeader.removeAction]
             delegate: QQC2.ToolButton {
                 required property Kirigami.Action modelData
                 action: modelData
@@ -508,6 +585,25 @@ Rectangle {
     }
 
     LazyMenu {
+        id: troubleMenu
+        menu: QQC2.Menu {
+            width: Kirigami.Units.gridUnit * 18
+            QQC2.Label {
+                width: parent ? parent.width : implicitWidth
+                padding: Kirigami.Units.smallSpacing
+                wrapMode: Text.Wrap
+                text: rowHeader.trouble
+            }
+            QQC2.MenuItem {
+                visible: rowHeader.status === "crashed"
+                height: visible ? implicitHeight : 0
+                icon.name: "view-refresh"
+                text: i18nc("@action:button restart a crashed plugin", "Reload Plugin")
+                onTriggered: Tracks.reloadPlugin(rowHeader.device)
+            }
+        }
+    }
+    LazyMenu {
         id: effectMenu
         menu: AddEffectMenu {
             row: rowHeader.strip
@@ -545,7 +641,7 @@ Rectangle {
                 onTriggered: Automation.removeLane(rowHeader.track, rowHeader.lane)
             }
             Repeater {
-                model: [rowHeader.addAction, rowHeader.settingsAction, rowHeader.removeAction]
+                model: [rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
                 delegate: QQC2.MenuItem {
                     required property Kirigami.Action modelData
                     action: modelData
