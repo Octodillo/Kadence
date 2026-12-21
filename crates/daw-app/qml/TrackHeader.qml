@@ -16,6 +16,11 @@ import io.github.octodillo.daw
 // model: what it shows are the model's roles, and its edits go to Tracks by
 // row. Dragging the handle reorders tracks; the list view shows where the
 // track will land (`dragFrom`, `dragTo`).
+//
+// The note editor lists its instruments with the same header, without a
+// timeline: rows have their own heights, nothing is dragged or resized, a
+// button says how the instrument's notes show (`noteView`), and the menu's
+// actions are the header's own.
 Column {
     id: row
 
@@ -42,15 +47,81 @@ Column {
     // The rows under the track while it is expanded (see Tracks).
     required property var rows
 
-    // The timeline, for row geometry.
-    required property ArrangeView arrange
+    // The timeline, for row geometry; null beside the note editor.
+    property ArrangeView arrange: null
     // The automation lanes' height (see ArrangePage).
-    required property LayoutSize laneSize
+    property LayoutSize laneSize: null
+    readonly property real trackHeight: arrange ? arrange.trackHeight : Math.round(Kirigami.Units.gridUnit * 2.4)
+    readonly property real laneHeight: arrange ? arrange.laneHeight : Math.round(Kirigami.Units.gridUnit * 2)
+
+    // In the note editor, how the instrument's notes show (an
+    // InstrumentList.NoteView); -1 elsewhere.
+    property int noteView: -1
+    // Whether this is the instrument that takes new notes.
+    property bool current: false
+    signal viewRequested(int view)
+    signal showOnlyRequested()
+    signal picked()
     // The page's actions on the selected track, for the header's menu:
     // rename, move up, move down, delete.
-    required property list<Kirigami.Action> trackActions
-    // And its switches, with their keys: mute, solo, arm.
-    required property list<Kirigami.Action> trackSwitchActions
+    property list<Kirigami.Action> trackActions: [
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Rename Track…")
+            icon.name: "edit-rename"
+            onTriggered: row.rename()
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Move Track Up")
+            icon.name: "go-up"
+            enabled: row.index > 0
+            onTriggered: Tracks.moveTrack(row.index, row.index - 1)
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Move Track Down")
+            icon.name: "go-down"
+            enabled: row.index < Tracks.count - 1
+            onTriggered: Tracks.moveTrack(row.index, row.index + 1)
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Delete Track")
+            icon.name: "edit-delete"
+            onTriggered: Tracks.remove(row.index)
+        }
+    ]
+    // And its switches, with their keys: mute, solo, arm. The menu opens
+    // on the selected track, which these act on.
+    property list<Kirigami.Action> trackSwitchActions: [
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Mute Track")
+            icon.name: "audio-volume-muted"
+            checkable: true
+            checked: row.muted
+            onTriggered: {
+                Tracks.toggleSelectedMuted();
+                checked = Qt.binding(() => row.muted);
+            }
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Solo Track")
+            icon.name: "audio-headphones"
+            checkable: true
+            checked: row.soloed
+            onTriggered: {
+                Tracks.toggleSelectedSoloed();
+                checked = Qt.binding(() => row.soloed);
+            }
+        },
+        Kirigami.Action {
+            text: i18nc("@action:inmenu", "Arm Track for Recording")
+            icon.name: "media-record"
+            checkable: true
+            checked: row.armed
+            onTriggered: {
+                Tracks.toggleSelectedArmed();
+                checked = Qt.binding(() => row.armed);
+            }
+        }
+    ]
 
     // How much each of `r` sizes in this row (the track, or the lanes down
     // to a dragged edge) changes so the edge moves `delta` with the pointer.
@@ -71,12 +142,12 @@ Column {
 
     // The view's height below the ruler, which rows scroll in.
     function visibleHeight(): real {
-        return arrange.height - arrange.rulerHeight;
+        return arrange ? arrange.height - arrange.rulerHeight : 0;
     }
 
     // How many lane rows lie above this row, as laid out now.
     function lanesAbove(): int {
-        return arrange.laneHeight > 0 ? Math.round((y - index * arrange.trackHeight) / arrange.laneHeight) : 0;
+        return arrange && arrange.laneHeight > 0 ? Math.round((y - index * arrange.trackHeight) / arrange.laneHeight) : 0;
     }
 
     // A header is a row, and its track can change under it: the list reuses
@@ -120,18 +191,21 @@ Column {
 
         readonly property int index: row.index
         width: row.width
-        height: row.arrange.trackHeight
+        height: row.trackHeight
 
         // Inputs are counted from 1 for people.
         readonly property string inputText: row.inputStereo
             ? i18nc("@item a pair of audio inputs, %1 and %2 are input numbers", "Inputs %1–%2", row.input + 1, row.input + 2)
             : i18nc("@item one audio input, %1 is its number", "Input %1", row.input + 1)
 
-        highlighted: row.selected
+        highlighted: row.noteView >= 0 ? row.current : row.selected
         opacity: row.ListView.view && row.ListView.view.dragFrom === index ? 0.5 : 1
         padding: 0
         leftPadding: 0
-        onClicked: Arrangement.selectTrack(index)
+        onClicked: {
+            Arrangement.selectTrack(index);
+            row.picked();
+        }
 
         Accessible.name: row.name
 
@@ -159,6 +233,7 @@ Column {
             // Drag to reorder.
             Kirigami.Icon {
                 id: handle
+                visible: row.arrange !== null
                 Layout.preferredWidth: Kirigami.Units.iconSizes.small
                 Layout.preferredHeight: Kirigami.Units.iconSizes.small
                 Layout.alignment: Qt.AlignVCenter
@@ -259,6 +334,35 @@ Column {
                 device: row.midiDevice
                 channel: row.midiChannel
                 onChosen: (device, channel) => Tracks.setMidiInput(header.index, device, channel)
+            }
+
+            // How the notes show in the editor. The current instrument
+            // shows while it is that, so its button only says so.
+            QQC2.ToolButton {
+                Layout.alignment: Qt.AlignVCenter
+                visible: row.noteView >= 0
+                enabled: !row.current
+                icon.name: row.noteView === InstrumentList.Hidden ? "view-hidden" : "view-visible"
+                opacity: row.noteView === InstrumentList.Faded ? 0.45 : 1
+                display: QQC2.AbstractButton.IconOnly
+                text: row.noteView === InstrumentList.Shown
+                    ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
+                    : i18nc("@action:button show an instrument's notes again", "Show Notes")
+                onClicked: row.viewRequested(row.noteView === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown)
+                QQC2.ToolTip.text: row.current
+                    ? i18nc("@info:tooltip", "The current instrument always shows")
+                    : i18nc("@info:tooltip %1 is the button's action, Fade Notes or Show Notes", "%1 (Alt+click: show only this instrument)", text)
+                QQC2.ToolTip.visible: viewHover.hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                // Hovering works on the disabled button too.
+                HoverHandler {
+                    id: viewHover
+                }
+                // Instead of the button's own click.
+                AltClickArea {
+                    onClicked: row.showOnlyRequested()
+                }
             }
 
             // Audio and instrument tracks record.
@@ -399,6 +503,28 @@ Column {
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem { action: row.trackActions[3] }
+                // How the notes show, in the editor.
+                Repeater {
+                    model: row.noteView >= 0 ? [
+                        { view: InstrumentList.Shown, text: i18nc("@action:inmenu how an instrument's notes show", "Show Notes") },
+                        { view: InstrumentList.Faded, text: i18nc("@action:inmenu how an instrument's notes show", "Fade Notes") },
+                        { view: InstrumentList.Hidden, text: i18nc("@action:inmenu how an instrument's notes show", "Hide Notes") }
+                    ] : []
+                    delegate: QQC2.MenuItem {
+                        required property var modelData
+                        text: modelData.text
+                        checkable: true
+                        checked: row.noteView === modelData.view
+                        enabled: modelData.view === InstrumentList.Shown || !row.current
+                        onTriggered: row.viewRequested(modelData.view)
+                    }
+                }
+                QQC2.MenuItem {
+                    visible: row.noteView >= 0
+                    height: visible ? implicitHeight : 0
+                    text: i18nc("@action:inmenu fade the notes of every other instrument", "Show Only This")
+                    onTriggered: row.showOnlyRequested()
+                }
             }
         }
 
@@ -432,6 +558,7 @@ Column {
         // timeline has one track height), double-click for the default.
         // This row's top stays put, so the edge follows the pointer.
         SplitHandle {
+            visible: row.arrange !== null
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -461,7 +588,7 @@ Column {
         delegate: RowHeader {
             required index
             width: row.width
-            height: row.arrange.laneHeight
+            height: row.laneHeight
             track: row.index
             strip: row.strip
             hasInstrument: row.instrument !== ""
@@ -472,6 +599,7 @@ Column {
             // the lanes above the edge share the movement (`ratio`), so the
             // edge follows the pointer.
             SplitHandle {
+                visible: row.arrange !== null
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom

@@ -195,9 +195,6 @@ pub struct GeneralSettings {
     /// Whether the Edit page shows the list of instruments beside the
     /// notes.
     pub edit_instruments_shown: bool,
-    /// Whether the Edit page shows the current instrument's track strip
-    /// beside the notes.
-    pub edit_strip_shown: bool,
     /// Whether the Edit page shows the current instrument's automation
     /// lanes under the notes.
     pub edit_lanes_shown: bool,
@@ -216,7 +213,6 @@ impl Default for GeneralSettings {
             preview_notes: true,
             flat_note_names: false,
             edit_instruments_shown: true,
-            edit_strip_shown: true,
             edit_lanes_shown: true,
             return_on_stop: true,
             follow_playhead: true,
@@ -280,7 +276,6 @@ pub fn load_general_settings(store: &dyn SettingsStore) -> GeneralSettings {
             "EditInstrumentsShown",
             defaults.edit_instruments_shown,
         ),
-        edit_strip_shown: read_bool(store, GENERAL, "EditStripShown", defaults.edit_strip_shown),
         edit_lanes_shown: read_bool(store, GENERAL, "EditLanesShown", defaults.edit_lanes_shown),
         return_on_stop: read_bool(store, GENERAL, "ReturnOnStop", defaults.return_on_stop),
         follow_playhead: read_bool(store, GENERAL, "FollowPlayhead", defaults.follow_playhead),
@@ -308,11 +303,6 @@ pub fn save_general_settings(store: &mut dyn SettingsStore, settings: &GeneralSe
         GENERAL,
         "EditInstrumentsShown",
         &settings.edit_instruments_shown.to_string(),
-    );
-    store.write(
-        GENERAL,
-        "EditStripShown",
-        &settings.edit_strip_shown.to_string(),
     );
     store.write(
         GENERAL,
@@ -570,7 +560,6 @@ mod tests {
             preview_notes: false,
             flat_note_names: true,
             edit_instruments_shown: false,
-            edit_strip_shown: false,
             edit_lanes_shown: false,
             return_on_stop: false,
             follow_playhead: false,

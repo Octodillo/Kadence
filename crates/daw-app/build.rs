@@ -23,7 +23,6 @@ const QML_FILES: &[&str] = &[
     "qml/ChannelStrip.qml",
     "qml/MetronomeStrip.qml",
     "qml/StripFrame.qml",
-    "qml/TrackStrip.qml",
     "qml/MeterClock.qml",
     "qml/MenuKey.qml",
     "qml/KeyFocus.qml",
