@@ -65,15 +65,13 @@ impl AppState {
         self.touch();
     }
 
-    /// Makes `track` the current instrument and fades the others, or
-    /// brings them back (see `PianoRoll::show_only`). The track is selected
-    /// in the app too, as the current instrument always is.
-    pub fn show_only_notes_of(&mut self, track: TrackId) {
+    /// Puts the instrument `track` in focus, or takes it out (see
+    /// `PianoRoll::toggle_focus`).
+    pub fn toggle_focus_on(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
-            self.arrange.selected_track = Some(track);
+            self.piano.toggle_focus(self.doc.project(), track);
+            self.touch();
         }
-        self.piano.show_only(self.doc.project(), track);
-        self.touch();
     }
 
     /// Selects the looped stretch of time on `page` (in the note editor
@@ -220,19 +218,21 @@ mod tests {
     }
 
     #[test]
-    fn show_only_selects_the_instrument_so_it_stays_the_current_one() {
+    fn focus_fades_the_other_instruments_and_is_saved_with_the_views() {
         let mut s = state();
         let (keys, bass) = two_instruments(&mut s);
         s.arrange.selected_track = Some(keys);
         s.sync_piano();
-        s.show_only_notes_of(bass);
-        s.sync_piano();
-        assert_eq!(s.piano.track(s.doc.project()), Some(bass));
-        assert_eq!(s.piano.note_view(keys), NoteView::Faded);
-        s.show_only_notes_of(bass);
-        s.sync_piano();
+        s.toggle_focus_on(bass);
+        assert_eq!(s.piano.track(s.doc.project()), Some(keys));
         assert_eq!(s.piano.note_view(keys), NoteView::Shown);
-        assert_eq!(s.piano.track(s.doc.project()), Some(bass));
+        s.arrange.selected_track = Some(bass);
+        s.sync_piano();
+        s.toggle_focus_on(keys);
+        assert!(s.piano.view_settings().is_focused(keys));
+        s.toggle_focus_on(keys);
+        s.toggle_focus_on(bass);
+        assert_eq!(s.piano.note_view(keys), NoteView::Shown);
     }
 
     #[test]

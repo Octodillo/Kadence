@@ -601,7 +601,13 @@ Kirigami.Page {
                 ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(noteMenu.fadedRow).name)
                 : ""
             icon.name: "view-visible"
-            onTriggered: instrumentList.setView(noteMenu.fadedRow, InstrumentList.Shown)
+            onTriggered: {
+                // Faded by another's focus: it joins the focus.
+                if (instrumentList.roll.noteSetting(noteMenu.fadedRow) === InstrumentList.Shown)
+                    instrumentList.toggleFocus(noteMenu.fadedRow);
+                else
+                    instrumentList.setView(noteMenu.fadedRow, InstrumentList.Shown);
+            }
         }
         QQC2.MenuSeparator {
             visible: noteMenu.fadedRow >= 0

@@ -79,7 +79,6 @@ QtObject {
         "Move Track": i18nc("@item:inmenu name of an edit", "Move Track"),
         "Mute Clip": i18nc("@item:inmenu name of an edit", "Mute Clip"),
         "Mute Instance": i18nc("@item:inmenu name of an edit", "Mute Instance"),
-        "Mute Other Tracks": i18nc("@item:inmenu name of an edit", "Mute Other Tracks"),
         "Mute Notes": i18nc("@item:inmenu name of an edit", "Mute Notes"),
         "Mute Track": i18nc("@item:inmenu name of an edit", "Mute Track"),
         "Nudge": i18nc("@item:inmenu name of an edit", "Nudge"),

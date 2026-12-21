@@ -204,9 +204,8 @@ impl PianoRoll {
                 // What was pasted is to be seen.
                 if tracks.iter().any(|t| self.note_view(*t) != NoteView::Shown) {
                     for track in tracks {
-                        self.settings.set_view(track, NoteView::Shown);
+                        self.settings.show_fully(track);
                     }
-                    self.only = None;
                 }
                 // The stretch comes with its notes, so the next paste, a
                 // move or Duplicate carries on from it. As a time range it

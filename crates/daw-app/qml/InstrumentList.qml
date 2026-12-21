@@ -36,8 +36,8 @@ QQC2.Pane {
         list.roll.setNoteView(row, view);
         list.revision++;
     }
-    function showOnly(row: int): void {
-        list.roll.showOnly(row);
+    function toggleFocus(row: int): void {
+        list.roll.toggleFocus(row);
         list.roll.refresh();
         list.revision++;
         list.used();
@@ -91,8 +91,10 @@ QQC2.Pane {
                 height: visible ? implicitHeight : 0
                 current: index === list.roll.trackIndex
                 noteView: visible ? showing : -1
+                noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
+                focused: visible && list.revision >= 0 && list.roll.isFocused(index)
                 onViewRequested: (view) => list.setView(index, view)
-                onShowOnlyRequested: list.showOnly(index)
+                onFocusRequested: list.toggleFocus(index)
                 // The roll learns which instrument is current before the
                 // rows ask it how each one shows.
                 onPicked: {

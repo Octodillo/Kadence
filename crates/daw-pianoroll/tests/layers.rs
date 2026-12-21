@@ -228,52 +228,32 @@ fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
 }
 
 #[test]
-fn show_only_fades_the_others_and_asked_again_brings_them_back() {
+fn focus_fades_the_others_and_ending_it_brings_them_back() {
     let mut r = Rig::new();
     r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Hidden);
-    r.pr.show_only(r.doc.project(), r.bass);
-    assert_eq!(r.pr.track(r.doc.project()), Some(r.bass));
     let views = |r: &Rig| [r.keys, r.bass, r.pad].map(|t| r.pr.note_view(t));
-    // A hidden one stays hidden.
-    assert_eq!(
-        views(&r),
-        [NoteView::Faded, NoteView::Shown, NoteView::Hidden]
-    );
-    r.pr.show_only(r.doc.project(), r.bass);
+    r.pr.toggle_focus(r.doc.project(), r.bass);
+    // A hidden one stays hidden; the current instrument shows.
     assert_eq!(
         views(&r),
         [NoteView::Shown, NoteView::Shown, NoteView::Hidden]
     );
-    assert_eq!(r.pr.track(r.doc.project()), Some(r.bass));
-
-    // Once the views were changed by hand, there is nothing to bring back.
-    r.pr.show_only(r.doc.project(), r.keys);
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Shown);
-    r.pr.show_only(r.doc.project(), r.keys);
-    assert_eq!(
-        views(&r),
-        [NoteView::Shown, NoteView::Faded, NoteView::Faded]
-    );
-}
-
-#[test]
-fn show_only_one_after_another_brings_back_the_views_before_the_first() {
-    let mut r = Rig::new();
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Hidden);
-    let views = |r: &Rig| [r.keys, r.bass, r.pad].map(|t| r.pr.note_view(t));
-    r.pr.show_only(r.doc.project(), r.bass);
-    r.pr.show_only(r.doc.project(), r.keys);
-    assert_eq!(
-        views(&r),
-        [NoteView::Shown, NoteView::Faded, NoteView::Hidden]
-    );
-    // Choosing another instrument on the way does not lose them either.
-    r.pr.show(r.doc.project(), r.bass);
     r.pr.show(r.doc.project(), r.keys);
-    r.pr.show_only(r.doc.project(), r.keys);
+    r.pr.show(r.doc.project(), r.bass);
+    r.pr.toggle_focus(r.doc.project(), r.keys);
+    r.pr.toggle_focus(r.doc.project(), r.bass);
+    r.pr.show(r.doc.project(), r.pad);
     assert_eq!(
         views(&r),
-        [NoteView::Shown, NoteView::Shown, NoteView::Hidden]
+        [NoteView::Shown, NoteView::Faded, NoteView::Shown]
+    );
+    // Changing how one is set does not touch the others.
+    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Hidden);
+    assert_eq!(r.pr.note_view(r.keys), NoteView::Shown);
+    r.pr.toggle_focus(r.doc.project(), r.keys);
+    assert_eq!(
+        views(&r),
+        [NoteView::Shown, NoteView::Hidden, NoteView::Shown]
     );
 }
 
@@ -520,7 +500,7 @@ fn the_time_range_ends_when_it_no_longer_says_what_is_selected() {
     assert_eq!(r.pr.time_range(), None);
     assert_eq!(r.pr.selection.len(), 2);
     let mut r = ranged();
-    r.pr.show_only(r.doc.project(), r.bass);
+    r.pr.toggle_focus(r.doc.project(), r.bass);
     assert_eq!(r.pr.time_range(), None);
     // Choosing another instrument that shows already changes nothing.
     let mut r = ranged();

@@ -210,10 +210,17 @@ pub mod qobject {
         fn note_view(self: &PianoRoll, row: i32) -> i32;
         #[qinvokable]
         fn set_note_view(self: Pin<&mut PianoRoll>, row: i32, view: i32);
-        /// Makes the instrument in row `row` the current one and fades
-        /// the others; asked again, brings them back.
+        /// How the instrument in row `row` is set to show, whatever is in
+        /// focus; as `note_view`.
         #[qinvokable]
-        fn show_only(self: Pin<&mut PianoRoll>, row: i32);
+        fn note_setting(self: &PianoRoll, row: i32) -> i32;
+        /// Whether the instrument in row `row` is in focus: while any are,
+        /// the others show faded.
+        #[qinvokable]
+        fn is_focused(self: &PianoRoll, row: i32) -> bool;
+        /// Puts the instrument in row `row` in focus, or takes it out.
+        #[qinvokable]
+        fn toggle_focus(self: Pin<&mut PianoRoll>, row: i32);
         /// The row of the faded instrument whose note is at a point where
         /// no shown note is, or -1: what the menu there offers to show.
         #[qinvokable]
@@ -539,13 +546,30 @@ impl qobject::PianoRoll {
     }
 
     fn note_view(&self, row: i32) -> i32 {
-        state::with(
-            |s| match s.track_in_row(row).map(|t| s.piano.note_view(t)) {
-                Some(NoteView::Faded) => 1,
-                Some(NoteView::Hidden) => 2,
-                Some(NoteView::Shown) | None => 0,
-            },
-        )
+        state::with(|s| {
+            view_number(
+                s.track_in_row(row)
+                    .map(|t| s.piano.note_view(t))
+                    .unwrap_or_default(),
+            )
+        })
+    }
+
+    fn note_setting(&self, row: i32) -> i32 {
+        state::with(|s| {
+            view_number(
+                s.track_in_row(row)
+                    .map(|t| s.piano.view_settings().set_view_of(t))
+                    .unwrap_or_default(),
+            )
+        })
+    }
+
+    fn is_focused(&self, row: i32) -> bool {
+        state::with(|s| {
+            s.track_in_row(row)
+                .is_some_and(|t| s.piano.view_settings().is_focused(t))
+        })
     }
 
     fn set_note_view(self: Pin<&mut Self>, row: i32, view: i32) {
@@ -562,10 +586,10 @@ impl qobject::PianoRoll {
         self.refresh();
     }
 
-    fn show_only(self: Pin<&mut Self>, row: i32) {
+    fn toggle_focus(self: Pin<&mut Self>, row: i32) {
         state::with(|s| {
             if let Some(track) = s.track_in_row(row) {
-                s.show_only_notes_of(track);
+                s.toggle_focus_on(track);
             }
         });
         self.refresh();
@@ -761,4 +785,13 @@ impl qobject::PianoRoll {
 /// Where the pointer is over the piano roll; off it, `x` or `y` is negative.
 fn set_pointer(x: f64, y: f64) {
     state::with(|s| s.piano.pointer = (x >= 0.0 && y >= 0.0).then_some((x, y)));
+}
+
+/// The number QML knows a view by: 0 shown, 1 faded, 2 hidden.
+fn view_number(view: NoteView) -> i32 {
+    match view {
+        NoteView::Shown => 0,
+        NoteView::Faded => 1,
+        NoteView::Hidden => 2,
+    }
 }

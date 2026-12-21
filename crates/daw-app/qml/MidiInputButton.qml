@@ -7,7 +7,9 @@ import org.kde.kirigami as Kirigami
 import io.github.octodillo.daw
 
 // Picks the live MIDI an instrument track listens to: every input or one
-// device, and every channel or one.
+// device, and every channel or one. A narrow arrow that sits beside the
+// record button; it is highlighted while the input is not the default
+// (every input, every channel), and red while its device is missing.
 QQC2.ToolButton {
     id: button
 
@@ -28,8 +30,12 @@ QQC2.ToolButton {
     readonly property string channelText: channel < 0 ? i18nc("@item:inmenu MIDI channel", "All Channels")
                                                       : i18nc("@item:inmenu %1 is a MIDI channel number", "Channel %1", channel + 1)
 
-    icon.name: "audio-midi"
-    icon.color: deviceMissing ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+    icon.name: "arrow-down"
+    icon.color: deviceMissing ? Kirigami.Theme.negativeTextColor
+        : device !== "" || channel >= 0 ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+    implicitWidth: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
+    leftPadding: 0
+    rightPadding: 0
     display: QQC2.AbstractButton.IconOnly
     text: i18nc("@action:button", "MIDI Input")
     down: menu.opened

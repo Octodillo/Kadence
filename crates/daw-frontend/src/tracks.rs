@@ -9,9 +9,9 @@
 
 use daw_arrange::Rgba;
 use daw_arrange::rows::{Group, LaneRow, RowKind};
-use daw_model::commands::{Batch, MoveTrack, RemoveTrack, SetTrack, TrackField};
+use daw_model::commands::{MoveTrack, RemoveTrack, SetTrack, TrackField};
 use daw_model::{
-    AudioInput, AutomationTarget, Command, InputChannels, MidiInput, Monitoring, Track, TrackId,
+    AudioInput, AutomationTarget, InputChannels, MidiInput, Monitoring, Track, TrackId,
     TrackKind as ModelKind,
 };
 
@@ -322,42 +322,6 @@ impl AppState {
         self.doc.seal();
     }
 
-    /// Mutes every other track so only row `row` sounds, or, when it is
-    /// already alone, unmutes them; one undo step. Buses carry the other
-    /// tracks' sound, so they are left alone, unless `row` is a bus, when
-    /// the others are the other buses. Solos end, as they would override
-    /// what the mutes say.
-    pub fn mute_others(&mut self, row: usize) {
-        let tracks = &self.doc.project().tracks;
-        let Some(this) = tracks.get(row) else {
-            return;
-        };
-        let bus = this.kind == ModelKind::Bus;
-        let others = || {
-            let same = move |t: &&std::sync::Arc<Track>| (t.kind == ModelKind::Bus) == bus;
-            tracks.iter().filter(same).filter(|t| t.id != this.id)
-        };
-        let alone = !this.mute && others().all(|t| t.mute);
-        let mut edits: Vec<Box<dyn Command>> = Vec::new();
-        let mut set = |id, field| edits.push(Box::new(SetTrack::new(id, field)));
-        if this.mute {
-            set(this.id, TrackField::Mute(false));
-        }
-        for t in others().filter(|t| t.mute == alone) {
-            set(t.id, TrackField::Mute(!alone));
-        }
-        for t in tracks.iter().filter(|t| t.solo) {
-            set(t.id, TrackField::Solo(false));
-        }
-        if edits.is_empty() {
-            return;
-        }
-        if let Err(e) = self.doc.execute(Batch::new("Mute Other Tracks", edits)) {
-            self.report(e.into());
-        }
-        self.doc.seal();
-    }
-
     /// Flips `switch` on the selected track; nothing without one, or for
     /// a switch that kind of track has not got.
     pub fn toggle_selected_track(&mut self, switch: TrackSwitch) {
@@ -474,30 +438,6 @@ mod tests {
 
     fn names(s: &AppState) -> Vec<String> {
         s.track_rows().into_iter().map(|t| t.name).collect()
-    }
-
-    fn muted(s: &AppState) -> Vec<bool> {
-        s.doc.project().tracks.iter().map(|t| t.mute).collect()
-    }
-
-    #[test]
-    fn muting_the_others_is_one_step_and_again_brings_them_back() {
-        let mut s = state();
-        s.add_track(TrackKind::Audio, "a".into());
-        s.add_track(TrackKind::Instrument, "b".into());
-        s.add_track(TrackKind::Bus, "bus".into());
-        s.set_track_field(1, TrackField::Mute(true));
-        s.set_track_field(0, TrackField::Solo(true));
-        let steps = s.doc.history().undo_len();
-
-        // The clicked track sounds, the bus stays, and no solo overrides.
-        s.mute_others(1);
-        assert_eq!(muted(&s), [true, false, false]);
-        assert!(s.doc.project().tracks.iter().all(|t| !t.solo));
-        assert_eq!(s.doc.history().undo_len(), steps + 1);
-
-        s.mute_others(1);
-        assert_eq!(muted(&s), [false, false, false]);
     }
 
     #[test]
