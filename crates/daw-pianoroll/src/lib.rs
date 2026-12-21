@@ -148,6 +148,9 @@ pub struct PianoRoll {
     gesture: Option<Gesture>,
     /// The note the pointer is sounding, if any.
     audition: Option<Preview>,
+    /// The track whose note [`audition`](Self::audition) is, `None` for
+    /// the current instrument's (a key pressed, a note just drawn).
+    audition_from: Option<TrackId>,
     menu_requested: bool,
     /// Fit the view to the notes once the item has a size, with this song
     /// position at the left.
@@ -218,6 +221,7 @@ impl PianoRoll {
             lane_menu_requested: None,
             gesture: None,
             audition: None,
+            audition_from: None,
             fit_pending: None,
             sized: false,
             live: Vec::new(),
