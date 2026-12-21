@@ -180,7 +180,8 @@ Rectangle {
     readonly property bool automatable: info ? info.automatable : true
     readonly property real paramDefault: info ? info.default : 0
     // A control with no lane can be put back to its default.
-    readonly property bool canReset: isControl && lane < 0 && kind === Automation.DeviceParamLane
+    readonly property bool canReset: isControl && lane < 0
+        && (kind === Automation.DeviceParamLane || kind === Automation.VolumeLane || kind === Automation.PanLane)
         && editable && Math.abs(value - paramDefault) > 1e-6
     // A toggle parameter is a switch.
     readonly property bool isToggle: isControl && paramControl === "toggle"
@@ -604,7 +605,9 @@ Rectangle {
                                : Automation.resetRow(rowHeader.track, rowHeader.index)
             Accessible.ignored: !enabled
             QQC2.ToolTip.text: removes ? text : i18nc("@info:tooltip %1 is a value", "Reset to %1",
-                ValueText.param(rowHeader.paramDefault, rowHeader.paramControl, rowHeader.paramUnit, rowHeader.paramChoices))
+                rowHeader.kind === Automation.VolumeLane ? ValueText.level(0)
+                : rowHeader.kind === Automation.PanLane ? ValueText.pan(0)
+                : ValueText.param(rowHeader.paramDefault, rowHeader.paramControl, rowHeader.paramUnit, rowHeader.paramChoices))
             QQC2.ToolTip.visible: hovered
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
