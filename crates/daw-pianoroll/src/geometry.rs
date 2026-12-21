@@ -7,6 +7,22 @@ use daw_model::Project;
 use crate::view::{PianoRollView, VelocityLane};
 use crate::{Area, DEFAULT_KEY_HEIGHT, MAX_KEY_HEIGHT, MIN_KEY_HEIGHT, PianoRoll, outcome_view};
 
+/// `scale` shared between the two axes by the angle of the line between
+/// the fingers: within 25 degrees of level it is all horizontal, within 25
+/// of upright all vertical, at 45 both, blending between. Fingers with no
+/// direction scale both.
+fn pinch_axes(scale: f64, dx: f64, dy: f64) -> (f64, f64) {
+    if !(dx.is_finite() && dy.is_finite()) || (dx == 0.0 && dy == 0.0) {
+        return (scale, scale);
+    }
+    let angle = dy.abs().atan2(dx.abs()).to_degrees();
+    let share = |from_axis: f64| ((65.0 - from_axis) / 20.0).clamp(0.0, 1.0);
+    (
+        scale.powf(share(angle)),
+        scale.powf(share(90.0 - angle)),
+    )
+}
+
 /// Space above the tallest velocity stem.
 const VELOCITY_INSET: f64 = 4.0;
 
@@ -171,12 +187,24 @@ impl PianoRoll {
     /// what is between the fingers stays between them; over the ruler and
     /// the lanes below the notes, which have no keys, only time.
     pub fn pinch(&mut self, scale: f64, x: f64, y: f64) -> Outcome {
-        if !scale.is_finite() || scale <= 0.0 {
+        self.pinch_axes(scale, scale, x, y)
+    }
+
+    /// A pinch by fingers `dx`, `dy` apart: side by side they zoom only
+    /// time, one above the other only the keys, and diagonally both.
+    pub fn pinch_along(&mut self, scale: f64, dx: f64, dy: f64, x: f64, y: f64) -> Outcome {
+        let (time, keys) = pinch_axes(scale, dx, dy);
+        self.pinch_axes(time, keys, x, y)
+    }
+
+    fn pinch_axes(&mut self, time: f64, keys: f64, x: f64, y: f64) -> Outcome {
+        let usable = |s: f64| s.is_finite() && s > 0.0;
+        if !usable(time) || !usable(keys) {
             return Outcome::default();
         }
-        self.view.zoom_at(scale, x - self.keyboard_width);
+        self.view.zoom_at(time, x - self.keyboard_width);
         if matches!(self.area(x, y), Area::Notes | Area::Keyboard) {
-            self.zoom_keys(scale, y);
+            self.zoom_keys(keys, y);
         }
         self.clamp_scroll();
         outcome_view()

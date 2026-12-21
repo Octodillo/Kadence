@@ -122,6 +122,10 @@ pub mod qobject {
         fn wheel(self: Pin<&mut PianoRoll>, x: f64, y: f64, dx: f64, dy: f64, modifiers: i32);
         #[qinvokable]
         fn pinch(self: Pin<&mut PianoRoll>, scale: f64, x: f64, y: f64);
+        /// A pinch by fingers `dx`, `dy` apart, which zooms each axis by
+        /// how far the fingers lie along it.
+        #[qinvokable]
+        fn pinch_along(self: Pin<&mut PianoRoll>, scale: f64, dx: f64, dy: f64, x: f64, y: f64);
         /// A finger is pointing from now on, on a screen with this many
         /// pixels to the millimetre: small things are taken from further
         /// away (see `daw_arrange::Reach`).
@@ -600,6 +604,11 @@ impl qobject::PianoRoll {
 
     fn pinch(self: Pin<&mut Self>, scale: f64, x: f64, y: f64) {
         self.input(Input::Pinch { scale, x, y });
+    }
+
+    fn pinch_along(self: Pin<&mut Self>, scale: f64, dx: f64, dy: f64, x: f64, y: f64) {
+        let out = state::with(|s| s.piano.pinch_along(scale, dx, dy, x, y));
+        self.after(out);
     }
 
     fn finger_reach(self: Pin<&mut Self>, pixels_per_millimetre: f64) {

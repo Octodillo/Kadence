@@ -555,14 +555,30 @@ Kirigami.Page {
             id: laneName
         }
 
-        // Two-finger zoom on touch screens.
+        // Where one finger of a pinch is, which the pinch does not say
+        // itself; the other is as far the other side of its centre.
+        // Watching only.
+        PointHandler {
+            id: oneFinger
+            target: null
+            enabled: pinchZoom.enabled
+            acceptedDevices: PointerDevice.TouchScreen
+        }
+
+        // Two-finger zoom on touch screens: each axis by how far the
+        // fingers lie along it.
         PinchHandler {
+            id: pinchZoom
             target: null
             enabled: page.visible && roll.hasInstrument
             property real last: 1
             onActiveChanged: last = 1
             onActiveScaleChanged: {
-                roll.pinch(activeScale / last, centroid.position.x, centroid.position.y);
+                // Without a finger there is no direction: zoom both.
+                const at = oneFinger.point.position;
+                const dx = oneFinger.active ? 2 * (at.x - centroid.position.x) : 0;
+                const dy = oneFinger.active ? 2 * (at.y - centroid.position.y) : 0;
+                roll.pinchAlong(activeScale / last, dx, dy, centroid.position.x, centroid.position.y);
                 last = activeScale;
             }
         }

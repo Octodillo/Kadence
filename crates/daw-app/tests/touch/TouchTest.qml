@@ -62,6 +62,12 @@ Item {
         events.touchEvent(roll).move(0, roll, at.x - apart, at.y - apart).move(1, roll, at.x + apart, at.y + apart).commit();
     }
 
+    // The same, the fingers level with each other.
+    function spreadLevel(apart: real): void {
+        const at = pinchAt;
+        events.touchEvent(roll).move(0, roll, at.x - apart, at.y).move(1, roll, at.x + apart, at.y).commit();
+    }
+
     // Every item under `item` for which `wanted` holds.
     function find(item: Item, wanted: var): list<Item> {
         let found = wanted(item) ? [item] : [];
@@ -266,6 +272,29 @@ Item {
             what: "a pinch makes the note between the fingers wider",
             more: () => pinched + ": " + noteWidth + " to " + pinchedWidth(),
             expect: () => pinchedWidth() > noteWidth * 1.05
+        },
+        // Fingers moving apart side by side zoom only time.
+        {
+            act: () => {
+                rows = roll.contentHeight;
+                const at = pinchAt;
+                events.touchEvent(roll).press(0, roll, at.x - 40, at.y).press(1, roll, at.x + 40, at.y).commit();
+            }
+        },
+        { act: () => spreadLevel(50) },
+        { act: () => spreadLevel(60) },
+        { act: () => spreadLevel(70) },
+        { act: () => spreadLevel(80) },
+        {
+            act: () => {
+                const at = pinchAt;
+                events.touchEvent(roll).release(0, roll, at.x - 80, at.y).release(1, roll, at.x + 80, at.y).commit();
+            }
+        },
+        {
+            what: "a level pinch leaves the key rows as tall",
+            more: () => rows + " to " + roll.contentHeight,
+            expect: () => Math.abs(roll.contentHeight - rows) < 0.5
         },
     ]
 
