@@ -441,12 +441,12 @@ Kirigami.ApplicationWindow {
         ]
     }
 
-    // Collapsed to icons, the drawer has no room beside them for its scroll
-    // bar, which would lie over them. A finger or the wheel still scrolls.
-    Binding {
-        target: (root.globalDrawer.contentItem?.contentItem as QQC2.ScrollView)?.QQC2.ScrollBar.vertical ?? null
-        property: "policy"
-        value: root.globalDrawer.collapsed ? QQC2.ScrollBar.AlwaysOff : QQC2.ScrollBar.AsNeeded
+    // Collapsed to icons, the drawer is only as wide as one, so its scroll
+    // bar would lie over them: widen it by the bar.
+    QQC2.ScrollBar {
+        id: barSizeHint
+        visible: false
+        orientation: Qt.Vertical
     }
 
     pageStack.initialPage: arrangePage
@@ -564,6 +564,7 @@ Kirigami.ApplicationWindow {
     }
 
     Component.onCompleted: {
+        globalDrawer.collapsedSize += barSizeHint.implicitWidth;
         PluginEditors.setTitles(
             // The placeholders stay for the window titles to fill in.
             i18nc("@title:window a plugin's own editor; %1 is the device, %2 its track", "%1 — %2", "%1", "%2"),

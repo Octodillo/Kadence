@@ -29,6 +29,10 @@ QQC2.Pane {
         Hidden
     }
 
+    // What the track list's scroll bar takes, for its rows to end before.
+    // (Not read through the list's id: a row has a `rows` of its own.)
+    readonly property real barRoom: rows.overflows ? rowsBar.width : 0
+
     // A row was used: the editor wants the keyboard back.
     signal used()
 
@@ -76,9 +80,20 @@ QQC2.Pane {
             clip: true
             model: Tracks
             boundsBehavior: Flickable.StopAtBounds
+            // Every track's header stays made, so the list knows its height
+            // rather than guessing it from those on screen: an open one is
+            // many times a closed one, and the scroll bar would jump.
+            cacheBuffer: 100000
             Accessible.role: Accessible.List
             Accessible.name: i18nc("@info:accessible", "Instruments")
-            QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+            // The rows end short of the scroll bar, which would lie over
+            // their buttons. Whether there is one is the list's to say: the
+            // style may keep a bar out of sight while nothing moves.
+            readonly property bool overflows: contentHeight > height
+            QQC2.ScrollBar.vertical: QQC2.ScrollBar {
+                id: rowsBar
+                policy: rows.overflows ? QQC2.ScrollBar.AlwaysOn : QQC2.ScrollBar.AlwaysOff
+            }
 
             // Whose note the pointer is on: the instruments are not told
             // apart by colour alone. It floats over the list's end, so it
@@ -109,7 +124,7 @@ QQC2.Pane {
 
                 // Tracks without notes have no row here.
                 visible: kind === Tracks.InstrumentTrack
-                width: ListView.view.width
+                width: ListView.view.width - list.barRoom
                 height: visible ? implicitHeight : 0
                 current: index === list.roll.trackIndex
                 noteView: visible ? showing : -1

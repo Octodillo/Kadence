@@ -351,7 +351,7 @@ Kirigami.Page {
             top: parent.top
             bottom: parent.bottom
         }
-        width: Kirigami.Units.gridUnit * 21
+        width: Kirigami.Units.gridUnit * 22
         visible: page.instrumentsShown && roll.hasInstrument
         roll: roll
         onUsed: pointer.forceActiveFocus()
