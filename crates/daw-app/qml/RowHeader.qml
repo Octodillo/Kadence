@@ -182,13 +182,17 @@ Rectangle {
     // A whole-number parameter is a spin box, and a stepped one's slider
     // stops at each of its values.
     readonly property bool isInteger: isControl && paramControl === "integer"
-    readonly property bool hasSlider: isControl && !isChoice && !isToggle && !isInteger
+    readonly property bool hasSlider: isControl && !isChoice && !isToggle && !isInteger && sampler === ""
     readonly property int stepCount: info ? info.stepCount : 0
     readonly property real minimum: info ? info.minimum : 0
     readonly property real maximum: info ? info.maximum : 1
     // A heading whose plugin is still loading.
     readonly property bool loading: info ? info.loading === true : false
     readonly property bool isChoice: isControl && paramControl === "choice" && paramChoices.length > 0
+        && sampler === ""
+    // A sampler's Sample row: its choices are the samples it lists, and
+    // more files can be picked.
+    readonly property string sampler: info ? info.sampler : ""
 
     function readValue(): void {
         if (!isControl) {
@@ -532,6 +536,76 @@ Rectangle {
                 checked = Qt.binding(() => rowHeader.value >= 0.5);
             }
             Accessible.name: rowHeader.name
+        }
+
+        Kirigami.Icon {
+            visible: rowHeader.sampler !== "" && rowHeader.info.sampleMissing
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            source: "dialog-warning"
+            HoverHandler { id: missingHover }
+            readonly property string why: i18nc("@info", "The sample can't be found, so the sampler is silent. Load it again.")
+            QQC2.ToolTip.text: why
+            QQC2.ToolTip.visible: missingHover.hovered
+            Accessible.role: Accessible.StaticText
+            Accessible.name: why
+        }
+
+        // The sample a sampler plays. One it lists is a step on the
+        // parameter's scale; any other file joins the list first.
+        QQC2.ComboBox {
+            id: sampleBox
+            visible: rowHeader.sampler !== ""
+            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
+            font: Kirigami.Theme.smallFont
+            // The files are read as the list opens; closed, it needs only
+            // the sampler's own.
+            property var files: []
+            readonly property int listed: rowHeader.paramChoices.length
+            readonly property int chosen: listed > 0 ? Math.min(Math.round(rowHeader.value), listed - 1) : -1
+            model: (files.length > 0 ? files : rowHeader.paramChoices)
+                .concat([i18nc("@item:inlistbox pick a sample file", "Load…")])
+            currentIndex: chosen
+            displayText: chosen >= 0 ? rowHeader.paramChoices[chosen] : i18nc("@item:inlistbox", "No sample")
+            onPressedChanged: {
+                if (pressed) {
+                    files = Tracks.sampleOptions(rowHeader.sampler);
+                    currentIndex = Qt.binding(() => chosen);
+                }
+            }
+            onActivated: (i) => {
+                if (i === count - 1) {
+                    sampleDialog.active = true;
+                } else if (i < listed) {
+                    Automation.beginRowControl(rowHeader.track, rowHeader.index);
+                    Automation.setRowPosition(rowHeader.track, rowHeader.index, i / Math.max(listed - 1, 1));
+                    Automation.endRowControl(rowHeader.track, rowHeader.index);
+                } else {
+                    Tracks.chooseSample(rowHeader.sampler, i);
+                }
+                files = [];
+                rowHeader.readValue();
+                currentIndex = Qt.binding(() => chosen);
+            }
+            Accessible.name: rowHeader.name
+            Accessible.description: displayText
+        }
+        Loader {
+            id: sampleDialog
+            active: false
+            visible: false
+            sourceComponent: AudioFileDialog {
+                title: i18nc("@title:window", "Load Sample")
+                onAccepted: {
+                    Tracks.loadSample(rowHeader.sampler, selectedFile);
+                    sampleDialog.active = false;
+                }
+                onRejected: sampleDialog.active = false
+                Component.onCompleted: open()
+            }
         }
 
         // An option parameter: its choices, by name. Choosing moves the

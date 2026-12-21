@@ -1553,6 +1553,66 @@ impl AppState {
         r
     }
 
+    /// What the sampler `id` can be set to play: the samples it lists, in
+    /// the order of its Sample parameter, then the project's other audio.
+    pub fn sample_options(&self, id: daw_model::DeviceId) -> Vec<SampleOption> {
+        let project = self.doc.project();
+        let listed = project
+            .device_location(id)
+            .and_then(|(t, i)| project.track(t)?.devices.get(i))
+            .and_then(|d| d.state.as_ref())
+            .and_then(|s| daw_devices::Sampler::saved_choices(&s.0).ok())
+            .unwrap_or_default();
+        let others: Vec<PathBuf> =
+            daw_model::files::audio_files(project, self.doc.bundle(), &BuiltinStateFiles)
+                .into_iter()
+                .map(|f| f.source)
+                .filter(|f| !listed.contains(f))
+                .collect();
+        listed
+            .into_iter()
+            .chain(others)
+            .map(|source| SampleOption {
+                name: source
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                source,
+            })
+            .collect()
+    }
+
+    /// Has the sampler `id` play `source`, a file as the project stores it
+    /// (one of its [`sample_options`](Self::sample_options)).
+    pub fn choose_sample(&mut self, id: daw_model::DeviceId, source: &Path) -> Result<(), Message> {
+        let path = match self.doc.bundle() {
+            Some(b) => b.resolve(source),
+            None => source.to_path_buf(),
+        };
+        // Long recordings are project audio too, and may not fit.
+        let decoded = SampleBuffer::load(&path)
+            .map(Arc::new)
+            .map_err(|e| Message::ImportDecode(path.clone(), e))?;
+        if let Some(session) = self.engine.session_mut() {
+            session.hold_sample(path, &decoded);
+        }
+        let mut panel = crate::device_panel::DevicePanel::default();
+        panel.open(id);
+        let r = panel.load_sample(&mut self.doc, source);
+        self.sync();
+        r
+    }
+
+    /// [`load_sample`](Self::load_sample) for the sampler `id`.
+    pub fn load_sample_into(&mut self, id: daw_model::DeviceId, file: &Path) {
+        let mut panel = crate::device_panel::DevicePanel::default();
+        panel.open(id);
+        if let Err(e) = self.load_sample(&panel, file) {
+            self.report(e);
+        }
+    }
+
     /// Brings an audio file the user picked into the project: a copy in the
     /// bundle's audio folder when there is a bundle, else the file where it
     /// is. Check it with [`probe_audio`] first, so a file that can't be
@@ -1574,6 +1634,15 @@ impl AppState {
             },
         })
     }
+}
+
+/// A file a sampler can be set to play.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SampleOption {
+    /// The file's name without its extension.
+    pub name: String,
+    /// The file as the project stores it.
+    pub source: PathBuf,
 }
 
 /// An audio file the project holds, from [`AppState::store_audio`].

@@ -583,3 +583,55 @@ fn asking_about_unsaved_work_ends_a_take_first() {
     assert!(s.has_unsaved_work());
     assert_eq!(s.view_revision, revision);
 }
+
+#[test]
+fn loading_another_sample_keeps_the_first_and_either_can_be_chosen() {
+    use daw_devices::devices::sampler::SAMPLE;
+    let dir = tempfile::tempdir().unwrap();
+    let data = daw_media::AudioData {
+        sample_rate: 48_000,
+        channels: vec![vec![0.5; 480]],
+    };
+    let (kick, snare) = (dir.path().join("kick.wav"), dir.path().join("snare.wav"));
+    for f in [&kick, &snare] {
+        daw_media::write_wav(f, &data, daw_media::WavFormat::Float32).unwrap();
+    }
+    let mut s = state();
+    let panel = add_sampler(&mut s);
+    let id = panel.device().unwrap();
+    s.save_as(&dir.path().join("Song")).unwrap();
+    s.load_sample(&panel, &kick).unwrap();
+    s.load_sample(&panel, &snare).unwrap();
+
+    let names = |s: &AppState| -> Vec<String> {
+        s.sample_options(id).into_iter().map(|o| o.name).collect()
+    };
+    let chosen = |s: &AppState| {
+        let (t, i) = s.doc.project().device_location(id).unwrap();
+        s.doc.project().track(t).unwrap().devices[i]
+            .params
+            .get(&SAMPLE)
+            .copied()
+    };
+    assert_eq!(names(&s), ["kick", "snare"]);
+    assert_eq!(chosen(&s), Some(1.0));
+    assert!(loaded_sample(&s, &panel).unwrap().ends_with("snare.wav"));
+
+    // Another sampler in the project is offered both, and takes one
+    // without copying it again.
+    let other = add_sampler(&mut s);
+    let other_id = other.device().unwrap();
+    let offered = s.sample_options(other_id);
+    assert_eq!(offered.len(), 2);
+    s.choose_sample(other_id, &offered[1].source).unwrap();
+    assert_eq!(loaded_sample(&s, &other), Some(offered[1].source.clone()));
+    assert_eq!(s.doc.history().undo_label().as_deref(), Some("Load Sample"));
+    s.doc.undo().unwrap();
+    assert_eq!(loaded_sample(&s, &other), None, "one undo step");
+
+    // Choosing one it lists only switches to it.
+    s.choose_sample(id, &s.sample_options(id)[0].source)
+        .unwrap();
+    assert_eq!(chosen(&s), Some(0.0));
+    assert_eq!(names(&s), ["kick", "snare"]);
+}

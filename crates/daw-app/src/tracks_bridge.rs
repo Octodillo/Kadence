@@ -12,7 +12,7 @@ use std::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{
     QHash, QHashPair_i32_QByteArray, QList, QMap, QMapPair_QString_QVariant, QModelIndex, QString,
-    QVariant, QVector,
+    QStringList, QUrl, QVariant, QVector,
 };
 use daw_model::MidiInput;
 use daw_model::commands::TrackField;
@@ -30,6 +30,10 @@ pub mod qobject {
     unsafe extern "C++" {
         // Declared once, in the Mixer's bridge; declaring it here too would
         // define its casts twice.
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
+        include!("cxx-qt-lib/qurl.h");
+        type QUrl = cxx_qt_lib::QUrl;
         include!(<QtCore/QAbstractListModel>);
         type QAbstractListModel = crate::mixer_bridge::qobject::QAbstractListModel;
         include!("cxx-qt-lib/qhash.h");
@@ -137,6 +141,16 @@ pub mod qobject {
         /// Restarts a device's crashed plugin.
         #[qinvokable]
         fn reload_plugin(self: Pin<&mut Tracks>, id: &QString);
+        /// The files the sampler `id` can be set to play, by name: those
+        /// it lists, then the project's other audio.
+        #[qinvokable]
+        fn sample_options(self: &Tracks, id: &QString) -> QStringList;
+        /// Sets the sampler to row `option` of `sample_options`.
+        #[qinvokable]
+        fn choose_sample(self: Pin<&mut Tracks>, id: &QString, option: i32);
+        /// Brings an audio file into the project for the sampler to play.
+        #[qinvokable]
+        fn load_sample(self: Pin<&mut Tracks>, id: &QString, url: &QUrl);
     }
 
     extern "RustQt" {
@@ -307,6 +321,15 @@ fn row_map(lane: &HeaderRow) -> QVariant {
     put(
         "notRealtime",
         QVariant::from(&device.is_some_and(|d| d.not_realtime)),
+    );
+    let sample = lane.sample.as_ref();
+    put(
+        "sampler",
+        text(&sample.map_or_else(String::new, |s| s.device.to_string())),
+    );
+    put(
+        "sampleMissing",
+        QVariant::from(&sample.is_some_and(|s| s.missing)),
     );
     put("lane", QVariant::from(&index_or_none(lane.lane)));
     put("mode", QVariant::from(&lane_mode_value(lane.mode)));
@@ -501,6 +524,49 @@ impl qobject::Tracks {
             }
         });
     }
+
+    fn sample_options(&self, id: &QString) -> QStringList {
+        let id = id.to_string();
+        let names: Vec<String> = state::with(|s| {
+            s.device_by_id(&id)
+                .map(|id| s.sample_options(id))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|o| o.name)
+                .collect()
+        });
+        string_list(&names)
+    }
+
+    fn choose_sample(self: Pin<&mut Self>, id: &QString, option: i32) {
+        let id = id.to_string();
+        self.edit_all(|s| {
+            let Some(id) = s.device_by_id(&id) else {
+                return;
+            };
+            let option = usize::try_from(option).ok();
+            let Some(o) = option.and_then(|i| s.sample_options(id).into_iter().nth(i)) else {
+                return;
+            };
+            if let Err(e) = s.choose_sample(id, &o.source) {
+                s.report(e);
+            }
+        });
+    }
+
+    fn load_sample(self: Pin<&mut Self>, id: &QString, url: &QUrl) {
+        let id = id.to_string();
+        // Read before `edit_all`, which holds the state.
+        match crate::project::local_file(url, daw_frontend::message::Context::Import) {
+            Ok(path) => self.edit_all(|s| {
+                if let Some(id) = s.device_by_id(&id) {
+                    s.load_sample_into(id, &path);
+                }
+            }),
+            Err(e) => state::with(|s| s.report(e)),
+        }
+    }
+
     fn toggle_selected_muted(self: Pin<&mut Self>) {
         self.edit_all(|s| s.toggle_selected_track(TrackSwitch::Mute));
     }

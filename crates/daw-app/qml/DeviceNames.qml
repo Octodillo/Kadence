@@ -93,6 +93,7 @@ QtObject {
         "Resonance": i18nc("@label name of a device setting", "Resonance"),
         "Reverb": i18nc("@label name of a built-in device", "Reverb"),
         "Room Size": i18nc("@label name of a device setting", "Room Size"),
+        "Sample": i18nc("@label name of a device setting", "Sample"),
         "Sampler": i18nc("@label name of a built-in device", "Sampler"),
         "Saw": i18nc("@label choice of a device setting", "Saw"),
         "Sine": i18nc("@label choice of a device setting", "Sine"),

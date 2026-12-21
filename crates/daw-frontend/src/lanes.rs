@@ -804,6 +804,12 @@ mod tests {
                 },
             );
             for spec in entry.params {
+                // Its range is the device's list of samples, not the spec's.
+                if entry.info.id == "daw.sampler"
+                    && spec.id == daw_devices::devices::sampler::SAMPLE
+                {
+                    continue;
+                }
                 let desc = p.param(&d, spec.id).expect("described");
                 let half = desc.from_normalized(0.5);
                 let expected =

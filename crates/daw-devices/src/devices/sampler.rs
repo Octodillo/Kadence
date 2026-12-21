@@ -41,6 +41,12 @@ pub const TUNE: ParamId = 4;
 /// leaves sounding voices as they are.
 pub const VELOCITY: ParamId = 5;
 
+/// Which of the samples the sampler was given plays, as an index into
+/// [`Sampler::saved_choices`], so automation can switch between them.
+pub const SAMPLE: ParamId = 6;
+/// The most samples one sampler lists; each is held decoded.
+pub const MAX_CHOICES: usize = 64;
+
 pub const MODE_ONE_SHOT: f64 = 0.0;
 pub const MODE_KEY_MAPPED: f64 = 1.0;
 
@@ -84,6 +90,16 @@ pub(crate) static PARAMS: &[ParamSpec] = &[
         1.0,
         ParamUnit::Percent,
     ),
+    ParamSpec::new(
+        SAMPLE,
+        "sample",
+        "Sample",
+        0.0,
+        (MAX_CHOICES - 1) as f64,
+        0.0,
+        ParamUnit::None,
+    )
+    .integer(),
 ];
 
 /// The most samples, over all channels, a zone's file may decode to: ten
@@ -258,6 +274,8 @@ impl Zone {
 #[derive(Clone, Copy, Default)]
 struct Voice {
     zone: usize,
+    /// The listed sample it started with; without a list the zone's plays.
+    choice: Option<usize>,
     key: u8,
     id: NoteId,
     pos: f64,
@@ -281,6 +299,9 @@ impl voices::Stealable for Voice {
 pub struct Sampler {
     params: ParamStore,
     zones: Vec<Zone>,
+    /// The samples [`SAMPLE`] picks from, in the order they were first
+    /// chosen, so their indices stay. Empty for a zone map.
+    choices: Vec<(PathBuf, Arc<SampleBuffer>)>,
     voices: VoicePool<Voice, POOL>,
     sample_rate: f64,
     gain: Smoother,
@@ -319,6 +340,7 @@ impl Sampler {
         let mut s = Self {
             params: ParamStore::new(PARAMS),
             zones: Vec::new(),
+            choices: Vec::new(),
             voices: VoicePool::new(48000.0),
             sample_rate: 48000.0,
             gain: Smoother::new(1.0),
@@ -331,6 +353,7 @@ impl Sampler {
     /// Replace the zone map. Call off the real-time thread; stops all voices.
     pub fn set_zones(&mut self, zones: Vec<Zone>) {
         self.voices.clear();
+        self.choices.clear();
         self.zones = zones.into_iter().map(Zone::sanitized).collect();
     }
 
@@ -369,9 +392,15 @@ impl Sampler {
             return;
         };
         let zone = &self.zones[zone_index];
+        let choice = self
+            .choices
+            .len()
+            .checked_sub(1)
+            .map(|last| (self.params.get(SAMPLE) as usize).min(last));
+        let sample = choice.map_or(&zone.sample, |i| &self.choices[i].1);
         // A rate of 0 or NaN would leave a voice stuck on one sample forever.
-        let source_rate = zone.sample.sample_rate;
-        if zone.sample.is_empty() || !(source_rate.is_finite() && source_rate > 0.0) {
+        let source_rate = sample.sample_rate;
+        if sample.is_empty() || !(source_rate.is_finite() && source_rate > 0.0) {
             return;
         }
         let semis = if self.one_shot() {
@@ -387,6 +416,7 @@ impl Sampler {
         let v = self.voices.start(VOICES);
         *v = Voice {
             zone: zone_index,
+            choice,
             key,
             id,
             pos: 0.0,
@@ -429,9 +459,10 @@ impl Sampler {
         mut resolve: impl FnMut(&Path) -> Option<Arc<SampleBuffer>>,
     ) -> Result<(), StateError> {
         let (values, saved) = load_saved(data)?;
+        let mut choices = Vec::new();
         let zones = saved.map(|saved| {
             let mut cache: HashMap<PathBuf, Arc<SampleBuffer>> = HashMap::new();
-            saved
+            let zones: Vec<Zone> = saved
                 .zones
                 .into_iter()
                 .map(|z| {
@@ -460,13 +491,29 @@ impl Sampler {
                         gain_db: z.gain_db,
                     }
                 })
-                .collect()
+                .collect();
+            for path in saved
+                .choices
+                .into_iter()
+                .take(MAX_CHOICES)
+                .map(PathBuf::from)
+            {
+                let sample = cache
+                    .entry(path.clone())
+                    .or_insert_with_key(|path| {
+                        resolve(path).unwrap_or_else(|| Arc::new(SampleBuffer::missing(path)))
+                    })
+                    .clone();
+                choices.push((path, sample));
+            }
+            zones
         });
         for (id, value) in values.into_iter().enumerate() {
             crate::Device::set_param(self, id as ParamId, value);
         }
         if let Some(zones) = zones {
             self.set_zones(zones);
+            self.choices = choices;
         }
         crate::Device::snap_smoothing(self);
         Ok(())
@@ -491,7 +538,13 @@ impl Sampler {
                 gain_db: z.gain_db,
             })
             .collect();
-        serde_json::to_value(SavedZones { zones }).expect("serializing plain data cannot fail")
+        let choices = self
+            .choices
+            .iter()
+            .map(|(path, _)| path.to_string_lossy().into_owned())
+            .collect();
+        serde_json::to_value(SavedZones { zones, choices })
+            .expect("serializing plain data cannot fail")
     }
 
     /// Saved state for a sampler that plays one file over every key and
@@ -506,17 +559,72 @@ impl Sampler {
         crate::Device::save_state(&sampler)
     }
 
+    /// `data` (or a new sampler's state, for `None`) set to choose among
+    /// its samples with `source` in the list, and `source`'s index there.
+    /// A new one goes last; the one a plain sampler already played is
+    /// first. `None` when the list is full. A zone map with more than the
+    /// one sample is replaced. Nothing is read from disk.
+    pub fn state_choosing(
+        data: Option<&[u8]>,
+        source: &Path,
+    ) -> Result<Option<(Vec<u8>, usize)>, StateError> {
+        let (values, saved) = match data {
+            Some(data) => load_saved(data)?,
+            None => (PARAMS.iter().map(|p| p.default).collect(), None),
+        };
+        let mut choices = match saved {
+            Some(s) if !s.choices.is_empty() => s.choices,
+            Some(s) if s.zones.len() == 1 => s.zones.into_iter().filter_map(|z| z.sample).collect(),
+            _ => Vec::new(),
+        };
+        let source = source.to_string_lossy().into_owned();
+        let at = match choices.iter().position(|c| *c == source) {
+            Some(at) => at,
+            None if choices.len() >= MAX_CHOICES => return Ok(None),
+            None => {
+                choices.push(source);
+                choices.len() - 1
+            }
+        };
+        let first = Arc::new(SampleBuffer::missing(&choices[0]));
+        let mut sampler = Self::new();
+        for (spec, value) in PARAMS.iter().zip(values) {
+            crate::Device::set_param(&mut sampler, spec.id, value);
+        }
+        sampler.set_zones(vec![Zone::full(first)]);
+        sampler.choices = choices
+            .into_iter()
+            .map(|c| {
+                let path = PathBuf::from(c);
+                let sample = Arc::new(SampleBuffer::missing(&path));
+                (path, sample)
+            })
+            .collect();
+        Ok(Some((crate::Device::save_state(&sampler), at)))
+    }
+
+    /// The samples [`SAMPLE`] picks from, as saved, in index order. Empty
+    /// for a zone map.
+    pub fn saved_choices(data: &[u8]) -> Result<Vec<PathBuf>, StateError> {
+        let (_, saved) = load_saved(data)?;
+        Ok(saved
+            .into_iter()
+            .flat_map(|s| s.choices)
+            .map(PathBuf::from)
+            .collect())
+    }
+
     /// The files the zones of saved state play, in zone order and as saved,
     /// each once. Nothing is read from disk. Empty for state without a zone
     /// map.
     pub fn saved_samples(data: &[u8]) -> Result<Vec<PathBuf>, StateError> {
         let (_, saved) = load_saved(data)?;
         let mut samples: Vec<PathBuf> = Vec::new();
-        for path in saved
-            .into_iter()
-            .flat_map(|s| s.zones)
-            .filter_map(|z| z.sample.map(PathBuf::from))
-        {
+        let zoned = saved.into_iter().flat_map(|s| {
+            let zoned = s.zones.into_iter().filter_map(|z| z.sample);
+            zoned.chain(s.choices)
+        });
+        for path in zoned.map(PathBuf::from) {
             if !samples.contains(&path) {
                 samples.push(path);
             }
@@ -537,7 +645,8 @@ impl Sampler {
             return Ok(None);
         };
         let mut changed = false;
-        for sample in saved.zones.iter_mut().filter_map(|z| z.sample.as_mut()) {
+        let zoned = saved.zones.iter_mut().filter_map(|z| z.sample.as_mut());
+        for sample in zoned.chain(saved.choices.iter_mut()) {
             if let Some(new) = to(Path::new(sample.as_str()))
                 && let Some(new) = new.to_str().map(str::to_owned)
             {
@@ -578,6 +687,9 @@ fn load_saved(data: &[u8]) -> Result<(Vec<f64>, Option<SavedZones>), StateError>
 #[derive(Serialize, Deserialize)]
 struct SavedZones {
     zones: Vec<SavedZone>,
+    /// See [`SAMPLE`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    choices: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -631,11 +743,12 @@ impl Segmented for Sampler {
 
     fn render(&mut self, ctx: &mut ProcessContext, start: usize, end: usize) {
         let zones = &self.zones;
+        let choices = &self.choices;
         let tune = self.tune;
         for i in start..end {
             let (mut l, mut r) = (0.0, 0.0);
             self.voices.render(|v, fade| {
-                let sample = &zones[v.zone].sample;
+                let sample = v.choice.map_or(&zones[v.zone].sample, |i| &choices[i].1);
                 if v.pos >= sample.len() as f64 {
                     return false;
                 }

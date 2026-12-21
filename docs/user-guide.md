@@ -167,16 +167,20 @@ text field never starts playback or mutes a track.
 
 - **Audio Track** (Ctrl+T) for recorded or imported audio.
 - **Instrument Track** (Ctrl+Shift+T) for MIDI. It starts with Kadence's
-  synth; click the instrument button on the track header or the channel
-  strip to choose the sampler or a plugin instrument instead. The sampler
-  is silent until it has a sample: choose **Show Instrument Settings** from
-  the instrument button and click **Load Sample…** in its device panel.
+  synth; click the instrument button on its **Instrument** row or the
+  channel strip to choose the sampler or a plugin instrument instead. The sampler
+  is silent until it has a sample: open the **Instrument** row under the
+  track and choose **Load…** in its **Sample** list.
   It plays the file (WAV, FLAC, Ogg Vorbis, MP3 or AIFF) over every key,
   at its recorded pitch on middle C. The file is copied into the project
   like imported audio, and **Undo** brings back the sample before. Files
   up to ten minutes long can be loaded. In a project that has not been
   saved yet the file stays where it is until **Collect Audio Files** copies
-  it in. If it goes missing, the device panel says so, and **Find Missing
+  it in. The sampler keeps every sample you have given it in the list, up to 64,
+  so you can switch between them, or automate the switch; new ones go last.
+  The list also offers the project's other audio files. A note that is
+  already sounding keeps its sample. If a sample goes missing, a warning
+  shows on the row, and **Find Missing
   Audio Files…** finds it like a clip's file.
 - **Bus**, to group tracks or share an effect such as reverb.
 

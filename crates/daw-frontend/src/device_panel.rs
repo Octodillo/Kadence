@@ -292,7 +292,36 @@ impl BuiltinParams {
 
     /// One parameter of a built-in device.
     pub fn param(&self, device: &Device, param: ParamId) -> Option<ParamDesc> {
-        Self::spec(device, param).map(ParamDesc::from_spec)
+        Self::spec(device, param).map(|spec| Self::desc(device, spec))
+    }
+
+    /// `spec` as `device` has it: a sampler's Sample parameter chooses
+    /// among the samples its state lists, by file name.
+    fn desc(device: &Device, spec: &ParamSpec) -> ParamDesc {
+        let desc = ParamDesc::from_spec(spec);
+        if spec.id != daw_devices::devices::sampler::SAMPLE || !daw_session::is_sampler(device) {
+            return desc;
+        }
+        let names: Vec<String> = device
+            .state
+            .as_ref()
+            .and_then(|s| Sampler::saved_choices(&s.0).ok())
+            .unwrap_or_default()
+            .iter()
+            .map(|p| {
+                p.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        ParamDesc {
+            // A lane needs a range, and something to switch between.
+            max: names.len().saturating_sub(1).max(1) as f64,
+            automatable: names.len() > 1,
+            control: ParamControl::Choice(names),
+            ..desc
+        }
     }
 
     /// The name of a parameter, for headers.
@@ -307,13 +336,13 @@ impl ParamCatalog for BuiltinParams {
     }
 
     fn can_automate(&self, device: &Device, param: ParamId) -> bool {
-        Self::spec(device, param).is_none_or(|s| s.automatable)
+        self.param(device, param).is_none_or(|p| p.automatable)
     }
 
     fn automatable(&self, device: &Device) -> Vec<ParamId> {
         Self::specs(device)
             .iter()
-            .filter(|s| s.automatable)
+            .filter(|s| self.can_automate(device, s.id))
             .map(|s| s.id)
             .collect()
     }
@@ -337,7 +366,7 @@ impl ParamSource for BuiltinParams {
             return None;
         };
         let specs = daw_devices::param_specs(kind)?;
-        Some(specs.iter().map(ParamDesc::from_spec).collect())
+        Some(specs.iter().map(|s| Self::desc(device, s)).collect())
     }
 }
 
@@ -404,9 +433,13 @@ impl SamplerView {
         if !daw_session::is_sampler(device) {
             return None;
         }
-        let sample = daw_model::files::StateFiles::files(&daw_session::BuiltinStateFiles, device)
-            .into_iter()
-            .next();
+        let mut files =
+            daw_model::files::StateFiles::files(&daw_session::BuiltinStateFiles, device);
+        let chosen = device
+            .params
+            .get(&daw_devices::devices::sampler::SAMPLE)
+            .map_or(0, |v| *v as usize);
+        let sample = (!files.is_empty()).then(|| files.swap_remove(chosen.min(files.len() - 1)));
         Some(Self {
             sample,
             missing: false,
@@ -664,13 +697,36 @@ impl DevicePanel {
         if view.sampler.is_none() {
             return Ok(());
         }
-        let state = Sampler::state_with_sample(source);
+        let Some((device, old)) = doc.project().device_location(view.id).and_then(|(t, i)| {
+            let d = doc.project().track(t)?.devices.get(i)?;
+            Some((view.id, d.state.clone()))
+        }) else {
+            return Ok(());
+        };
+        // A state that can't be read is replaced.
+        let data = old.as_ref().map(|s| &s.0[..]);
+        let chosen = Sampler::state_choosing(data, source)
+            .or_else(|_| Sampler::state_choosing(None, source))
+            .ok()
+            .flatten();
+        // A full list leaves the sampler as it is.
+        let Some((state, at)) = chosen else {
+            return Ok(());
+        };
         let set = SetDevice {
-            id: view.id,
+            id: device,
             field: DeviceField::State(Some(state.into())),
         };
+        let pick = SetParam {
+            device,
+            param: daw_devices::devices::sampler::SAMPLE,
+            value: Some(at as f64),
+        };
         doc.seal();
-        let r = doc.execute(Batch::new("Load Sample", vec![Box::new(set)]));
+        let r = doc.execute(Batch::new(
+            "Load Sample",
+            vec![Box::new(set), Box::new(pick)],
+        ));
         doc.seal();
         r.map(|_| ()).map_err(Message::from)
     }
@@ -1264,12 +1320,12 @@ mod tests {
             .unwrap();
         assert_eq!(doc.history().undo_label().as_deref(), Some("Load Sample"));
         assert_eq!(sample(&doc, &panel), Some("audio/kick.wav".into()));
-        // The state the session restores: one zone over every key.
+        // The state the session restores lists it.
         let (track, index) = doc.project().device_location(id).unwrap();
         let device = &doc.project().track(track).unwrap().devices[index];
         assert_eq!(
-            device.state.as_ref().unwrap().0[..],
-            Sampler::state_with_sample("audio/kick.wav")[..]
+            Sampler::saved_choices(&device.state.as_ref().unwrap().0).unwrap(),
+            [PathBuf::from("audio/kick.wav")]
         );
 
         panel
@@ -1484,5 +1540,25 @@ mod tests {
         assert_eq!(of(1.5, Some(Steps(3))), 3);
         assert_eq!(of(1.5, None), 0, "continuous");
         assert_eq!(of(8.0, Some(Steps(8))), 0, "whole numbers get a spin box");
+    }
+
+    #[test]
+    fn a_samplers_sample_parameter_is_a_choice_of_its_samples() {
+        let mut d = builtin("daw.sampler");
+        let sample = |d: &Device| BuiltinParams.param(d, daw_devices::devices::sampler::SAMPLE);
+        let none = sample(&d).unwrap();
+        assert_eq!(none.choices(), Vec::<String>::new());
+        assert!(!none.automatable);
+
+        let first = Sampler::state_with_sample("audio/kick.wav");
+        let (both, _) = Sampler::state_choosing(Some(&first), "audio/snare drum.flac".as_ref())
+            .unwrap()
+            .unwrap();
+        d.state = Some(both.into());
+        let two = sample(&d).unwrap();
+        assert_eq!(two.choices(), ["kick", "snare drum"]);
+        assert_eq!((two.min, two.max, two.automatable), (0.0, 1.0, true));
+        let described = BuiltinParams.describe(&d).unwrap();
+        assert!(described.contains(&two), "the panel says the same");
     }
 }

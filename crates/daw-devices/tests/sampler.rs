@@ -644,3 +644,92 @@ fn snapped_gain_does_not_glide() {
         r.channels[0][0]
     );
 }
+
+fn paths(of: &[&str]) -> Vec<std::path::PathBuf> {
+    of.iter().map(std::path::PathBuf::from).collect()
+}
+
+#[test]
+fn choosing_samples_appends_them_and_keeps_their_places() {
+    let first = Sampler::state_with_sample("audio/a.wav");
+    let (second, at) = Sampler::state_choosing(Some(&first), "audio/b.wav".as_ref())
+        .unwrap()
+        .unwrap();
+    assert_eq!(at, 1, "the sample it had is first");
+    let (again, at) = Sampler::state_choosing(Some(&second), "audio/a.wav".as_ref())
+        .unwrap()
+        .unwrap();
+    assert_eq!(at, 0);
+    assert_eq!(
+        Sampler::saved_choices(&again).unwrap(),
+        paths(&["audio/a.wav", "audio/b.wav"])
+    );
+    assert_eq!(
+        Sampler::saved_samples(&again).unwrap(),
+        paths(&["audio/a.wav", "audio/b.wav"]),
+        "so collecting and relinking see them all"
+    );
+
+    let (empty, at) = Sampler::state_choosing(None, "audio/c.wav".as_ref())
+        .unwrap()
+        .unwrap();
+    assert_eq!(at, 0);
+    assert_eq!(
+        Sampler::saved_choices(&empty).unwrap(),
+        paths(&["audio/c.wav"])
+    );
+
+    let moved = Sampler::relinked_state(&second, |p| {
+        (p == std::path::Path::new("audio/b.wav")).then(|| "audio/z.wav".into())
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        Sampler::saved_choices(&moved).unwrap(),
+        paths(&["audio/a.wav", "audio/z.wav"])
+    );
+}
+
+#[test]
+fn the_sample_parameter_picks_what_new_notes_play() {
+    let s = Setup::default();
+    let first = Sampler::state_with_sample("a");
+    let (both, _) = Sampler::state_choosing(Some(&first), "b".as_ref())
+        .unwrap()
+        .unwrap();
+    let load = |state: &[u8]| {
+        let mut sampler = Sampler::new();
+        sampler
+            .load_state_with(state, |p| {
+                let level = if p.as_os_str() == "a" { 0.25 } else { 0.5 };
+                Some(Arc::new(SampleBuffer::mono(
+                    vec![level; 4800],
+                    s.sample_rate,
+                )))
+            })
+            .unwrap();
+        sampler
+    };
+    let play = |sampler: &mut Sampler| {
+        render(sampler, 1000, &[], &[(0, note_on(60, 1.0))], s).channels[0][500]
+    };
+    let quiet = play(&mut load(&both));
+    let mut sampler = load(&both);
+    sampler.set_param(SAMPLE, 1.0);
+    let loud = play(&mut sampler);
+    assert!((loud - 2.0 * quiet).abs() < 1e-4, "{quiet} {loud}");
+
+    // A sounding note keeps its sample; past the list, the last one plays.
+    let mut sampler = load(&both);
+    let out = render(
+        &mut sampler,
+        2000,
+        &[],
+        &[(0, note_on(60, 1.0)), (500, param(SAMPLE, 1.0))],
+        s,
+    );
+    assert!((out.channels[0][1000] - quiet).abs() < 1e-4);
+    let mut sampler = load(&both);
+    sampler.set_param(SAMPLE, 40.0);
+    assert!((play(&mut sampler) - loud).abs() < 1e-4);
+}

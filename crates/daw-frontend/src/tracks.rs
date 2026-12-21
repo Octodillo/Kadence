@@ -90,6 +90,16 @@ pub struct HeaderRow {
     /// The device an Instrument or effect heading stands for; `None` for
     /// other rows, and for an Instrument heading without one.
     pub device: Option<DeviceHead>,
+    /// Set on a sampler's Sample parameter, which also offers files.
+    pub sample: Option<SampleRow>,
+}
+
+/// The sampler behind its Sample row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SampleRow {
+    pub device: daw_model::DeviceId,
+    /// The sample it plays is not where the project says.
+    pub missing: bool,
 }
 
 /// What a device's heading shows and switches.
@@ -231,6 +241,7 @@ impl AppState {
                                 == Some(Realtime::Refused),
                         }
                     }),
+                    sample: None,
                 },
                 RowKind::Control(target) => {
                     // Under its device's heading (or the fold of the rest
@@ -292,7 +303,26 @@ impl AppState {
             },
             loading: false,
             device: None,
+            sample: self.sample_row(t, target),
         }
+    }
+
+    fn sample_row(&self, t: &daw_model::Track, target: AutomationTarget) -> Option<SampleRow> {
+        let AutomationTarget::DeviceParam { device, param } = target else {
+            return None;
+        };
+        let d = t.devices.iter().find(|d| d.id == device)?;
+        if param != daw_devices::devices::sampler::SAMPLE || !daw_session::is_sampler(d) {
+            return None;
+        }
+        let mut panel = crate::device_panel::DevicePanel::default();
+        panel.open(device);
+        let mut view = panel.view(self.doc.project())?.sampler?;
+        view.look_for_sample(self.doc.bundle());
+        Some(SampleRow {
+            device,
+            missing: view.missing,
+        })
     }
 
     /// Switches a device on, or off (bypassed), as an undo step.
@@ -735,5 +765,51 @@ mod tests {
         for (status, name) in names {
             assert_eq!(status_name(status.as_ref()), name);
         }
+    }
+
+    #[test]
+    fn a_samplers_sample_row_names_its_sampler() {
+        let mut s = state();
+        s.add_track(TrackKind::Instrument, "Drums".into());
+        let track = s.doc.project().tracks[0].id;
+        let device = daw_model::Device::new(
+            "Sampler",
+            daw_model::DeviceSource::Builtin {
+                kind: "daw.sampler".into(),
+            },
+        );
+        let id = device.id;
+        let old = s.doc.project().tracks[0].devices[0].id;
+        s.doc
+            .execute(daw_model::commands::RemoveDevice::new(old))
+            .unwrap();
+        s.doc
+            .execute(daw_model::commands::AddDevice {
+                track,
+                index: 0,
+                device,
+            })
+            .unwrap();
+        s.set_lanes_expanded(0, true);
+        let samples = |s: &AppState| -> Vec<SampleRow> {
+            s.header_rows(0)
+                .into_iter()
+                .filter_map(|r| r.sample)
+                .collect()
+        };
+        // The Instrument group starts closed.
+        let group = s
+            .header_rows(0)
+            .iter()
+            .position(|r| r.device.is_some())
+            .unwrap();
+        s.set_row_open(0, group as i32, true);
+        assert_eq!(
+            samples(&s),
+            [SampleRow {
+                device: id,
+                missing: false
+            }]
+        );
     }
 }
