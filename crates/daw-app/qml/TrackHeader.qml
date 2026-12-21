@@ -331,20 +331,24 @@ Column {
             }
 
             // How the notes show in the editor. The current instrument
-            // shows while it is that, so its button only says so.
+            // shows while it is that, so its plain click does nothing; the
+            // button stays enabled, or Ctrl+click could not bring the
+            // other instruments back.
             QQC2.ToolButton {
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.noteView >= 0
-                enabled: !row.current
                 icon.name: row.noteView === InstrumentList.Hidden ? "view-hidden" : "view-visible"
                 opacity: row.noteView === InstrumentList.Faded ? 0.45 : 1
                 display: QQC2.AbstractButton.IconOnly
                 text: row.noteView === InstrumentList.Shown
                     ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
                     : i18nc("@action:button show an instrument's notes again", "Show Notes")
-                onClicked: row.viewRequested(row.noteView === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown)
+                onClicked: {
+                    if (!row.current)
+                        row.viewRequested(row.noteView === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown);
+                }
                 QQC2.ToolTip.text: row.current
-                    ? i18nc("@info:tooltip", "The current instrument always shows")
+                    ? i18nc("@info:tooltip", "The current instrument always shows (Ctrl+click: fade the other instruments)")
                     : i18nc("@info:tooltip %1 is the button's action, Fade Notes or Show Notes", "%1 (Ctrl+click: fade the other instruments)", text)
                 QQC2.ToolTip.visible: viewHover.hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

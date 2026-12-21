@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-20 20:52-0700\n"
+"POT-Creation-Date: 2026-12-20 21:35-0700\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3616,7 +3616,8 @@ msgstr ""
 
 #: crates/daw-app/qml/TrackHeader.qml
 msgctxt "@info:tooltip"
-msgid "The current instrument always shows"
+msgid ""
+"The current instrument always shows (Ctrl+click: fade the other instruments)"
 msgstr ""
 
 #: crates/daw-app/qml/TrackHeader.qml
