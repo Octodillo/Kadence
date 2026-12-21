@@ -31,6 +31,10 @@ po/extract-messages.sh --check         # run without --check to update
 target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
 ```
 
+- Full runs are slow, so they are occasional. While working, run only the
+  tests for what changed (`cargo test -p <crate> --lib <name>`), plus a
+  build for QML or bridge changes. Run the whole list above when a larger
+  piece of work is finished, or sooner when a change reaches widely.
 - On SteamOS, build inside an Arch distrobox. A session may already be inside
   one (`/run/.containerenv` exists), where the `distrobox` command is absent.
 - Run `--smoke-test` with `QT_QPA_PLATFORM=offscreen` when no window is
@@ -54,6 +58,14 @@ target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
   parameter values in functions, no inline objects in an `actions: [...]` list.
 - Kadence must work on any Plasma setup: no device-specific paths or
   assumptions.
+
+## Changes to how we work
+
+When a procedure for working on the project changes (how to test, build,
+run or hand over), record it in this file.
+
+Keep open proposals and design decisions in `HANDOFF.md` as they are made,
+not only in conversation.
 
 ## Running it for someone
 
