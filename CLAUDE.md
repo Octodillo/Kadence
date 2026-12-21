@@ -36,6 +36,9 @@ target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
 - Run `--smoke-test` with `QT_QPA_PLATFORM=offscreen` when no window is
   wanted. `--screenshot-dir <dir>` added to it saves a picture of each page,
   which is how to check a layout change.
+- Without a system `lld`, linking `daw-app`'s test binaries can fail with an
+  undefined `cxx_qt_init_*` reference. Add
+  `RUSTFLAGS='-C link-arg=-fuse-ld=lld'` to use the one Rust ships.
 - JACK tests are `#[ignore]`d and need a server; see
   [docs/testing.md](docs/testing.md).
 
