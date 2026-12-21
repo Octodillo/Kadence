@@ -98,6 +98,12 @@ impl PianoRoll {
         self.audition
     }
 
+    /// The track that should sound [`audition`](Self::audition): the one
+    /// whose note was pressed, else the current instrument.
+    pub fn audition_track(&self, project: &Project) -> Option<TrackId> {
+        self.audition_from.or_else(|| self.track(project))
+    }
+
     fn audition_key(&self, key: u8) -> Preview {
         Preview {
             key,
@@ -266,6 +272,7 @@ impl PianoRoll {
                 }
                 self.clear_time_range();
                 self.audition = Some(self.audition_key(key));
+                self.audition_from = None;
                 self.gesture = Some(Gesture::Keys);
                 outcome_view()
             }
@@ -289,9 +296,11 @@ impl PianoRoll {
                 }
                 self.clear_time_range();
                 if let Some((id, _)) = hit
-                    && let Some((_, n)) = layer::find(&self.layers(project), id)
+                    && let Some((track, note)) = layer::find(&self.layers(project), id)
+                        .map(|(layer, n)| (layer.track, Self::audition_note(n)))
                 {
-                    self.audition = Some(Self::audition_note(n));
+                    self.audition = Some(note);
+                    self.audition_from = Some(track);
                 }
                 self.gesture = Some(Gesture::Pending {
                     press: p,
@@ -479,6 +488,7 @@ impl PianoRoll {
                 let key = self.grid_view().y_to_key(p.y - self.ruler_height);
                 if self.audition.is_none_or(|a| a.key != key) {
                     self.audition = Some(self.audition_key(key));
+                    self.audition_from = None;
                     return outcome_view();
                 }
                 Outcome::default()
@@ -810,6 +820,7 @@ impl PianoRoll {
         self.selection = BTreeSet::from([note.id]);
         self.clear_time_range();
         self.audition = Some(Self::audition_note(&note));
+        self.audition_from = None;
         self.gesture = Some(Gesture::Drawn { home, note, step });
         crate::outcome_document()
     }
