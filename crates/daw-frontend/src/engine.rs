@@ -269,6 +269,8 @@ macro_rules! host_midi {
         }
 
         fn refresh_midi(&mut self) -> bool {
+            // The same once-a-second look at what was plugged in or out.
+            self.host.follow_default_output();
             self.host.refresh_midi()
         }
     };

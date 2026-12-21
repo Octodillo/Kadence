@@ -177,6 +177,9 @@ pub struct AudioHost {
     session: Session,
     config: HostConfig,
     last_error: Option<String>,
+    /// Where we last put each audio output, as (ours, theirs); see
+    /// [`follow_default_output`](Self::follow_default_output).
+    outputs: Vec<(String, String)>,
     /// The MIDI sources the user picked, in order.
     midi_wanted: Vec<String>,
     midi: Vec<MidiLink>,
@@ -285,10 +288,12 @@ impl AudioHost {
                 &sources,
             );
         }))?;
+        let mut outputs = Vec::new();
         if config.auto_connect {
             // Audio only: MIDI sources get ports of their own, not all the
             // main input.
             daw_backend::connect_physical(backend.as_mut(), false);
+            outputs = daw_backend::default_outputs(backend.as_ref());
         }
         Ok(Self {
             server,
@@ -297,6 +302,7 @@ impl AudioHost {
             session,
             config: config.clone(),
             last_error: None,
+            outputs,
             midi_wanted: Vec::new(),
             midi: Vec::new(),
             midi_physical: HashMap::new(),
@@ -326,6 +332,54 @@ impl AudioHost {
     /// blocks; the restart tells whether the server really takes a client.
     pub fn server_appeared(&self) -> bool {
         self.kind == HostKind::Silent && self.config.use_server && self.server.listening()
+    }
+
+    /// Moves our audio outputs when the default device changes, as when
+    /// headphones are plugged in, or when the device they play on goes away.
+    /// An output the user has taken off the port we put it on stays where
+    /// they left it. Does nothing without
+    /// [`auto_connect`](HostConfig::auto_connect). Call now and then (a
+    /// second is fine).
+    pub fn follow_default_output(&mut self) {
+        if !self.config.auto_connect {
+            return;
+        }
+        let playback = PortFilter {
+            kind: Some(PortKind::Audio),
+            direction: Some(PortDirection::Input),
+            physical_only: true,
+        };
+        let present = self.backend.list_ports(&playback).unwrap_or_default();
+        for (ours, to) in daw_backend::default_outputs(self.backend.as_ref()) {
+            let i = self.outputs.iter().position(|(o, _)| *o == ours);
+            let old = i.map(|i| self.outputs[i].1.clone());
+            if old.as_ref() == Some(&to) {
+                continue;
+            }
+            let old = old.filter(|old| present.iter().any(|p| p.name == *old));
+            if let Some(old) = &old
+                && !self.backend.is_connected(&ours, old)
+            {
+                continue;
+            }
+            // Connected before it is disconnected, so a refusal leaves the
+            // sound where it was, to be tried again next time.
+            if !self.backend.is_connected(&ours, &to)
+                && let Err(e) = self.backend.connect(&ours, &to)
+            {
+                log::debug!("moving {ours} to {to}: {e}");
+                continue;
+            }
+            if let Some(old) = &old
+                && let Err(e) = self.backend.disconnect(&ours, old)
+            {
+                log::debug!("moving {ours} off {old}: {e}");
+            }
+            match i {
+                Some(i) => self.outputs[i].1 = to,
+                None => self.outputs.push((ours, to)),
+            }
+        }
     }
 
     /// Gives each source in `sources` (full port names, see
