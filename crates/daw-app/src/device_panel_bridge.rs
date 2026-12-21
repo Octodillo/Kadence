@@ -15,7 +15,7 @@ use daw_session::PluginStatus;
 
 use crate::model_roles;
 use crate::qt_lists::{ModelRole, string_list};
-use daw_frontend::device_panel::{AppDevicePanel, DeviceView, ParamControl, ParamView};
+use daw_frontend::device_panel::{AppDevicePanel, DeviceView, ParamView};
 use daw_frontend::message::Context;
 
 #[cxx_qt::bridge]
@@ -487,10 +487,7 @@ impl qobject::DevicePanel {
             Role::Minimum => QVariant::from(&d.min),
             Role::Maximum => QVariant::from(&d.max),
             Role::Control => QVariant::from(&QString::from(d.control_name())),
-            Role::StepCount => QVariant::from(&match d.control {
-                ParamControl::Steps(s) => i32::try_from(s.0).unwrap_or(i32::MAX),
-                _ => 0,
-            }),
+            Role::StepCount => QVariant::from(&i32::try_from(d.step_count()).unwrap_or(i32::MAX)),
             Role::Unit => QVariant::from(&QString::from(d.unit_name())),
             Role::Choices => QVariant::from(&string_list(d.choices())),
             Role::IsDefault => QVariant::from(&p.is_default()),

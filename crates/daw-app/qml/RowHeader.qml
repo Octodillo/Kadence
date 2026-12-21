@@ -179,6 +179,13 @@ Rectangle {
         && editable && Math.abs(value - paramDefault) > 1e-6
     // A toggle parameter is a switch.
     readonly property bool isToggle: isControl && paramControl === "toggle"
+    // A whole-number parameter is a spin box, and a stepped one's slider
+    // stops at each of its values.
+    readonly property bool isInteger: isControl && paramControl === "integer"
+    readonly property bool hasSlider: isControl && !isChoice && !isToggle && !isInteger
+    readonly property int stepCount: info ? info.stepCount : 0
+    readonly property real minimum: info ? info.minimum : 0
+    readonly property real maximum: info ? info.maximum : 1
     // A heading whose plugin is still loading.
     readonly property bool loading: info ? info.loading === true : false
     readonly property bool isChoice: isControl && paramControl === "choice" && paramChoices.length > 0
@@ -431,7 +438,9 @@ Rectangle {
         // slider elsewhere. It follows its lane while the lane plays.
         QQC2.Slider {
             id: slider
-            visible: rowHeader.isControl && !rowHeader.isChoice && !rowHeader.isToggle
+            visible: rowHeader.hasSlider
+            stepSize: rowHeader.stepCount > 0 ? 1 / rowHeader.stepCount : 0
+            snapMode: rowHeader.stepCount > 0 ? QQC2.Slider.SnapAlways : QQC2.Slider.NoSnap
             Layout.preferredWidth: Kirigami.Units.gridUnit * 4.5
             Layout.alignment: Qt.AlignVCenter
             from: 0
@@ -470,7 +479,7 @@ Rectangle {
         // The value in words and its unit, as the device panel words it,
         // beside the slider.
         QQC2.Label {
-            visible: rowHeader.isControl && !rowHeader.isChoice && !rowHeader.isToggle
+            visible: rowHeader.hasSlider
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 3
             horizontalAlignment: Text.AlignRight
@@ -478,6 +487,30 @@ Rectangle {
             elide: Text.ElideRight
             font: Kirigami.Theme.smallFont
             opacity: rowHeader.mode === Automation.LaneOff ? 0.6 : 1
+        }
+
+        // A whole-number parameter, each change one undo step.
+        QQC2.SpinBox {
+            visible: rowHeader.isInteger
+            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
+            font: Kirigami.Theme.smallFont
+            from: Math.round(rowHeader.minimum)
+            to: Math.round(rowHeader.maximum)
+            value: Math.round(rowHeader.value)
+            editable: true
+            onValueModified: {
+                const span = rowHeader.maximum - rowHeader.minimum;
+                Automation.beginRowControl(rowHeader.track, rowHeader.index);
+                Automation.setRowPosition(rowHeader.track, rowHeader.index,
+                                          span > 0 ? (value - rowHeader.minimum) / span : 0);
+                Automation.endRowControl(rowHeader.track, rowHeader.index);
+                rowHeader.readValue();
+                // Keep following the control, as it may refuse the change.
+                value = Qt.binding(() => Math.round(rowHeader.value));
+            }
+            Accessible.name: rowHeader.name
         }
 
         // A toggle parameter: a switch, on or off, as one undo step.

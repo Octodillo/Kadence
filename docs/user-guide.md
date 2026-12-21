@@ -460,6 +460,7 @@ page does:
   hover it to see why; click it to **Reload Plugin** after a crash.
 - An effect's heading also removes it. Pick another instrument with the
   instrument button on the **Instrument** heading.
+- A parameter that takes whole numbers has a box to type or step them.
 - Right-click a send's row to remove it or to take it **Pre-Fader**.
 - Right-click the track header and choose **Output** to send the track to
   the master or to a bus.

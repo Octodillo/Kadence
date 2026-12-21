@@ -237,6 +237,15 @@ impl ParamDesc {
         }
     }
 
+    /// How many steps a "steps" slider stops at past its first; 0 for
+    /// other controls.
+    pub fn step_count(&self) -> u32 {
+        match self.control {
+            ParamControl::Steps(s) => s.0,
+            _ => 0,
+        }
+    }
+
     /// How QML names the kind of control: "continuous", "integer",
     /// "toggle", "choice" or "steps".
     pub fn control_name(&self) -> &'static str {
@@ -1456,5 +1465,24 @@ mod tests {
         let revision = doc.revision();
         panel.set_value(&mut doc, 8, 0.5).unwrap();
         assert_eq!(doc.revision(), revision);
+    }
+
+    #[test]
+    fn only_stepped_sliders_have_a_step_count() {
+        let of = |max: f64, steps| {
+            ParamDesc::from_info(&daw_core::plugin::ParamInfo {
+                id: 1,
+                name: "P".into(),
+                min: 0.0,
+                max,
+                default: 0.0,
+                steps,
+                automatable: true,
+            })
+            .step_count()
+        };
+        assert_eq!(of(1.5, Some(Steps(3))), 3);
+        assert_eq!(of(1.5, None), 0, "continuous");
+        assert_eq!(of(8.0, Some(Steps(8))), 0, "whole numbers get a spin box");
     }
 }

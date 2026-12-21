@@ -321,6 +321,13 @@ fn row_map(lane: &HeaderRow) -> QVariant {
     put("default", QVariant::from(&param.map_or(0.0, |p| p.default)));
     let choices = param.map_or(&[][..], |p| p.choices());
     put("choices", QVariant::from(&string_list(choices)));
+    let steps = param.map_or(0, |p| p.step_count());
+    put(
+        "stepCount",
+        QVariant::from(&i32::try_from(steps).unwrap_or(i32::MAX)),
+    );
+    put("minimum", QVariant::from(&param.map_or(0.0, |p| p.min)));
+    put("maximum", QVariant::from(&param.map_or(1.0, |p| p.max)));
     QVariant::from(&map)
 }
 
