@@ -286,6 +286,16 @@ impl BuiltinParams {
         }
     }
 
+    /// The specs in the order they show: a sampler's sample before the
+    /// settings of how it plays. (The specs' own order is the saved one.)
+    fn shown(device: &Device) -> Vec<&'static ParamSpec> {
+        let mut specs: Vec<_> = Self::specs(device).iter().collect();
+        if daw_session::is_sampler(device) {
+            specs.sort_by_key(|s| s.id != daw_devices::devices::sampler::SAMPLE);
+        }
+        specs
+    }
+
     fn spec(device: &Device, param: ParamId) -> Option<&'static ParamSpec> {
         Self::specs(device).iter().find(|s| s.id == param)
     }
@@ -332,7 +342,7 @@ impl BuiltinParams {
 
 impl ParamCatalog for BuiltinParams {
     fn listed(&self, device: &Device) -> Vec<ParamId> {
-        Self::specs(device).iter().map(|s| s.id).collect()
+        Self::shown(device).iter().map(|s| s.id).collect()
     }
 
     fn can_automate(&self, device: &Device, param: ParamId) -> bool {
@@ -365,8 +375,9 @@ impl ParamSource for BuiltinParams {
         let DeviceSource::Builtin { kind } = &device.source else {
             return None;
         };
-        let specs = daw_devices::param_specs(kind)?;
-        Some(specs.iter().map(|s| Self::desc(device, s)).collect())
+        daw_devices::param_specs(kind)?;
+        let specs = Self::shown(device).into_iter();
+        Some(specs.map(|s| Self::desc(device, s)).collect())
     }
 }
 
@@ -1560,5 +1571,13 @@ mod tests {
         assert_eq!((two.min, two.max, two.automatable), (0.0, 1.0, true));
         let described = BuiltinParams.describe(&d).unwrap();
         assert!(described.contains(&two), "the panel says the same");
+    }
+
+    #[test]
+    fn a_samplers_sample_comes_first() {
+        let d = builtin("daw.sampler");
+        let sample = daw_devices::devices::sampler::SAMPLE;
+        assert_eq!(BuiltinParams.listed(&d)[0], sample);
+        assert_eq!(BuiltinParams.describe(&d).unwrap()[0].id, sample);
     }
 }
