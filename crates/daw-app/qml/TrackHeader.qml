@@ -262,7 +262,8 @@ Column {
                     // The row the dragged track's middle is over.
                     readonly property int to: {
                         const mid = row.y + header.height / 2 + activeTranslation.y;
-                        return row.arrange.rowAtContent(mid);
+                        // Beside the note editor there is no timeline, and no dragging.
+                        return row.arrange ? row.arrange.rowAtContent(mid) : -1;
                     }
                     onActiveChanged: {
                         const list = row.ListView.view;
