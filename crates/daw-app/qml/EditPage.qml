@@ -233,12 +233,12 @@ Kirigami.Page {
             onTriggered: roll.zoom(1 / 1.5)
         },
         Kirigami.Action {
-            text: i18nc("@action:button show the list of instrument tracks beside the notes", "Instruments")
+            text: i18nc("@action:button show the list of tracks beside the notes", "Tracks")
             icon.name: "view-list-details"
             checkable: true
             checked: page.instrumentsShown
             enabled: page.visible
-            tooltip: i18nc("@info:tooltip", "Show the list of instruments beside the notes")
+            tooltip: i18nc("@info:tooltip", "Show the list of tracks beside the notes")
             onToggled: {
                 AppSettings.chooseEditInstrumentsShown(checked);
                 // Toggling replaced the binding; follow the setting again.

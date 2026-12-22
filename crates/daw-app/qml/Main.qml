@@ -575,15 +575,15 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    // Goes to the rows of device `id`: on the Edit page for an instrument
-    // or the master, else on the Arrange page, which lists every track.
+    // Goes to the rows of device `id`: on the Edit page, but for a bus,
+    // which only the Arrange page lists.
     function revealDevice(id: string): void {
         const track = Tracks.revealDevice(id);
         const master = track === Tracks.masterTrack;
         if (track < 0 && !master) {
             return;
         }
-        if (master || Tracks.get(track).kind === Tracks.InstrumentTrack) {
+        if (master || Tracks.get(track).kind !== Tracks.BusTrack) {
             AppSettings.chooseEditInstrumentsShown(true);
             AppSettings.chooseEditInstrumentsCollapsed(false);
             showPage(editPage, editAction);

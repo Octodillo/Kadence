@@ -85,7 +85,7 @@ QQC2.Pane {
                 Layout.fillWidth: true
                 Layout.margins: Kirigami.Units.smallSpacing
                 Layout.leftMargin: Kirigami.Units.largeSpacing
-                text: i18nc("@title:group the list of instrument tracks", "Instruments")
+                text: i18nc("@title:group the list of tracks beside the notes", "Tracks")
                 color: Kirigami.Theme.disabledTextColor
                 elide: Text.ElideRight
             }
@@ -94,8 +94,8 @@ QQC2.Pane {
                 Layout.fillWidth: list.collapsed
                 icon.name: list.collapsed ? "sidebar-expand-left" : "sidebar-collapse-left"
                 display: QQC2.AbstractButton.IconOnly
-                text: list.collapsed ? i18nc("@action:button", "Expand Instruments")
-                                     : i18nc("@action:button", "Collapse Instruments")
+                text: list.collapsed ? i18nc("@action:button", "Expand Tracks")
+                                     : i18nc("@action:button", "Collapse Tracks")
                 onClicked: list.collapseRequested(!list.collapsed)
                 QQC2.ToolTip.text: text
                 QQC2.ToolTip.visible: hovered
@@ -123,7 +123,7 @@ QQC2.Pane {
             // many times a closed one, and the scroll bar would jump.
             cacheBuffer: 100000
             Accessible.role: Accessible.List
-            Accessible.name: i18nc("@info:accessible", "Instruments")
+            Accessible.name: i18nc("@info:accessible", "Tracks")
             // The rows end short of the scroll bar, which would lie over
             // their buttons. Whether there is one is the list's to say: the
             // style may keep a bar out of sight while nothing moves.
@@ -160,14 +160,16 @@ QQC2.Pane {
 
                 readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : InstrumentList.Shown
 
-                // Tracks without notes have no row here.
-                visible: kind === Tracks.InstrumentTrack
+                // Buses have no row here. An audio track has no notes, so
+                // none of the switches for how they show.
+                readonly property bool hasNotes: kind === Tracks.InstrumentTrack
+                visible: kind !== Tracks.BusTrack
                 width: ListView.view.width - list.barRoom
                 height: visible ? implicitHeight : 0
                 current: index === list.roll.trackIndex
-                noteView: visible ? showing : -1
-                noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
-                focused: visible && list.revision >= 0 && list.roll.isFocused(index)
+                noteView: hasNotes ? showing : -1
+                noteSetting: hasNotes && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
+                focused: hasNotes && list.revision >= 0 && list.roll.isFocused(index)
                 onViewRequested: (view) => list.setView(index, view)
                 onFocusRequested: list.toggleFocus(index)
                 onCycleRequested: list.cycleView(index)
@@ -178,7 +180,7 @@ QQC2.Pane {
                     list.revision++;
                     list.used();
                 }
-                Accessible.name: current
+                Accessible.name: !hasNotes ? name : current
                     ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewName(showing))
                     : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewName(showing))
             }

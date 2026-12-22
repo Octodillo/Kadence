@@ -531,9 +531,9 @@ Item {
         },
         () => {
             // Click the compressor added above: its track's rows open on
-            // the Arrange page, down to its parameters.
+            // the Edit page, down to its parameters.
             window.revealDevice(Mixer.insertDevice(0, 0));
-            check(window.pageActions[0].checked, "an audio track's effect is on Arrange");
+            check(window.pageActions[2].checked, "an audio track's effect is on Edit");
             check(Tracks.get(0).expanded, "with its rows out");
         },
         () => {

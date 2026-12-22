@@ -19,7 +19,7 @@ ListView {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     Accessible.role: Accessible.List
-    Accessible.name: i18nc("@info:accessible", "Instruments")
+    Accessible.name: i18nc("@info:accessible", "Tracks")
 
     delegate: Item {
         id: entry
@@ -32,15 +32,17 @@ ListView {
         required property bool soloed
         required property bool armed
         required property bool canRecord
+        required property bool selected
 
         readonly property PianoRoll roll: strip.instruments.roll
         readonly property int revision: strip.instruments.revision
-        readonly property bool current: index === roll.trackIndex
+        readonly property bool hasNotes: kind === Tracks.InstrumentTrack
+        readonly property bool current: hasNotes ? index === roll.trackIndex : selected
         readonly property int setting: revision >= 0 ? roll.noteSetting(index) : InstrumentList.Shown
         readonly property bool focused: revision >= 0 && roll.isFocused(index)
 
-        // Tracks without notes have no place here.
-        visible: kind === Tracks.InstrumentTrack
+        // Buses have no place here.
+        visible: kind !== Tracks.BusTrack
         width: ListView.view.width
         height: visible ? buttons.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
 
@@ -61,7 +63,7 @@ ListView {
             anchors.centerIn: parent
 
             QQC2.ToolButton {
-                icon.name: "audio-midi"
+                icon.name: entry.hasNotes ? "audio-midi" : "audio-x-generic"
                 display: QQC2.AbstractButton.IconOnly
                 text: entry.name
                 onClicked: {
@@ -76,6 +78,7 @@ ListView {
             }
             // As on the full row: shown, faded, in focus.
             QQC2.ToolButton {
+                visible: entry.hasNotes
                 icon.name: entry.focused ? "zoom-select"
                     : entry.setting === InstrumentList.Hidden ? "view-visible-off"
                     : entry.setting === InstrumentList.Faded ? "view-hidden" : "view-visible"

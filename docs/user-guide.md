@@ -320,10 +320,10 @@ The **Edit** page shows the notes of every instrument along the whole
 song, one over the other, each in its track's colour. Edit and Arrange stay
 at the same place in the song, each with its own zoom.
 
-The **Instruments** list at the left has a header for each instrument track,
-the same one as on the Arrange page: instrument, MIDI input, record arm,
+The **Tracks** list at the left has a header for each instrument and audio
+track, the same one as on the Arrange page: instrument, MIDI input, record arm,
 mute and the button that shows the track's controls (volume, pan,
-effects and sends). **Instruments** in the
+effects and sends). **Tracks** in the
 toolbar puts the list away and brings it back, for more room on a small
 screen:
 
@@ -391,7 +391,7 @@ notes of several are selected:
 - Drag with the middle mouse button to scroll in any direction. With Ctrl,
   the drag zooms about where it began: right zooms time in, up zooms the
   keys in.
-- The arrow at the top of the instrument list collapses it to a slim strip
+- The arrow at the top of the track list collapses it to a slim strip
   with each instrument's eye, record, mute and solo buttons; its icon makes the
   instrument the current one.
 - On a touch screen, a finger on the empty grid scrolls and two fingers
@@ -412,8 +412,8 @@ the master, with level meters.
   (double-click to centre).
 - **Add Effect** adds a built-in effect (EQ, compressor, delay, reverb,
   utility) or a plugin. Click an effect to go to its row, where you set
-  its parameters, bypass it or move it: on the Edit page for instruments and
-  the Master, on the Arrange page for audio tracks and buses. A plugin's
+  its parameters, bypass it or move it: on the Edit page for tracks and the
+  Master, on the Arrange page for buses. A plugin's
   window button opens its own window (an X11 window, through XWayland on a
   Wayland session), and **Reload Plugin** starts it again if it crashed.
 - **Add Send** sends the track to a bus. **Pre** sends before the fader

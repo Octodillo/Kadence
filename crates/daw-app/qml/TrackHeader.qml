@@ -320,6 +320,11 @@ Column {
                 Keys.onEscapePressed: visible = false
             }
 
+            Item {
+                visible: row.arrange === null && row.noteView < 0
+                implicitWidth: eyeButton.implicitWidth
+            }
+
             // How the notes show in the editor, and each click the next
             // of: shown, faded, in focus (which fades the instruments that
             // are not). The icon is this instrument's own state, so
@@ -327,6 +332,7 @@ Column {
             // a target, or a crossed eye when hidden from the menu. The
             // current instrument is drawn in full while it is that.
             QQC2.ToolButton {
+                id: eyeButton
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.noteView >= 0
                 icon.name: row.focused ? "zoom-select"
