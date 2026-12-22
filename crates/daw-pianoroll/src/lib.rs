@@ -316,12 +316,21 @@ impl PianoRoll {
     }
 
     /// Draws the notes of `track` as `view`. Notes that can no longer be
-    /// picked leave the selection. The current instrument stays shown.
+    /// picked leave the selection. The current instrument is drawn in full
+    /// all the same, until another takes over.
     pub fn set_note_view(&mut self, project: &Project, track: TrackId, view: NoteView) -> Outcome {
-        if self.settings.set_view(track, view) {
-            self.clear_time_range();
-            self.sync(project, None);
-        }
+        self.settings.set_view(track, view);
+        self.clear_time_range();
+        self.sync(project, None);
+        outcome_view()
+    }
+
+    /// A click on the eye of the instrument `track` (see
+    /// `ViewSettings::cycle_view`).
+    pub fn cycle_note_view(&mut self, project: &Project, track: TrackId) -> Outcome {
+        self.settings.cycle_view(track);
+        self.clear_time_range();
+        self.sync(project, None);
         outcome_view()
     }
 

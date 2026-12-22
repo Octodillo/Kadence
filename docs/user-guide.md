@@ -202,11 +202,10 @@ A soloed track plays even while it is muted, and is muted again when its
 solo ends. That goes for the track's own mute only: through a muted bus it
 stays silent.
 
-A track header has one **mute** button. Ctrl+click it to **solo** the
-track instead: while any track is soloed, the tracks that are not are
-silent, and none of their own mute buttons change. A soloed track shows
-headphones in place of the speaker; Ctrl+click again ends the solo. The Mix
-page has a Solo button too.
+A track header has a **mute** button and a **solo** button. While any
+track is soloed, the tracks that are not are silent, and none of their own
+mute buttons change. Solo overrides mute: a muted track plays while it is
+soloed, and is muted again when the solo ends.
 
 ## Recording
 
@@ -351,16 +350,18 @@ screen:
   to go straight to that bar, does the same.
 - The eye button **fades** an instrument's notes: they stay in sight,
   faint and behind the others, but clicks, selections and commands pass
-  them by. Click it again to show them. Right-click a faded note and choose
+  them by. Each click on the eye goes on to
+  the next of shown, faded and **in focus** (below). Right-click a faded note and choose
   **Show Notes of …** to bring its instrument back.
 - Right-click a row (or hold a finger on it) for **Hide Notes**, which
-  takes the notes out of the picture, and **Focus**; Ctrl+click on a row's
-  eye button does the same. While any instruments are in focus, the others
+  takes the notes out of the picture, and **Focus**. While any instruments are in focus, the others
   show faded, without changing how they are set, and they come back as
-  they were when the focus ends. A focused instrument's eye button is
-  highlighted; the current instrument shows either way.
-- The current instrument shows for as long as it is the current one,
-  then goes back to faded or hidden if you had set it so. Fading and
+  they were when the focus ends. The eye button shows the instrument's own
+  state (open: shown, closed: faded, crossed: hidden) and a target while it
+  is in focus; another instrument's focus never changes it.
+- The current instrument is drawn in full for as long as it is the current
+  one. Its eye button still works: the icon changes at once, and the notes
+  fade when you move to another instrument. Fading and
   hiding change what you see and edit, never what plays: that is what mute
   is for.
 - With the pointer on a note, the line under the list names its instrument.

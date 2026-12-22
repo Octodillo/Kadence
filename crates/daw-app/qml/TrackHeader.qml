@@ -65,6 +65,7 @@ Column {
     property bool current: false
     signal viewRequested(int view)
     signal focusRequested()
+    signal cycleRequested()
     signal picked()
     // The page's actions on the selected track, for the header's menu:
     // rename, move up, move down, delete.
@@ -318,12 +319,12 @@ Column {
                 Keys.onEscapePressed: visible = false
             }
 
-            // How the notes show in the editor. The current instrument
-            // shows while it is that, so its plain click does nothing.
-            // Ctrl+click puts the instrument in focus, which fades the
-            // instruments that are not, without changing how they are set;
-            // the button is highlighted while it is. It stays enabled, or
-            // Ctrl+click could not end the focus on the current instrument.
+            // How the notes show in the editor, and each click the next
+            // of: shown, faded, in focus (which fades the instruments that
+            // are not). The icon is this instrument's own state, so
+            // another's focus never changes it: an open eye, a closed one,
+            // a target, or a crossed eye when hidden from the menu. The
+            // current instrument is drawn in full while it is that.
             QQC2.ToolButton {
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.noteView >= 0
@@ -332,27 +333,16 @@ Column {
                 icon.name: row.noteView === InstrumentList.Hidden ? "view-hidden" : "view-visible"
                 opacity: row.noteView === InstrumentList.Faded ? 0.45 : 1
                 display: QQC2.AbstractButton.IconOnly
-                text: row.noteSetting === InstrumentList.Shown
+                text: row.focused ? i18nc("@action:button", "End Focus")
+                    : row.noteSetting === InstrumentList.Shown
                     ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
+                    : row.noteSetting === InstrumentList.Faded
+                    ? i18nc("@action:button fade the notes of every other instrument", "Focus")
                     : i18nc("@action:button show an instrument's notes again", "Show Notes")
-                onToggled: {
-                    // Checking is the focus' business, not the click's.
-                    checked = Qt.binding(() => row.focused);
-                    if (!row.current)
-                        row.viewRequested(row.noteSetting === InstrumentList.Shown ? InstrumentList.Faded : InstrumentList.Shown);
-                }
-                QQC2.ToolTip.text: row.focused
-                    ? i18nc("@info:tooltip", "In focus: the other instruments are faded (Ctrl+click: end the focus)")
-                    : row.current
-                    ? i18nc("@info:tooltip", "The current instrument always shows (Ctrl+click: focus on it)")
-                    : i18nc("@info:tooltip %1 is the button's action, Fade Notes or Show Notes", "%1 (Ctrl+click: focus on this instrument)", text)
+                onClicked: row.cycleRequested()
+                QQC2.ToolTip.text: text
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-
-                // Instead of the button's own click.
-                CtrlClickArea {
-                    onClicked: row.focusRequested()
-                }
             }
 
             // Record, with the arrow beside it that opens what it records:
@@ -451,9 +441,13 @@ Column {
 
             MuteButton {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.rightMargin: Kirigami.Units.smallSpacing
                 track: header.index
                 muted: row.muted
+            }
+            SoloButton {
+                Layout.alignment: Qt.AlignVCenter
+                Layout.rightMargin: Kirigami.Units.smallSpacing
+                track: header.index
                 soloed: row.soloed
             }
         }
@@ -523,7 +517,6 @@ Column {
                         text: modelData.text
                         checkable: true
                         checked: row.noteSetting === modelData.view
-                        enabled: modelData.view === InstrumentList.Shown || !row.current
                         onTriggered: row.viewRequested(modelData.view)
                     }
                 }
