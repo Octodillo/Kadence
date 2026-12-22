@@ -51,7 +51,7 @@ QtObject {
         }
         switch (unit) {
         case "dB":
-            return value <= DevicePanel.silentDb ? i18nc("@label silence in decibels", "−∞ dB")
+            return value <= Tracks.silentDb ? i18nc("@label silence in decibels", "−∞ dB")
                                           : i18nc("@label decibels", "%1 dB", number(value, 1));
         case "Hz":
             return value >= 1000 ? i18nc("@label kilohertz", "%1 kHz", number(value / 1000, 2))

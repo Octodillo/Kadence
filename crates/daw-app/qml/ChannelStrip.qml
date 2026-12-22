@@ -88,7 +88,6 @@ StripFrame {
                 currentChoice: strip.instrumentChoice
                 onChosen: (choice, revision) => Mixer.setInstrument(strip.index, choice, revision)
                 onBrowseRequested: applicationWindow().browseInstrumentPlugins(strip.stripId)
-                onSettingsRequested: DevicePanel.open(Mixer.instrumentDevice(strip.index))
             }
 
             // Inserts
@@ -105,12 +104,12 @@ StripFrame {
                     readonly property string label: DeviceNames.name(modelData)
                     Layout.fillWidth: true
                     spacing: 0
-                    // Opens the device panel; dimmed while bypassed.
+                    // Goes to the effect's row; dimmed while bypassed.
                     QQC2.ItemDelegate {
                         Layout.fillWidth: true
                         text: insertRow.label
                         opacity: strip.insertsEnabled[insertRow.index] === false ? 0.5 : 1
-                        onClicked: DevicePanel.open(Mixer.insertDevice(strip.index, insertRow.index))
+                        onClicked: applicationWindow().revealDevice(Mixer.insertDevice(strip.index, insertRow.index))
                         QQC2.ToolTip.text: i18nc("@info:tooltip", "Show the settings of %1", insertRow.label)
                         QQC2.ToolTip.visible: hovered
                         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

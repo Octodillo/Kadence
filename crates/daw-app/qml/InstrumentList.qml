@@ -37,6 +37,10 @@ QQC2.Pane {
     property bool collapsed: false
     signal collapseRequested(bool on)
 
+    function openMaster(): void {
+        masterRows.open = true;
+    }
+
     // A row was used: the editor wants the keyboard back.
     signal used()
 
@@ -185,6 +189,7 @@ QQC2.Pane {
             Layout.fillWidth: true
         }
         MasterRows {
+            id: masterRows
             visible: !list.collapsed
             Layout.fillWidth: true
             maximumRowsHeight: list.height / 2

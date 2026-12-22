@@ -4,7 +4,7 @@
 //! The windows are the plugins' own top-level windows (see
 //! [`AppState::open_plugin_editor`](daw_frontend::state::AppState::open_plugin_editor)),
 //! titled after the device and its track. Devices are named by their id, as
-//! `DevicePanel.deviceId` gives it.
+//! a device heading row gives it.
 
 use std::pin::Pin;
 

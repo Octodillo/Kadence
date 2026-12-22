@@ -74,6 +74,7 @@ pub mod qobject {
         #[qproperty(i32, count)]
         #[qproperty(QList_QVariant, master_rows)]
         #[qproperty(i32, master_track)]
+        #[qproperty(f64, silent_db)]
         type Tracks = super::TracksRust;
 
         /// Re-reads the tracks if anything about them changed elsewhere.
@@ -136,13 +137,17 @@ pub mod qobject {
         /// at its `revision`.
         #[qinvokable]
         fn set_instrument(self: Pin<&mut Tracks>, row: i32, choice: i32, revision: i32);
-        /// The id of the track's instrument device, for `DevicePanel.open`;
+        /// The id of the track's instrument device, for `revealDevice`;
         /// empty when it has none.
         #[qinvokable]
         fn instrument_device(self: &Tracks, row: i32) -> QString;
         /// Switches a device on, or off (bypassed), by its id.
         #[qinvokable]
         fn set_device_enabled(self: Pin<&mut Tracks>, id: &QString, on: bool);
+        /// Opens the rows down to the device's parameters; returns its
+        /// track's index (`master_track` for the master), or -1.
+        #[qinvokable]
+        fn reveal_device(self: Pin<&mut Tracks>, id: &QString) -> i32;
         /// Moves an effect to place `to` among its track's effects.
         #[qinvokable]
         fn move_effect(self: Pin<&mut Tracks>, id: &QString, to: i32);
@@ -276,6 +281,8 @@ pub struct TracksRust {
     master: Vec<HeaderRow>,
     master_rows: QList<QVariant>,
     master_track: i32,
+    /// The level a device's gain reads as silence at or below.
+    silent_db: f64,
 }
 
 impl Default for TracksRust {
@@ -287,6 +294,7 @@ impl Default for TracksRust {
             master: Vec::new(),
             master_rows: QList::default(),
             master_track: MASTER_ROW,
+            silent_db: daw_devices::dsp::DEVICE_FLOOR_DB,
         }
     }
 }
@@ -544,6 +552,13 @@ impl qobject::Tracks {
                 s.set_device_enabled(id, on);
             }
         });
+    }
+
+    fn reveal_device(self: Pin<&mut Self>, id: &QString) -> i32 {
+        let id = id.to_string();
+        let mut track = None;
+        self.edit_all(|s| track = s.device_by_id(&id).and_then(|id| s.reveal_device(id)));
+        track.unwrap_or(-1)
     }
 
     fn move_effect(self: Pin<&mut Self>, id: &QString, to: i32) {

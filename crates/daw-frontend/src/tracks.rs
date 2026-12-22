@@ -359,6 +359,41 @@ impl AppState {
         self.sync();
     }
 
+    /// Opens the rows of the track holding device `id` down to its
+    /// parameters, and selects the track. Returns the track's index
+    /// ([`MASTER_ROW`] for the master), `None` for no such device.
+    pub fn reveal_device(&mut self, id: daw_model::DeviceId) -> Option<i32> {
+        let project = self.doc.project();
+        let (track_id, _) = project.device_location(id)?;
+        let track = if track_id == project.master.id {
+            MASTER_ROW
+        } else {
+            let at = project.tracks.iter().position(|t| t.id == track_id)?;
+            self.arrange.selected_track = Some(track_id);
+            self.set_lanes_expanded(at as i32, true);
+            at as i32
+        };
+        let rows = |s: &Self| match usize::try_from(track) {
+            Ok(at) => s.header_rows(at),
+            Err(_) => s.master_rows(),
+        };
+        let heading = |r: &HeaderRow| r.device.as_ref().is_some_and(|d| d.id == id);
+        // An effect's heading is inside the Effects group.
+        if !rows(self).iter().any(heading)
+            && let Some(at) = rows(self)
+                .iter()
+                .position(|r| r.name.kind == LaneKind::Effects)
+        {
+            self.set_row_open(track, at as i32, true);
+        }
+        if let Some(at) = rows(self).iter().position(heading) {
+            self.set_row_open(track, at as i32, true);
+        }
+        self.view_revision += 1;
+        self.touch();
+        Some(track)
+    }
+
     /// Moves an effect to place `to` among its track's effects, as an undo
     /// step. An instrument stays where it is.
     pub fn move_effect(&mut self, id: daw_model::DeviceId, to: usize) {
@@ -944,5 +979,49 @@ mod tests {
         );
         s.move_effect(synth, 2);
         assert_eq!(order(&s)[0], synth, "the instrument doesn't move");
+    }
+
+    #[test]
+    fn revealing_a_device_opens_the_rows_down_to_it() {
+        let mut s = state();
+        s.add_track(TrackKind::Instrument, "Keys".into());
+        let (keys, master) = {
+            let p = s.doc.project();
+            (p.tracks[0].id, p.master.id)
+        };
+        let add = |s: &mut AppState, track, index| {
+            let device = daw_model::Device::new(
+                "EQ",
+                daw_model::DeviceSource::Builtin {
+                    kind: "daw.eq".into(),
+                },
+            );
+            let id = device.id;
+            s.doc
+                .execute(daw_model::commands::AddDevice {
+                    track,
+                    index,
+                    device,
+                })
+                .unwrap();
+            id
+        };
+        let effect = add(&mut s, keys, 1);
+        let on_master = add(&mut s, master, 0);
+        let synth = s.doc.project().tracks[0].devices[0].id;
+        // Open, its heading has its parameters under it.
+        let opened = |rows: Vec<HeaderRow>, id| {
+            rows.iter()
+                .any(|r| r.open && r.device.as_ref().is_some_and(|d| d.id == id))
+        };
+
+        assert_eq!(s.reveal_device(effect), Some(0));
+        assert!(opened(s.header_rows(0), effect));
+        assert_eq!(s.arrange.selected_track, Some(keys));
+        assert_eq!(s.reveal_device(synth), Some(0));
+        assert!(opened(s.header_rows(0), synth));
+        assert_eq!(s.reveal_device(on_master), Some(MASTER_ROW));
+        assert!(opened(s.master_rows(), on_master));
+        assert_eq!(s.reveal_device(daw_model::DeviceId::new()), None);
     }
 }

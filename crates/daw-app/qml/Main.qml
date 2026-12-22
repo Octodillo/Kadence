@@ -348,7 +348,6 @@ Kirigami.ApplicationWindow {
     readonly property alias relinkDialog: relinkDialog
     readonly property alias recoveryDialog: recoveryDialog
     readonly property alias unsavedDialog: unsavedDialog
-    readonly property alias devicePanelDrawer: devicePanel
     readonly property alias pluginBrowser: pluginBrowser
 
     // Set once the user agreed to close with the project as it is.
@@ -452,11 +451,6 @@ Kirigami.ApplicationWindow {
     pageStack.initialPage: arrangePage
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
-    // The device panel beside the page takes its room rather than covering
-    // the page's toolbar (Play, Write Automation) and the strips under it.
-    // The window mirrors layouts right to left, which moves this margin
-    // to the left, where the drawer is then.
-    pageStack.anchors.rightMargin: devicePanel.besidePage
 
     // The status line is on the Arrange page; elsewhere (recording from
     // the Mix or Edit page, a mixer error) a new message pops up instead.
@@ -536,10 +530,6 @@ Kirigami.ApplicationWindow {
         id: editNames
     }
 
-    // Opened by DevicePanel.open() from any page.
-    DevicePanelDrawer {
-        id: devicePanel
-    }
 
     // Shows a message map from Project, if it holds one.
     function notify(message: var): void {
@@ -582,6 +572,26 @@ Kirigami.ApplicationWindow {
         target: Engine
         function onErrorContextChanged(): void {
             root.notifyEngineError();
+        }
+    }
+
+    // Goes to the rows of device `id`: on the Edit page for an instrument
+    // or the master, else on the Arrange page, which lists every track.
+    function revealDevice(id: string): void {
+        const track = Tracks.revealDevice(id);
+        const master = track === Tracks.masterTrack;
+        if (track < 0 && !master) {
+            return;
+        }
+        if (master || Tracks.get(track).kind === Tracks.InstrumentTrack) {
+            AppSettings.chooseEditInstrumentsShown(true);
+            AppSettings.chooseEditInstrumentsCollapsed(false);
+            showPage(editPage, editAction);
+            if (master) {
+                editPage.instruments.openMaster();
+            }
+        } else {
+            showPage(arrangePage, arrangeAction);
         }
     }
 

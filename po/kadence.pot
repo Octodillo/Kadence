@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-21 18:31-0700\n"
+"POT-Creation-Date: 2026-12-21 18:33-0700\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -374,8 +374,8 @@ msgctxt "@info milliseconds"
 msgid "%1 ms"
 msgstr ""
 
-#: crates/daw-app/qml/ChannelStrip.qml crates/daw-app/qml/DevicePanelDrawer.qml
-#: crates/daw-app/qml/Main.qml crates/daw-app/qml/TrackHeader.qml
+#: crates/daw-app/qml/ChannelStrip.qml crates/daw-app/qml/Main.qml
+#: crates/daw-app/qml/TrackHeader.qml
 msgctxt "@title name of the master bus"
 msgid "Master"
 msgstr ""
@@ -1045,153 +1045,6 @@ msgstr ""
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
 msgid "Width"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@action:button"
-msgid "Load Sample…"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@title:window"
-msgid "Load Sample"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/ExportDialog.qml
-msgctxt "@action:button"
-msgid "Close"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@label %1 is a track name"
-msgid "On %1"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@option:check device processes audio, not bypassed"
-msgid "Active"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info:tooltip"
-msgid "Switch off to silence the instrument"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info:tooltip"
-msgid "Switch off to bypass the effect"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@action:button move the device earlier in the chain"
-msgid "Move Earlier"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@action:button move the device later in the chain"
-msgid "Move Later"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@action:button close the plugin's own window"
-msgid "Hide Plugin Interface"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@action:button open the plugin's own window"
-msgid "Show Plugin Interface"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "The plugin stopped working and is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "The plugin isn't installed on this computer, so it is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info %1 is the plugin's own error message"
-msgid "The plugin couldn't be loaded, so it is bypassed: %1"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "The plugin couldn't be loaded, so it is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid ""
-"Kadence is still looking for the installed plugins. This one is bypassed "
-"until it is found."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info"
-msgid "The plugin is loading. It is bypassed until it is ready."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "Plugins can't be loaded right now, so this one is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@action:button restart a crashed plugin"
-msgid "Reload Plugin"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info %1 is a file name"
-msgid ""
-"The sample %1 cannot be found. The sampler is silent until you load it again."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info"
-msgid "No sample loaded. The sampler is silent until you load one."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid ""
-"This plugin got no real-time priority, so its sound may drop out while the "
-"computer is busy. RealtimeKit (rtkit) grants it to a limited number of "
-"programs; allowing your user real-time priority, often by joining the "
-"realtime or audio group, lifts the limit."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@label %1 is a file name"
-msgid "Sample: %1"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info:placeholder"
-msgid "No settings to show"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info:placeholder"
-msgid "This device has no parameters Kadence can show."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info:tooltip"
-msgid "Automated: an automation lane sets this while playing"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info"
-msgid "Automated"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info:tooltip %1 is a parameter's default value"
-msgid "Double-click to reset to %1"
 msgstr ""
 
 #: crates/daw-app/qml/EditNames.qml
@@ -2124,6 +1977,11 @@ msgid "Stop Export"
 msgstr ""
 
 #: crates/daw-app/qml/ExportDialog.qml
+msgctxt "@action:button"
+msgid "Close"
+msgstr ""
+
+#: crates/daw-app/qml/ExportDialog.qml
 msgctxt "@title:window"
 msgid "Export Song As"
 msgstr ""
@@ -2233,11 +2091,6 @@ msgstr ""
 #: crates/daw-app/qml/InstrumentButton.qml
 msgctxt "@action:button %1 is an instrument name"
 msgid "Instrument: %1"
-msgstr ""
-
-#: crates/daw-app/qml/InstrumentButton.qml
-msgctxt "@action:inmenu"
-msgid "Show Instrument Settings"
 msgstr ""
 
 #: crates/daw-app/qml/InstrumentList.qml
@@ -3480,13 +3333,44 @@ msgid "Add Send"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
-msgctxt "@action %1 is an effect's name"
-msgid "Show the Settings of %1"
+msgctxt "@info"
+msgid "The plugin stopped working and is bypassed."
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
-msgctxt "@action"
-msgid "Show Instrument Settings"
+msgctxt "@info"
+msgid "The plugin isn't installed on this computer, so it is bypassed."
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info %1 is the plugin's own error message"
+msgid "The plugin couldn't be loaded, so it is bypassed: %1"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info"
+msgid "The plugin couldn't be loaded, so it is bypassed."
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info"
+msgid ""
+"Kadence is still looking for the installed plugins. This one is bypassed "
+"until it is found."
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info"
+msgid "Plugins can't be loaded right now, so this one is bypassed."
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@info"
+msgid ""
+"This plugin got no real-time priority, so its sound may drop out while the "
+"computer is busy. RealtimeKit (rtkit) grants it to a limited number of "
+"programs; allowing your user real-time priority, often by joining the "
+"realtime or audio group, lifts the limit."
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
@@ -3565,6 +3449,11 @@ msgid "No sample"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
+msgctxt "@title:window"
+msgid "Load Sample"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
 msgctxt "@item:inlistbox automation lane mode"
 msgid "Off"
 msgstr ""
@@ -3604,6 +3493,11 @@ msgstr ""
 #: crates/daw-app/qml/RowHeader.qml
 msgctxt "@info:tooltip %1 is a value"
 msgid "Reset to %1"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@action:button restart a crashed plugin"
+msgid "Reload Plugin"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml

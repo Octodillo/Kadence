@@ -593,7 +593,6 @@ Column {
             height: row.laneHeight
             track: row.index
             strip: row.strip
-            hasInstrument: row.instrument !== ""
             instrument: row.instrument
             instrumentChoice: row.instrumentChoice
             info: row.rows[index] ?? null

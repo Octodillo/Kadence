@@ -68,7 +68,7 @@ reported instead of closing Kadence.
 That process asks for real-time priority, directly or through RealtimeKit
 (`rtkit`) or the desktop portal, so the plugin's audio keeps up while the
 computer is busy. A plugin that did not get it still plays, but its sound
-may drop out under load, and its device panel says so. If no plugin gets
+may drop out under load, and an icon on its heading row says so. If no plugin gets
 it, Kadence also says so once. Most Plasma desktops run RealtimeKit; check
 that the `rtkit` package is installed and its service running.
 RealtimeKit grants a limited number of programs, so with many plugins some
@@ -411,11 +411,11 @@ the master, with level meters.
 - The fader sets the volume (double-click for 0 dB) and the knob the pan
   (double-click to centre).
 - **Add Effect** adds a built-in effect (EQ, compressor, delay, reverb,
-  utility) or a plugin. Click an effect to open its device panel, where you
-  set its parameters, bypass it or move it. Double-click a control to reset
-  it. For a plugin, **Show Plugin Interface** opens its own window (an X11
-  window, through XWayland on a Wayland session), and **Reload Plugin**
-  starts it again if it crashed.
+  utility) or a plugin. Click an effect to go to its row, where you set
+  its parameters, bypass it or move it: on the Edit page for instruments and
+  the Master, on the Arrange page for audio tracks and buses. A plugin's
+  window button opens its own window (an X11 window, through XWayland on a
+  Wayland session), and **Reload Plugin** starts it again if it crashed.
 - **Add Send** sends the track to a bus. **Pre** sends before the fader
   instead of after it.
 - The output button at the bottom chooses where the track goes: the master

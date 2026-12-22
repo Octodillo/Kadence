@@ -18,8 +18,6 @@ QQC2.ToolButton {
 
     // The user picked row `choice` of Instruments at `revision`.
     signal chosen(int choice, int revision)
-    // The user asked to see the instrument's settings.
-    signal settingsRequested()
     // The user asked for the plugin browser. Whoever answers must not rely
     // on this button when the user picks: its strip or header may have
     // been rebuilt by then (see Main.qml's browseInstrumentPlugins).
@@ -52,13 +50,6 @@ QQC2.ToolButton {
     LazyMenu {
         id: menu
         menu: QQC2.Menu {
-            QQC2.MenuItem {
-                visible: button.instrument !== ""
-                height: visible ? implicitHeight : 0
-                icon.name: "configure"
-                text: i18nc("@action:inmenu", "Show Instrument Settings")
-                onTriggered: button.settingsRequested()
-            }
             QQC2.MenuSeparator {
                 visible: button.instrument !== ""
                 height: visible ? implicitHeight : 0

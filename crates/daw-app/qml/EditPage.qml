@@ -34,6 +34,7 @@ Kirigami.Page {
     readonly property bool instrumentsShown: AppSettings.editInstrumentsShown
     readonly property bool lanesShown: AppSettings.editLanesShown
     readonly property alias roll: roll
+    readonly property alias instruments: instrumentList
     // A focused fader or combo box has the arrow keys before they
     // transpose, and a combo box the letters (see KeyFocus).
     readonly property KeyFocus keys: applicationWindow().keyFocus
@@ -354,7 +355,8 @@ Kirigami.Page {
         width: collapsed ? Kirigami.Units.gridUnit * 3 : Kirigami.Units.gridUnit * 24
         collapsed: AppSettings.editInstrumentsCollapsed
         onCollapseRequested: (on) => AppSettings.chooseEditInstrumentsCollapsed(on)
-        visible: page.instrumentsShown && roll.hasInstrument
+        // Also without an instrument: the master's rows are here.
+        visible: page.instrumentsShown
         roll: roll
         onUsed: pointer.forceActiveFocus()
     }

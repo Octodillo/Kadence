@@ -96,7 +96,6 @@ Item {
         () => {
             check(window.visible, "window visible");
             check(window.pageStack.currentItem.title === i18nc("@title", "Arrange"), "starts on Arrange");
-            check(!window.devicePanelDrawer.drawerOpen, "no device panel at start");
             check(Array.from(window.pageStack.currentItem.actions).includes(window.recordAction),
                   "Record button on the Arrange toolbar");
             shoot(window.title, "arrange");
@@ -313,7 +312,7 @@ Item {
             const arrange = window.pageStack.currentItem;
             arrange.trackHeaders.forceLayout();
             const header = arrange.trackHeaders.itemAtIndex(0)?.rowHeader(effect) ?? null;
-            check(header !== null && header.removeAction.visible && header.settingsAction.visible, "an effect's heading can remove it");
+            check(header !== null && header.removeAction.visible && header.device !== "", "an effect's heading can remove it");
             const sendItem = rows()[send].item;
             // The removal shows in the rows at once.
             header?.removeAction.trigger();
@@ -531,63 +530,21 @@ Item {
             shoot(window.title, "mix-routing");
         },
         () => {
-            // Click the compressor added above: its panel opens.
-            const id = Mixer.insertDevice(0, 0);
-            check(id !== "" && DevicePanel.open(id), "open the compressor's panel");
-            check(DevicePanel.active && DevicePanel.deviceKind === "daw.compressor", "panel shows the compressor");
-            check(DevicePanel.paramCount > 0, "compressor parameters listed");
-            check(!PluginEditors.hasEditor(id), "a built-in device has no plugin interface");
-            // Drag the threshold: one undo step.
-            Project.tick();
-            const before = Project.undoText;
-            DevicePanel.setValue(0, -30, true);
-            DevicePanel.setValue(0, -24, true);
-            DevicePanel.endGesture();
-            // Project's properties follow the document on its tick.
-            Project.tick();
-            check(Project.undoText === "Change Parameter", "parameter edit undoes");
-            Project.undo();
-            check(Project.undoText === before, "a drag is one undo step");
-            Project.redo();
-            DevicePanel.setDeviceEnabled(false);
-            Project.tick();
-            check(!DevicePanel.switchedOn && Project.undoText === "Bypass Device", "bypass");
-            DevicePanel.setDeviceEnabled(true);
-            check(DevicePanel.switchedOn, "switch back on");
+            // Click the compressor added above: its track's rows open on
+            // the Arrange page, down to its parameters.
+            window.revealDevice(Mixer.insertDevice(0, 0));
+            check(window.pageActions[0].checked, "an audio track's effect is on Arrange");
+            check(Tracks.get(0).expanded, "with its rows out");
         },
         () => {
-            // Beside the page on a wide window, the panel takes room from
-            // it rather than covering its toolbar.
-            if (window.wideScreen) {
-                // The drawer slides in; a slow machine may not have
-                // started the animation yet.
-                const panel = window.devicePanelDrawer;
-                if (window.pageStack.anchors.rightMargin === 0 && test.waits < 10) {
-                    return false;
-                }
-                test.waits = 0;
-                check(window.pageStack.anchors.rightMargin > 0,
-                      "device panel beside the page (modal " + panel.modal + ", visible " + panel.visible
-                      + ", position " + panel.position + ")");
-            }
-            shoot(window.title, "mix-device");
+            // The demo's Keys track plays the synth: that is on Edit.
+            window.revealDevice(Mixer.instrumentDevice(2));
+            check(window.pageActions[2].checked, "an instrument's rows are on Edit");
         },
         () => {
-            // The demo's Keys track plays the synth: its panel opens too.
-            const keys = 2;
-            check(DevicePanel.open(Mixer.instrumentDevice(keys)), "open the instrument's panel");
-            check(DevicePanel.deviceKind === "daw.synth" && DevicePanel.instrument, "panel shows the synth");
-            check(!DevicePanel.sampler && DevicePanel.sampleName === "", "the synth takes no sample");
-            DevicePanel.close();
-            check(!DevicePanel.active, "panel closed");
+            window.pageActions[1].trigger();
         },
         () => {
-            // The drawer closes with an animation, slow on a loaded machine.
-            if (window.devicePanelDrawer.drawerOpen && test.waits < 25) {
-                return false;
-            }
-            test.waits = 0;
-            check(!window.devicePanelDrawer.drawerOpen, "device panel closed");
             // The plugin browser, as a strip's Add Effect menu opens it.
             // The menu is gone before the user picks, as in a track header.
             test.effectStrip = Mixer.get(0).stripId;

@@ -29,7 +29,7 @@ for scheme in BreezeLight BreezeDark; do
 done
 ```
 
-Then copy `arrange-automation` (as `arrange`), `edit`, `mix-device` (as `mix`)
+Then copy `arrange-automation` (as `arrange`), `edit`, `mix`
 and `export` from each
 folder to `data/screenshots/NAME-light.png` and `NAME-dark.png`.
 
