@@ -35,6 +35,10 @@ target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
   tests for what changed (`cargo test -p <crate> --lib <name>`), plus a
   build for QML or bridge changes. Run the whole list above when a larger
   piece of work is finished, or sooner when a change reaches widely.
+- Leave incremental compilation on (`CARGO_INCREMENTAL` unset): after a Rust
+  change the app rebuilds in about 3 s rather than 10. A change to any QML file
+  takes about 100 s either way, as all the generated C++ is compiled again, so
+  group QML edits before building.
 - On SteamOS, build inside an Arch distrobox. A session may already be inside
   one (`/run/.containerenv` exists), where the `distrobox` command is absent.
 - Run `--smoke-test` with `QT_QPA_PLATFORM=offscreen` when no window is
@@ -64,8 +68,11 @@ target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
 When a procedure for working on the project changes (how to test, build,
 run or hand over), record it in this file.
 
-Record bugs, requests and ideas in `ISSUES.md` as they come up, and mark them
-done there. Keep design decisions and the current state in `HANDOFF.md`.
+Bugs, requests and ideas live in the "Kadence issues" artifact
+(https://claude.ai/artifact/FqksonuAgThMPj3vennHk5), which the maintainer edits.
+Its data is one document, `tracker/issues`: `csv` (rows in priority order) and
+`nextId` (ids are never reused). Read it (`db_get`) before changing it, write
+with `ifVersion`, and copy the CSV to `../tracker/ISSUES.csv` after. Keep design decisions and the current state in `HANDOFF.md`.
 
 ## Running it for someone
 
