@@ -359,6 +359,25 @@ impl AppState {
         self.sync();
     }
 
+    /// Moves an effect to place `to` among its track's effects, as an undo
+    /// step. An instrument stays where it is.
+    pub fn move_effect(&mut self, id: daw_model::DeviceId, to: usize) {
+        let mut panel = crate::device_panel::DevicePanel::default();
+        panel.open(id);
+        let Some(view) = panel.view(self.doc.project()) else {
+            return;
+        };
+        if view.is_instrument() {
+            return;
+        }
+        let first = usize::from(view.instrument_track);
+        let to = first + to.min(view.chain_len - 1 - first);
+        if let Err(e) = panel.move_by(&mut self.doc, to as isize - view.index as isize) {
+            self.report(e);
+        }
+        self.sync();
+    }
+
     /// Restarts a device's crashed plugin with its state.
     pub fn reload_plugin(&mut self, id: daw_model::DeviceId) {
         if self
@@ -878,5 +897,52 @@ mod tests {
         }
         s.sync();
         assert_eq!(counts(&s), [(Some(1), Some(2)), (None, Some(0))]);
+    }
+
+    #[test]
+    fn an_effect_moves_to_another_effects_place() {
+        let mut s = state();
+        s.add_track(TrackKind::Instrument, "Keys".into());
+        let track = s.doc.project().tracks[0].id;
+        let mut ids = Vec::new();
+        for (index, kind) in [(1, "daw.eq"), (2, "daw.delay"), (3, "daw.reverb")] {
+            let device = daw_model::Device::new(
+                kind,
+                daw_model::DeviceSource::Builtin { kind: kind.into() },
+            );
+            ids.push(device.id);
+            s.doc
+                .execute(daw_model::commands::AddDevice {
+                    track,
+                    index,
+                    device,
+                })
+                .unwrap();
+        }
+        let synth = s.doc.project().tracks[0].devices[0].id;
+        let order = |s: &AppState| -> Vec<daw_model::DeviceId> {
+            s.doc.project().tracks[0]
+                .devices
+                .iter()
+                .map(|d| d.id)
+                .collect()
+        };
+        let [eq, delay, reverb] = ids[..] else {
+            unreachable!()
+        };
+
+        // Places count the effects alone: the instrument stays first.
+        s.move_effect(reverb, 0);
+        assert_eq!(order(&s), [synth, reverb, eq, delay]);
+        s.doc.undo().unwrap();
+        assert_eq!(order(&s), [synth, eq, delay, reverb], "one undo step");
+        s.move_effect(eq, 9);
+        assert_eq!(
+            order(&s),
+            [synth, delay, reverb, eq],
+            "past the end is last"
+        );
+        s.move_effect(synth, 2);
+        assert_eq!(order(&s)[0], synth, "the instrument doesn't move");
     }
 }

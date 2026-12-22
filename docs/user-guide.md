@@ -461,6 +461,8 @@ page does:
   bypasses the device, and for a plugin with a window of its own, a button
   to show it. An icon appears if the plugin isn't playing or may drop out:
   hover it to see why; click it to **Reload Plugin** after a crash.
+- Drag an effect's heading by its handle onto another effect to take its
+  place in the chain, or use **Move Effect Up** and **Down** in its menu.
 - An effect's heading also removes it. Pick another instrument with the
   instrument button on the **Instrument** heading.
 - The **Effects** heading says how many of its effects are on, and **Sends**

@@ -143,6 +143,9 @@ pub mod qobject {
         /// Switches a device on, or off (bypassed), by its id.
         #[qinvokable]
         fn set_device_enabled(self: Pin<&mut Tracks>, id: &QString, on: bool);
+        /// Moves an effect to place `to` among its track's effects.
+        #[qinvokable]
+        fn move_effect(self: Pin<&mut Tracks>, id: &QString, to: i32);
         /// Restarts a device's crashed plugin.
         #[qinvokable]
         fn reload_plugin(self: Pin<&mut Tracks>, id: &QString);
@@ -539,6 +542,15 @@ impl qobject::Tracks {
         self.edit_all(|s| {
             if let Some(id) = s.device_by_id(&id) {
                 s.set_device_enabled(id, on);
+            }
+        });
+    }
+
+    fn move_effect(self: Pin<&mut Self>, id: &QString, to: i32) {
+        let id = id.to_string();
+        self.edit_all(|s| {
+            if let (Some(id), Ok(to)) = (s.device_by_id(&id), usize::try_from(to)) {
+                s.move_effect(id, to);
             }
         });
     }

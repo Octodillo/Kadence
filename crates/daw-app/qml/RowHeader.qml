@@ -65,6 +65,22 @@ Rectangle {
     // Whether the strip has a bus left to send to (a Sends heading only).
     property bool canSend: false
 
+    // An effect being dragged would land here (set by the one dragged).
+    property bool dropHere: false
+    // The effect heading among this row's neighbours that a drop at `y`,
+    // in their parent, lands on: the last to start above it.
+    function effectAt(y: real): RowHeader {
+        let found = null;
+        for (const row of parent.children) {
+            const header = row as RowHeader;
+            if (header && header.visible && header.isEffect && header.track === track
+                    && (found === null || header.y <= y)) {
+                found = header;
+            }
+        }
+        return found;
+    }
+
     // What a heading or a send does to the track's strip, through the
     // Mixer; the row's buttons and its menu share these.
     readonly property Kirigami.Action addAction: Kirigami.Action {
@@ -283,6 +299,53 @@ Rectangle {
         anchors.leftMargin: Kirigami.Units.gridUnit * (1 + rowHeader.depth)
         anchors.rightMargin: Kirigami.Units.smallSpacing
         spacing: Kirigami.Units.smallSpacing
+
+        // Drag an effect to another one's place in the chain.
+        Kirigami.Icon {
+            visible: rowHeader.isEffect
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            source: "handle-sort"
+            Accessible.role: Accessible.Button
+            Accessible.name: i18nc("@info %1 is an effect", "Drag to reorder %1", rowHeader.name)
+            HoverHandler {
+                cursorShape: effectDrag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            }
+            DragHandler {
+                id: effectDrag
+                target: null
+                // The list would otherwise scroll with the finger.
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
+                property RowHeader over: null
+                function mark(header: RowHeader): void {
+                    if (over) {
+                        over.dropHere = false;
+                    }
+                    over = header;
+                    if (over && over !== rowHeader) {
+                        over.dropHere = true;
+                    }
+                }
+                onCentroidChanged: {
+                    if (active) {
+                        const at = parent.mapToItem(rowHeader.parent, centroid.position);
+                        mark(rowHeader.effectAt(at.y));
+                    }
+                }
+                onActiveChanged: {
+                    if (active) {
+                        return;
+                    }
+                    const to = over && over !== rowHeader ? over.item : -1;
+                    mark(null);
+                    if (to >= 0) {
+                        Tracks.moveEffect(rowHeader.device, to);
+                        rowHeader.edited();
+                    }
+                }
+            }
+        }
 
         // A group's heading: opens and closes it. A plain button, drawn
         // here like a list item (arrow and name from the left); a
@@ -700,6 +763,14 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        visible: rowHeader.dropHere
+        color: "transparent"
+        border.color: Kirigami.Theme.highlightColor
+        border.width: 2
+    }
+
     Kirigami.Separator {
         anchors.left: parent.left
         anchors.right: parent.right
@@ -770,6 +841,28 @@ Rectangle {
                     action: modelData
                     visible: modelData.visible
                     height: visible ? implicitHeight : 0
+                }
+            }
+            // The same as dragging, for the keyboard.
+            QQC2.MenuItem {
+                visible: rowHeader.isEffect
+                height: visible ? implicitHeight : 0
+                enabled: rowHeader.item > 0
+                text: i18nc("@action:inmenu", "Move Effect Up")
+                icon.name: "go-up"
+                onTriggered: {
+                    Tracks.moveEffect(rowHeader.device, rowHeader.item - 1);
+                    rowHeader.edited();
+                }
+            }
+            QQC2.MenuItem {
+                visible: rowHeader.isEffect
+                height: visible ? implicitHeight : 0
+                text: i18nc("@action:inmenu", "Move Effect Down")
+                icon.name: "go-down"
+                onTriggered: {
+                    Tracks.moveEffect(rowHeader.device, rowHeader.item + 1);
+                    rowHeader.edited();
                 }
             }
             // A send taps the track before or after its fader.
