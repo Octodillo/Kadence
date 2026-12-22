@@ -68,6 +68,10 @@ target/release/kadence --smoke-test    # drives the UI (qml/SelfTest.qml)
 When a procedure for working on the project changes (how to test, build,
 run or hand over), record it in this file.
 
+While working with the maintainer: commit each settled change (built, checked,
+and confirmed or plainly working) before starting the next, one feature per
+commit. A later change to it gets its own commit. No need to ask; never push.
+
 Bugs, requests and ideas live in the "Kadence issues" artifact
 (https://claude.ai/artifact/FqksonuAgThMPj3vennHk5), which the maintainer edits.
 Its data is one document, `tracker/issues`: `csv` (rows in priority order) and
