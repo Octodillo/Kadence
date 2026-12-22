@@ -12,7 +12,8 @@ pub struct SoloState {
 /// Which strips should be silent, given each strip's buttons and the routing
 /// between strips (`(from, to)` index pairs: outputs and sends).
 ///
-/// A muted strip is always silent. While any strip is soloed, a strip plays
+/// A muted strip is silent unless it is soloed: solo overrides mute, which
+/// comes back when the solo ends. While any strip is soloed, a strip plays
 /// only if it is soloed, solo safe, feeds a soloed strip (directly or
 /// through other strips), or is fed by one. So soloing a bus keeps the
 /// tracks routed into it, and soloing a track keeps the buses it sends to.
@@ -44,7 +45,7 @@ pub fn effective_mutes(strips: &[SoloState], feeds: &[(usize, usize)]) -> Vec<bo
     strips
         .iter()
         .zip(audible)
-        .map(|(s, a)| s.muted || !a)
+        .map(|(s, a)| (s.muted && !s.soloed) || !a)
         .collect()
 }
 
@@ -84,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn mute_beats_solo_and_safe_strips_play() {
+    fn solo_beats_mute_and_safe_strips_play() {
         let safe = SoloState {
             solo_safe: true,
             ..OFF
@@ -96,7 +97,7 @@ mod tests {
         };
         assert_eq!(
             effective_mutes(&[both, OFF, safe], &[]),
-            vec![true, true, false]
+            vec![false, true, false]
         );
     }
 }
