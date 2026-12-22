@@ -695,3 +695,51 @@ fn a_pressed_note_sounds_on_the_instrument_that_owns_it() {
     r.press(p);
     assert_eq!(heard(&r), Some(r.keys));
 }
+
+#[test]
+fn audio_clips_show_at_their_time_six_keys_tall_and_named() {
+    let mut r = Rig::new();
+    for (i, (track, file)) in [("Vox", "audio/take 1.wav"), ("Hits", "audio/kick.wav")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut t = Track::new(TrackKind::Audio, track);
+        let clip = daw_model::Clip::new(
+            "Chorus",
+            TickTime(Q),
+            TickTime(2 * Q),
+            file,
+            daw_core::time::SampleTime(0),
+        );
+        t.clips.push(clip.into());
+        r.doc.execute(AddTrack::new(3 + i, t)).unwrap();
+    }
+    let env = r.env();
+    let scene = r.pr.scene(r.doc.project(), &env);
+    let tall = 6.0 * r.pr.key_height;
+    let boxes: Vec<_> = scene
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::RoundRect { r, .. } if (r.h - tall).abs() < 0.5 => Some(*r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(boxes.len(), 2);
+    for b in &boxes {
+        assert!((b.x - r.x(Q)).abs() < 0.5 && (b.w - (r.x(3 * Q) - r.x(Q))).abs() < 0.5);
+    }
+    assert!(
+        boxes[0].y != boxes[1].y,
+        "tracks start at different heights"
+    );
+    let texts: Vec<&str> = scene
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.contains(&"Chorus · take 1.wav"), "{texts:?}");
+}

@@ -350,6 +350,10 @@ screen:
   is for.
 - With the pointer on a note, the line under the list names its instrument.
 
+Audio clips show behind the notes, each at its time and in its track's
+colour, labelled with its name and file. Their height on the grid says
+nothing about pitch.
+
 How the instruments show is remembered with the project. It is not an
 edit: it cannot be undone and does not ask to be saved.
 

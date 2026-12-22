@@ -4,9 +4,10 @@ use std::collections::HashMap;
 
 use daw_arrange::scene::{Align, Rgba};
 use daw_arrange::{Env, Prim, Rect, Scene, TimeGrid, track_colors};
+use daw_core::time::TickTime;
 use daw_midi::NoteData;
 use daw_midi::grid::Meter;
-use daw_model::{NoteUid, Project, TrackId};
+use daw_model::{NoteUid, Project, TrackId, TrackKind};
 
 use crate::layer::Layer;
 use crate::{PianoRoll, is_black, note_name};
@@ -17,6 +18,61 @@ const FADED_STRENGTH: f64 = 0.3;
 /// How far a note under another instrument's note sticks out above and
 /// below it, in pixels.
 const STACKED_GROWTH: f64 = 2.0;
+
+/// How many keys tall an audio clip is.
+const CLIP_KEYS: f64 = 6.0;
+/// The top key of the first audio track's clips, and how much lower each
+/// further track's start, so that they don't cover each other.
+const CLIP_TOP_KEY: u8 = 66;
+const CLIP_STEP: u8 = 7;
+
+/// The audio clips, behind the notes: at their time, in their track's
+/// colour, named with their file so their height isn't read as a pitch.
+fn clips(s: &mut Scene, pr: &PianoRoll, project: &Project, colors: &HashMap<TrackId, Rgba>) {
+    let pal = pr.palette;
+    let n = pr.notes_rect();
+    let v = pr.grid_view();
+    let audio = project.tracks.iter().filter(|t| t.kind == TrackKind::Audio);
+    for (i, track) in audio.enumerate() {
+        // Past the bottom key they start over at the top.
+        let step = (i % usize::from(CLIP_TOP_KEY / CLIP_STEP)) as u8;
+        let top = n.y + v.key_to_y(CLIP_TOP_KEY - step * CLIP_STEP);
+        let color = colors.get(&track.id).copied().unwrap_or(pal.highlight);
+        for clip in &track.clips {
+            let x0 = n.x + pr.view.tick_to_x(clip.start);
+            let x1 = n.x + pr.view.tick_to_x(TickTime(clip.start.0 + clip.length.0));
+            let r = Rect::new(x0, top, x1 - x0, CLIP_KEYS * pr.key_height);
+            if r.right() < n.x || r.x > n.right() || r.bottom() < n.y || r.y > n.bottom() {
+                continue;
+            }
+            let tint = if clip.muted { pal.disabled_text } else { color };
+            s.push(Prim::RoundRect {
+                r,
+                radius: NOTE_RADIUS * 2.0,
+                fill: pal.background.mix(tint, 0.25).with_alpha(0.7),
+                stroke: pal.background.mix(tint, 0.85),
+                stroke_width: 1.0,
+            });
+            let file = clip
+                .source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            let same = clip.source.file_stem().is_some_and(|f| f == &*clip.name);
+            let label = if same {
+                file.into_owned()
+            } else {
+                format!("{} · {file}", clip.name)
+            };
+            // The name stays in sight when the clip starts off the left.
+            let tx = r.x.max(n.x) + 4.0;
+            if r.right() - tx > 12.0 {
+                let line = Rect::new(tx, r.y + 1.0, r.right() - tx - 2.0, pr.key_height);
+                s.text(line, label, pal.text, false);
+            }
+        }
+    }
+}
 
 pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let pal = pr.palette;
@@ -62,8 +118,10 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         s.push(Prim::PushClip(n));
     }
 
-    // Notes, layer over layer in their tracks' colours.
     let colors: HashMap<TrackId, Rgba> = track_colors(project).map(|(t, c)| (t.id, c)).collect();
+    clips(&mut s, pr, project, &colors);
+
+    // Notes, layer over layer in their tracks' colours.
     let color = |l: &Layer| colors.get(&l.track).copied().unwrap_or(pal.highlight);
     // A layer's notes in view, with their rectangles.
     let in_view = |l: &Layer| -> Vec<(NoteUid, NoteData, Rect)> {
