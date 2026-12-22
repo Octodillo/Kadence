@@ -351,7 +351,9 @@ Kirigami.Page {
             top: parent.top
             bottom: parent.bottom
         }
-        width: Kirigami.Units.gridUnit * 24
+        width: collapsed ? Kirigami.Units.gridUnit * 3 : Kirigami.Units.gridUnit * 24
+        collapsed: AppSettings.editInstrumentsCollapsed
+        onCollapseRequested: (on) => AppSettings.chooseEditInstrumentsCollapsed(on)
         visible: page.instrumentsShown && roll.hasInstrument
         roll: roll
         onUsed: pointer.forceActiveFocus()

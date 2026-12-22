@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-21 18:30-0700\n"
+"POT-Creation-Date: 2026-12-21 18:31-0700\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2261,6 +2261,16 @@ msgid "Instruments"
 msgstr ""
 
 #: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:button"
+msgid "Expand Instruments"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml
+msgctxt "@action:button"
+msgid "Collapse Instruments"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentList.qml crates/daw-app/qml/InstrumentStrip.qml
 msgctxt "@info:accessible"
 msgid "Instruments"
 msgstr ""
@@ -2280,6 +2290,26 @@ msgstr ""
 #: crates/daw-app/qml/InstrumentList.qml
 msgctxt "@info:accessible %1 is a track name, %2 is shown, faded or hidden"
 msgid "%1, %2"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentStrip.qml crates/daw-app/qml/TrackHeader.qml
+msgctxt "@action:button"
+msgid "End Focus"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentStrip.qml crates/daw-app/qml/TrackHeader.qml
+msgctxt "@action:button fade an instrument's notes into the background"
+msgid "Fade Notes"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentStrip.qml crates/daw-app/qml/TrackHeader.qml
+msgctxt "@action:button fade the notes of every other instrument"
+msgid "Focus"
+msgstr ""
+
+#: crates/daw-app/qml/InstrumentStrip.qml crates/daw-app/qml/TrackHeader.qml
+msgctxt "@action:button show an instrument's notes again"
+msgid "Show Notes"
 msgstr ""
 
 #: crates/daw-app/qml/LevelMeter.qml
@@ -3704,26 +3734,6 @@ msgstr ""
 #: crates/daw-app/qml/TrackHeader.qml
 msgctxt "@info:accessible"
 msgid "Drag to move the track"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@action:button"
-msgid "End Focus"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@action:button fade an instrument's notes into the background"
-msgid "Fade Notes"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@action:button fade the notes of every other instrument"
-msgid "Focus"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@action:button show an instrument's notes again"
-msgid "Show Notes"
 msgstr ""
 
 #: crates/daw-app/qml/TrackHeader.qml

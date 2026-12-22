@@ -33,6 +33,10 @@ QQC2.Pane {
     // (Not read through the list's id: a row has a `rows` of its own.)
     readonly property real barRoom: rows.overflows ? rowsBar.width : 0
 
+    // Collapsed to a strip of each instrument's switches.
+    property bool collapsed: false
+    signal collapseRequested(bool on)
+
     // A row was used: the editor wants the keyboard back.
     signal used()
 
@@ -70,17 +74,41 @@ QQC2.Pane {
     contentItem: ColumnLayout {
         spacing: 0
 
-        QQC2.Label {
+        RowLayout {
+            spacing: 0
+            QQC2.Label {
+                visible: !list.collapsed
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.smallSpacing
+                Layout.leftMargin: Kirigami.Units.largeSpacing
+                text: i18nc("@title:group the list of instrument tracks", "Instruments")
+                color: Kirigami.Theme.disabledTextColor
+                elide: Text.ElideRight
+            }
+            QQC2.ToolButton {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: list.collapsed
+                icon.name: list.collapsed ? "sidebar-expand-left" : "sidebar-collapse-left"
+                display: QQC2.AbstractButton.IconOnly
+                text: list.collapsed ? i18nc("@action:button", "Expand Instruments")
+                                     : i18nc("@action:button", "Collapse Instruments")
+                onClicked: list.collapseRequested(!list.collapsed)
+                QQC2.ToolTip.text: text
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+        }
+
+        InstrumentStrip {
+            visible: list.collapsed
             Layout.fillWidth: true
-            Layout.margins: Kirigami.Units.smallSpacing
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            text: i18nc("@title:group the list of instrument tracks", "Instruments")
-            color: Kirigami.Theme.disabledTextColor
-            elide: Text.ElideRight
+            Layout.fillHeight: true
+            instruments: list
         }
 
         ListView {
             id: rows
+            visible: !list.collapsed
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -153,9 +181,11 @@ QQC2.Pane {
         }
 
         Kirigami.Separator {
+            visible: !list.collapsed
             Layout.fillWidth: true
         }
         MasterRows {
+            visible: !list.collapsed
             Layout.fillWidth: true
             maximumRowsHeight: list.height / 2
         }

@@ -391,6 +391,9 @@ notes of several are selected:
 - Drag with the middle mouse button to scroll in any direction. With Ctrl,
   the drag zooms about where it began: right zooms time in, up zooms the
   keys in.
+- The arrow at the top of the instrument list collapses it to a slim strip
+  with each instrument's eye, record, mute and solo buttons; its icon makes the
+  instrument the current one.
 - On a touch screen, a finger on the empty grid scrolls and two fingers
   zoom, along the line between them: side by side zooms time, one above the
   other the keys, diagonally both; a finger on a note moves it, and holding still opens the menu.
