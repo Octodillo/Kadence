@@ -34,7 +34,7 @@ pub enum NoteView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewSettings {
     /// The instrument that takes new, recorded and pasted notes. It is
-    /// [`NoteView::Shown`] while it is that.
+    /// drawn in full while it is that.
     #[serde(default)]
     pub current: Option<TrackId>,
     /// The instruments set to be drawn other than `Shown`; the current
@@ -50,19 +50,20 @@ pub struct ViewSettings {
 }
 
 impl ViewSettings {
-    /// How `track` is drawn, as the focus has it.
+    /// How `track` is drawn: the current instrument in full, others as
+    /// they are set and the focus has it.
     pub fn view(&self, track: TrackId) -> NoteView {
+        if self.current == Some(track) {
+            return NoteView::Shown;
+        }
         match self.set_view_of(track) {
             NoteView::Shown if self.is_out_of_focus(track) => NoteView::Faded,
             view => view,
         }
     }
 
-    /// How `track` is set to be drawn, whatever is in focus.
+    /// How `track` is set to be drawn, whatever is current or in focus.
     pub fn set_view_of(&self, track: TrackId) -> NoteView {
-        if self.current == Some(track) {
-            return NoteView::Shown;
-        }
         self.views.get(&track).copied().unwrap_or_default()
     }
 
@@ -80,7 +81,22 @@ impl ViewSettings {
     /// Puts `track` in focus, or takes it out.
     pub fn toggle_focus(&mut self, track: TrackId) {
         if !self.focused.remove(&track) {
+            // Focus replaces a fade or hiding: never both.
+            self.views.remove(&track);
             self.focused.insert(track);
+        }
+    }
+
+    /// What a click on the instrument's eye does: normal, faded, in focus
+    /// and normal again. A hidden one goes back to normal.
+    pub fn cycle_view(&mut self, track: TrackId) {
+        if self.focused.remove(&track) {
+            return;
+        }
+        match self.set_view_of(track) {
+            NoteView::Shown => self.set_view(track, NoteView::Faded),
+            NoteView::Faded => self.toggle_focus(track),
+            NoteView::Hidden => self.set_view(track, NoteView::Shown),
         }
     }
 
@@ -93,17 +109,16 @@ impl ViewSettings {
         }
     }
 
-    /// Sets how `track` is drawn. The current instrument stays `Shown`:
-    /// returns whether the view is now `view`.
-    pub fn set_view(&mut self, track: TrackId, view: NoteView) -> bool {
-        if self.current == Some(track) && view != NoteView::Shown {
-            return false;
+    /// Sets how `track` is drawn. On the current instrument it takes
+    /// effect once another one is current.
+    pub fn set_view(&mut self, track: TrackId, view: NoteView) {
+        if view != NoteView::Shown {
+            self.focused.remove(&track);
         }
         match view {
             NoteView::Shown => self.views.remove(&track),
             other => self.views.insert(track, other),
         };
-        true
     }
 
     /// Makes `track` the current instrument, which shows while it is. How
@@ -134,17 +149,16 @@ mod tests {
         let (a, b) = (TrackId::new(), TrackId::new());
         let mut v = ViewSettings::default();
         assert_eq!(v.view(a), NoteView::Shown, "the default");
-        assert!(v.set_view(a, NoteView::Hidden));
-        assert!(v.set_view(b, NoteView::Faded));
+        v.set_view(a, NoteView::Hidden);
+        v.set_view(b, NoteView::Faded);
         v.set_current(a);
         assert_eq!(v.view(a), NoteView::Shown);
-        assert!(!v.set_view(a, NoteView::Faded), "refused while current");
-        assert!(
-            v.set_view(b, NoteView::Shown),
-            "a current one may be set to show"
-        );
+        v.set_view(a, NoteView::Faded);
+        assert_eq!(v.view(a), NoteView::Shown, "drawn in full while current");
+        assert_eq!(v.set_view_of(a), NoteView::Faded, "but set as asked");
+        v.set_view(b, NoteView::Shown);
         v.set_current(b);
-        assert_eq!(v.view(a), NoteView::Hidden, "as it was set before");
+        assert_eq!(v.view(a), NoteView::Faded, "as it was set meanwhile");
         v.set_current(a);
         v.set_current(b);
         assert_eq!(v.view(b), NoteView::Shown);
@@ -208,5 +222,30 @@ mod tests {
         // the defaults.
         let sparse: ViewSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(sparse, ViewSettings::default());
+    }
+
+    #[test]
+    fn the_eye_goes_round_normal_fade_focus() {
+        let (a, b) = (TrackId::new(), TrackId::new());
+        let mut v = ViewSettings::default();
+        let state = |v: &ViewSettings| (v.set_view_of(a), v.is_focused(a));
+        v.cycle_view(a);
+        assert_eq!(state(&v), (NoteView::Faded, false));
+        v.cycle_view(a);
+        assert_eq!(state(&v), (NoteView::Shown, true), "focus replaces fade");
+        assert_eq!(v.view(a), NoteView::Shown);
+        v.cycle_view(a);
+        assert_eq!(state(&v), (NoteView::Shown, false));
+        // Hidden, from the menu, leads back to normal.
+        v.set_view(a, NoteView::Hidden);
+        v.cycle_view(a);
+        assert_eq!(state(&v), (NoteView::Shown, false));
+        // Never both, however they are set.
+        v.toggle_focus(a);
+        v.set_view(a, NoteView::Faded);
+        assert_eq!(state(&v), (NoteView::Faded, false));
+        v.toggle_focus(a);
+        assert_eq!(state(&v), (NoteView::Shown, true));
+        assert_eq!(v.view(b), NoteView::Faded, "the others fade");
     }
 }

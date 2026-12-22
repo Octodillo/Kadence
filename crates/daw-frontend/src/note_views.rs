@@ -65,6 +65,14 @@ impl AppState {
         self.touch();
     }
 
+    /// A click on the eye of the instrument `track`.
+    pub fn cycle_note_view(&mut self, track: TrackId) {
+        if self.doc.project().track(track).is_some() {
+            self.piano.cycle_note_view(self.doc.project(), track);
+            self.touch();
+        }
+    }
+
     /// Puts the instrument `track` in focus, or takes it out (see
     /// `PianoRoll::toggle_focus`).
     pub fn toggle_focus_on(&mut self, track: TrackId) {

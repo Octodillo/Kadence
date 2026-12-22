@@ -225,6 +225,10 @@ pub mod qobject {
         /// Puts the instrument in row `row` in focus, or takes it out.
         #[qinvokable]
         fn toggle_focus(self: Pin<&mut PianoRoll>, row: i32);
+        /// A click on the eye of the instrument in row `row`: normal,
+        /// faded, in focus and round again.
+        #[qinvokable]
+        fn cycle_note_view(self: Pin<&mut PianoRoll>, row: i32);
         /// The row of the faded instrument whose note is at a point where
         /// no shown note is, or -1: what the menu there offers to show.
         #[qinvokable]
@@ -594,6 +598,15 @@ impl qobject::PianoRoll {
         state::with(|s| {
             if let Some(track) = s.track_in_row(row) {
                 s.toggle_focus_on(track);
+            }
+        });
+        self.refresh();
+    }
+
+    fn cycle_note_view(self: Pin<&mut Self>, row: i32) {
+        state::with(|s| {
+            if let Some(track) = s.track_in_row(row) {
+                s.cycle_note_view(track);
             }
         });
         self.refresh();

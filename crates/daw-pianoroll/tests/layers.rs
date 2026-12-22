@@ -220,8 +220,9 @@ fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
 
     // The current instrument always shows, and making a faded or hidden
     // instrument the current one shows it.
-    r.pr.set_note_view(r.doc.project(), r.keys, NoteView::Hidden);
+    r.pr.set_note_view(r.doc.project(), r.keys, NoteView::Faded);
     assert_eq!(r.pr.note_view(r.keys), NoteView::Shown);
+    assert_eq!(r.pr.view_settings().set_view_of(r.keys), NoteView::Faded);
     r.pr.show(r.doc.project(), r.bass);
     assert_eq!(r.pr.note_view(r.bass), NoteView::Shown);
     assert_eq!(r.pr.view_settings().current, Some(r.bass));
