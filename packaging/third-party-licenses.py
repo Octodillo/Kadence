@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Write the license notices of every crate linked into the kadence binary.
 
     packaging/third-party-licenses.py OUTPUT [--cargo CARGO]
@@ -27,8 +27,7 @@ HEADER = """\
 Third-party software in Kadence
 ===============================
 
-Kadence is licensed under the GNU General Public License, version 3 or
-later (see LICENSE). The kadence binary also contains the Rust crates
+Kadence is licensed under the MIT License (see LICENSE). The kadence binary also contains the Rust crates
 listed below, each under its own license. Their license, copyright and
 notice files follow, as shipped in each crate's source.
 

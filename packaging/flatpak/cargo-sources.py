@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Turn Cargo.lock into cargo-sources.json for flatpak-builder.
 
 flatpak-builder downloads every crate listed there (checked against the

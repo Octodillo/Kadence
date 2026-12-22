@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Thin CMake shell for KDE install rules. Cargo builds everything; CMake
 # runs Cargo and installs the binary plus the desktop file, AppStream

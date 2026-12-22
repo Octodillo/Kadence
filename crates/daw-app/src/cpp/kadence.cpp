@@ -118,9 +118,8 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version)
                      i18nc("@title", "Kadence"),
                      toQString(version),
                      i18n("Make music on the Plasma desktop"),
-                     KAboutLicense::GPL_V3,
+                     KAboutLicense::MIT,
                      i18n("© 2026 The Kadence developers"));
-    about.setLicense(KAboutLicense::GPL_V3, KAboutLicense::OrLaterVersions);
     about.setHomepage(QStringLiteral("https://github.com/Octodillo/Kadence"));
     about.setBugAddress(QByteArrayLiteral("https://github.com/Octodillo/Kadence/issues"));
     about.setOrganizationDomain(QByteArrayLiteral("octodillo.github.io"));

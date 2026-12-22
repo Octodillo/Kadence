@@ -47,4 +47,4 @@ building, known pitfalls, and tests on a real machine.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

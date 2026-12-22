@@ -3,7 +3,7 @@
 <component type="desktop-application">
   <id>io.github.octodillo.daw</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-3.0-or-later</project_license>
+  <project_license>MIT</project_license>
   <name>Kadence</name>
   <summary>Record, arrange and mix music</summary>
   <description>
