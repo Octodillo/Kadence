@@ -428,6 +428,8 @@ impl Default for DefaultNames {
 
 /// The arrange view's state. See the crate docs.
 pub struct Arrange {
+    /// Lanes not drawn or touched in their rows; see `ViewSettings`.
+    pub hidden_lanes: std::collections::BTreeSet<daw_model::LaneId>,
     pub view: TimelineView,
     /// Size of the timeline area, ruler included.
     pub width: f64,
@@ -508,6 +510,7 @@ impl Default for Arrange {
 impl Arrange {
     pub fn new() -> Self {
         Self {
+            hidden_lanes: Default::default(),
             view: TimelineView::default(),
             width: 800.0,
             height: 600.0,
@@ -721,7 +724,13 @@ impl Arrange {
         };
         let track = &project.tracks[row];
         if y >= self.row_y(row) + self.track_height {
-            return self.lane_hit(track, row, x, y, tick, reach);
+            return match self.lane_hit(track, row, x, y, tick, reach) {
+                // A hidden lane's row holds nothing to take hold of.
+                Hit::Automation { lane: Some(l), .. } if self.hidden_lanes.contains(&l) => {
+                    Hit::Empty(tick)
+                }
+                hit => hit,
+            };
         }
         let over = |clip: &Clip, zone: Zone| Hit::Clip {
             track: track.id,

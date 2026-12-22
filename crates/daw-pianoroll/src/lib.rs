@@ -295,6 +295,12 @@ impl PianoRoll {
         self.sync(project, None);
     }
 
+    /// Shows the automation lane `lane` in the timeline, or keeps it out.
+    pub fn set_lane_shown(&mut self, project: &Project, lane: daw_model::LaneId, shown: bool) {
+        self.settings.set_lane_shown(lane, shown);
+        self.sync(project, None);
+    }
+
     /// How the notes of the instrument `track` are drawn.
     pub fn note_view(&self, track: TrackId) -> NoteView {
         self.settings.view(track)
@@ -360,7 +366,9 @@ impl PianoRoll {
         }
         self.settings.set_current(track);
         self.lanes.clear_selection();
-        self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
+        self.lane_count = self
+            .lane_track(project)
+            .map_or(0, |t| self.shown_lanes(t).count());
         self.gesture = None;
         self.audition = None;
         self.live.clear();
@@ -423,7 +431,9 @@ impl PianoRoll {
         if notes_changed {
             self.check_time_range(project, edit);
         }
-        self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
+        self.lane_count = self
+            .lane_track(project)
+            .map_or(0, |t| self.shown_lanes(t).count());
         self.lanes.check(project);
         self.forget_hidden_points(project);
         self.clamp_scroll();

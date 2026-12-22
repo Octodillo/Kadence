@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::LaneId;
 use crate::id::TrackId;
 use crate::model::Project;
 
@@ -47,6 +48,9 @@ pub struct ViewSettings {
     /// when the focus ends.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     focused: BTreeSet<TrackId>,
+    /// Automation lanes kept out of the timelines. They play all the same.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden_lanes: BTreeSet<LaneId>,
 }
 
 impl ViewSettings {
@@ -65,6 +69,19 @@ impl ViewSettings {
     /// How `track` is set to be drawn, whatever is current or in focus.
     pub fn set_view_of(&self, track: TrackId) -> NoteView {
         self.views.get(&track).copied().unwrap_or_default()
+    }
+
+    /// The lanes kept out of the timelines.
+    pub fn hidden_lanes(&self) -> &BTreeSet<LaneId> {
+        &self.hidden_lanes
+    }
+
+    pub fn set_lane_shown(&mut self, lane: LaneId, shown: bool) {
+        if shown {
+            self.hidden_lanes.remove(&lane);
+        } else {
+            self.hidden_lanes.insert(lane);
+        }
     }
 
     /// Whether `track` is one of the instruments in focus.
@@ -135,6 +152,8 @@ impl ViewSettings {
         let holds_notes = |id: &TrackId| project.track(*id).is_some_and(|t| t.kind.takes_notes());
         self.views.retain(|id, _| holds_notes(id));
         self.focused.retain(holds_notes);
+        self.hidden_lanes
+            .retain(|&lane| project.lane_location(lane).is_some());
         self.current = self.current.filter(holds_notes);
     }
 }

@@ -468,6 +468,9 @@ page does:
   place in the chain, or use **Move Effect Up** and **Down** in its menu.
 - An effect's heading also removes it. Pick another instrument with the
   instrument button on the **Instrument** heading.
+- A row with automation has an eye that hides its lane from the timelines,
+  here and in the note editor. It still plays. The choice is saved with the
+  project.
 - The **Effects** heading says how many of its effects are on, and **Sends**
   how many sends there are.
 - A parameter that takes whole numbers has a box to type or step them.

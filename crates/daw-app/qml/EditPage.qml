@@ -352,7 +352,7 @@ Kirigami.Page {
             top: parent.top
             bottom: parent.bottom
         }
-        width: collapsed ? Kirigami.Units.gridUnit * 3 : Kirigami.Units.gridUnit * 24
+        width: collapsed ? Kirigami.Units.gridUnit * 3 : Kirigami.Units.gridUnit * 26
         collapsed: AppSettings.editInstrumentsCollapsed
         onCollapseRequested: (on) => AppSettings.chooseEditInstrumentsCollapsed(on)
         // Also without an instrument: the master's rows are here.

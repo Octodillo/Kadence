@@ -33,6 +33,7 @@ impl AppState {
         // the tracks that are gone. Until they differ from this, there is
         // nothing to write.
         self.note_views_saved = self.piano.view_settings().clone();
+        self.arrange.hidden_lanes = self.piano.view_settings().hidden_lanes().clone();
     }
 
     /// Writes the view settings into the project's bundle, if it has one

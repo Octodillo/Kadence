@@ -17,7 +17,7 @@ use daw_arrange::{
     Button, Cursor, LaneFrame, LaneGrid, Outcome, PointShape, Pointer, Prim, Reach, Rect, Scene,
     track_color,
 };
-use daw_model::{Document, LaneId, Project, Track};
+use daw_model::{AutomationLane, Document, LaneId, Project, Track};
 
 use crate::{PianoRoll, outcome_view};
 
@@ -84,8 +84,17 @@ impl PianoRoll {
         project.tracks.iter().position(|t| t.id == track)
     }
 
+    /// The lanes of `track` that have a row: those not hidden.
+    pub(crate) fn shown_lanes<'a>(
+        &'a self,
+        track: &'a Track,
+    ) -> impl Iterator<Item = &'a AutomationLane> {
+        let hidden = self.settings.hidden_lanes();
+        track.automation.iter().filter(|l| !hidden.contains(&l.id))
+    }
+
     fn frame_at(&self, track: &Track, index: usize) -> Option<LaneFrame> {
-        let lane = track.automation.get(index)?;
+        let lane = self.shown_lanes(track).nth(index)?;
         Some(LaneFrame::new(
             self.view,
             self.lane_rect(index),
@@ -103,7 +112,7 @@ impl PianoRoll {
         if t.id != track.id {
             return None;
         }
-        let index = track.automation.iter().position(|l| l.id == lane)?;
+        let index = self.shown_lanes(track).position(|l| l.id == lane)?;
         self.frame_at(track, index)
     }
 
@@ -129,7 +138,7 @@ impl PianoRoll {
             return None;
         }
         let index = ((y - r.y) / self.lane_row_height()).floor() as usize;
-        let lane = track.automation.get(index)?;
+        let lane = self.shown_lanes(track).nth(index)?;
         let frame = self.frame_at(track, index)?;
         let point = frame.point_at(lane, x, y, reach);
         Some((lane.id, frame, point))
@@ -254,7 +263,7 @@ impl PianoRoll {
         s.rect(r, pal.background.mix(pal.text, 0.04));
         s.push(Prim::PushClip(r));
         self.timeline(&meter).grid_lines(s, r.y, r.bottom());
-        for (i, lane) in track.automation.iter().enumerate() {
+        for (i, lane) in self.shown_lanes(track).enumerate() {
             let Some(frame) = self.frame_at(track, i) else {
                 continue;
             };

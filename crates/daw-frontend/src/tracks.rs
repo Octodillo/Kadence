@@ -95,6 +95,8 @@ pub struct HeaderRow {
     pub count: Option<usize>,
     /// How many of an Effects heading's are switched on.
     pub on: Option<usize>,
+    /// Whether the control's lane shows in the timelines.
+    pub shown: bool,
     /// Set on a sampler's Sample parameter, which also offers files.
     pub sample: Option<SampleRow>,
 }
@@ -256,6 +258,7 @@ impl AppState {
                         }
                     }),
                     sample: None,
+                    shown: true,
                     count: match g {
                         Group::Effects => Some(effects(t).count()),
                         Group::Sends => Some(t.sends.len()),
@@ -290,7 +293,8 @@ impl AppState {
         let Some(t) = self.doc.project().tracks.get(row) else {
             return Vec::new();
         };
-        let lanes = t.automation.iter();
+        let hidden = self.piano.view_settings().hidden_lanes();
+        let lanes = t.automation.iter().filter(|l| !hidden.contains(&l.id));
         lanes
             .map(|l| self.control_row(row as i32, t, l.target, false))
             .collect()
@@ -311,7 +315,10 @@ impl AppState {
             name.detail.clear();
         }
         let lane = t.automation.iter().position(|l| l.target == target);
+        let lane_id = lane.and_then(|i| t.automation.get(i)).map(|l| l.id);
+        let hidden = self.piano.view_settings().hidden_lanes();
         HeaderRow {
+            shown: lane_id.is_none_or(|id| !hidden.contains(&id)),
             name,
             depth: 0,
             open: false,

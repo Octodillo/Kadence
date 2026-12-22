@@ -525,6 +525,19 @@ impl AppState {
         }
     }
 
+    /// Shows the lane of row `row` in the timelines, or keeps it out; it
+    /// plays either way. Kept with the project's view settings.
+    pub fn set_row_shown(&mut self, track: i32, row: i32, shown: bool) {
+        let Some(id) = self.row_at(track, row).and_then(|r| r.lane) else {
+            return;
+        };
+        let project = self.doc.project().clone();
+        self.piano.set_lane_shown(&project, id, shown);
+        self.arrange.hidden_lanes = self.piano.view_settings().hidden_lanes().clone();
+        self.view_revision += 1;
+        self.touch();
+    }
+
     /// Sets the control in row `row` back to its default (a device
     /// parameter's own, 0 dB, or pan centre), as one undo step. Nothing for
     /// other rows.
@@ -1209,5 +1222,40 @@ mod tests {
         assert_eq!(values(&s), (0.0, 0.0));
         s.doc.undo().unwrap();
         assert!(values(&s).1 < 0.0, "each reset is one undo step");
+    }
+
+    #[test]
+    fn a_lanes_eye_takes_it_out_of_both_timelines_and_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("Song");
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        s.add_track(crate::tracks::TrackKind::Instrument, "Keys".into());
+        s.set_lanes_expanded(0, true);
+        s.set_row_mode(0, 0, LaneMode::Write);
+        let shown = |s: &AppState| s.header_rows(0)[0].shown;
+        assert!(shown(&s));
+        assert_eq!(s.lane_rows(0).len(), 1);
+        let project = s.doc.project().clone();
+        s.piano.sync(&project, None);
+        assert_eq!(s.piano.lane_count(), 1);
+
+        s.set_row_shown(0, 0, false);
+        assert!(!shown(&s));
+        assert!(s.lane_rows(0).is_empty(), "the note editor drops it");
+        assert_eq!(s.piano.lane_count(), 0);
+        assert!(
+            !s.doc.project().tracks[0].automation.is_empty(),
+            "it still plays"
+        );
+
+        s.save_as(&song).unwrap();
+        s.new_document();
+        s.open(&song).unwrap();
+        s.set_lanes_expanded(0, true);
+        assert!(!shown(&s), "remembered with the project");
+        s.set_row_shown(0, 0, true);
+        let project = s.doc.project().clone();
+        s.piano.sync(&project, None);
+        assert!(shown(&s) && s.piano.lane_count() == 1);
     }
 }

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-21 18:33-0700\n"
+"POT-Creation-Date: 2026-12-21 18:35-0700\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3478,6 +3478,16 @@ msgctxt "@info:tooltip"
 msgid ""
 "Off: the control keeps its own setting. Read: its automation plays. Write: "
 "it plays, and moving the control while playing records over it."
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@action:button"
+msgid "Hide Automation Lane"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@action:button"
+msgid "Show Automation Lane"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml

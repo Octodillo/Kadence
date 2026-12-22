@@ -83,6 +83,9 @@ pub mod qobject {
         /// Sets the device parameter in the row back to its default.
         #[qinvokable]
         fn reset_row(self: Pin<&mut Automation>, track: i32, row: i32);
+        /// Shows the row's lane in the timelines, or keeps it out.
+        #[qinvokable]
+        fn set_row_shown(self: Pin<&mut Automation>, track: i32, row: i32, shown: bool);
         #[qinvokable]
         fn set_lane_mode(self: Pin<&mut Automation>, track: i32, lane: i32, mode: LaneMode);
         #[qinvokable]
@@ -217,6 +220,10 @@ impl qobject::Automation {
 
     fn set_row_open(self: Pin<&mut Self>, track: i32, row: i32, on: bool) {
         self.edit(|s| s.set_row_open(track, row, on));
+    }
+
+    fn set_row_shown(self: Pin<&mut Self>, track: i32, row: i32, shown: bool) {
+        self.edit(|s| s.set_row_shown(track, row, shown));
     }
 
     fn reset_row(self: Pin<&mut Self>, track: i32, row: i32) {

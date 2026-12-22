@@ -724,6 +724,25 @@ Rectangle {
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
 
+        // Whether the lane shows in the timelines; hidden, it still plays.
+        // Keeps its place without a lane, so the controls stay in line.
+        QQC2.ToolButton {
+            readonly property bool shown: rowHeader.info ? rowHeader.info.shown : true
+            visible: rowHeader.isControl
+            enabled: rowHeader.lane >= 0
+            opacity: enabled ? 1 : 0
+            Layout.alignment: Qt.AlignVCenter
+            icon.name: shown ? "view-visible" : "view-hidden"
+            display: QQC2.AbstractButton.IconOnly
+            text: shown ? i18nc("@action:button", "Hide Automation Lane")
+                        : i18nc("@action:button", "Show Automation Lane")
+            onClicked: Automation.setRowShown(rowHeader.track, rowHeader.index, !shown)
+            Accessible.ignored: !enabled
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
         // With a lane, removes it; without one, puts the control back to
         // its default. Keeps its place when neither applies, so the
         // controls stay in line.

@@ -83,7 +83,10 @@ pub(crate) fn scene(a: &mut Arrange, project: &Project, env: &Env) -> Scene {
             draw_clip(&mut s, a, env, row, clip, color);
         }
         for (i, lane_row) in a.lane_rows(row).iter().enumerate() {
-            let Some(lane) = lane_row.lane_in(track) else {
+            let Some(lane) = lane_row
+                .lane_in(track)
+                .filter(|l| !a.hidden_lanes.contains(&l.id))
+            else {
                 continue;
             };
             let r = a.lane_rect(row, i);

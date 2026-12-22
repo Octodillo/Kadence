@@ -440,8 +440,8 @@ Kirigami.Page {
                 Layout.fillHeight: true
                 // A child that fills makes a layout fill too; pin the width.
                 Layout.fillWidth: false
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 23
-                Layout.maximumWidth: Kirigami.Units.gridUnit * 23
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 25
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 25
                 spacing: 0
 
                 Rectangle {
