@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Write the PKGBUILD of the release package (kadence) from the development
 # one (kadence-git, ./PKGBUILD), so the two cannot drift apart: dependencies,
 # build(), check() and package() are the same text. Only the header, the

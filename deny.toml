@@ -1,12 +1,10 @@
-# cargo deny check licenses: every dependency must be GPL-3.0-or-later compatible.
+# cargo deny check licenses: no dependency may require Kadence to be GPL.
 
 [graph]
 all-features = true
 
 [licenses]
 allow = [
-    "GPL-3.0-or-later",
-    "GPL-3.0-only",
     "LGPL-2.1-or-later",
     "LGPL-3.0-or-later",
     "MPL-2.0",

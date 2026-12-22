@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 #include "daw-app/src/cpp/scenepainter.h"
 #include "daw-app/src/paint.cxx.h"
 
