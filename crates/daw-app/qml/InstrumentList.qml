@@ -13,7 +13,9 @@ import io.github.octodillo.daw
 // the current one, the one that takes new notes (it is the selected
 // track). The view button fades an instrument's notes into the background
 // and brings them back; the row's menu also hides them, or fades every
-// other instrument.
+// other instrument. Collapsed, the list is a narrow strip of each
+// instrument's switches (see InstrumentStrip), which leaves the notes the
+// room.
 QQC2.Pane {
     id: list
 
@@ -35,6 +37,30 @@ QQC2.Pane {
 
     // A row was used: the editor wants the keyboard back.
     signal used()
+
+    // Whether the list is its narrow strip, and the wish to change that.
+    // The page keeps it, with the width the list has when it is not.
+    property bool collapsed: false
+    signal collapseRequested(bool on)
+    // The width of the strip: a button's, and room for the track's colour
+    // on both sides.
+    readonly property real collapsedWidth: collapseButton.implicitWidth + Kirigami.Units.smallSpacing * 2
+    readonly property alias collapseButton: collapseButton
+    // The strip (an InstrumentStrip), while there is one.
+    readonly property Item strip: stripLoader.item
+
+    // An instrument was made the current one. The roll learns which before
+    // the rows ask it how each one shows.
+    function picked(): void {
+        list.roll.refresh();
+        list.revision++;
+        list.used();
+    }
+    // Makes the instrument in `row` the current one.
+    function pick(row: int): void {
+        Arrangement.selectTrack(row);
+        list.picked();
+    }
 
     function setView(row: int, view: int): void {
         list.roll.setNoteView(row, view);
@@ -95,65 +121,106 @@ QQC2.Pane {
     contentItem: ColumnLayout {
         spacing: 0
 
-        QQC2.Label {
-            Layout.fillWidth: true
-            Layout.margins: Kirigami.Units.smallSpacing
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            text: i18nc("@title:group the list of instrument tracks", "Instruments")
-            color: Kirigami.Theme.disabledTextColor
-            elide: Text.ElideRight
-        }
+        RowLayout {
+            spacing: 0
 
-        ListView {
-            id: rows
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            model: Tracks
-            boundsBehavior: Flickable.StopAtBounds
-            Accessible.role: Accessible.List
-            Accessible.name: i18nc("@info:accessible", "Instruments")
-            QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
-
-            delegate: TrackHeader {
-                id: entry
-
-                readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : InstrumentList.Shown
-
-                // Tracks without notes have no row here.
-                visible: kind === Tracks.InstrumentTrack
-                width: ListView.view.width
-                height: visible ? implicitHeight : 0
-                listTrackHeight: list.trackHeight
-                listLaneHeight: list.laneHeight
-                current: index === list.roll.trackIndex
-                noteView: visible ? showing : -1
-                noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
-                focused: visible && list.revision >= 0 && list.roll.isFocused(index)
-                trackActions: list.trackActions
-                trackSwitchActions: list.trackSwitchActions
-                onViewRequested: (view) => list.setView(index, view)
-                onFocusRequested: list.toggleFocus(index)
-                onCycleRequested: list.cycleView(index)
-                // The roll learns which instrument is current before the
-                // rows ask it how each one shows.
-                onPicked: {
-                    list.roll.refresh();
-                    list.revision++;
+            QQC2.Label {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.smallSpacing
+                Layout.leftMargin: Kirigami.Units.largeSpacing
+                visible: !list.collapsed
+                text: i18nc("@title:group the list of instrument tracks", "Instruments")
+                color: Kirigami.Theme.disabledTextColor
+                elide: Text.ElideRight
+            }
+            QQC2.ToolButton {
+                id: collapseButton
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: list.collapsed
+                icon.name: list.collapsed ? "sidebar-expand-left" : "sidebar-collapse-left"
+                display: QQC2.AbstractButton.IconOnly
+                text: list.collapsed ? i18nc("@action:button", "Expand Instruments")
+                                     : i18nc("@action:button", "Collapse Instruments")
+                onClicked: {
+                    list.collapseRequested(!list.collapsed);
                     list.used();
                 }
-                Accessible.name: current
-                    ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewText(showing, focused))
-                    : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewText(showing, focused))
+                QQC2.ToolTip.text: text
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             }
         }
 
+        // The list or its strip. Each fills this whether or not it is in
+        // sight: a list view left without any room loses its place among
+        // its rows.
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            ListView {
+                id: rows
+                anchors.fill: parent
+                visible: !list.collapsed
+                clip: true
+                model: Tracks
+                boundsBehavior: Flickable.StopAtBounds
+                Accessible.role: Accessible.List
+                Accessible.name: i18nc("@info:accessible", "Instruments")
+                QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+
+                delegate: TrackHeader {
+                    id: entry
+
+                    readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : InstrumentList.Shown
+
+                    // Tracks without notes have no row here.
+                    visible: kind === Tracks.InstrumentTrack
+                    width: ListView.view.width
+                    height: visible ? implicitHeight : 0
+                    listTrackHeight: list.trackHeight
+                    listLaneHeight: list.laneHeight
+                    current: index === list.roll.trackIndex
+                    noteView: visible ? showing : -1
+                    noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
+                    focused: visible && list.revision >= 0 && list.roll.isFocused(index)
+                    trackActions: list.trackActions
+                    trackSwitchActions: list.trackSwitchActions
+                    onViewRequested: (view) => list.setView(index, view)
+                    onFocusRequested: list.toggleFocus(index)
+                    onCycleRequested: list.cycleView(index)
+                    onPicked: list.picked()
+                    Accessible.name: current
+                        ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewText(showing, focused))
+                        : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewText(showing, focused))
+                }
+            }
+
+            // Made while the list is collapsed: a strip kept out of sight
+            // would hold five buttons for every track for nothing.
+            Loader {
+                id: stripLoader
+                anchors.fill: parent
+                active: list.collapsed
+                sourceComponent: InstrumentStrip {
+                    roll: list.roll
+                    revision: list.revision
+                    onPickRequested: (row) => list.pick(row)
+                    onCycleRequested: (row) => list.cycleView(row)
+                }
+            }
+        }
+
+        // The master is with the list, not with the strip: its rows need
+        // the width, as the instruments' do.
         Kirigami.Separator {
             Layout.fillWidth: true
+            visible: masterHeader.visible
         }
         MasterHeader {
             id: masterHeader
             Layout.fillWidth: true
+            visible: !list.collapsed
             headerHeight: list.trackHeight
             rowHeight: list.laneHeight
             // Its rows take no more than half of the pane; past that they
@@ -163,11 +230,13 @@ QQC2.Pane {
         }
         Kirigami.Separator {
             Layout.fillWidth: true
+            visible: !list.collapsed
         }
         // Whose note the pointer is on: the instruments are not told apart
-        // by colour alone.
+        // by colour alone. The strip marks its instrument instead.
         QQC2.Label {
             Layout.fillWidth: true
+            visible: !list.collapsed
             Layout.margins: Kirigami.Units.smallSpacing
             Layout.leftMargin: Kirigami.Units.largeSpacing
             text: list.roll.hoverInstrument !== ""

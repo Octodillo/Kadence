@@ -356,7 +356,14 @@ the same one as on the Arrange page: the arrow that shows the track's
 rows (volume, pan, instrument, effects and sends), the eye, record arm with
 its MIDI input, mute and solo. **Instruments** in the
 toolbar puts the list away and brings it back, for more room on a small
-screen:
+screen. The button at the top of the list **collapses** it to a narrow
+strip instead, which keeps each instrument's switches in reach: a button
+with the start of the instrument's name (its tooltip has all of it) that
+makes it the current one, then the eye, record, mute and solo. With the
+pointer on a note, the strip frames that note's instrument. The names, a
+track's menu, its rows and the Master are the list's: the same button
+opens it again. Kadence remembers which of the two you left.
+In the list:
 
 - Click a row to make its instrument the **current** one: it takes the
   notes you add and the takes you record, its notes are drawn on top, and

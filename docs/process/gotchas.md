@@ -34,6 +34,12 @@ Paths without a crate are in `crates/daw-app/`.
 - **QML is compiled ahead of time,** which is stricter than at run time:
   no default parameter values in functions, no inline objects in an
   `actions: [...]` list.
+- **Two QML files must not name each other as property types.** Qt 6.8
+  (the Debian 13 job) refuses to load both ("Cyclic dependency
+  detected"); newer Qt loads them, so only that job shows it. Give the
+  inner one what it needs as properties and signals, and type the outer
+  one's reference to it as `Item`. Using the other file's enum, or
+  making it in a delegate, is fine.
 - **An action with a shortcut belongs to an item.** An open popup that is
   modal or closes on Escape (a dialog, a menu, a modal drawer; not a
   tooltip) blocks the shortcut of an action whose parents lead to an

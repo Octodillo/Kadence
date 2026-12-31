@@ -357,8 +357,10 @@ Kirigami.Page {
             top: parent.top
             bottom: parent.bottom
         }
-        width: applicationWindow().trackHeaderWidth
+        width: collapsed ? collapsedWidth : applicationWindow().trackHeaderWidth
         visible: page.instrumentsShown && roll.hasInstrument
+        collapsed: AppSettings.editInstrumentsCollapsed
+        onCollapseRequested: (on) => AppSettings.chooseEditInstrumentsCollapsed(on)
         roll: roll
         trackActions: page.selected.track
         trackSwitchActions: page.selected.switches

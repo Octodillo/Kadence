@@ -60,6 +60,8 @@ pub mod qobject {
         #[qproperty(bool, flat_note_names)]
         /// The Edit page shows the list of instruments.
         #[qproperty(bool, edit_instruments_shown)]
+        /// That list is collapsed to a narrow strip.
+        #[qproperty(bool, edit_instruments_collapsed)]
         /// The Edit page shows the current instrument's automation lanes.
         #[qproperty(bool, edit_lanes_shown)]
         /// Stopping puts the playhead back where playback started.
@@ -91,6 +93,8 @@ pub mod qobject {
         fn choose_flat_note_names(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
         fn choose_edit_instruments_shown(self: Pin<&mut AppSettings>, on: bool);
+        #[qinvokable]
+        fn choose_edit_instruments_collapsed(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
         fn choose_edit_lanes_shown(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
@@ -126,6 +130,7 @@ pub struct AppSettingsRust {
     preview_notes: bool,
     flat_note_names: bool,
     edit_instruments_shown: bool,
+    edit_instruments_collapsed: bool,
     edit_lanes_shown: bool,
     return_on_stop: bool,
     follow_playhead: bool,
@@ -225,6 +230,10 @@ impl qobject::AppSettings {
         self.change_general(|g| g.edit_instruments_shown = on);
     }
 
+    fn choose_edit_instruments_collapsed(self: Pin<&mut Self>, on: bool) {
+        self.change_general(|g| g.edit_instruments_collapsed = on);
+    }
+
     fn choose_edit_lanes_shown(self: Pin<&mut Self>, on: bool) {
         self.change_general(|g| g.edit_lanes_shown = on);
     }
@@ -250,6 +259,8 @@ impl qobject::AppSettings {
         self.as_mut().set_flat_note_names(general.flat_note_names);
         self.as_mut()
             .set_edit_instruments_shown(general.edit_instruments_shown);
+        self.as_mut()
+            .set_edit_instruments_collapsed(general.edit_instruments_collapsed);
         self.as_mut().set_edit_lanes_shown(general.edit_lanes_shown);
         self.as_mut().set_return_on_stop(general.return_on_stop);
         self.as_mut().set_follow_playhead(general.follow_playhead);
