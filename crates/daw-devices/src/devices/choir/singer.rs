@@ -168,6 +168,11 @@ pub(crate) struct Singer {
     /// Evens out the note's pitch and scales its effort.
     level: f32,
     mouth: Mouth,
+    /// The mouth the note asks for, and the vowel, voices and bend it was
+    /// worked out for: on a held note none of them change, and working
+    /// it out again at every update would cost as much as the voice.
+    wanted: Mouth,
+    wanted_for: Option<(Sound, Voices, f32)>,
     /// Whether the mouth is already somewhere: a new singer starts on the
     /// vowel instead of gliding to it.
     placed: bool,
@@ -206,6 +211,7 @@ impl Singer {
         self.id = id;
         self.seat = seat;
         self.effort = velocity;
+        self.wanted_for = None;
         if !sounding {
             let part = |shift: u32| ((chance >> shift) & 0xff) as f32 / 256.0;
             self.wobble = [part(0), part(8), part(16)];
@@ -321,11 +327,16 @@ impl Singer {
         // The mouth goes by the note that is meant, not by where vibrato
         // and the singer's wandering take it: it holds still on a held
         // note, and a tube that keeps its shape costs far less.
-        let meant = key_to_hz(f32::from(self.key) + d.bend);
-        let wanted = d
-            .voices
-            .mouth(d.vowel, f32::from(self.key), meant)
-            .built(seat.build);
+        let asked = Some((d.vowel, d.voices, d.bend));
+        if self.wanted_for != asked {
+            let meant = key_to_hz(f32::from(self.key) + d.bend);
+            self.wanted_for = asked;
+            self.wanted = d
+                .voices
+                .mouth(d.vowel, f32::from(self.key), meant)
+                .built(seat.build);
+        }
+        let wanted = self.wanted;
         let mouth = if self.placed && !self.mouth.reached(&wanted) {
             let per_control = VOWEL_GLIDE_MS / f64::from(CONTROL_SAMPLES);
             self.mouth
