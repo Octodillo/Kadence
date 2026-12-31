@@ -188,6 +188,9 @@ Track** for the selected track.
 On the Arrange page, Up and Down select the track above or below, and
 **Mute Track** (M), **Solo Track** (S) and **Arm Track for Recording**
 (Shift+R) switch the selected track; they are in the track's menu too.
+A soloed track plays even while it is muted, and is muted again when its
+solo ends. That goes for the track's own mute only: through a muted bus it
+stays silent.
 
 ## Recording
 

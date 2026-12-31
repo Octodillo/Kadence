@@ -85,6 +85,26 @@ mod tests {
     }
 
     #[test]
+    fn a_solo_overrides_only_its_own_strips_mute() {
+        let muted = SoloState { muted: true, ..OFF };
+        let soloed = SoloState {
+            soloed: true,
+            ..OFF
+        };
+        // A soloed track into a muted bus: the bus's mute still holds, so
+        // nothing of the track is heard through it.
+        assert_eq!(
+            effective_mutes(&[soloed, muted], &[(0, 1)]),
+            vec![false, true]
+        );
+        // A muted track into a soloed bus stays muted.
+        assert_eq!(
+            effective_mutes(&[muted, soloed], &[(0, 1)]),
+            vec![true, false]
+        );
+    }
+
+    #[test]
     fn solo_beats_mute_and_safe_strips_play() {
         let safe = SoloState {
             solo_safe: true,
