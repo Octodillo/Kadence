@@ -194,11 +194,19 @@ shortens both in proportion.
 
 ### Note
 
-`{id, start, length, channel, key, velocity, muted}`. `start` is the note's
-position in the song, in ticks, and never negative. An instrument track's
-notes are one endless lane: nothing groups them, and they may overlap.
-`muted` is written only when true; a muted note is kept and shown but not
-played.
+`{id, start, length, channel, key, velocity, muted, lyric}`. `start` is the
+note's position in the song, in ticks, and never negative. An instrument
+track's notes are one endless lane: nothing groups them, and they may
+overlap. `muted` is written only when true; a muted note is kept and shown
+but not played.
+
+`lyric` is `{text, ipa}`, the syllable sung on the note: `text` is its
+spelling, shown on the note, and `ipa` its sounds in the International
+Phonetic Alphabet, which an instrument that sings reads. Neither is made
+from the other. Each is written only when it holds something, and `lyric`
+only when one of them does. Each is at most 256 bytes of UTF-8 without
+control characters. Any instrument's notes may hold a lyric; one that does
+not sing keeps it and plays the note as it is.
 
 ### Device
 
@@ -339,3 +347,4 @@ ID. A file is not checked for a stored note under a sounding's ID.
 | 4       | Instrument tracks gain `midi_input` (`device`: a source port name or `null` for every input; `channel`: 0–15 or `null` for every channel). Missing means every input, so version 3 files load unchanged. |
 | 5       | Notes live on the instrument track at song positions (`Track.notes`) and can be `muted`; a clip is audio only, with the fields of the old `content` directly in it. MIDI clips are gone: each one's notes move to the track at the clip's start plus their own, without the notes the clip's end left unheard and cut where the clip cut them, and a muted clip's notes become muted notes. Clip names and edges are lost, so the first save of an older file also keeps it as `backups/<name>-before-v5.kadence`, which is never rotated out. An older autosave is kept the same way, when the first autosave or save of the recovered work replaces it, as `backups/<name>-before-v5-recovered.kadence`. |
 | 6       | Linked regions: the project gains `regions` and `instances`. A version 5 file has neither, which loads as none. |
+| 7       | Notes gain `lyric` (`text` and `ipa`), on tracks and in regions. A version 6 file has none, which loads as notes without lyrics. |

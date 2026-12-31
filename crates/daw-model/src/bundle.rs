@@ -24,7 +24,7 @@ use crate::view_settings::ViewSettings;
 pub const FORMAT_NAME: &str = "kadence-project";
 /// The schema version this build writes. Older files are migrated on load.
 /// Bump it for every added field too, or older builds drop it when they save.
-pub const SCHEMA_VERSION: u64 = 6;
+pub const SCHEMA_VERSION: u64 = 7;
 /// File extension of the project file (matches the MIME glob `*.kadence`).
 pub const EXTENSION: &str = "kadence";
 /// How many previous saves `backups/` keeps.
@@ -50,6 +50,7 @@ pub const MIGRATIONS: &[Migration] = &[
     v3_add_track_inputs,
     v4_notes_on_tracks,
     v5_linked_regions,
+    v6_lyrics,
 ];
 
 /// Version 1 saved the English defaults "Untitled" and "Master" as names.
@@ -75,6 +76,12 @@ fn v2_clip_fades(v: Value) -> Result<Value, FormatError> {
 
 /// Version 4 adds `midi_input` to tracks, which defaults to every input.
 fn v3_add_track_inputs(v: Value) -> Result<Value, FormatError> {
+    Ok(v)
+}
+
+/// Version 7 adds `lyric` to notes. A version 6 note has none, which is
+/// what missing means.
+fn v6_lyrics(v: Value) -> Result<Value, FormatError> {
     Ok(v)
 }
 

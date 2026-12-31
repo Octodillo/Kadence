@@ -3,7 +3,7 @@
 
 use daw_core::time::TickTime;
 use daw_model::commands::{AddNotes, AddTrack, EditNotes};
-use daw_model::{Document, Note, NoteHome, Project, Track, TrackKind};
+use daw_model::{Document, Lyric, MAX_LYRIC_BYTES, Note, NoteHome, Project, Track, TrackKind};
 
 fn note(start: i64, length: i64, key: u8) -> Note {
     Note::new(TickTime(start), TickTime(length), key, 0.8)
@@ -92,4 +92,42 @@ fn the_document_knows_where_its_content_ends_after_every_change() {
     assert_eq!(doc.content_end(), TickTime(10));
     doc.redo().unwrap();
     assert_eq!(doc.content_end(), doc.project().content_end());
+}
+
+#[test]
+fn a_lyric_is_edited_like_any_other_value_of_a_note_and_stays_through_other_edits() {
+    let (mut doc, home) = doc_with_track(vec![note(0, 100, 60), note(200, 100, 62)]);
+    let before = notes_of(&doc, home);
+    let sung = Note {
+        lyric: Lyric::new("Glo", "glɔ"),
+        ..before[0].clone()
+    };
+    doc.execute(EditNotes {
+        home,
+        notes: vec![sung.clone()],
+    })
+    .unwrap();
+    assert_eq!(notes_of(&doc, home), [sung.clone(), before[1].clone()]);
+    // Another value of the note changes: the lyric is part of the note.
+    let longer = resized(&sung, 150);
+    doc.execute(EditNotes {
+        home,
+        notes: vec![longer.clone()],
+    })
+    .unwrap();
+    assert_eq!(notes_of(&doc, home)[0].lyric, Lyric::new("Glo", "glɔ"));
+    doc.undo().unwrap();
+    doc.undo().unwrap();
+    assert_eq!(notes_of(&doc, home), before);
+
+    let long = Note {
+        lyric: Lyric::new("o".repeat(MAX_LYRIC_BYTES + 1), ""),
+        ..before[0].clone()
+    };
+    let refused = doc.execute(EditNotes {
+        home,
+        notes: vec![long],
+    });
+    assert!(refused.is_err());
+    assert_eq!(notes_of(&doc, home), before);
 }

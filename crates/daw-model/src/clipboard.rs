@@ -56,7 +56,7 @@ const MAX_NAME_BYTES: usize = 1 << 12;
 const FORMAT: &str = "kadence-clipboard";
 /// Raised when the JSON changes shape. Another version is refused: both
 /// ends of a paste are usually the same build.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// A clip on the clipboard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -526,10 +526,17 @@ mod tests {
             );
         }
         // Another version is named, whatever shape its content has.
-        let newer = r#"{"format":"kadence-clipboard","version":4,"kind":"sounds","items":7}"#;
-        assert_eq!(Clipboard::from_json(newer), Err(ClipboardError::Version(4)));
-        // Version 1 had MIDI clips, which nothing can take any more, and
-        // version 2 notes without their instruments.
+        let newer = r#"{"format":"kadence-clipboard","version":5,"kind":"sounds","items":7}"#;
+        assert_eq!(Clipboard::from_json(newer), Err(ClipboardError::Version(5)));
+        // Version 1 had MIDI clips, which nothing can take any more,
+        // version 2 notes without their instruments, and version 3 notes
+        // without lyrics, which a build of then would drop on the way.
+        let before_lyrics =
+            r#"{"format":"kadence-clipboard","version":3,"kind":"notes","items":[]}"#;
+        assert_eq!(
+            Clipboard::from_json(before_lyrics),
+            Err(ClipboardError::Version(3))
+        );
         let older = r#"{"format":"kadence-clipboard","version":1,"kind":"notes","items":[]}"#;
         assert_eq!(Clipboard::from_json(older), Err(ClipboardError::Version(1)));
     }
@@ -553,6 +560,12 @@ mod tests {
         invalid(tampered(&notes, "\"key\":64", "\"key\":200"));
         invalid(tampered(&notes, "\"length\":100", "\"length\":0"));
         invalid(tampered(&notes, "\"velocity\":0.5", "\"velocity\":7.0"));
+        let mut sung = Note::new(TickTime(0), TickTime(100), 64, 0.5);
+        sung.lyric = crate::Lyric::new("Glo", "glɔ");
+        let sung = keys([sung]).unwrap();
+        let long = format!("\"text\":\"{}\"", "o".repeat(crate::MAX_LYRIC_BYTES + 1));
+        invalid(tampered(&sung, "\"text\":\"Glo\"", &long));
+        invalid(tampered(&sung, "\"ipa\":\"glɔ\"", "\"ipa\":\"gl\\u0007\""));
 
         let clips = Clipboard::clips([(0, audio_clip(0))]).unwrap();
         invalid(tampered(&clips, "audio/take.wav", ""));
@@ -575,13 +588,13 @@ mod tests {
             Err(ClipboardError::Malformed(_))
         ));
 
-        invalid(r#"{"format":"kadence-clipboard","version":3,"kind":"clips","items":[]}"#.into());
+        invalid(r#"{"format":"kadence-clipboard","version":4,"kind":"clips","items":[]}"#.into());
         invalid(
-            r#"{"format":"kadence-clipboard","version":3,"kind":"notes","items":{"instruments":[]}}"#
+            r#"{"format":"kadence-clipboard","version":4,"kind":"notes","items":{"instruments":[]}}"#
                 .into(),
         );
         invalid(
-            r#"{"format":"kadence-clipboard","version":3,"kind":"points","items":{"target":{"type":"pan"},"points":[]}}"#
+            r#"{"format":"kadence-clipboard","version":4,"kind":"points","items":{"target":{"type":"pan"},"points":[]}}"#
                 .to_owned(),
         );
     }

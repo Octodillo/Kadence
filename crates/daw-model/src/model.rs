@@ -913,6 +913,50 @@ impl FadeShape {
     }
 }
 
+/// The longest spelling or IPA text of a [`Lyric`], in bytes: a syllable
+/// is a few letters, and a note with a whole line on it still fits.
+pub const MAX_LYRIC_BYTES: usize = 256;
+
+/// The words of a note, for an instrument that sings. Both texts are typed
+/// by the user and neither is made from the other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lyric {
+    /// The spelling shown on the note, such as "Glo".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// What is sung, in the International Phonetic Alphabet, such as "glɔ".
+    /// A lyric without it is shown and not sung.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ipa: String,
+}
+
+impl Lyric {
+    pub fn new(text: impl Into<String>, ipa: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ipa: ipa.into(),
+        }
+    }
+
+    /// Whether the note has no words at all.
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.ipa.is_empty()
+    }
+
+    /// Checks that both texts are short and hold no control characters.
+    pub fn check(&self) -> Result<(), ModelError> {
+        for text in [&self.text, &self.ipa] {
+            if text.len() > MAX_LYRIC_BYTES {
+                return Err(invalid("lyric is too long"));
+            }
+            if text.chars().any(char::is_control) {
+                return Err(invalid("lyric holds a control character"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A note of an instrument track.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
@@ -926,10 +970,15 @@ pub struct Note {
     /// Kept and shown, but not played.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
+    /// Its words. They belong to the note: they move, copy and repeat
+    /// with it, and an instrument that does not sing leaves them alone.
+    #[serde(default, skip_serializing_if = "Lyric::is_empty")]
+    pub lyric: Lyric,
 }
 
 impl Note {
-    /// Checks key, channel and velocity ranges and a positive length.
+    /// Checks key, channel and velocity ranges, a positive length and the
+    /// lyric.
     pub fn check(&self) -> Result<(), ModelError> {
         if self.key > 127 || self.channel > 15 {
             return Err(invalid("note key or channel out of range"));
@@ -939,7 +988,7 @@ impl Note {
         if !(0.0..=1.0).contains(&self.velocity) {
             return Err(invalid("velocity must be within 0..1"));
         }
-        Ok(())
+        self.lyric.check()
     }
 
     pub fn new(start: TickTime, length: TickTime, key: u8, velocity: f64) -> Self {
@@ -951,6 +1000,7 @@ impl Note {
             key,
             velocity,
             muted: false,
+            lyric: Lyric::default(),
         }
     }
 }

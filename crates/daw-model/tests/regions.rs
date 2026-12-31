@@ -1001,7 +1001,21 @@ fn a_version_5_file_has_no_regions() {
     assert!(project.remove("instances").is_some());
     let back = bundle::from_json(&file.to_string()).unwrap();
     assert_eq!(&back, r.project());
-    assert_eq!(bundle::SCHEMA_VERSION, 6);
+}
+
+#[test]
+fn every_place_a_linked_note_sounds_has_its_lyric() {
+    let mut r = Rig::new();
+    let mut sung = note(0, PPQ, 60);
+    sung.lyric = Lyric::new("Glo", "glɔ");
+    let (region, _) = r.region(&[r.keys], 1, vec![sung], 0);
+    r.run(EditRegions::one(RegionEdit::AddInstance(Instance::new(
+        region,
+        TickTime(4 * PPQ),
+    ))));
+    let heard = r.project().heard_notes(r.keys);
+    let lyrics: Vec<_> = heard.iter().map(|h| h.note.lyric.clone()).collect();
+    assert_eq!(lyrics, [Lyric::new("Glo", "glɔ"), Lyric::new("Glo", "glɔ")]);
 }
 
 #[test]
