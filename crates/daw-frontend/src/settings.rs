@@ -7,6 +7,7 @@
 
 use daw_session::MetronomeSettings;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::engine::AudioConfig;
 
@@ -220,6 +221,22 @@ impl Default for GeneralSettings {
     }
 }
 
+impl GeneralSettings {
+    /// These settings with every value in range: what is loaded, and what
+    /// a settings page chose, go through here.
+    pub fn in_range(mut self) -> Self {
+        self.autosave_minutes = self.autosave_minutes.min(MAX_AUTOSAVE_MINUTES);
+        self
+    }
+
+    /// How often a changed project is autosaved; `None` when autosave is
+    /// off.
+    pub fn autosave_every(&self) -> Option<Duration> {
+        (self.autosave_minutes > 0)
+            .then(|| Duration::from_secs(u64::from(self.autosave_minutes) * 60))
+    }
+}
+
 const METRONOME: &str = "Metronome";
 
 /// The click and the count-in before recording. A playing preference, not
@@ -266,7 +283,6 @@ pub fn load_general_settings(store: &dyn SettingsStore) -> GeneralSettings {
         autosave_minutes: store
             .read(GENERAL, "AutosaveMinutes")
             .and_then(|v| v.parse().ok())
-            .filter(|&m| m <= MAX_AUTOSAVE_MINUTES)
             .unwrap_or(defaults.autosave_minutes),
         preview_notes: read_bool(store, GENERAL, "PreviewNotes", defaults.preview_notes),
         flat_note_names: read_bool(store, GENERAL, "FlatNoteNames", defaults.flat_note_names),
@@ -280,6 +296,7 @@ pub fn load_general_settings(store: &dyn SettingsStore) -> GeneralSettings {
         return_on_stop: read_bool(store, GENERAL, "ReturnOnStop", defaults.return_on_stop),
         follow_playhead: read_bool(store, GENERAL, "FollowPlayhead", defaults.follow_playhead),
     }
+    .in_range()
 }
 
 pub fn save_general_settings(store: &mut dyn SettingsStore, settings: &GeneralSettings) {
@@ -566,7 +583,13 @@ mod tests {
         };
         save_general_settings(&mut store, &s);
         assert_eq!(load_general_settings(&store), s);
+        // One rule for the longest interval, here and for a settings page.
         store.write(GENERAL, "AutosaveMinutes", "9999");
+        assert_eq!(
+            load_general_settings(&store).autosave_minutes,
+            MAX_AUTOSAVE_MINUTES
+        );
+        store.write(GENERAL, "AutosaveMinutes", "soon");
         assert_eq!(load_general_settings(&store).autosave_minutes, 1);
     }
 

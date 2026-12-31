@@ -3,9 +3,7 @@
 //! `Engine` (see [`crate::bridge`]).
 
 use std::pin::Pin;
-use std::time::Duration;
 
-use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QList, QString, QStringList, QUrl};
 
 use crate::kconfig::KConfigStore;
@@ -131,20 +129,14 @@ pub struct AppSettingsRust {
     edit_lanes_shown: bool,
     return_on_stop: bool,
     follow_playhead: bool,
-    general: GeneralSettings,
 }
 
 impl cxx_qt::Initialize for qobject::AppSettings {
     fn initialize(mut self: Pin<&mut Self>) {
-        let midi = settings::load_midi_settings(&KConfigStore);
-        let general = settings::load_general_settings(&KConfigStore);
-        state::with(|s| {
-            s.midi = midi;
-            s.refresh_midi();
-        });
+        // The state took the saved settings when it was created.
         self.as_mut()
             .set_max_autosave_minutes(MAX_AUTOSAVE_MINUTES as i32);
-        self.as_mut().apply_general(general);
+        self.as_mut().sync_general();
         self.sync_midi();
     }
 }
@@ -208,9 +200,8 @@ impl qobject::AppSettings {
     }
 
     fn choose_autosave_minutes(self: Pin<&mut Self>, minutes: i32) {
-        let minutes = u32::try_from(minutes)
-            .unwrap_or(0)
-            .min(MAX_AUTOSAVE_MINUTES);
+        // Only QML's `int` made a number: the range is `change_general`'s.
+        let minutes = u32::try_from(minutes).unwrap_or(0);
         self.change_general(|g| g.autosave_minutes = minutes);
     }
 
@@ -246,24 +237,15 @@ impl qobject::AppSettings {
         self.change_general(|g| g.follow_playhead = on);
     }
 
-    /// Changes the general settings with `change`, then saves and applies
-    /// them.
+    /// Changes the general settings with `change` and shows them.
     fn change_general(mut self: Pin<&mut Self>, change: impl FnOnce(&mut GeneralSettings)) {
-        let mut general = self.general.clone();
-        change(&mut general);
-        settings::save_general_settings(&mut KConfigStore, &general);
-        self.as_mut().apply_general(general);
+        state::with(|s| s.change_general(&mut KConfigStore, change));
+        self.as_mut().sync_general();
     }
 
-    fn apply_general(mut self: Pin<&mut Self>, general: GeneralSettings) {
-        state::with(|s| {
-            s.autosave_every = (general.autosave_minutes > 0)
-                .then(|| Duration::from_secs(u64::from(general.autosave_minutes) * 60));
-            s.preview_notes = general.preview_notes;
-            s.return_on_stop = general.return_on_stop;
-            s.follow_playhead = general.follow_playhead;
-            s.sync_audition();
-        });
+    /// Copies the general settings into the properties.
+    fn sync_general(mut self: Pin<&mut Self>) {
+        let general = state::with(|s| s.general().clone());
         self.as_mut().set_preview_notes(general.preview_notes);
         self.as_mut().set_flat_note_names(general.flat_note_names);
         self.as_mut()
@@ -282,6 +264,5 @@ impl qobject::AppSettings {
         self.as_mut().set_project_folder_url(url);
         self.as_mut()
             .set_autosave_minutes(general.autosave_minutes as i32);
-        self.as_mut().rust_mut().general = general;
     }
 }

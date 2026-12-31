@@ -15,7 +15,7 @@ use cxx_qt_lib::QString;
 
 use crate::kconfig::KConfigStore;
 use daw_frontend::page::Page;
-use daw_frontend::settings::{self, ClickSettings, SettingsStore};
+use daw_frontend::settings::{ClickSettings, SettingsStore};
 use daw_frontend::state::{self, AppState};
 use daw_frontend::transport::TransportMark;
 
@@ -141,8 +141,7 @@ pub struct TransportRust {
 
 impl cxx_qt::Initialize for qobject::Transport {
     fn initialize(self: Pin<&mut Self>) {
-        let click = settings::load_click_settings(&KConfigStore);
-        state::with(|s| s.set_click(click));
+        // The state took the saved click when it was created.
         self.sync();
     }
 }
@@ -226,20 +225,12 @@ impl qobject::Transport {
     }
 
     fn set_tempo(self: Pin<&mut Self>, bpm: f64) {
-        self.edit(|s| {
-            if let Err(e) = s.set_bpm(bpm) {
-                s.report(e.into());
-            }
-        });
+        self.edit(|s| s.choose_bpm(bpm));
     }
 
     fn set_time_signature(self: Pin<&mut Self>, numerator: i32, denominator: i32) {
         let to_u8 = |n: i32| u8::try_from(n.clamp(0, 255)).unwrap_or(0);
-        self.edit(|s| {
-            if let Err(e) = s.set_meter(to_u8(numerator), to_u8(denominator)) {
-                s.report(e.into());
-            }
-        });
+        self.edit(|s| s.choose_meter(to_u8(numerator), to_u8(denominator)));
     }
 
     /// Changes the click settings with `f` and applies them, saving them

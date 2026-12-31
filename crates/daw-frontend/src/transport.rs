@@ -179,7 +179,8 @@ impl AppState {
         self.silence();
     }
 
-    /// Stops the transport. With [`return_on_stop`](Self::return_on_stop),
+    /// Stops the transport. With
+    /// [`return_on_stop`](crate::settings::GeneralSettings::return_on_stop),
     /// playback that was running leaves the playhead where it started, or
     /// where a take started or the user put it meanwhile, in view on both
     /// pages, ready for the next take.
@@ -187,7 +188,7 @@ impl AppState {
         let back = self
             .play_from
             .take()
-            .filter(|_| self.return_on_stop && self.engine.is_playing());
+            .filter(|_| self.general.return_on_stop && self.engine.is_playing());
         self.engine.stop();
         if let Some(start) = back {
             self.go_to(start);
@@ -312,11 +313,7 @@ impl AppState {
         let Some(bpm) = self.taps.tap(now) else {
             return false;
         };
-        self.edit(|s| {
-            if let Err(e) = s.set_bpm(bpm) {
-                s.report(e.into());
-            }
-        });
+        self.edit(|s| s.choose_bpm(bpm));
         true
     }
 
@@ -365,6 +362,23 @@ impl AppState {
         self.doc.seal();
         self.tempo_edit = None;
         result
+    }
+
+    /// [`set_bpm`](Self::set_bpm) for a tempo the user chose: it is held
+    /// to the model's limits, and should the document refuse the edit all
+    /// the same, the status line says why.
+    pub fn choose_bpm(&mut self, bpm: f64) {
+        if let Err(e) = self.set_bpm(bpm) {
+            self.report(e.into());
+        }
+    }
+
+    /// [`set_meter`](Self::set_meter) for a time signature the user
+    /// chose, as [`choose_bpm`](Self::choose_bpm) for a tempo.
+    pub fn choose_meter(&mut self, numerator: u8, denominator: u8) {
+        if let Err(e) = self.set_meter(numerator, denominator) {
+            self.report(e.into());
+        }
     }
 
     pub fn click(&self) -> ClickSettings {
@@ -442,6 +456,20 @@ mod tests {
             .iter()
             .map(|&ms| taps.tap(start + Duration::from_millis(ms)))
             .collect()
+    }
+
+    #[test]
+    fn a_chosen_tempo_and_meter_are_set_within_the_models_limits() {
+        use daw_model::TempoData;
+        let mut s = state();
+        s.choose_bpm(121.0);
+        s.choose_meter(3, 4);
+        assert_eq!(s.tempo_at_playhead(), (121.0, 3, 4));
+        s.choose_bpm(0.0);
+        s.choose_meter(200, 3);
+        let held = (TempoData::MIN_BPM, TempoData::MAX_NUMERATOR, 2);
+        assert_eq!(s.tempo_at_playhead(), held);
+        assert_eq!(s.status, None, "held to the limits, not refused");
     }
 
     #[test]
@@ -649,7 +677,7 @@ mod tests {
     #[test]
     fn stopping_leaves_the_view_alone_with_return_on_stop_off() {
         let mut s = state();
-        s.return_on_stop = false;
+        s.general.return_on_stop = false;
         s.arrange.resize(s.doc.project(), 800.0, 400.0);
         s.toggle_play();
         s.arrange.view.scroll_x = 5000.0;

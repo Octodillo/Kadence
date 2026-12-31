@@ -94,7 +94,7 @@ pub struct AudioControl {
 impl AudioControl {
     /// Applies the `saved` settings at start-up. Audio already runs, at
     /// the saved rate and buffer when the state was created with them (see
-    /// [`crate::state::start_audio_at`]), so this normally restarts
+    /// [`crate::state::start_at_settings`]), so this normally restarts
     /// nothing. If the settings are refused it falls back to the saved rate
     /// and buffer on the default device, then to what the engine runs at,
     /// then to the defaults, and the notice says why the saved settings are
