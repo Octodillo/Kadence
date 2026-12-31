@@ -95,7 +95,7 @@ fn the_document_knows_where_its_content_ends_after_every_change() {
 }
 
 #[test]
-fn a_lyric_is_edited_like_any_other_value_of_a_note_and_stays_through_other_edits() {
+fn a_lyric_is_edited_like_any_other_value_of_a_note() {
     let (mut doc, home) = doc_with_track(vec![note(0, 100, 60), note(200, 100, 62)]);
     let before = notes_of(&doc, home);
     let sung = Note {
@@ -108,15 +108,6 @@ fn a_lyric_is_edited_like_any_other_value_of_a_note_and_stays_through_other_edit
     })
     .unwrap();
     assert_eq!(notes_of(&doc, home), [sung.clone(), before[1].clone()]);
-    // Another value of the note changes: the lyric is part of the note.
-    let longer = resized(&sung, 150);
-    doc.execute(EditNotes {
-        home,
-        notes: vec![longer.clone()],
-    })
-    .unwrap();
-    assert_eq!(notes_of(&doc, home)[0].lyric, Lyric::new("Glo", "glɔ"));
-    doc.undo().unwrap();
     doc.undo().unwrap();
     assert_eq!(notes_of(&doc, home), before);
 

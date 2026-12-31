@@ -917,44 +917,87 @@ impl FadeShape {
 /// is a few letters, and a note with a whole line on it still fits.
 pub const MAX_LYRIC_BYTES: usize = 256;
 
-/// The words of a note, for an instrument that sings. Both texts are typed
-/// by the user and neither is made from the other.
+/// The words of a note, for an instrument that sings: a spelling and what
+/// is sung. Both are typed by the user and neither is made from the other.
+///
+/// Most notes have no words, and notes are copied on every edit, so a
+/// lyric costs a note one pointer, and nothing more while it is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Lyric {
-    /// The spelling shown on the note, such as "Glo".
+#[serde(from = "Words", into = "Words")]
+pub struct Lyric(Option<Box<Words>>);
+
+/// A [`Lyric`] as a file holds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Words {
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub text: String,
-    /// What is sung, in the International Phonetic Alphabet, such as "glɔ".
-    /// A lyric without it is shown and not sung.
+    text: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub ipa: String,
+    ipa: String,
+}
+
+impl From<Words> for Lyric {
+    fn from(words: Words) -> Self {
+        Self::new(words.text, words.ipa)
+    }
+}
+
+impl From<Lyric> for Words {
+    fn from(lyric: Lyric) -> Self {
+        lyric.0.map(|words| *words).unwrap_or_default()
+    }
 }
 
 impl Lyric {
     pub fn new(text: impl Into<String>, ipa: impl Into<String>) -> Self {
-        Self {
+        let words = Words {
             text: text.into(),
             ipa: ipa.into(),
-        }
+        };
+        // One form for "no words", so that equal lyrics compare equal.
+        let any = !(words.text.is_empty() && words.ipa.is_empty());
+        Self(any.then(|| Box::new(words)))
+    }
+
+    /// The spelling shown on the note, such as "Glo".
+    pub fn text(&self) -> &str {
+        self.0.as_ref().map_or("", |words| &words.text)
+    }
+
+    /// What is sung, in the International Phonetic Alphabet, such as "glɔ".
+    /// A lyric without it is shown and not sung.
+    pub fn ipa(&self) -> &str {
+        self.0.as_ref().map_or("", |words| &words.ipa)
     }
 
     /// Whether the note has no words at all.
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.ipa.is_empty()
+        self.0.is_none()
     }
 
-    /// Checks that both texts are short and hold no control characters.
+    /// Checks that each text is short, is one line of text and has no
+    /// white space around it (so none is only white space). Characters
+    /// that shape text without showing, such as joiners and direction
+    /// marks, are let through: some scripts need them.
     pub fn check(&self) -> Result<(), ModelError> {
-        for text in [&self.text, &self.ipa] {
+        for text in [self.text(), self.ipa()] {
             if text.len() > MAX_LYRIC_BYTES {
                 return Err(invalid("lyric is too long"));
             }
-            if text.chars().any(char::is_control) {
+            if text.chars().any(breaks_a_line) {
                 return Err(invalid("lyric holds a control character"));
+            }
+            if text.trim() != text {
+                return Err(invalid("lyric has white space around it"));
             }
         }
         Ok(())
     }
+}
+
+/// Whether `c` is a control character or one of Unicode's two line
+/// breaks that are not.
+fn breaks_a_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 /// A note of an instrument track.
@@ -970,8 +1013,10 @@ pub struct Note {
     /// Kept and shown, but not played.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
-    /// Its words. They belong to the note: they move, copy and repeat
-    /// with it, and an instrument that does not sing leaves them alone.
+    /// Its words. They belong to the note: they move, copy, paste and
+    /// repeat with it, and an instrument that does not sing leaves them
+    /// alone. A syllable starts once: of a split note the first part has
+    /// it, and notes glued into one are sung on the first one's.
     #[serde(default, skip_serializing_if = "Lyric::is_empty")]
     pub lyric: Lyric,
 }

@@ -45,8 +45,9 @@ pub const MIME_TYPE: &str = "application/x-kadence-clipboard+json";
 pub const MAX_ITEMS: usize = 1 << 16;
 
 /// The longest text [`Clipboard::from_json`] reads: far more than
-/// [`MAX_ITEMS`] items take, and little enough to read in one go when
-/// another program puts something under our type.
+/// [`MAX_ITEMS`] items take unless every note holds a lyric of the
+/// greatest length, and little enough to read in one go when another
+/// program puts something under our type.
 pub const MAX_TEXT_BYTES: usize = 1 << 26;
 
 /// The longest instrument name [`Clipboard::from_json`] takes, in bytes.

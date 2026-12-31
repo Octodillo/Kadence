@@ -204,8 +204,9 @@ but not played.
 spelling, shown on the note, and `ipa` its sounds in the International
 Phonetic Alphabet, which an instrument that sings reads. Neither is made
 from the other. Each is written only when it holds something, and `lyric`
-only when one of them does. Each is at most 256 bytes of UTF-8 without
-control characters. Any instrument's notes may hold a lyric; one that does
+only when one of them does; it is never `null`. Each is at most 256 bytes
+of UTF-8 on one line: no control characters, no U+2028 or U+2029, and no
+white space at its start or end. Any instrument's notes may hold a lyric; one that does
 not sing keeps it and plays the note as it is.
 
 ### Device

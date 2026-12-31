@@ -79,15 +79,15 @@ fn v3_add_track_inputs(v: Value) -> Result<Value, FormatError> {
     Ok(v)
 }
 
-/// Version 7 adds `lyric` to notes. A version 6 note has none, which is
-/// what missing means.
-fn v6_lyrics(v: Value) -> Result<Value, FormatError> {
-    Ok(v)
-}
-
 /// Version 6 adds linked regions: `regions` and `instances` in the
 /// project. A version 5 file has none, which is what missing means.
 fn v5_linked_regions(v: Value) -> Result<Value, FormatError> {
+    Ok(v)
+}
+
+/// Version 7 adds `lyric` to notes. A version 6 note has none, which is
+/// what missing means.
+fn v6_lyrics(v: Value) -> Result<Value, FormatError> {
     Ok(v)
 }
 

@@ -1251,6 +1251,28 @@ fn a_lyric_no_one_could_have_typed_is_refused() {
     assert_eq!(with(Lyric::new(most.clone(), most.clone())), Ok(()));
     assert!(with(Lyric::new(format!("{most}a"), "")).is_err());
     assert!(with(Lyric::new("", format!("{most}a"))).is_err());
+    assert_eq!(MAX_LYRIC_BYTES, 256, "docs/project-format.md names it");
     assert!(with(Lyric::new("Glo\nri", "")).is_err());
     assert!(with(Lyric::new("", "a\u{0}")).is_err());
+    // Unicode's own line breaks are no control characters.
+    assert!(with(Lyric::new("Glo\u{2028}ri", "")).is_err());
+    assert!(with(Lyric::new("", "a\u{2029}")).is_err());
+    // A lyric of white space would show as nothing.
+    assert!(with(Lyric::new(" ", "")).is_err());
+    assert!(with(Lyric::new("Glo ", "")).is_err());
+    assert!(with(Lyric::new("", "\u{a0}a")).is_err());
+    // Within a lyric a space is a word break, and a joiner shapes text.
+    assert_eq!(with(Lyric::new("in ex", "می\u{200c}خواهم")), Ok(()));
+}
+
+#[test]
+fn a_note_without_words_pays_one_pointer_for_them() {
+    assert_eq!(size_of::<Lyric>(), size_of::<usize>());
+    assert_eq!(Lyric::new("", ""), Lyric::default());
+    assert!(Lyric::new("", "").is_empty());
+    let lyric = Lyric::new("Glo", "glɔ");
+    assert_eq!((lyric.text(), lyric.ipa()), ("Glo", "glɔ"));
+    // A file may hold the key with nothing in it: still no lyric.
+    let empty: Lyric = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty, Lyric::default());
 }

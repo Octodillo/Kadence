@@ -727,7 +727,10 @@ fn linking_moves_the_notes_of_a_stretch_into_a_region() {
     silent.muted = true;
     let on_keys = vec![
         note(0, 2 * BAR, 48), // starts before the box: stays plain
-        note(BAR, PPQ, 60),
+        Note {
+            lyric: Lyric::new("Glo", "glɔ"),
+            ..note(BAR, PPQ, 60)
+        },
         silent,
         note(2 * BAR - 1, BAR, 62), // runs past the box: goes in whole
         note(2 * BAR, PPQ, 64),     // starts at the box's end: stays plain
@@ -768,10 +771,22 @@ fn linking_moves_the_notes_of_a_stretch_into_a_region() {
         ]
     );
 
+    let lyrics = |r: &Rig| -> Vec<Lyric> {
+        let heard = r.project().heard_notes(r.keys);
+        heard.iter().map(|h| h.note.lyric.clone()).collect()
+    };
+    let sung = [1].map(|at| (at, Lyric::new("Glo", "glɔ")));
+    let with_words = |lyrics: Vec<Lyric>| -> Vec<(usize, Lyric)> {
+        let words = lyrics.into_iter().enumerate();
+        words.filter(|(_, lyric)| !lyric.is_empty()).collect()
+    };
+    assert_eq!(with_words(lyrics(&r)), sung, "the linked note is sung");
+
     // And back to plain notes, under the IDs they sounded with.
     r.run(unlink(r.project(), instance_id).unwrap());
     assert_eq!(r.doc.history().undo_label().as_deref(), Some("Unlink"));
     assert_eq!(r.heard(r.keys), heard);
+    assert_eq!(with_words(lyrics(&r)), sung, "and so is the plain one");
     assert!(r.project().regions.is_empty() && r.project().instances.is_empty());
     let notes = &r.project().tracks[0].notes;
     assert_eq!(notes.len(), 5);

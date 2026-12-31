@@ -633,3 +633,33 @@ fn pasting_twice_in_one_place_stacks_nothing() {
     assert_eq!(rig.notes(), notes);
     assert_eq!(rig.doc.history().undo_len(), undo);
 }
+
+#[test]
+fn lyrics_go_with_notes_that_are_duplicated_or_copied_and_pasted() {
+    use daw_model::Lyric;
+    let mut r = Rig::new(&two_notes(), &[]);
+    let home = NoteHome::Track(r.keys);
+    let mut notes = r.doc.project().track(r.keys).unwrap().notes.to_vec();
+    for (note, text) in notes.iter_mut().zip(["Glo", "ri"]) {
+        note.lyric = Lyric::new(text, text);
+    }
+    r.doc
+        .execute(daw_model::commands::EditNotes { home, notes })
+        .unwrap();
+    let lyrics = |r: &Rig, track: TrackId| -> Vec<String> {
+        let notes = r.doc.project().track(track).unwrap().notes.iter();
+        notes.map(|n| n.lyric.text().to_owned()).collect()
+    };
+
+    r.select_all();
+    // Through the system clipboard, as text.
+    let copied = r.pr.copy(r.doc.project()).unwrap();
+    let clipboard = Clipboard::from_json(&copied.to_json(None).unwrap()).unwrap();
+    assert!(r.pr.duplicate(&mut r.doc).document);
+    assert_eq!(lyrics(&r, r.keys), ["Glo", "ri", "Glo", "ri"]);
+
+    r.pr.show(r.doc.project(), r.next);
+    r.paste(&clipboard, 400 * Q).unwrap();
+    assert_eq!(lyrics(&r, r.next), ["Glo", "ri"]);
+    r.doc.project().validate().unwrap();
+}
