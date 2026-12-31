@@ -54,7 +54,7 @@ fn is_still(sung: Sung) -> bool {
     match sung {
         Sung::Unwritten => true,
         Sung::Sound(sound) => sound.manner() != Manner::Affricate,
-        Sung::Moving { .. } => false,
+        Sung::Moving { .. } => true,
     }
 }
 
@@ -145,9 +145,9 @@ pub(crate) fn pose_at(
         let through = (t - span.start) / (span.end - span.start);
         match span.sung {
             Sung::Unwritten => Pose::sung(mouth_of(unwritten)),
-            Sung::Moving { from, to } => {
-                Pose::sung(mouth_of(from).toward(&mouth_of(to), eased(through)))
-            }
+            // The mouth has set off for the second vowel: the tube takes
+            // its time getting there.
+            Sung::Moving { to, .. } => Pose::sung(mouth_of(to)),
             Sung::Sound(sound) if sound.is_vowel() => Pose::sung(mouth_of(sound)),
             Sung::Sound(sound) => {
                 let around = around(i, sound);
@@ -482,15 +482,18 @@ mod tests {
     }
 
     #[test]
-    fn two_vowels_are_passed_through_evenly() {
+    fn a_diphthong_sets_off_for_its_second_vowel() {
         let plan = sung("aɪ", 0.6);
         let moving = plan
             .spans()
             .iter()
             .find(|span| matches!(span.sung, Sung::Moving { .. }))
             .unwrap();
-        let middle = at(&plan, (moving.start + moving.end) / 2.0).mouth;
-        let half = mouth_of(Sound::A).toward(&mouth_of(Sound::Ih), 0.5);
-        assert!((middle.tongue - half.tongue).abs() < 1e-3);
+        // The way there is the tube's, which glides.
+        for t in [moving.start + 0.03, (moving.start + moving.end) / 2.0] {
+            assert_eq!(at(&plan, t).mouth, mouth_of(Sound::Ih), "{t}");
+        }
+        assert_eq!(at(&plan, moving.start - 0.03).mouth, mouth_of(Sound::A));
+        assert_eq!(still_until(&plan, moving.start + 0.03), moves_on_at(moving));
     }
 }

@@ -20,8 +20,10 @@ use crate::voices::Stealable;
 /// its shape is not worked out for every sample.
 const CONTROL_SAMPLES: u8 = 16;
 
-/// How long a mouth takes to get most of the way to a new vowel.
-const VOWEL_GLIDE_MS: f64 = 45.0;
+/// How long the tube of a mouth takes to get two thirds of the way to a
+/// new shape ([`Tube::glide`]). Singers who were recorded took 100 to
+/// 300 ms from one sound to the next.
+const GLIDE_MS: f64 = 50.0;
 
 /// At full spread: how far a singer may be out of tune and come in late.
 const DETUNE_CENTS: f32 = 14.0;
@@ -178,7 +180,10 @@ pub(crate) struct Singer {
     tilt_for: (f32, f32),
     /// Evens out the note's pitch and scales its effort.
     level: f32,
+    /// The mouth that was last asked of the tube, and whether the tube is
+    /// still on its way to it.
     mouth: Mouth,
+    gliding: bool,
     /// The mouth the note asks for, and the vowel, voices and bend it was
     /// worked out for: on a held note none of them change, and working
     /// it out again at every update would cost as much as the voice.
@@ -489,18 +494,19 @@ impl Singer {
             }
         } else {
             (self.voice, self.hiss, self.puff) = (1.0, 0.0, 0.0);
-            if self.placed && !self.mouth.reached(&wanted) {
-                let per_control = VOWEL_GLIDE_MS / f64::from(CONTROL_SAMPLES);
-                self.mouth
-                    .toward(&wanted, one_pole_coef(per_control, f64::from(rate)))
-            } else {
-                wanted
-            }
+            wanted
         };
-        // A mouth that holds still, as on every held note, costs nothing more.
-        if mouth != self.mouth || !self.placed {
-            self.mouth = mouth;
+        // A tube that has arrived and is asked nothing new, as on every
+        // held note, costs nothing more.
+        if !self.placed {
+            // A new singer starts on its first sound.
             self.tube.shape(&mouth, rate);
+            (self.mouth, self.gliding) = (mouth, false);
+        } else if mouth != self.mouth || self.gliding {
+            let per_control = GLIDE_MS / f64::from(CONTROL_SAMPLES);
+            let share = one_pole_coef(per_control, f64::from(rate));
+            self.mouth = mouth;
+            self.gliding = !self.tube.glide(&mouth, share, rate);
         }
         self.placed = true;
         self.tube.settle();
@@ -681,7 +687,7 @@ mod singing_tests {
             (with_lyric.mouth, plain.mouth)
         };
         let (sung, set) = settle(&on_u, &on_i);
-        assert!(set.reached(&sung), "{sung:?} {set:?}");
+        assert_eq!(set, sung);
         // The mouth follows a bend and another kind of voice.
         let changed = |d: &Direction| Direction {
             bend: 3.0,
@@ -689,8 +695,8 @@ mod singing_tests {
             ..*d
         };
         let (bent, set) = settle(&changed(&on_u), &changed(&on_i));
-        assert!(set.reached(&bent), "{bent:?} {set:?}");
-        assert!(!bent.reached(&sung));
+        assert_eq!(set, bent);
+        assert_ne!(bent, sung);
 
         // A lyric that names no vowel is sung on the choir's, also when
         // that changes under the note.
@@ -731,13 +737,18 @@ mod singing_tests {
         for _ in 0..4800 {
             singer.tick(&d);
         }
-        let before = singer.mouth;
+        assert!(!singer.gliding, "a held vowel is where it belongs");
+        let before = singer.tube;
         d.vowel = Sound::I;
-        for _ in 0..480 {
-            singer.tick(&d);
+        // Two thirds of the way in GLIDE_MS: not there after 10 ms, nor
+        // after 100.
+        for (ticks, told) in [(480, "it moves"), (4320, "and takes its time")] {
+            for _ in 0..ticks {
+                singer.tick(&d);
+            }
+            assert!(singer.gliding, "{told}");
+            assert_ne!(singer.tube.widths(), before.widths(), "{told}");
         }
-        let under_way = singer.mouth;
-        assert!(under_way != before, "it moves");
         for _ in 0..48000 {
             singer.tick(&d);
         }
@@ -745,7 +756,11 @@ mod singing_tests {
             .voices
             .mouth(d.vowel, 76.0, key_to_hz(76.0))
             .built(singer.seat.build);
-        assert_eq!(singer.mouth, wanted, "and arrives exactly");
+        assert_eq!(singer.mouth, wanted);
+        let mut there = Tube::default();
+        there.shape(&wanted, 48000.0);
+        assert!(!singer.gliding, "it ends");
+        assert_eq!(singer.tube.widths(), there.widths(), "where it belongs");
     }
 
     /// A singer that has sung `key` from `seat` for a second.
@@ -767,9 +782,9 @@ mod singing_tests {
             sung(&mut fresh, key, seat);
             let mut again = Singer::default();
             sung(&mut again, 43, first);
-            assert!(!again.mouth.reached(&fresh.mouth), "{key}");
+            assert_ne!(again.mouth, fresh.mouth, "{key}");
             sung(&mut again, key, seat);
-            assert!(again.mouth.reached(&fresh.mouth), "{key}");
+            assert_eq!(again.mouth, fresh.mouth, "{key}");
         }
     }
 

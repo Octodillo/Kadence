@@ -526,21 +526,15 @@ mod tests {
     }
 
     #[test]
-    fn a_diphthong_that_cannot_give_way_any_more_keeps_its_end() {
-        // Its move, at the start of the note, would be another, and the
-        // note was begun before the next one was told of.
-        let mut kept = 0;
+    fn a_diphthong_that_moves_as_its_note_begins_gives_way_like_any_other() {
+        // The note was begun before the next one was told of, and its
+        // move is at its start. That is no planned line that a shorter
+        // note would bend: the mouth sets off for the second vowel.
         for length in (1..=400).map(|i| f64::from(i) * 0.005) {
-            let (room, ends, _, _) = met("aɪːtʃtʃtʃtʃ", length, 0.0, "stɹɑ").unwrap();
+            let (room, ..) = met("aɪːtʃtʃtʃtʃ", length, 0.0, "stɹɑ").unwrap();
             let given = given_up(length, lead(&Syllable::parse("stɹɑ")));
-            if room == 0.0 {
-                kept += 1;
-                assert!((ends - (1.0 + length)).abs() < 1e-9, "{length}");
-            } else {
-                assert!((room - given).abs() < 1e-9, "{length}: {room}");
-            }
+            assert!((room - given).abs() < 1e-9, "{length}: {room}");
         }
-        assert!(kept > 0);
     }
 
     #[test]

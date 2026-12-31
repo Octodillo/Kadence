@@ -323,10 +323,24 @@ impl<const N: usize> Pipe<N> {
     }
 }
 
+/// How near the width it glides to a section counts as there, and the
+/// tube's length likewise: as the logarithm of their ratio.
+const ARRIVED: f32 = 0.004;
+/// The widest that counts as a crack, in cm². What is narrower is the
+/// work of a tongue or of lips that shut the mouth or let it go, and
+/// they are on time: a tube gets as narrow as it is asked at once, and
+/// as wide as a crack at once ([`Tube::glide`]).
+const CRACK: f32 = 0.2;
+
 /// A throat and mouth with the nose that branches off it.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct Tube {
     mouth: Pipe<MAX_SECTIONS>,
+    /// The tube on its way from one mouth to the next ([`Tube::glide`]):
+    /// how long it is now, in cm, and how wide each section, in cm². A
+    /// tube that has no shape yet has no length.
+    length: f32,
+    wide: [f32; MAX_SECTIONS],
     /// Stepped only while its door is open.
     nose: Pipe<MAX_NOSE>,
     /// What the voice box throws back: the sound that came down to it,
@@ -347,23 +361,109 @@ pub(crate) struct Tube {
     now: bool,
 }
 
+impl Default for Tube {
+    fn default() -> Self {
+        Self {
+            mouth: Pipe::default(),
+            length: 0.0,
+            wide: [1.0; MAX_SECTIONS],
+            nose: Pipe::default(),
+            thrown_back: 0.0,
+            dulls: 0.0,
+            door_open: false,
+            door_at: 0,
+            hiss_at: 0,
+            hiss_in: 0.0,
+            hiss_out: 0.0,
+            now: false,
+        }
+    }
+}
+
+/// `share` of the way from `was` to `goal`, by ratio, and whether that is
+/// there.
+fn glided(was: f32, goal: f32, share: f32) -> (f32, bool) {
+    let far = (goal / was).ln();
+    if far.abs() <= ARRIVED {
+        (goal, true)
+    } else {
+        (was * (far * share).exp(), false)
+    }
+}
+
 impl Tube {
-    /// Gives the tube the shape of `mouth`, at `rate` steps a second. The
-    /// sound in it carries on, also when the tube gets longer or shorter.
+    /// Gives the tube the shape of `mouth` at once, at `rate` steps a
+    /// second. The sound in it carries on, also when the tube gets longer
+    /// or shorter.
     pub fn shape(&mut self, mouth: &Mouth, rate: f32) {
+        self.glide(mouth, 1.0, rate);
+    }
+
+    /// How wide each section of the tube is now, in cm².
+    #[cfg(test)]
+    pub fn widths(&self) -> &[f32] {
+        &self.wide[..self.mouth.sections]
+    }
+
+    /// Moves the tube `share` of the way (0 to 1) from the shape it has
+    /// to that of `mouth`, and says whether it is there. A tube without
+    /// a shape takes it at once.
+    ///
+    /// What glides is the width of each section, by ratio, and the
+    /// length: every resonance then moves evenly from where it was to
+    /// where it belongs. A mouth that moves by its own measures does not
+    /// do that: its tongue slides along, and the third resonance of "ee"
+    /// on the way to "ah" falls by 500 Hz, rises by 800 and falls again.
+    ///
+    /// A mouth is shut and let go on time, though: no section is ever
+    /// wider than it is asked to be while that is less than a [`CRACK`],
+    /// or narrower than a crack when it is asked to be wider. From the
+    /// crack on, a mouth that was let go opens as any other moves.
+    pub fn glide(&mut self, mouth: &Mouth, share: f32, rate: f32) -> bool {
         let now = usize::from(self.now);
-        let n = sections(mouth.length, rate);
-        let width = |i: usize| {
+        let at_once = self.length == 0.0 || share >= 1.0;
+        let had = self.mouth.sections;
+        let (length, mut there) = if at_once {
+            (mouth.length, true)
+        } else {
+            glided(self.length, mouth.length, share)
+        };
+        self.length = length;
+        let n = sections(length, rate);
+        if !at_once && n != had {
+            // The same widths at the same places along a tube of another
+            // number of sections.
+            let was = self.wide;
+            for (i, wide) in self.wide[..n].iter_mut().enumerate() {
+                let place = ((i as f32 + 0.5) / n as f32 * had as f32 - 0.5).max(0.0);
+                let (before, after) = (place as usize, (place as usize + 1).min(had - 1));
+                *wide = was[before] + (was[after] - was[before]) * place.fract();
+            }
+        }
+        let asked = Mouth { length, ..*mouth };
+        for (i, wide) in self.wide[..n].iter_mut().enumerate() {
             let measured = (0..MEASURES).map(|m| {
                 let x = (i * MEASURES + m) as f32 + 0.5;
-                area_at(mouth, x / (n * MEASURES) as f32)
+                area_at(&asked, x / (n * MEASURES) as f32)
             });
-            measured.sum::<f32>() / MEASURES as f32 * touch_leaves(mouth, i, n)
-        };
-        self.mouth.shape(now, n, (WALL_LOSS_HZ, rate), width);
+            let goal = (measured.sum::<f32>() / MEASURES as f32 * touch_leaves(&asked, i, n))
+                .max(NARROWEST);
+            *wide = if at_once || goal < CRACK {
+                goal
+            } else {
+                let (width, arrived) = glided(wide.max(CRACK), goal, share);
+                there &= arrived;
+                width
+            };
+        }
+        let wide = self.wide;
+        self.mouth
+            .shape(now, n, (WALL_LOSS_HZ, rate), |i: usize| wide[i]);
         self.dulls = 1.0 - (-TAU * VOICE_BOX_DULLS_HZ / rate).exp();
-        let lips = 0.98 - 0.18 * (mouth.lips / 5.0).min(1.0);
-        self.mouth.end.open(mouth.lips, lips, rate);
+        // The opening is as wide as the lips are by now.
+        let lips = wide[n - 1];
+        let returned = 0.98 - 0.18 * (lips / 5.0).min(1.0);
+        self.mouth.end.open(lips, returned, rate);
 
         // A hiss forms where the air comes out of a narrow place: in the
         // first section in front of the tongue that the tongue leaves
@@ -374,7 +474,7 @@ impl Tube {
         // bang once the section opens.
         if mouth.shut > 0.0 {
             let in_front = |&i: &usize| {
-                (i as f32 + 0.5) / n as f32 > mouth.touch && touch_leaves(mouth, i, n) == 1.0
+                (i as f32 + 0.5) / n as f32 > mouth.touch && touch_leaves(&asked, i, n) == 1.0
             };
             self.hiss_at = (0..n).find(in_front).unwrap_or(n - 1);
             self.hiss_in = self.mouth.area[self.hiss_at].sqrt();
@@ -405,6 +505,7 @@ impl Tube {
             self.nose.silence();
         }
         self.door_open = open;
+        there
     }
 
     /// Lets `input` in at the voice box and `hiss` in where the air leaves
@@ -479,6 +580,12 @@ pub(crate) mod tests {
     pub(crate) fn resonances(mouth: &Mouth, rate: f32, from: f32, to: f32) -> Vec<f32> {
         let mut tube = Tube::default();
         tube.shape(mouth, rate);
+        rings_at(tube, rate, from, to)
+    }
+
+    /// The resonances of `tube` as it is, see [`resonances`].
+    fn rings_at(mut tube: Tube, rate: f32, from: f32, to: f32) -> Vec<f32> {
+        tube.silence();
         let ring: Vec<f32> = (0..(rate * 0.3) as usize)
             .map(|i| tube.step(if i == 0 { 1.0 } else { 0.0 }, 0.0))
             .collect();
@@ -1026,5 +1133,173 @@ pub(crate) mod tests {
     fn the_nose_fits_its_sections_at_every_rate() {
         assert!(sections_of(NOSE_CM, TUBE_RATE.1) <= MAX_NOSE);
         assert!(sections_of(NOSE_CM, TUBE_RATE.0) >= 8);
+    }
+
+    /// A tenor's "ee" and "ah", measured: the two the planner's mouths
+    /// were fitted to.
+    fn ee_and_ah() -> (Mouth, Mouth) {
+        use crate::devices::choir::lyrics::Sound;
+        use crate::devices::choir::vowels::Voices;
+        let mouth = |sound| Voices::Tenors.mouth(sound, 52.0, 164.8);
+        (mouth(Sound::I), mouth(Sound::Ah))
+    }
+
+    /// `tube` after every one of `steps` glides of `share` to `mouth`.
+    fn gliding(tube: &mut Tube, mouth: &Mouth, share: f32, steps: usize) -> Vec<Tube> {
+        (0..steps)
+            .map(|_| {
+                tube.glide(mouth, share, 48000.0);
+                *tube
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_resonance_of_a_gliding_tube_goes_straight_to_where_it_belongs() {
+        let (ee, ah) = ee_and_ah();
+        let rings = |tube: Tube| rings_at(tube, 48000.0, 150.0, 3000.0);
+        let mut tube = Tube::default();
+        tube.shape(&ee, 48000.0);
+        let (from, to) = (rings(tube), resonances(&ah, 48000.0, 150.0, 3000.0));
+        assert_eq!((from.len(), to.len()), (3, 3), "{from:?} {to:?}");
+        // What the glide is for: a third of the way by the mouth's own
+        // measures, the third resonance is far below both ends.
+        let by_measures = resonances(&ee.toward(&ah, 1.0 / 3.0), 48000.0, 150.0, 3000.0);
+        assert!(
+            by_measures[2] < from[2].min(to[2]) - 200.0,
+            "{by_measures:?}"
+        );
+        let mut last = from.clone();
+        for (step, tube) in gliding(&mut tube, &ah, 0.2, 12).into_iter().enumerate() {
+            let now = rings(tube);
+            assert_eq!(now.len(), 3, "{step}: {now:?}");
+            for i in 0..3 {
+                // Never back, and never far past either end: a mouth moved
+                // by its own measures takes the third 500 Hz below both.
+                let (low, high) = (from[i].min(to[i]) - 60.0, from[i].max(to[i]) + 60.0);
+                assert!((low..=high).contains(&now[i]), "{step}: {now:?}");
+                let onward = (now[i] - last[i]) * (to[i] - from[i]).signum();
+                assert!(onward >= -30.0, "{step}: {last:?} then {now:?}");
+            }
+            last = now;
+        }
+        for i in 0..3 {
+            assert!((last[i] - to[i]).abs() < 0.1 * (to[i] - from[i]).abs() + 30.0);
+        }
+    }
+
+    #[test]
+    fn a_gliding_tube_arrives_exactly_and_says_so_at_every_rate_and_length() {
+        let (ee, ah) = ee_and_ah();
+        // A smaller voice: the tube gets shorter on the way, by sections.
+        let small = Mouth { length: 14.6, ..ah };
+        for rate in [44100.0, 48000.0, 96000.0] {
+            for (from, to) in [(ee, ah), (ah, ee), (ee, small), (small, ee)] {
+                let mut tube = Tube::default();
+                assert!(tube.glide(&from, 0.1, rate), "a new tube is there at once");
+                let mut there = Tube::default();
+                there.shape(&from, rate);
+                assert_eq!(tube.widths(), there.widths());
+
+                assert!(!tube.glide(&to, 0.1, rate), "{rate}");
+                let steps = (0..400).take_while(|_| !tube.glide(&to, 0.1, rate)).count();
+                assert!((20..399).contains(&steps), "{rate}: {steps}");
+                there.shape(&to, rate);
+                assert_eq!(tube.widths(), there.widths(), "{rate}");
+                assert!(tube.glide(&to, 0.1, rate), "and stays");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tube_that_gets_shorter_keeps_its_shape_on_the_way() {
+        // Nothing but the length changes: every width stays what it is
+        // at its place, and the resonances rise together.
+        let (_, ah) = ee_and_ah();
+        let small = Mouth { length: 14.6, ..ah };
+        let rings = |tube: Tube| rings_at(tube, 48000.0, 150.0, 2400.0);
+        let mut tube = Tube::default();
+        tube.shape(&ah, 48000.0);
+        let (widest, narrowest) = (
+            tube.widths().iter().copied().fold(0.0, f32::max),
+            tube.widths()[3..].iter().copied().fold(f32::MAX, f32::min),
+        );
+        let mut last = rings(tube);
+        let mut counts = vec![tube.widths().len()];
+        for tube in gliding(&mut tube, &small, 0.1, 40) {
+            counts.push(tube.widths().len());
+            let widths = &tube.widths()[3..];
+            assert!(
+                widths
+                    .iter()
+                    .all(|&w| w <= 1.02 * widest && w >= 0.98 * narrowest)
+            );
+            let now = rings(tube);
+            assert_eq!(now.len(), last.len(), "{last:?} then {now:?}");
+            assert!(
+                now.iter()
+                    .zip(&last)
+                    .all(|(now, last)| now >= &(last - 10.0))
+            );
+            last = now;
+        }
+        counts.dedup();
+        assert!(counts.len() >= 3, "section by section: {counts:?}");
+        assert!(counts.windows(2).all(|pair| pair[1] + 1 == pair[0]));
+    }
+
+    #[test]
+    fn a_mouth_is_shut_and_let_go_on_time() {
+        let (_, ah) = ee_and_ah();
+        // Of the front of the mouth, where both shut it.
+        let narrowest = |tube: &Tube| {
+            let front = &tube.widths()[tube.widths().len() - 5..];
+            front.iter().copied().fold(f32::MAX, f32::min)
+        };
+        let shuts = [
+            (
+                Mouth {
+                    touch: 0.89,
+                    shut: 1.0,
+                    ..ah
+                },
+                "the tongue",
+            ),
+            (Mouth { lips: 0.0, ..ah }, "the lips"),
+        ];
+        for (shut, by) in shuts {
+            let mut tube = Tube::default();
+            tube.shape(&ah, 48000.0);
+            let open = narrowest(&tube);
+            assert!(open > 2.0 * CRACK, "{open}");
+
+            // Shut in one step, however slowly the rest moves.
+            tube.glide(&shut, 0.01, 48000.0);
+            assert!(narrowest(&tube) <= 1.01 * NARROWEST, "{by}");
+            assert_eq!(
+                tube.mouth.area[..tube.mouth.sections],
+                *tube.widths(),
+                "{by}"
+            );
+
+            // Let go in one step as far as a crack, and no further.
+            assert!(!tube.glide(&ah, 0.01, 48000.0), "{by}");
+            let let_go = narrowest(&tube);
+            assert!((CRACK..1.1 * CRACK).contains(&let_go), "{by}: {let_go}");
+            // From there it opens as fast as anything moves.
+            assert!(!tube.glide(&ah, 0.5, 48000.0), "{by}");
+            let opening = narrowest(&tube);
+            assert!(opening > 1.5 * let_go && opening < open, "{by}: {opening}");
+        }
+
+        // A mouth that is narrowed by less than to a crack glides there.
+        let mut tube = Tube::default();
+        tube.shape(&ah, 48000.0);
+        let narrowed = Mouth {
+            touch: 0.89,
+            shut: 0.5,
+            ..ah
+        };
+        assert!(!tube.glide(&narrowed, 0.01, 48000.0));
     }
 }

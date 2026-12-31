@@ -51,24 +51,6 @@ impl Mouth {
         }
     }
 
-    /// Whether this position is `to` as near as makes no difference to
-    /// the ear: where a glide toward it may stop.
-    pub fn reached(&self, to: &Self) -> bool {
-        let near = |a: f32, b: f32| (a - b).abs() <= REACHED * b.abs();
-        // These two come to rest at nothing, which nothing is near in
-        // proportion.
-        let at = |a: f32, b: f32| (a - b).abs() <= REACHED;
-        near(self.tongue, to.tongue)
-            && near(self.gap, to.gap)
-            && near(self.throat, to.throat)
-            && near(self.front, to.front)
-            && near(self.lips, to.lips)
-            && near(self.length, to.length)
-            && near(self.touch, to.touch)
-            && at(self.shut, to.shut)
-            && at(self.nose, to.nose)
-    }
-
     /// The same position in the mouth of another singer, who is `build`
     /// unlike the first one (-1 to 1): no two mouths are the same, and
     /// that is much of what makes a choir sound like many people.
@@ -91,10 +73,6 @@ impl Mouth {
 /// Where the tongue would touch the roof of the mouth while a vowel is
 /// sung, which it does not.
 pub(crate) const TOUCH_AT_REST: f32 = 0.9;
-
-/// How near its goal a gliding mouth is taken to have reached it, as a
-/// share of each of its measures.
-const REACHED: f32 = 1e-3;
 
 /// How unlike the first singer's a mouth can be: its widths as a ratio,
 /// and the place of its tongue as a share of its length.
@@ -715,19 +693,5 @@ mod tests {
             assert_eq!(Voices::from_index(i), voices);
         }
         assert_eq!(all.len(), Voices::LABELS.len());
-    }
-
-    #[test]
-    fn a_mouth_that_opens_again_after_a_consonant_comes_to_rest() {
-        let vowel = Mouth::default();
-        for shut in [Mouth { shut: 1.0, ..vowel }, Mouth { nose: 1.0, ..vowel }] {
-            let mut mouth = shut;
-            let mut steps = 0;
-            while !mouth.reached(&vowel) {
-                mouth = mouth.toward(&vowel, 0.1);
-                steps += 1;
-                assert!(steps < 100, "{mouth:?}");
-            }
-        }
     }
 }
