@@ -25,6 +25,21 @@ pub(crate) enum Note {
     Bend(f32),
 }
 
+/// A written note told of ahead of its start: what
+/// [`EventKind::NoteAhead`] says, less the channel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Ahead {
+    pub key: u8,
+    pub velocity: f32,
+    pub id: NoteId,
+    /// Frames until its note on.
+    pub starts_in: u32,
+    /// Frames it lasts from there.
+    pub length: u32,
+    /// The lasting name of the note, which its lyric is filed under.
+    pub uid: u64,
+}
+
 pub(crate) fn note(kind: &EventKind) -> Option<Note> {
     match *kind {
         EventKind::NoteOn {
@@ -107,6 +122,10 @@ pub(crate) trait Segmented: crate::Device {
         self.set_param(param, value);
     }
     fn note_event(&mut self, _note: Note) {}
+    /// A written note is told of before it starts. Only a device that
+    /// asked for it ([`Node::look_ahead`](daw_core::node::Node::look_ahead))
+    /// has a use for it.
+    fn note_ahead(&mut self, _ahead: Ahead) {}
     /// Render frames `start..end` of the buffer.
     fn render(&mut self, ctx: &mut ProcessContext, start: usize, end: usize);
 }
@@ -123,6 +142,22 @@ pub(crate) fn process_segmented<T: Segmented>(dev: &mut T, ctx: &mut ProcessCont
         }
         match ev.kind {
             EventKind::ParamValue { param, value } => dev.param_event(param, value),
+            EventKind::NoteAhead {
+                key,
+                velocity,
+                note_id,
+                starts_in,
+                length,
+                uid,
+                ..
+            } => dev.note_ahead(Ahead {
+                key: key.min(127),
+                velocity: velocity.clamp(0.0, 1.0),
+                id: note_id,
+                starts_in,
+                length,
+                uid,
+            }),
             ref kind => {
                 if let Some(note) = note(kind) {
                     dev.note_event(note);

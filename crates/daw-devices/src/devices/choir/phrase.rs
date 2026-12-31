@@ -4,8 +4,9 @@
 //! the vowel are sung ahead of the note and the ones after it close the
 //! note. [`plan`] works that out for one note from its syllable and the
 //! room around it alone, so it gives the same answer wherever playback
-//! starts. A note played live has no known end: it is planned open, and
-//! [`close`] plans its end when the key is let go.
+//! starts. A note with no known end can be planned open, and [`close`]
+//! plans its end; the choir does not do so, since only written notes
+//! have lyrics and their length is known.
 //!
 //! Two notes in a row share the time where they meet. [`given_up`] says
 //! how much of the earlier note the later one's consonants get, and both
@@ -25,7 +26,7 @@ pub const MAX_TAIL: f64 = (MAX_LEAD + MAX_CLUSTER as f64 * LONGEST) * MOST_HURRY
 /// The least of a note left to what it holds while there is room for it.
 const LEAST_HELD: f64 = 0.04;
 /// The longest the mouth takes from one vowel of a diphthong to the other.
-const MOVE: f64 = 0.12;
+pub(super) const MOVE: f64 = 0.12;
 /// The largest share of what is held that the move may take.
 const MOVE_SHARE: f64 = 0.4;
 /// How far consonants may be hurried where there is no room for them.
@@ -33,7 +34,7 @@ const MOST_HURRY: f64 = 0.4;
 /// The largest share of a note that the next note's consonants may get.
 const MOST_GIVEN_UP: f64 = 0.5;
 /// How long the longest consonant takes.
-const LONGEST: f64 = 0.11;
+pub(super) const LONGEST: f64 = 0.11;
 
 /// How long a consonant takes when nothing hurries it, in seconds.
 fn takes(sound: Sound) -> f64 {

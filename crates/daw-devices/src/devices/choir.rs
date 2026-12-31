@@ -7,19 +7,21 @@
 //! folds and the hiss of air, [`tube`] the air in the mouth and nose, and
 //! [`vowels`] the shape of the mouth for each vowel and kind of voice.
 //!
-//! A note that has a lyric ([`Lyrics`]) is sung on it: [`lyrics`] reads
-//! the lyric into sounds, [`phrase`] says when each is sung,
+//! A written note that has a lyric ([`Words`]) is sung on it: [`lyrics`]
+//! reads the lyric into sounds, [`phrase`] says when each is sung,
 //! [`consonants`] how each is made and [`mouthing`] how the mouth gets
 //! from one to the next. The consonants that begin a syllable come before
-//! the vowel, so a note with a lyric is to be sent as far ahead of its
-//! time as its plan begins. Nothing sends lyrics yet: the app has no
-//! place to write them.
+//! the vowel, so the choir asks to hear of written notes ahead of their
+//! time ([`Node::look_ahead`]) and [`score`] works out from what it is
+//! told when each note is begun and which is sung on from which. A note
+//! played live has no lyric and is sung on the vowel the choir is set to.
 
 mod consonants;
 mod glottis;
 pub mod lyrics;
 mod mouthing;
 pub mod phrase;
+mod score;
 mod singer;
 mod tube;
 mod vowels;
@@ -29,11 +31,14 @@ use std::sync::Arc;
 use daw_core::event::{NoteId, ParamId};
 use daw_core::node::{Node, PortLayout, ProcessContext};
 
+use self::lyrics::Syllable;
 use self::phrase::Plan;
+pub use self::score::NOTICE;
+use self::score::Score;
 use self::singer::{Direction, Pace, Seat, Singer};
 use self::vowels::{Voices, Vowel};
 use crate::dsp::{DEVICE_FLOOR_DB, Smoother, device_gain, next_random};
-use crate::events::{Note, Segmented, output, process_segmented, releases, takes_over};
+use crate::events::{Ahead, Note, Segmented, output, process_segmented, releases, takes_over};
 use crate::param::{ParamSpec, ParamStore, ParamUnit};
 use crate::voices::{Stealable, VoicePool};
 use crate::{DeviceCategory, DeviceInfo, impl_device};
@@ -185,40 +190,32 @@ pub(crate) static PARAMS: &[ParamSpec] = &[
     .integer(),
 ];
 
-/// How one note is sung.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lyric {
-    /// Its syllable laid out in time ([`phrase::plan`]). A plan without
-    /// an end (a note whose length is not known) is sung without the
-    /// consonants that close it, for now.
-    pub plan: Plan,
-    /// The note before it in a line sung in one breath: the singers of
-    /// that note sing this one on from where they are, and the pitch
-    /// slides. `None` begins a new breath.
-    pub after: Option<NoteId>,
-}
-
-/// The lyrics of the notes a choir is given, for each note that has one.
+/// The lyrics of a track's written notes: the syllable of each note that
+/// has one, under the lasting name the note is announced with (the `uid`
+/// of [`EventKind::NoteAhead`](daw_core::event::EventKind::NoteAhead)).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Lyrics {
+pub struct Words {
     /// Ordered by note.
-    notes: Vec<(NoteId, Lyric)>,
+    notes: Vec<(u64, Syllable)>,
 }
 
-impl Lyrics {
-    /// Where a note is named more than once, its last lyric counts. A
-    /// note without a number of its own (below 0, as played live) cannot
-    /// have a lyric: one given for it is left out.
-    pub fn new(notes: impl IntoIterator<Item = (NoteId, Lyric)>) -> Self {
-        let mut notes: Vec<_> = notes.into_iter().filter(|&(note, _)| note >= 0).collect();
+impl Words {
+    /// Reads each note's lyric, written in IPA. A lyric that holds
+    /// nothing gives its note no word. Where a note is named more than
+    /// once, its last lyric counts.
+    pub fn new<'a>(notes: impl IntoIterator<Item = (u64, &'a str)>) -> Self {
+        let written = notes.into_iter().filter(|(_, ipa)| !ipa.trim().is_empty());
+        let mut notes: Vec<_> = written
+            .map(|(note, ipa)| (note, Syllable::parse(ipa)))
+            .collect();
         notes.reverse();
         notes.sort_by_key(|&(note, _)| note);
         notes.dedup_by_key(|&mut (note, _)| note);
         Self { notes }
     }
 
-    /// The lyric of `note`, if it has one.
-    pub fn of(&self, note: NoteId) -> Option<&Lyric> {
+    /// The syllable of `note`, if it has a lyric.
+    pub fn of(&self, note: u64) -> Option<&Syllable> {
         let at = self.notes.binary_search_by_key(&note, |&(note, _)| note);
         at.ok().map(|at| &self.notes[at].1)
     }
@@ -226,7 +223,13 @@ impl Lyrics {
 
 pub struct Choir {
     params: ParamStore,
-    lyrics: Arc<Lyrics>,
+    words: Arc<Words>,
+    /// The written notes the choir has been told of.
+    score: Score,
+    /// Frames rendered, and at which of them the next note with a lyric
+    /// is to be begun.
+    clock: u64,
+    next_due: Option<u64>,
     singers: VoicePool<Singer, POOL>,
     sample_rate: f64,
     /// The singers' own rate next to it; their envelopes run at theirs.
@@ -246,7 +249,10 @@ impl Choir {
     pub fn new() -> Self {
         let mut choir = Self {
             params: ParamStore::new(PARAMS),
-            lyrics: Arc::default(),
+            words: Arc::default(),
+            score: Score::new(),
+            clock: 0,
+            next_due: None,
             singers: VoicePool::new(48000.0),
             sample_rate: 48000.0,
             pace: Pace::at(48000.0),
@@ -258,14 +264,14 @@ impl Choir {
         choir
     }
 
-    /// Gives the choir the lyrics of the notes it is going to get. A note
-    /// that has one is sung from the start of its plan when the note
-    /// arrives; the others are sung on the vowel the choir is set to.
+    /// Gives the choir the lyrics of its track's notes. A written note
+    /// that has one is sung on it from when the choir is next told of the
+    /// note; the others are sung on the vowel the choir is set to.
     ///
-    /// The lyrics that were set before are let go of here, so this is not
+    /// The words that were set before are let go of here, so this is not
     /// for the audio thread.
-    pub fn set_lyrics(&mut self, lyrics: Arc<Lyrics>) {
-        self.lyrics = lyrics;
+    pub fn set_words(&mut self, words: Arc<Words>) {
+        self.words = words;
     }
 
     /// Singers currently sounding, not counting stolen ones fading out.
@@ -304,14 +310,20 @@ impl Choir {
         }
     }
 
-    fn note_on(&mut self, key: u8, velocity: f32, id: NoteId) {
+    /// Singers begin a note: on `plan` when it has a lyric, and from
+    /// where the singers of the note `after` are when it is sung on from
+    /// that one.
+    fn begin(
+        &mut self,
+        (key, velocity, id): (u8, f32, NoteId),
+        plan: Option<Plan>,
+        after: Option<NoteId>,
+    ) {
         let size = self.choir_size();
         let notes = self.params.get_index(POLYPHONY).clamp(1, MAX_POLYPHONY);
         let limit = (notes * size).min(self.most_singing());
         let (spread, width) = (self.params.get_f32(SPREAD), self.params.get_f32(WIDTH));
         let (attack, release) = (self.params.get(ATTACK), self.params.get(RELEASE));
-        let lyric = self.lyrics.of(id).copied();
-        let (plan, after) = (lyric.map(|l| l.plan), lyric.and_then(|l| l.after));
         for number in 0..size as u8 {
             let chance = next_random(&mut self.chance);
             // Each singer continues its own voice when the key is struck
@@ -334,7 +346,66 @@ impl Choir {
         }
     }
 
+    /// Begins every note with a lyric whose time has come.
+    fn begin_due(&mut self) {
+        while let Some(note) = self.score.due(self.clock) {
+            self.begin((note.key, note.velocity, note.id), note.plan, note.after);
+        }
+        self.next_due = self.score.next_due();
+    }
+
+    /// The singers of `note` go by its plan as it is now: the note after
+    /// it was told of, or called off, and its end is another.
+    fn lay_out_anew(&mut self, note: Option<NoteId>) {
+        let Some(note) = note else { return };
+        let Some(plan) = self.score.sung_now(note) else {
+            return;
+        };
+        for singer in self.singers.iter_playing_mut() {
+            if singer.id == note {
+                singer.replan(plan);
+            }
+        }
+    }
+
+    fn note_on(&mut self, key: u8, velocity: f32, id: NoteId) {
+        // A written note was told of first; anything else is played live.
+        let Some(note) = self.score.get_mut(id).filter(|_| id >= 0) else {
+            return self.begin((key, velocity, id), None, None);
+        };
+        note.started = true;
+        let begun = std::mem::replace(&mut note.begun, true);
+        let (plan, after) = (note.plan, note.after);
+        // Singers that began it ahead and were stopped since, by all
+        // notes off or a key let go, begin it again: the note is sung
+        // all the same. Singers taken for other notes stay with those.
+        if !begun || std::mem::take(&mut note.let_go) {
+            self.begin((key, velocity, id), plan, after);
+            self.next_due = self.score.next_due();
+        }
+    }
+
+    /// A note that was told of will not start: whoever began it stops.
+    fn call_off(&mut self, id: NoteId) {
+        let before = self.score.call_off(id, self.clock);
+        for singer in self.singers.iter_playing_mut() {
+            if singer.id == id {
+                singer.release();
+            }
+        }
+        self.lay_out_anew(before);
+        self.next_due = self.score.next_due();
+    }
+
     fn note_off(&mut self, key: Option<u8>, id: NoteId) {
+        if id >= 0 && self.score.get_mut(id).is_some_and(|note| !note.started) {
+            return self.call_off(id);
+        }
+        if id >= 0 {
+            self.score.ended(id, self.clock);
+        } else {
+            self.score.let_go(key, self.clock);
+        }
         for singer in self.singers.iter_playing_mut() {
             if releases(key, id, singer.key, singer.id) {
                 singer.let_go(self.pace.rate);
@@ -355,16 +426,30 @@ impl Segmented for Choir {
             Note::On { key, velocity, id } => self.note_on(key, velocity, id),
             Note::Off { key, id } => self.note_off(key, id),
             Note::AllOff => {
+                self.score.let_go(None, self.clock);
                 for singer in self.singers.iter_playing_mut() {
                     singer.release();
                 }
             }
             Note::SoundOff => {
+                self.score.let_go(None, self.clock);
                 self.singers.sound_off();
                 self.bend = 0.0;
             }
             Note::Bend(bend) => self.bend = bend,
         }
+    }
+
+    fn note_ahead(&mut self, ahead: Ahead) {
+        // Only a note with a number of its own can be told of: the note
+        // on and off of any other are those of a note played live.
+        if ahead.id < 0 {
+            return;
+        }
+        let syllable = self.words.of(ahead.uid).copied();
+        let before = self.score.announce(self.clock, ahead, syllable);
+        self.lay_out_anew(before);
+        self.begin_due();
     }
 
     fn render(&mut self, ctx: &mut ProcessContext, start: usize, end: usize) {
@@ -379,6 +464,10 @@ impl Segmented for Choir {
             breath: p.get_f32(BREATH),
         };
         for i in start..end {
+            if self.next_due.is_some_and(|due| due <= self.clock) {
+                self.begin_due();
+            }
+            self.clock += 1;
             let (mut left, mut right) = (0.0, 0.0);
             self.singers.render(|singer, fade| {
                 let Some((l, r)) = singer.tick(&direction) else {
@@ -408,6 +497,7 @@ impl Node for Choir {
         self.sample_rate = sample_rate;
         self.pace = Pace::at(sample_rate);
         self.singers.set_sample_rate(sample_rate);
+        self.score.set_rate(sample_rate);
         self.gain.set_time(10.0, sample_rate);
         self.gain.reset(self.level());
         self.reset();
@@ -417,8 +507,14 @@ impl Node for Choir {
         process_segmented(self, ctx);
     }
 
+    fn look_ahead(&self) -> u32 {
+        (NOTICE * self.sample_rate).ceil() as u32
+    }
+
     fn reset(&mut self) {
         self.singers.clear();
+        self.score.clear();
+        (self.clock, self.next_due) = (0, None);
         self.bend = 0.0;
         self.chance = SEED;
     }
