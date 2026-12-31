@@ -95,7 +95,7 @@ impl Project {
                     .length,
             ),
         };
-        check_each(notes, length)
+        check_notes(notes, length)
     }
 }
 
@@ -117,19 +117,18 @@ pub(crate) fn sort_key(n: &Note) -> (TickTime, u8, NoteUid) {
     (n.start, n.key, n.id)
 }
 
-/// Checks notes for a home that is `length` long (a region; a track has
-/// no end): each one is sound by itself and starts inside its home.
-pub(crate) fn check_each(notes: &[Note], length: Option<TickTime>) -> Result<(), ModelError> {
-    for n in notes {
-        n.check()?;
-        if length.is_some_and(|length| n.start >= length) {
-            return Err(invalid("a linked note must start inside its region"));
-        }
+/// Checks notes for a home that is `length` long: each one is sound by
+/// itself, and then each starts inside its home. Only a region has a
+/// length (a track has no end), which the refusal's words go by.
+pub(crate) fn check_notes(notes: &[Note], length: Option<TickTime>) -> Result<(), ModelError> {
+    notes.iter().try_for_each(Note::check)?;
+    if length.is_some_and(|length| notes.iter().any(|n| n.start >= length)) {
+        return Err(invalid("a linked note must start inside its region"));
     }
     Ok(())
 }
 
-/// Checks notes as a home keeps them: what [`check_each`] asks of each,
+/// Checks notes as a home keeps them: what [`check_notes`] asks of each,
 /// in the order of [`sort_key`]. `whose` says where they are, for the
 /// error: "on track …", "of region …".
 pub(crate) fn check_stored(
@@ -137,7 +136,7 @@ pub(crate) fn check_stored(
     length: Option<TickTime>,
     whose: impl std::fmt::Display,
 ) -> Result<(), ModelError> {
-    check_each(notes, length)?;
+    check_notes(notes, length)?;
     if !notes.is_sorted_by_key(sort_key) {
         return Err(invalid(format!("notes {whose} are not sorted")));
     }

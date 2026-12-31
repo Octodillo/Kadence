@@ -364,8 +364,8 @@ impl Clipboard {
                 stretch,
                 instruments,
             }) => {
-                for n in instruments.iter().flat_map(|i| i.notes.iter()) {
-                    n.check()?;
+                for i in &instruments {
+                    crate::notes::check_notes(&i.notes, None)?;
                 }
                 if instruments.iter().any(|i| i.name.len() > MAX_NAME_BYTES) {
                     return Err(invalid("instrument name is too long"));

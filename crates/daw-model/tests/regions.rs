@@ -1333,5 +1333,18 @@ fn a_regions_stored_notes_are_checked_like_a_tracks() {
         crafted(&|notes| notes[1].start = TickTime(BAR)),
         refused("a linked note must start inside its region")
     );
-    assert!(crafted(&|notes| notes[1].length = TickTime(0)).is_err());
+    // Of several faults a note's own comes first, and the order last.
+    let outside = |notes: &mut Vec<Note>| notes[0].start = TickTime(BAR);
+    assert_eq!(
+        crafted(&|notes| {
+            outside(notes);
+            notes[1].length = TickTime(0);
+        }),
+        refused("note length must be positive")
+    );
+    assert_eq!(
+        crafted(&outside),
+        refused("a linked note must start inside its region"),
+        "it is out of order there too"
+    );
 }
