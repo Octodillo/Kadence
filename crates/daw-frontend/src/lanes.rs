@@ -398,6 +398,24 @@ pub struct Lanes {
     values_read: Option<Instant>,
 }
 
+/// Whose rows and controls are meant: every track has them, and so has
+/// the master, which is not among the project's tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TrackAt {
+    /// The track at this place in the project's list of tracks.
+    Listed(usize),
+    /// The master.
+    Master,
+}
+
+impl TrackAt {
+    /// The track at place `index` of the list, as a front end counts its
+    /// rows; `None` for a number that is no place.
+    pub fn listed(index: i32) -> Option<Self> {
+        usize::try_from(index).ok().map(Self::Listed)
+    }
+}
+
 impl AppState {
     /// Brings what the lanes know of plugin parameters up to date with the
     /// session: which plugins are loaded and, for parameters a lane
@@ -448,14 +466,16 @@ impl AppState {
         }
     }
 
-    fn track_at_index(&self, index: i32) -> Option<&std::sync::Arc<Track>> {
-        usize::try_from(index)
-            .ok()
-            .and_then(|i| self.doc.project().tracks.get(i))
+    pub(crate) fn track_at(&self, at: TrackAt) -> Option<&std::sync::Arc<Track>> {
+        let project = self.doc.project();
+        match at {
+            TrackAt::Listed(index) => project.tracks.get(index),
+            TrackAt::Master => Some(&project.master),
+        }
     }
 
-    fn lane_id(&self, track: i32, lane: i32) -> Option<LaneId> {
-        let t = self.track_at_index(track)?;
+    fn lane_id(&self, track: TrackAt, lane: i32) -> Option<LaneId> {
+        let t = self.track_at(track)?;
         Some(t.automation.get(usize::try_from(lane).ok()?)?.id)
     }
 
@@ -464,31 +484,31 @@ impl AppState {
 
     /// The rows track `track` shows under it when expanded, as the
     /// timeline lays them out.
-    pub fn rows_under(&self, track: i32) -> Vec<LaneRow> {
-        self.track_at_index(track)
+    pub fn rows_under(&self, track: TrackAt) -> Vec<LaneRow> {
+        self.track_at(track)
             .map_or_else(Vec::new, |t| self.arrange.rows_of(t))
     }
 
-    fn row_at(&self, track: i32, row: i32) -> Option<LaneRow> {
+    fn row_at(&self, track: TrackAt, row: i32) -> Option<LaneRow> {
         let row = usize::try_from(row).ok()?;
         self.rows_under(track).get(row).copied()
     }
 
     /// The control row `row` of the track is for; `None` for a group.
-    pub fn row_target(&self, track: i32, row: i32) -> Option<AutomationTarget> {
+    pub fn row_target(&self, track: TrackAt, row: i32) -> Option<AutomationTarget> {
         self.row_at(track, row)?.target()
     }
 
     /// The index among the track's lanes of the lane in row `row`.
-    pub fn row_lane(&self, track: i32, row: i32) -> Option<usize> {
-        let t = self.track_at_index(track)?;
+    pub fn row_lane(&self, track: TrackAt, row: i32) -> Option<usize> {
+        let t = self.track_at(track)?;
         let id = self.row_at(track, row)?.lane?;
         t.automation.iter().position(|l| l.id == id)
     }
 
     /// Opens or closes the group row `row` of the track is the heading of.
-    pub fn set_row_open(&mut self, track: i32, row: i32, on: bool) {
-        let Some(id) = self.track_at_index(track).map(|t| t.id) else {
+    pub fn set_row_open(&mut self, track: TrackAt, row: i32, on: bool) {
+        let Some(id) = self.track_at(track).map(|t| t.id) else {
             return;
         };
         let Some(group) = self.row_at(track, row).and_then(|r| r.group()) else {
@@ -501,11 +521,11 @@ impl AppState {
 
     /// Sets the mode of row `row`'s lane. Arming a control that has no
     /// lane for writing gives it one, to record into.
-    pub fn set_row_mode(&mut self, track: i32, row: i32, mode: LaneMode) {
+    pub fn set_row_mode(&mut self, track: TrackAt, row: i32, mode: LaneMode) {
         let Some(target) = self.row_target(track, row) else {
             return;
         };
-        let Some(t) = self.track_at_index(track).map(|t| t.id) else {
+        let Some(t) = self.track_at(track).map(|t| t.id) else {
             return;
         };
         if self.row_lane(track, row).is_none() && mode == LaneMode::Write {
@@ -514,7 +534,7 @@ impl AppState {
         }
         // By target: the row stays where it is, but its lane is new.
         let lane = self
-            .track_at_index(track)
+            .track_at(track)
             .and_then(|t| t.automation.iter().position(|l| l.target == target));
         if let Some(l) = lane {
             self.set_lane_mode(track, l as i32, mode);
@@ -525,7 +545,7 @@ impl AppState {
     /// step, heard and written into automation as a move of the control
     /// is. Nothing for a row that does not offer it
     /// ([`LaneControl::resets`]).
-    pub fn reset_row(&mut self, track: i32, row: i32) {
+    pub fn reset_row(&mut self, track: TrackAt, row: i32) {
         if let Some(target) = self.row_target(track, row) {
             self.reset_control(track, target);
         }
@@ -533,7 +553,7 @@ impl AppState {
 
     /// Sets the control behind `target` back to its default (see
     /// [`reset_row`](Self::reset_row)).
-    pub fn reset_control(&mut self, track: i32, target: AutomationTarget) {
+    pub fn reset_control(&mut self, track: TrackAt, target: AutomationTarget) {
         if !self.target_control(track, target).is_some_and(|c| c.resets) {
             return;
         }
@@ -558,7 +578,7 @@ impl AppState {
 
     /// Sets the control in row `row` to `value`, in its own unit, as one
     /// undo step (see `set_control_value`).
-    pub fn set_row_value(&mut self, track: i32, row: i32, value: f64) {
+    pub fn set_row_value(&mut self, track: TrackAt, row: i32, value: f64) {
         if let Some(target) = self.row_target(track, row) {
             self.set_control_value(track, target, value);
         }
@@ -571,8 +591,8 @@ impl AppState {
     /// `target` on track `track` as it is now: what it is set to, or what
     /// its lane plays at the playhead. `None` if the track has no such
     /// control.
-    pub fn target_control(&self, track: i32, target: AutomationTarget) -> Option<LaneControl> {
-        let t = self.track_at_index(track)?.as_ref();
+    pub fn target_control(&self, track: TrackAt, target: AutomationTarget) -> Option<LaneControl> {
+        let t = self.track_at(track)?.as_ref();
         if !t.has_target(target) {
             return None;
         }
@@ -605,7 +625,7 @@ impl AppState {
 
     /// What the control behind `target` is set to when nothing set it (see
     /// [`LaneControl::default`]).
-    fn target_default(&self, track: i32, target: AutomationTarget) -> Option<f64> {
+    fn target_default(&self, track: TrackAt, target: AutomationTarget) -> Option<f64> {
         match target {
             AutomationTarget::Volume
             | AutomationTarget::Pan
@@ -617,7 +637,7 @@ impl AppState {
     /// Sets the option parameter behind `target` to its choice `choice`,
     /// counted from 0, as one undo step. Nothing happens for another kind
     /// of control or a choice it does not have.
-    pub fn choose_option(&mut self, track: i32, target: AutomationTarget, choice: usize) {
+    pub fn choose_option(&mut self, track: TrackAt, target: AutomationTarget, choice: usize) {
         let Some(norm) = self
             .target_param(track, target)
             .and_then(|p| p.choice_position(choice))
@@ -634,10 +654,10 @@ impl AppState {
     /// describes: there is no scale to move it along.
     fn mixer_control(
         &self,
-        track: i32,
+        track: TrackAt,
         target: AutomationTarget,
     ) -> Option<(StripId, Control, Option<ParamDesc>)> {
-        let t = self.track_at_index(track)?;
+        let t = self.track_at(track)?;
         let control = match target {
             AutomationTarget::Volume => Control::Volume,
             AutomationTarget::Pan => Control::Pan,
@@ -660,7 +680,7 @@ impl AppState {
     /// edits elsewhere, with the lanes' write modes, then plays it.
     fn run_control(
         &mut self,
-        track: i32,
+        track: TrackAt,
         target: AutomationTarget,
         f: impl FnOnce(&mut Self, StripId, Control, Option<ParamDesc>) -> Result<(), Message>,
     ) {
@@ -680,13 +700,13 @@ impl AppState {
     /// The user grabbed a control: a new undo step, and during playback
     /// with writing armed, a take, as grabbing the same control on the Mix
     /// page or device panel would start.
-    pub fn begin_control(&mut self, track: i32, target: AutomationTarget) {
+    pub fn begin_control(&mut self, track: TrackAt, target: AutomationTarget) {
         // A take starts from what the plugin holds now.
         if let AutomationTarget::DeviceParam { device, param } = target {
             self.read_plugin_value(device, param);
         }
         let static_value = self
-            .track_at_index(track)
+            .track_at(track)
             .map(|t| static_value(self.arrange.params.as_ref(), t, target));
         self.run_control(track, target, |s, id, control, param| {
             s.doc.seal();
@@ -710,7 +730,7 @@ impl AppState {
     /// the static value; a control whose lane plays its points ignores it
     /// unless the lane writes. Moves until
     /// [`end_control`](Self::end_control) are one undo step.
-    pub fn set_control(&mut self, track: i32, target: AutomationTarget, norm: f64) {
+    pub fn set_control(&mut self, track: TrackAt, target: AutomationTarget, norm: f64) {
         if !norm.is_finite() {
             return;
         }
@@ -721,7 +741,7 @@ impl AppState {
             return;
         }
         let Some(scale) = self
-            .track_at_index(track)
+            .track_at(track)
             .map(|t| lane_scale(self.arrange.params.as_ref(), t, target))
         else {
             return;
@@ -740,7 +760,7 @@ impl AppState {
     /// would miss it by a rounding error); one off the scale goes to its
     /// nearest end. Nothing happens, and no undo step is made, when the
     /// header may not move the control or it is at `value` already.
-    pub fn set_control_value(&mut self, track: i32, target: AutomationTarget, value: f64) {
+    pub fn set_control_value(&mut self, track: TrackAt, target: AutomationTarget, value: f64) {
         let Some(c) = self.target_control(track, target) else {
             return;
         };
@@ -748,7 +768,7 @@ impl AppState {
             return;
         }
         let Some(scale) = self
-            .track_at_index(track)
+            .track_at(track)
             .map(|t| lane_scale(self.arrange.params.as_ref(), t, target))
         else {
             return;
@@ -768,7 +788,7 @@ impl AppState {
     }
 
     /// The user let go of a control: ends its take and the undo step.
-    pub fn end_control(&mut self, track: i32, target: AutomationTarget) {
+    pub fn end_control(&mut self, track: TrackAt, target: AutomationTarget) {
         self.run_control(track, target, |s, id, control, _| {
             let session = s.engine.session_mut();
             s.mixer.touch(&mut s.doc, session, id, control, false)
@@ -777,11 +797,11 @@ impl AppState {
 
     /// How a device parameter is described (its unit, control and
     /// choices); `None` for other targets and unknown devices.
-    pub fn target_param(&self, track: i32, target: AutomationTarget) -> Option<ParamDesc> {
+    pub fn target_param(&self, track: TrackAt, target: AutomationTarget) -> Option<ParamDesc> {
         let AutomationTarget::DeviceParam { device, param } = target else {
             return None;
         };
-        let t = self.track_at_index(track)?;
+        let t = self.track_at(track)?;
         let d = t.devices.iter().find(|d| d.id == device)?;
         self.lanes.params.param(d, param)
     }
@@ -789,8 +809,8 @@ impl AppState {
     // -----------------------------------------------------------------------
     // Lanes
 
-    pub fn lane_mode(&self, track: i32, lane: i32) -> LaneMode {
-        let Some(t) = self.track_at_index(track) else {
+    pub fn lane_mode(&self, track: TrackAt, lane: i32) -> LaneMode {
+        let Some(t) = self.track_at(track) else {
             return LaneMode::Read;
         };
         let Some(l) = usize::try_from(lane).ok().and_then(|i| t.automation.get(i)) else {
@@ -807,7 +827,7 @@ impl AppState {
 
     /// Sets a lane's mode. Off and on are an undoable edit; write is not
     /// part of the document.
-    pub fn set_lane_mode(&mut self, track: i32, lane: i32, mode: LaneMode) {
+    pub fn set_lane_mode(&mut self, track: TrackAt, lane: i32, mode: LaneMode) {
         let Some(id) = self.lane_id(track, lane) else {
             return;
         };
@@ -823,7 +843,7 @@ impl AppState {
         self.touch();
     }
 
-    pub fn remove_lane(&mut self, track: i32, lane: i32) {
+    pub fn remove_lane(&mut self, track: TrackAt, lane: i32) {
         let Some(id) = self.lane_id(track, lane) else {
             return;
         };
@@ -832,8 +852,8 @@ impl AppState {
         self.apply(out);
     }
 
-    pub fn set_lanes_expanded(&mut self, track: i32, on: bool) {
-        let Some(id) = self.track_at_index(track).map(|t| t.id) else {
+    pub fn set_lanes_expanded(&mut self, track: TrackAt, on: bool) {
+        let Some(id) = self.track_at(track).map(|t| t.id) else {
             return;
         };
         let project = self.doc.project().clone();
@@ -1153,18 +1173,20 @@ mod tests {
         assert!(s.doc.project().tracks[0].automation.is_empty());
 
         for target in [AutomationTarget::Volume, eq] {
-            let before = s.target_control(0, target).expect("a control");
+            let before = s
+                .target_control(TrackAt::Listed(0), target)
+                .expect("a control");
             assert!(!before.following && !before.writes);
             let to = if before.norm < 0.5 { 0.75 } else { 0.25 };
-            s.begin_control(0, target);
-            s.set_control(0, target, to);
-            s.end_control(0, target);
-            let after = s.target_control(0, target).unwrap();
+            s.begin_control(TrackAt::Listed(0), target);
+            s.set_control(TrackAt::Listed(0), target, to);
+            s.end_control(TrackAt::Listed(0), target);
+            let after = s.target_control(TrackAt::Listed(0), target).unwrap();
             assert!((after.norm - to).abs() < 1e-6, "{target:?}");
             // Moving a control makes no lane.
             assert!(s.doc.project().tracks[0].automation.is_empty());
         }
-        assert_eq!(s.row_lane(0, 0), None);
+        assert_eq!(s.row_lane(TrackAt::Listed(0), 0), None);
 
         // Not on the track: no control, and nothing moves.
         let gone = AutomationTarget::DeviceParam {
@@ -1177,10 +1199,13 @@ mod tests {
             .id,
             param,
         };
-        assert!(s.target_control(0, gone).is_none());
-        assert!(s.target_control(1, AutomationTarget::Volume).is_none());
+        assert!(s.target_control(TrackAt::Listed(0), gone).is_none());
+        assert!(
+            s.target_control(TrackAt::Listed(1), AutomationTarget::Volume)
+                .is_none()
+        );
         let revision = s.doc.revision();
-        s.set_control(0, gone, 0.5);
+        s.set_control(TrackAt::Listed(0), gone, 0.5);
         assert_eq!(s.doc.revision(), revision);
     }
 
@@ -1213,22 +1238,26 @@ mod tests {
         s.doc
             .execute(daw_model::commands::AddTrack::new(0, t))
             .unwrap();
-        let chosen = |s: &AppState| s.target_control(0, division).unwrap().choice;
+        let chosen = |s: &AppState| {
+            s.target_control(TrackAt::Listed(0), division)
+                .unwrap()
+                .choice
+        };
         let first = chosen(&s).expect("an option");
         let other = (first + 1) % choices;
         let revision = s.doc.revision();
-        s.choose_option(0, division, other);
+        s.choose_option(TrackAt::Listed(0), division, other);
         assert_eq!(chosen(&s), Some(other));
         s.doc.undo().unwrap();
         s.sync();
         assert_eq!(chosen(&s), Some(first), "one undo step");
         // A choice it does not have, and a control that is no option.
         let revision_after = s.doc.revision();
-        s.choose_option(0, division, choices);
-        s.choose_option(0, AutomationTarget::Volume, 1);
+        s.choose_option(TrackAt::Listed(0), division, choices);
+        s.choose_option(TrackAt::Listed(0), AutomationTarget::Volume, 1);
         assert_eq!(s.doc.revision(), revision_after);
         assert_eq!(
-            s.target_control(0, AutomationTarget::Volume)
+            s.target_control(TrackAt::Listed(0), AutomationTarget::Volume)
                 .unwrap()
                 .choice,
             None
@@ -1239,7 +1268,9 @@ mod tests {
         let mut lane = daw_model::AutomationLane::new(division);
         lane.points = vec![daw_model::AutomationPoint::new(
             daw_core::time::TickTime(0),
-            s.target_param(0, division).unwrap().default,
+            s.target_param(TrackAt::Listed(0), division)
+                .unwrap()
+                .default,
         )];
         s.doc
             .execute(daw_model::commands::AddLane {
@@ -1248,10 +1279,10 @@ mod tests {
             })
             .unwrap();
         s.sync();
-        let control = s.target_control(0, division).unwrap();
+        let control = s.target_control(TrackAt::Listed(0), division).unwrap();
         assert!(control.following && !control.writes);
         let revision = s.doc.revision();
-        s.choose_option(0, division, other);
+        s.choose_option(TrackAt::Listed(0), division, other);
         assert_eq!(s.doc.revision(), revision, "the lane has it");
     }
 
@@ -1267,11 +1298,14 @@ mod tests {
             .execute(daw_model::commands::AddTrack::new(0, t))
             .unwrap();
         let kinds = |s: &AppState| -> Vec<LaneKind> {
-            s.header_rows(0).iter().map(|r| r.name.kind).collect()
+            s.header_rows(TrackAt::Listed(0))
+                .iter()
+                .map(|r| r.name.kind)
+                .collect()
         };
         use LaneKind::{Device, DeviceParam, Effects, Pan, Sends, Volume};
         assert_eq!(kinds(&s), [Volume, Pan, Effects, Sends]);
-        let effects = &s.header_rows(0)[2];
+        let effects = &s.header_rows(TrackAt::Listed(0))[2];
         assert_eq!(
             (effects.depth, effects.open, effects.lane),
             (0, false, None)
@@ -1279,11 +1313,11 @@ mod tests {
 
         // Opening Effects lists the EQ; opening the EQ lists its parameters
         // by their own names.
-        s.set_row_open(0, 2, true);
+        s.set_row_open(TrackAt::Listed(0), 2, true);
         assert_eq!(kinds(&s), [Volume, Pan, Effects, Device, Sends]);
-        assert_eq!(s.header_rows(0)[3].name.detail, "EQ");
-        s.set_row_open(0, 3, true);
-        let rows = s.header_rows(0);
+        assert_eq!(s.header_rows(TrackAt::Listed(0))[3].name.detail, "EQ");
+        s.set_row_open(TrackAt::Listed(0), 3, true);
+        let rows = s.header_rows(TrackAt::Listed(0));
         assert_eq!((rows[3].depth, rows[3].open), (1, true));
         let first = rows[4].clone();
         assert_eq!(first.name.kind, DeviceParam);
@@ -1291,20 +1325,20 @@ mod tests {
         assert_eq!((first.depth, first.open), (2, false));
         assert!(first.param.is_some());
         // Opening a control does nothing.
-        s.set_row_open(0, 4, true);
-        assert_eq!(s.header_rows(0).len(), rows.len());
+        s.set_row_open(TrackAt::Listed(0), 4, true);
+        assert_eq!(s.header_rows(TrackAt::Listed(0)).len(), rows.len());
 
         // Arming a control without a lane gives it one; closing the groups
         // then leaves that control in view, named with its device.
         assert_eq!(first.mode, LaneMode::Read);
-        s.set_row_mode(0, 4, LaneMode::Off);
-        assert_eq!(s.header_rows(0)[4].lane, None);
-        s.set_row_mode(0, 4, LaneMode::Write);
-        let armed = &s.header_rows(0)[4];
+        s.set_row_mode(TrackAt::Listed(0), 4, LaneMode::Off);
+        assert_eq!(s.header_rows(TrackAt::Listed(0))[4].lane, None);
+        s.set_row_mode(TrackAt::Listed(0), 4, LaneMode::Write);
+        let armed = &s.header_rows(TrackAt::Listed(0))[4];
         assert_eq!((armed.lane, armed.mode), (Some(0), LaneMode::Write));
-        s.set_row_open(0, 2, false);
+        s.set_row_open(TrackAt::Listed(0), 2, false);
         assert_eq!(kinds(&s), [Volume, Pan, Effects, DeviceParam, Sends]);
-        let kept = &s.header_rows(0)[3];
+        let kept = &s.header_rows(TrackAt::Listed(0))[3];
         assert_eq!(
             (kept.name.detail.as_str(), &kept.name.param),
             ("EQ", &first.name.param)
@@ -1316,12 +1350,12 @@ mod tests {
     fn volume_and_pan_rows_reset_like_parameters() {
         let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
         s.add_track(crate::tracks::TrackKind::Audio, "A".into());
-        s.set_lanes_expanded(0, true);
+        s.set_lanes_expanded(TrackAt::Listed(0), true);
         for row in [0, 1] {
-            let target = s.row_target(0, row).unwrap();
-            s.begin_control(0, target);
-            s.set_control(0, target, 0.2);
-            s.end_control(0, target);
+            let target = s.row_target(TrackAt::Listed(0), row).unwrap();
+            s.begin_control(TrackAt::Listed(0), target);
+            s.set_control(TrackAt::Listed(0), target, 0.2);
+            s.end_control(TrackAt::Listed(0), target);
         }
         let values = |s: &AppState| {
             let t = &s.doc.project().tracks[0];
@@ -1331,13 +1365,18 @@ mod tests {
 
         // The header offers the reset only where there is something to
         // put back.
-        let control =
-            |s: &AppState, row| s.target_control(0, s.row_target(0, row).unwrap()).unwrap();
+        let control = |s: &AppState, row| {
+            s.target_control(
+                TrackAt::Listed(0),
+                s.row_target(TrackAt::Listed(0), row).unwrap(),
+            )
+            .unwrap()
+        };
         assert!(control(&s, 0).resets && control(&s, 1).resets);
         assert_eq!(control(&s, 0).default, Some(0.0));
 
-        s.reset_row(0, 0);
-        s.reset_row(0, 1);
+        s.reset_row(TrackAt::Listed(0), 0);
+        s.reset_row(TrackAt::Listed(0), 1);
         assert_eq!(values(&s), (0.0, 0.0));
         assert!(!control(&s, 0).resets && !control(&s, 1).resets);
         s.doc.undo().unwrap();
@@ -1347,7 +1386,7 @@ mod tests {
 
         // A control with a lane offers to remove the lane there, and one
         // its lane plays cannot be moved from the header at all.
-        let pan = s.row_target(0, 1).unwrap();
+        let pan = s.row_target(TrackAt::Listed(0), 1).unwrap();
         let mut lane = daw_model::AutomationLane::new(pan);
         s.doc
             .execute(daw_model::commands::AddLane {
@@ -1356,7 +1395,7 @@ mod tests {
             })
             .unwrap();
         s.sync();
-        let c = s.target_control(0, pan).unwrap();
+        let c = s.target_control(TrackAt::Listed(0), pan).unwrap();
         assert!(c.movable && !c.resets, "an empty lane: {c:?}");
         s.doc.undo().unwrap();
         lane.points = vec![daw_model::AutomationPoint::new(
@@ -1370,14 +1409,14 @@ mod tests {
             })
             .unwrap();
         s.sync();
-        let c = s.target_control(0, pan).unwrap();
+        let c = s.target_control(TrackAt::Listed(0), pan).unwrap();
         assert!(
             c.following && !c.movable && !c.resets,
             "a playing lane: {c:?}"
         );
         let revision = s.doc.revision();
-        s.reset_row(0, 1);
-        s.set_row_value(0, 1, -1.0);
+        s.reset_row(TrackAt::Listed(0), 1);
+        s.set_row_value(TrackAt::Listed(0), 1, -1.0);
         assert_eq!(s.doc.revision(), revision, "the lane has it");
     }
 
@@ -1424,24 +1463,24 @@ mod tests {
             "a switch and a whole number among the built-ins"
         );
         for (target, desc) in found {
-            let value = |s: &AppState| s.target_control(0, target).unwrap().value;
+            let value = |s: &AppState| s.target_control(TrackAt::Listed(0), target).unwrap().value;
             let to = if value(&s) == desc.max {
                 desc.min
             } else {
                 desc.max
             };
             let steps = s.doc.history().undo_len();
-            s.set_control_value(0, target, to);
+            s.set_control_value(TrackAt::Listed(0), target, to);
             assert_eq!(value(&s), to, "{}", desc.name);
             assert_eq!(s.doc.history().undo_len(), steps + 1, "{}", desc.name);
             // Off the scale: its nearest end, never past it.
-            s.set_control_value(0, target, desc.max + 100.0);
+            s.set_control_value(TrackAt::Listed(0), target, desc.max + 100.0);
             assert_eq!(value(&s), desc.max, "{}", desc.name);
-            s.set_control_value(0, target, f64::NAN);
+            s.set_control_value(TrackAt::Listed(0), target, f64::NAN);
             assert_eq!(value(&s), desc.max, "{}", desc.name);
             // Where it is already: no undo step that undoes nothing.
             let steps = s.doc.history().undo_len();
-            s.set_control_value(0, target, desc.max);
+            s.set_control_value(TrackAt::Listed(0), target, desc.max);
             assert_eq!(s.doc.history().undo_len(), steps, "{}", desc.name);
         }
     }
@@ -1471,31 +1510,67 @@ mod tests {
             .execute(daw_model::commands::AddTrack::new(0, t))
             .unwrap();
         s.sync();
-        s.set_lanes_expanded(0, true);
+        s.set_lanes_expanded(TrackAt::Listed(0), true);
         let log = crate::device_panel::ParamControl::Continuous { log: true };
         assert!(
             targets.iter().any(|(_, d)| d.control == log),
             "a logarithmic one"
         );
         for (target, desc) in targets {
-            let control = |s: &AppState| s.target_control(0, target).unwrap();
+            let control = |s: &AppState| s.target_control(TrackAt::Listed(0), target).unwrap();
             assert!(!control(&s).resets, "{}: at its default", desc.name);
             let away = if desc.default == desc.max {
                 desc.min
             } else {
                 desc.max
             };
-            s.set_control_value(0, target, away);
+            s.set_control_value(TrackAt::Listed(0), target, away);
             assert!(control(&s).resets, "{}", desc.name);
             let steps = s.doc.history().undo_len();
-            s.reset_control(0, target);
+            s.reset_control(TrackAt::Listed(0), target);
             let c = control(&s);
             assert_eq!(c.value, desc.default, "{}", desc.name);
             assert!(!c.resets, "{}", desc.name);
             assert_eq!(s.doc.history().undo_len(), steps + 1, "{}", desc.name);
             // Nothing left to reset: no further step.
-            s.reset_control(0, target);
+            s.reset_control(TrackAt::Listed(0), target);
             assert_eq!(s.doc.history().undo_len(), steps + 1, "{}", desc.name);
         }
+    }
+
+    /// The master is no track of the list, but a place rows and controls
+    /// can be of all the same.
+    #[test]
+    fn the_master_has_rows_and_controls_like_a_listed_track() {
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        let master = s.doc.project().master.id;
+        s.doc
+            .execute(AddDevice {
+                track: master,
+                index: 0,
+                device: eq_device(),
+            })
+            .unwrap();
+        s.sync();
+        let kinds = |s: &AppState| -> Vec<LaneKind> {
+            let rows = s.header_rows(TrackAt::Master);
+            rows.iter().map(|r| r.name.kind).collect()
+        };
+        // Its volume and effects: it has no pan row, instrument or sends.
+        assert_eq!(kinds(&s), [LaneKind::Volume, LaneKind::Effects]);
+        s.set_row_open(TrackAt::Master, 1, true);
+        let rows = s.header_rows(TrackAt::Master);
+        assert_eq!(rows[2].name.detail, "EQ");
+        assert!(rows[2].device.is_some());
+
+        let volume = s.row_target(TrackAt::Master, 0).unwrap();
+        s.begin_control(TrackAt::Master, volume);
+        s.set_control(TrackAt::Master, volume, 0.25);
+        s.end_control(TrackAt::Master, volume);
+        assert!(s.doc.project().master.volume_db < 0.0);
+        assert_eq!(s.doc.project().tracks.len(), 0, "and no listed track");
+        assert_eq!(s.header_rows(TrackAt::Listed(0)), Vec::new());
+        assert_eq!(TrackAt::listed(3), Some(TrackAt::Listed(3)));
+        assert_eq!(TrackAt::listed(-1), None);
     }
 }

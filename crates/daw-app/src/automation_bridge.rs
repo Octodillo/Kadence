@@ -9,7 +9,7 @@ use std::pin::Pin;
 use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QVariant};
 use daw_arrange::PointShape;
 
-use daw_frontend::lanes::{LaneKind, LaneMode};
+use daw_frontend::lanes::{LaneKind, LaneMode, TrackAt};
 use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
@@ -199,6 +199,12 @@ fn lane_mode(mode: qobject::LaneMode) -> LaneMode {
     }
 }
 
+/// The track QML means by the number `track`: its row in the `Tracks`
+/// list. `None` for a number that names none.
+fn track_at(track: i32) -> Option<TrackAt> {
+    TrackAt::listed(track)
+}
+
 impl qobject::Automation {
     /// Runs an edit on the state and tells QML.
     fn edit(mut self: Pin<&mut Self>, f: impl FnOnce(&mut AppState)) {
@@ -213,35 +219,50 @@ impl qobject::Automation {
     }
 
     fn set_expanded(self: Pin<&mut Self>, track: i32, on: bool) {
-        self.edit(|s| s.set_lanes_expanded(track, on));
+        if let Some(track) = track_at(track) {
+            self.edit(|s| s.set_lanes_expanded(track, on));
+        }
     }
 
     fn set_lane_mode(self: Pin<&mut Self>, track: i32, lane: i32, mode: qobject::LaneMode) {
-        self.edit(|s| s.set_lane_mode(track, lane, lane_mode(mode)));
+        if let Some(track) = track_at(track) {
+            self.edit(|s| s.set_lane_mode(track, lane, lane_mode(mode)));
+        }
     }
 
     fn remove_lane(self: Pin<&mut Self>, track: i32, lane: i32) {
-        self.edit(|s| s.remove_lane(track, lane));
+        if let Some(track) = track_at(track) {
+            self.edit(|s| s.remove_lane(track, lane));
+        }
     }
 
     fn set_row_open(self: Pin<&mut Self>, track: i32, row: i32, on: bool) {
-        self.edit(|s| s.set_row_open(track, row, on));
+        if let Some(track) = track_at(track) {
+            self.edit(|s| s.set_row_open(track, row, on));
+        }
     }
 
     fn reset_row(self: Pin<&mut Self>, track: i32, row: i32) {
-        self.edit(|s| s.reset_row(track, row));
+        if let Some(track) = track_at(track) {
+            self.edit(|s| s.reset_row(track, row));
+        }
     }
 
     fn set_row_value(self: Pin<&mut Self>, track: i32, row: i32, value: f64) {
-        self.edit(|s| s.set_row_value(track, row, value));
+        if let Some(track) = track_at(track) {
+            self.edit(|s| s.set_row_value(track, row, value));
+        }
     }
 
     fn set_row_mode(self: Pin<&mut Self>, track: i32, row: i32, mode: qobject::LaneMode) {
-        self.edit(|s| s.set_row_mode(track, row, lane_mode(mode)));
+        if let Some(track) = track_at(track) {
+            self.edit(|s| s.set_row_mode(track, row, lane_mode(mode)));
+        }
     }
 
     fn row_control(&self, track: i32, row: i32) -> QMap<QMapPair_QString_QVariant> {
-        let c = state::with(|s| s.target_control(track, s.row_target(track, row)?));
+        let c = track_at(track)
+            .and_then(|track| state::with(|s| s.target_control(track, s.row_target(track, row)?)));
         let mut map = QMap::<QMapPair_QString_QVariant>::default();
         let mut put = |key: &str, value: QVariant| map.insert(QString::from(key), value);
         put(
@@ -289,6 +310,9 @@ impl qobject::Automation {
     // `AppState::begin_control` and its fellows); the lanes' own revision
     // doesn't change.
     fn begin_row_control(self: Pin<&mut Self>, track: i32, row: i32) {
+        let Some(track) = track_at(track) else {
+            return;
+        };
         state::with(|s| {
             if let Some(target) = s.row_target(track, row) {
                 s.begin_control(track, target);
@@ -297,6 +321,9 @@ impl qobject::Automation {
     }
 
     fn set_row_position(self: Pin<&mut Self>, track: i32, row: i32, position: f64) {
+        let Some(track) = track_at(track) else {
+            return;
+        };
         state::with(|s| {
             if let Some(target) = s.row_target(track, row) {
                 s.set_control(track, target, position);
@@ -305,6 +332,9 @@ impl qobject::Automation {
     }
 
     fn end_row_control(self: Pin<&mut Self>, track: i32, row: i32) {
+        let Some(track) = track_at(track) else {
+            return;
+        };
         state::with(|s| {
             if let Some(target) = s.row_target(track, row) {
                 s.end_control(track, target);
@@ -313,6 +343,9 @@ impl qobject::Automation {
     }
 
     fn choose_row_option(self: Pin<&mut Self>, track: i32, row: i32, choice: i32) {
+        let Some(track) = track_at(track) else {
+            return;
+        };
         state::with(|s| {
             if let (Some(target), Ok(choice)) = (s.row_target(track, row), usize::try_from(choice))
             {

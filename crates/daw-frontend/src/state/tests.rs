@@ -649,7 +649,9 @@ fn the_sample_a_lane_plays_is_the_one_its_row_replaces_and_removes() {
         .unwrap();
     s.sync();
     let shown = |s: &AppState| {
-        let c = s.target_control(0, target).unwrap();
+        let c = s
+            .target_control(crate::lanes::TrackAt::Listed(0), target)
+            .unwrap();
         assert!(c.following && !c.resets, "{c:?}");
         c.choice.unwrap()
     };
