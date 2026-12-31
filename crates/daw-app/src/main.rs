@@ -9,6 +9,5 @@ fn main() -> ExitCode {
         return code;
     }
     daw_core::logging::init("kadence");
-    daw_frontend::save_request::install();
     std::process::exit(daw_app::run());
 }
