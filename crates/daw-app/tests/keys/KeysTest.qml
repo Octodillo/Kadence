@@ -9,7 +9,8 @@ import "../script"
 
 // Presses keys while a dialog is open (`kadence --test-script` loads this
 // file; see tests/smoke.rs): they are the dialog's, and none of them acts
-// on the project behind it.
+// on the project behind it. Under the metronome's settings, which are
+// tried out while playing, the keys of the transport go on working.
 ScriptedTest {
     id: test
 
@@ -19,6 +20,9 @@ ScriptedTest {
     // Its selected track.
     readonly property var track: arrange?.selected.selectedInfo ?? null
     property var exporting
+    // The button that opens the metronome's settings; checked while they
+    // are open.
+    property Item metronomeSettings
 
     TestEvent {
         id: events
@@ -29,12 +33,16 @@ ScriptedTest {
     }
 
     // Keys of the window, of the transport and of the page, each of which
-    // would leave a mark: the playhead a bar on (twice), the metronome on,
-    // the track muted, soloed and armed, a take running, the new track
-    // undone, the Mix page in front, another track selected.
+    // would leave a mark: the playhead a bar on (three times, once back
+    // and then at the start), the metronome on, the track muted, soloed
+    // and armed, a take running, the new track undone, the Mix page in
+    // front, another track selected.
     function pressUnderDialog(): void {
         press(Qt.Key_Period, Qt.NoModifier);
         press(Qt.Key_Period, Qt.NoModifier);
+        press(Qt.Key_Period, Qt.NoModifier);
+        press(Qt.Key_Comma, Qt.NoModifier);
+        press(Qt.Key_Home, Qt.NoModifier);
         press(Qt.Key_C, Qt.NoModifier);
         press(Qt.Key_M, Qt.NoModifier);
         press(Qt.Key_S, Qt.NoModifier);
@@ -137,6 +145,39 @@ ScriptedTest {
             what: "keys pressed under the Export dialog leave the project alone, and work again after it",
             more: marks,
             expect: () => untouched(3, false)
+        },
+        {
+            // Not under the metronome's settings: there the keys of the
+            // transport work, and Escape still closes them.
+            act: () => {
+                const text = i18nc("@action:button", "Metronome Settings");
+                const buttons = find(window.contentItem, i => i.text === text && i.visible && i.clicked !== undefined);
+                check(buttons.length === 1, "find the Metronome Settings button (" + buttons.length + ")");
+                metronomeSettings = buttons[0];
+                metronomeSettings.clicked();
+            }
+        },
+        {
+            what: "the metronome's settings open",
+            expect: () => metronomeSettings.checked
+        },
+        {
+            act: () => {
+                press(Qt.Key_Period, Qt.NoModifier);
+                press(Qt.Key_C, Qt.NoModifier);
+            }
+        },
+        {
+            what: "the keys of the transport work with the metronome's settings open",
+            more: marks,
+            expect: () => untouched(4, true) && metronomeSettings.checked
+        },
+        {
+            act: () => press(Qt.Key_Escape, Qt.NoModifier)
+        },
+        {
+            what: "Escape closes the metronome's settings",
+            expect: () => !metronomeSettings.checked
         }
     ]
 }

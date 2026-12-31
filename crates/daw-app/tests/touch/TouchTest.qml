@@ -58,15 +58,6 @@ ScriptedTest {
         events.touchEvent(roll).move(0, roll, at.x - apart, at.y).move(1, roll, at.x + apart, at.y).commit();
     }
 
-    // Every item under `item` for which `wanted` holds.
-    function find(item: Item, wanted: var): list<Item> {
-        let found = wanted(item) ? [item] : [];
-        for (const child of item.children) {
-            found = found.concat(find(child, wanted));
-        }
-        return found;
-    }
-
     // The first track header's Mute button, once it is laid out.
     function findMute(): bool {
         const text = i18nc("@action:button", "Mute");

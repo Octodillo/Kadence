@@ -217,10 +217,18 @@ QQC2.ToolBar {
                     margins: Kirigami.Units.smallSpacing
                     // A press on the button closes it through the button,
                     // rather than closing it and opening it again.
-                    closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
+                    // Escape closes it below and not by this policy: Qt
+                    // keeps the keys of the transport from working under
+                    // a popup that closes on Escape, and these settings
+                    // are tried out while playing.
+                    closePolicy: QQC2.Popup.CloseOnPressOutsideParent
                     padding: Kirigami.Units.largeSpacing
+                    focus: true
 
                     contentItem: Kirigami.FormLayout {
+                        focus: true
+                        Keys.onEscapePressed: clickPopup.close()
+
                         MetronomeLevel {
                             Kirigami.FormData.label: i18nc("@label:slider", "Level:")
                             implicitWidth: Kirigami.Units.gridUnit * 10

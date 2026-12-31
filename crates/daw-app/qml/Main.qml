@@ -37,9 +37,10 @@ Kirigami.ApplicationWindow {
     minimumHeight: Kirigami.Units.gridUnit * 18
 
     // The window's own actions and their keys. They belong to an item and
-    // not to the window itself: Qt lets an open dialog or menu block the
-    // shortcuts of an item's actions, and no others, so a key pressed in
-    // a dialog does not act on the project behind it.
+    // not to the window itself: Qt lets an open dialog, menu or other
+    // popup that Escape closes block the shortcut of an action whose
+    // parents lead to an item, so a key pressed in a dialog does not act
+    // on the project behind it.
     Item {
         id: windowActions
 
@@ -710,7 +711,7 @@ Kirigami.ApplicationWindow {
     }
 
     // `--test-script`: a QML file from outside the app that drives it and
-    // quits (see tests/touch).
+    // quits (see tests/script).
     Loader {
         active: root.testScript.toString() !== ""
         source: root.testScript

@@ -32,6 +32,15 @@ Item {
         }
     }
 
+    // Every item under `item` for which `wanted` holds.
+    function find(item: Item, wanted: var): list<Item> {
+        let found = wanted(item) ? [item] : [];
+        for (const child of item.children) {
+            found = found.concat(find(child, wanted));
+        }
+        return found;
+    }
+
     function finish(): void {
         timer.running = false;
         TestHelper.removeTempFiles();
