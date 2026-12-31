@@ -12,21 +12,61 @@
 //!
 //! Paste puts things at the playhead and moves the playhead to their end,
 //! so pasting again carries on from there.
+//!
+//! An audio clip is copied with the whole path of its file, which means
+//! the same in every project. Paste names the file for the open project
+//! again ([`AppState::for_this_project`]): by its place in the project
+//! where it is the project's own, and with a copy of its own where the
+//! file is in the folder of a project that was never saved, which goes
+//! away when that project is saved or dropped.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use daw_arrange::PasteRefusal;
 use daw_arrange::clipboard::Cut;
+use daw_model::FormatError;
 use daw_model::clipboard::Clipboard;
 
 use crate::message::Message;
 use crate::page::Page;
-use crate::state::AppState;
+use crate::state::{AppState, StoredAudio};
 
 /// What Copy and Cut took, with the text of it that the system clipboard
 /// was given.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Held {
+    /// As the text reads: audio files by their whole paths.
     clipboard: Clipboard,
     text: String,
+    /// The project whose own files the clips play, if it was open here.
+    home: Option<Home>,
+}
+
+/// The project a clipboard's audio files belong to.
+#[derive(Clone, Debug, PartialEq)]
+struct Home {
+    /// Its [`AppState::doc_serial`].
+    doc: u64,
+    /// Its folder (see [`AppState::media_root`]) when the files' whole
+    /// paths were written. It may have another by now: saving moves a
+    /// project and its audio, under the same names.
+    root: PathBuf,
+}
+
+/// A clipboard with its audio files named for the open project, from
+/// [`AppState::for_this_project`].
+struct Pasting {
+    clipboard: Clipboard,
+    /// The files copied into the project for it.
+    copies: Vec<StoredAudio>,
+}
+
+impl Pasting {
+    /// Takes the copies away again, when nothing was pasted.
+    fn take_back(&self) {
+        self.copies.iter().for_each(StoredAudio::remove_copy);
+    }
 }
 
 impl AppState {
@@ -70,6 +110,10 @@ impl AppState {
         let Some(held) = self.clipboard.clone() else {
             return;
         };
+        let held = match self.for_this_project(&held) {
+            Ok(pasting) => pasting,
+            Err(e) => return self.report(Message::PasteAudio(e)),
+        };
         self.edit(|s| {
             let at = s.playhead();
             let pasted = match page {
@@ -82,10 +126,80 @@ impl AppState {
                         outcome.locate = None;
                     }
                     s.apply(outcome);
+                    s.keep_brought(&held);
                 }
-                Err(refusal) => s.report_paste(refusal),
+                Err(refusal) => {
+                    held.take_back();
+                    s.report_paste(refusal);
+                }
             }
         });
+    }
+
+    /// `held` with each audio file named for the open project.
+    ///
+    /// In the project it was copied from, a file inside the project's
+    /// folder is the project's own, wherever that folder is by now. From
+    /// anywhere else, a file in the folder of a project that was never
+    /// saved is copied into this project, or refused if it is gone
+    /// already. Every other file stays where it is, named by its whole
+    /// path, as an imported file does.
+    fn for_this_project(&self, held: &Held) -> Result<Pasting, FormatError> {
+        let home = held.home.as_ref().filter(|h| h.doc == self.doc_serial);
+        if let Some(home) = home {
+            let own = |file: &Path| file.strip_prefix(&home.root).unwrap_or(file).to_path_buf();
+            return Ok(Pasting {
+                clipboard: held.clipboard.clone().map_sources(own),
+                copies: Vec::new(),
+            });
+        }
+        let root = self.media_root();
+        let mut copies = Vec::new();
+        let mut names: HashMap<&Path, PathBuf> = HashMap::new();
+        for file in held.clipboard.sources() {
+            if names.contains_key(file) || !self.is_unsaved_audio(file) {
+                continue;
+            }
+            let name = match file.strip_prefix(&root) {
+                // This project's own, unless it was dropped with the
+                // project that recorded it.
+                Ok(own) => std::fs::metadata(file)
+                    .map(|_| own.to_path_buf())
+                    .map_err(FormatError::io(file)),
+                Err(_) => self.copy_audio_in(file).map(|copy| {
+                    copies.push(copy.clone());
+                    copy.source
+                }),
+            };
+            match name {
+                Ok(name) => names.insert(file, name),
+                Err(e) => {
+                    copies.iter().for_each(StoredAudio::remove_copy);
+                    return Err(e);
+                }
+            };
+        }
+        let name = |file: &Path| names.get(file).cloned().unwrap_or(file.to_path_buf());
+        Ok(Pasting {
+            clipboard: held.clipboard.clone().map_sources(name),
+            copies,
+        })
+    }
+
+    /// After a paste that copied files into the project: what is held
+    /// plays those from now on, so pasting again copies nothing.
+    fn keep_brought(&mut self, pasted: &Pasting) {
+        if pasted.copies.is_empty() {
+            return;
+        }
+        let root = self.media_root();
+        if let Some(held) = &mut self.clipboard {
+            held.clipboard = pasted.clipboard.clone().map_sources(|file| root.join(file));
+            held.home = Some(Home {
+                doc: self.doc_serial,
+                root,
+            });
+        }
     }
 
     /// The system clipboard changed: `text` is what it holds under
@@ -100,6 +214,7 @@ impl AppState {
         self.clipboard = read.map(|(clipboard, text)| Held {
             clipboard,
             text: text.to_owned(),
+            home: None,
         });
         self.touch();
     }
@@ -108,11 +223,16 @@ impl AppState {
         // Whole paths: a relative one means its file only in this project,
         // and another may be open by the time of the paste. So what is
         // held is what the text says, as another window would read it.
-        let text = clipboard.to_json(Some(&self.media_root()));
+        let root = self.media_root();
+        let text = clipboard.to_json(Some(&root));
         let clipboard = Clipboard::from_json(&text).unwrap_or(clipboard);
         self.clipboard = Some(Held {
             clipboard,
             text: text.clone(),
+            home: Some(Home {
+                doc: self.doc_serial,
+                root,
+            }),
         });
         self.touch();
         Some(text)
@@ -134,7 +254,7 @@ mod tests {
     use daw_model::commands::AddTrack;
     use daw_model::{Note, Track, TrackId, TrackKind};
 
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use daw_core::time::SampleTime;
     use daw_model::Clip;
@@ -143,6 +263,7 @@ mod tests {
     use crate::engine::StubEngine;
     use crate::message::{Context, Reason};
     use crate::page::Page::{Arrange, Notes};
+    use crate::settings::MemoryStore;
     use crate::state::AppState;
 
     /// Two instruments with a note each on beat 2, keys the current one.
@@ -231,33 +352,151 @@ mod tests {
         assert_eq!(starts(&s, keys), [] as [i64; 0]);
     }
 
-    /// A clip names its file by its place in its project, which means
-    /// another file, or none, once another project is open.
-    #[test]
-    fn a_copied_clip_still_plays_its_file_after_another_project_is_opened() {
+    /// A state with a session of its own under `base`, as one Kadence
+    /// window among others.
+    fn window(base: &Path) -> AppState {
         let mut s = AppState::with_engine(Box::new(StubEngine::default()));
-        let audio = |s: &mut AppState| {
-            let track = Track::new(TrackKind::Audio, "voice");
-            let id = track.id;
-            s.doc.execute(AddTrack::new(0, track)).unwrap();
-            s.sync();
-            s.arrange.selected_track = Some(id);
-            id
-        };
-        let track = audio(&mut s);
-        let take = Path::new("audio/take-1.wav");
-        let clip = Clip::new("take", TickTime(0), TickTime(PPQ), take, SampleTime(0));
+        s.start_session(Box::new(MemoryStore::default()), Some(base));
+        s
+    }
+
+    /// Adds an audio track and selects it.
+    fn audio_track(s: &mut AppState) -> TrackId {
+        let track = Track::new(TrackKind::Audio, "voice");
+        let id = track.id;
+        s.doc.execute(AddTrack::new(0, track)).unwrap();
+        s.sync();
+        s.arrange.selected_track = Some(id);
+        id
+    }
+
+    const TAKE: &str = "audio/take-1.wav";
+
+    /// Puts a take's file into the project's folder and a clip of it on a
+    /// new audio track, selected.
+    fn take(s: &mut AppState) -> TrackId {
+        let track = audio_track(s);
+        let file = s.media_root().join(TAKE);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"RIFF").unwrap();
+        let clip = Clip::new("take", TickTime(0), TickTime(PPQ), TAKE, SampleTime(0));
         s.doc.execute(AddClip::new(track, clip)).unwrap();
         s.arrange.select_all(s.doc.project());
-        let whole = s.media_root().join(take);
+        track
+    }
+
+    fn sources(s: &AppState, track: TrackId) -> Vec<PathBuf> {
+        let clips = &s.doc.project().track(track).unwrap().clips;
+        clips.iter().map(|c| c.source.clone()).collect()
+    }
+
+    /// The clips' files that are not there to play.
+    fn gone(s: &AppState, track: TrackId) -> Vec<PathBuf> {
+        let root = s.media_root();
+        let mut sources = sources(s, track);
+        sources.retain(|source| !root.join(source).is_file());
+        sources
+    }
+
+    /// #318: the copy named the take by its whole path in the unsaved
+    /// project's folder, which the first save empties.
+    #[test]
+    fn a_clip_pasted_in_a_project_never_saved_keeps_its_audio_when_it_is_saved() {
+        let base = tempfile::tempdir().unwrap();
+        let mut s = window(base.path());
+        let track = take(&mut s);
+        assert!(s.copy(Arrange).is_some());
+        s.locate(TickTime(4 * PPQ));
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track), [TAKE, TAKE].map(PathBuf::from));
+
+        let dir = tempfile::tempdir().unwrap();
+        s.save_as(&dir.path().join("song")).unwrap();
+        assert_eq!(gone(&s, track), [] as [PathBuf; 0]);
+
+        // What was copied before the save is still this project's take.
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track), [TAKE, TAKE, TAKE].map(PathBuf::from));
+        // And after Save As to another place, which takes the audio along.
+        s.save_as(&dir.path().join("other")).unwrap();
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track).len(), 4);
+        assert_eq!(gone(&s, track), [] as [PathBuf; 0]);
+    }
+
+    /// A project that was never saved takes its audio with it when it is
+    /// dropped, so there is nothing left for the copy to play.
+    #[test]
+    fn a_clip_of_a_dropped_unsaved_project_is_not_pasted() {
+        let base = tempfile::tempdir().unwrap();
+        let mut s = window(base.path());
+        take(&mut s);
         assert!(s.copy(Arrange).is_some());
 
         s.new_document();
-        let track = audio(&mut s);
+        let track = audio_track(&mut s);
+        let steps = s.doc.history().undo_len();
         s.paste(Arrange);
-        let pasted = &s.doc.project().track(track).unwrap().clips;
-        assert_eq!(pasted.len(), 1);
-        assert_eq!(pasted[0].source, whole);
+        let said = s.status.take().expect("a message");
+        assert_eq!(
+            (said.context, said.reason),
+            (Context::Paste, Reason::FileAccess)
+        );
+        assert_eq!(sources(&s, track), [] as [PathBuf; 0]);
+        assert_eq!(s.doc.history().undo_len(), steps);
+    }
+
+    /// Another window's unsaved project may be saved or closed at any
+    /// time, so a paste from it brings the audio into this project.
+    #[test]
+    fn a_clip_of_another_windows_unsaved_project_brings_its_audio_along() {
+        let base = tempfile::tempdir().unwrap();
+        let mut from = window(base.path());
+        take(&mut from);
+        let text = from.copy(Arrange).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        for saved in [false, true] {
+            let mut to = window(base.path());
+            if saved {
+                to.save_as(&dir.path().join("song")).unwrap();
+            }
+            to.system_clipboard_changed(Some(&text));
+
+            // Refused for want of a track: nothing is left behind.
+            to.paste(Arrange);
+            let said = to.status.take().expect("a message");
+            assert_eq!(said.reason, Reason::PasteNeedsTrack);
+            let audio = crate::recovery::audio_dir(&to.media_root());
+            assert!(std::fs::read_dir(audio).map_or(true, |mut files| files.next().is_none()));
+
+            let track = audio_track(&mut to);
+            to.paste(Arrange);
+            to.paste(Arrange);
+            // One copy for both, in the project's own audio folder.
+            assert_eq!(sources(&to, track), [TAKE, TAKE].map(PathBuf::from));
+            assert_eq!(gone(&to, track), [] as [PathBuf; 0]);
+        }
+    }
+
+    /// A saved project's files stay where they are, and a clip names its
+    /// file by its place in its project, which means another file, or
+    /// none, once another project is open: so by its whole path.
+    #[test]
+    fn a_copied_clip_still_plays_its_file_after_another_project_is_opened() {
+        let base = tempfile::tempdir().unwrap();
+        let mut s = window(base.path());
+        let dir = tempfile::tempdir().unwrap();
+        s.save_as(&dir.path().join("song")).unwrap();
+        take(&mut s);
+        let whole = s.media_root().join(TAKE);
+        assert!(s.copy(Arrange).is_some());
+
+        s.new_document();
+        let track = audio_track(&mut s);
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track), [whole]);
+        assert_eq!(gone(&s, track), [] as [PathBuf; 0]);
     }
 
     /// Paste asks the page whether the clipboard has a place there, so

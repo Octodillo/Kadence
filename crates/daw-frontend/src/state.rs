@@ -123,6 +123,9 @@ pub struct AppState {
     /// Stands in for `scratch` as the unsaved project's folder while there
     /// is none.
     unsaved_fallback: TempFolder,
+    /// The folder every Kadence's scratch folder is in, once the session
+    /// started with one.
+    scratch_base: Option<PathBuf>,
     /// The (`doc_serial`, revision) last written to `scratch`.
     scratch_saved: Option<(u64, u64)>,
     /// What Copy or Cut took last (see `clipboard.rs`).
@@ -304,6 +307,7 @@ impl AppState {
             recent: Vec::new(),
             scratch: None,
             unsaved_fallback: TempFolder::new(),
+            scratch_base: None,
             scratch_saved: None,
             clipboard: None,
             note_views_saved: Default::default(),
@@ -726,6 +730,7 @@ impl AppState {
         self.recovery = recovery::find(recovery_base, &self.recent);
         let stand_in = self.unsaved_root().to_path_buf();
         self.scratch = recovery_base.and_then(|b| Scratch::create(b).ok());
+        self.scratch_base = recovery_base.map(Path::to_path_buf);
         self.scratch_saved = None;
         // An unsaved project's audio is looked for in the scratch folder
         // now: what was recorded before there was one comes along.
@@ -835,6 +840,14 @@ impl AppState {
     pub fn media_root(&self) -> PathBuf {
         self.bundle_root()
             .unwrap_or_else(|| self.unsaved_root().to_path_buf())
+    }
+
+    /// Whether `file` is in the folder of a project that was never saved,
+    /// this Kadence's or another's: it is gone once that project is saved
+    /// or dropped, so nothing that is to last may name it there.
+    pub(crate) fn is_unsaved_audio(&self, file: &Path) -> bool {
+        let scratch = self.scratch_base.as_deref();
+        scratch.is_some_and(|base| file.starts_with(base)) || file.starts_with(self.unsaved_root())
     }
 
     /// Deletes the audio recorded into a project that had no bundle, once
@@ -1546,20 +1559,33 @@ impl AppState {
     /// is. Check it with [`probe_audio`] first, so a file that can't be
     /// played isn't copied.
     pub fn store_audio(&self, file: &Path) -> Result<StoredAudio, Message> {
-        Ok(match self.doc.bundle() {
-            Some(b) => {
-                let source = b
-                    .import_audio(file)
-                    .map_err(|e| Message::ImportCopy(file.to_path_buf(), e))?;
-                StoredAudio {
-                    path: b.resolve(&source),
-                    source,
-                }
-            }
-            None => StoredAudio {
+        match self.doc.bundle() {
+            Some(_) => self
+                .copy_audio_in(file)
+                .map_err(|e| Message::ImportCopy(file.to_path_buf(), e)),
+            None => Ok(StoredAudio {
                 path: file.to_path_buf(),
                 source: file.to_path_buf(),
-            },
+            }),
+        }
+    }
+
+    /// Copies the audio file `file` into the project's own audio folder:
+    /// its bundle's, or the one in the folder it lives in until it is
+    /// saved, which the first save brings along.
+    pub(crate) fn copy_audio_in(&self, file: &Path) -> Result<StoredAudio, FormatError> {
+        let dir = match self.doc.bundle() {
+            Some(b) => b.audio_dir_for_writing()?,
+            None => {
+                let dir = recovery::audio_dir(self.unsaved_root());
+                std::fs::create_dir_all(&dir).map_err(FormatError::io(&dir))?;
+                dir
+            }
+        };
+        let source = daw_model::bundle::copy_audio_into(&dir, file)?;
+        Ok(StoredAudio {
+            path: self.media_root().join(&source),
+            source,
         })
     }
 }

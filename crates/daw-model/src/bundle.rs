@@ -677,34 +677,41 @@ impl Bundle {
     /// returns its path relative to the bundle root, for
     /// [`crate::Clip::source`]. A failed copy leaves nothing behind.
     pub fn import_audio(&self, src: impl AsRef<Path>) -> Result<PathBuf, FormatError> {
-        let src = src.as_ref();
-        let dir = self.audio_dir_for_writing()?;
-        let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("audio");
-        let ext = src.extension().and_then(|s| s.to_str());
-        for n in 0usize.. {
-            let base = if n == 0 {
-                stem.to_owned()
-            } else {
-                format!("{stem}-{n}")
-            };
-            let file = match ext {
-                Some(e) => format!("{base}.{e}"),
-                None => base,
-            };
-            match copy_new(src, &dir.join(&file)) {
-                Err(FormatError::Io { source, .. })
-                    if source.kind() == std::io::ErrorKind::AlreadyExists => {}
-                // Always `/`, so bundles open the same on every platform.
-                result => return result.map(|()| PathBuf::from(format!("{AUDIO_DIR}/{file}"))),
-            }
-        }
-        unreachable!("some name is free")
+        copy_audio_into(&self.audio_dir_for_writing()?, src.as_ref())
     }
 
     /// Resolves an [`crate::Clip::source`] against this bundle.
     pub fn resolve(&self, source: &Path) -> PathBuf {
         self.root.join(source)
     }
+}
+
+/// Copies the audio file `src` into `dir`, a project's [`AUDIO_DIR`] folder
+/// (a bundle's, or the one in the folder a project lives in until it is
+/// saved), under a name that doesn't clash. Returns its path relative to the
+/// folder `dir` is in, for [`crate::Clip::source`]. A failed copy leaves
+/// nothing behind.
+pub fn copy_audio_into(dir: &Path, src: &Path) -> Result<PathBuf, FormatError> {
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("audio");
+    let ext = src.extension().and_then(|s| s.to_str());
+    for n in 0usize.. {
+        let base = if n == 0 {
+            stem.to_owned()
+        } else {
+            format!("{stem}-{n}")
+        };
+        let file = match ext {
+            Some(e) => format!("{base}.{e}"),
+            None => base,
+        };
+        match copy_new(src, &dir.join(&file)) {
+            Err(FormatError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::AlreadyExists => {}
+            // Always `/`, so bundles open the same on every platform.
+            result => return result.map(|()| PathBuf::from(format!("{AUDIO_DIR}/{file}"))),
+        }
+    }
+    unreachable!("some name is free")
 }
 
 /// What [`Bundle::target`] makes of the path chosen to save as.

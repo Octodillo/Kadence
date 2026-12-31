@@ -299,6 +299,8 @@ pub enum Message {
         refusal: PasteRefusal,
         track: String,
     },
+    /// A paste could not bring a clip's audio into the project.
+    PasteAudio(FormatError),
     Playback(daw_session::SessionError),
     Warning(Warning),
     Record(RecordProblem),
@@ -437,6 +439,7 @@ impl Message {
             Self::Edit(Refusal::RegionAcrossEdge(name)) => {
                 Fields::new(C::Edit, R::RegionAcrossEdge).name(name)
             }
+            Self::PasteAudio(e) => file_fields(C::Paste, e),
             Self::Paste { refusal, track } => {
                 use PasteRefusal as P;
                 let because = |reason| Fields::new(C::Paste, reason);
