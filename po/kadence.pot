@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-31 06:34+0000\n"
+"POT-Creation-Date: 2026-12-31 07:25+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -653,6 +653,16 @@ msgid "Accent First Beat"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Ah"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Altos"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
 msgid "Amp Attack"
 msgstr ""
@@ -679,12 +689,37 @@ msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label choice of a device setting"
+msgid "Auto"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
 msgid "Band-pass"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Basses"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
 msgid "Beats per Bar"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
+msgid "Breath"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
+msgid "Brightness"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a built-in device"
+msgid "Choir"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
@@ -715,6 +750,16 @@ msgstr ""
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
 msgid "Division"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Ee"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Eh"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
@@ -849,7 +894,17 @@ msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label choice of a device setting"
+msgid "Oh"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
 msgid "One-shot"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Oo"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
@@ -939,6 +994,11 @@ msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
+msgid "Polyphony"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
 msgid "Pre-delay"
 msgstr ""
 
@@ -978,8 +1038,28 @@ msgid "Saw"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
+msgid "Section"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label choice of a device setting"
 msgid "Sine"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
+msgid "Singers"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Sopranos"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
+msgid "Spread"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
@@ -995,6 +1075,11 @@ msgstr ""
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
 msgid "Tempo Sync"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label choice of a device setting"
+msgid "Tenors"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
@@ -1029,12 +1114,22 @@ msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
+msgid "Vibrato"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
 msgid "Voices"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
 msgctxt "@label name of a device setting"
 msgid "Volume"
+msgstr ""
+
+#: crates/daw-app/qml/DeviceNames.qml
+msgctxt "@label name of a device setting"
+msgid "Vowel"
 msgstr ""
 
 #: crates/daw-app/qml/DeviceNames.qml
