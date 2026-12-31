@@ -374,11 +374,20 @@ impl Choir {
             return self.begin((key, velocity, id), None, None);
         };
         note.started = true;
-        if !std::mem::replace(&mut note.begun, true) {
-            let (plan, after) = (note.plan, note.after);
+        let begun = std::mem::replace(&mut note.begun, true);
+        let (plan, after) = (note.plan, note.after);
+        // Singers that began it ahead may have been stopped since, by all
+        // notes off or a key let go: the note is sung all the same.
+        if !begun || !self.is_sung(id) {
             self.begin((key, velocity, id), plan, after);
             self.next_due = self.score.next_due();
         }
+    }
+
+    /// Whether a singer sings the note `id` and has not been let go.
+    fn is_sung(&mut self, id: NoteId) -> bool {
+        let mut singers = self.singers.iter_playing_mut();
+        singers.any(|singer| singer.id == id && !singer.is_releasing())
     }
 
     /// A note that was told of will not start: whoever began it stops.
@@ -396,6 +405,9 @@ impl Choir {
     fn note_off(&mut self, key: Option<u8>, id: NoteId) {
         if id >= 0 && self.score.get_mut(id).is_some_and(|note| !note.started) {
             return self.call_off(id);
+        }
+        if id >= 0 {
+            self.score.ended(id, self.clock);
         }
         for singer in self.singers.iter_playing_mut() {
             if releases(key, id, singer.key, singer.id) {
@@ -417,11 +429,13 @@ impl Segmented for Choir {
             Note::On { key, velocity, id } => self.note_on(key, velocity, id),
             Note::Off { key, id } => self.note_off(key, id),
             Note::AllOff => {
+                self.score.all_ended(self.clock);
                 for singer in self.singers.iter_playing_mut() {
                     singer.release();
                 }
             }
             Note::SoundOff => {
+                self.score.all_ended(self.clock);
                 self.singers.sound_off();
                 self.bend = 0.0;
             }
@@ -430,6 +444,11 @@ impl Segmented for Choir {
     }
 
     fn note_ahead(&mut self, ahead: Ahead) {
+        // Only a note with a number of its own can be told of: the note
+        // on and off of any other are those of a note played live.
+        if ahead.id < 0 {
+            return;
+        }
         let syllable = self.words.of(ahead.uid).copied();
         let before = self.score.announce(self.clock, ahead, syllable);
         self.lay_out_anew(before);

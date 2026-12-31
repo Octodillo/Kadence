@@ -14,7 +14,7 @@ use super::vowels::Mouth;
 
 /// How long the mouth takes from one sound to the next, in seconds, where
 /// the span it leaves is long enough: never more than half of it.
-const MOVES_ON: f64 = 0.025;
+pub(super) const MOVES_ON: f64 = 0.025;
 /// A stop is let go faster than that.
 const LETS_GO: f64 = 0.015;
 /// The share of tʃ and dʒ that is held shut before the hiss.
@@ -48,6 +48,29 @@ fn moves_on_at(span: &Span) -> f64 {
     span.end - takes.min((span.end - span.start) / 2.0)
 }
 
+/// Whether the mouth keeps one pose for as long as `sung` lasts, until it
+/// moves on.
+fn is_still(sung: Sung) -> bool {
+    match sung {
+        Sung::Unwritten => true,
+        Sung::Sound(sound) => sound.manner() != Manner::Affricate,
+        Sung::Moving { .. } => false,
+    }
+}
+
+/// Whether `sung` is what a syllable holds, not a consonant around it.
+fn is_held(sung: &Sung) -> bool {
+    match *sung {
+        Sung::Unwritten | Sung::Moving { .. } => true,
+        Sung::Sound(sound) => sound.is_vowel(),
+    }
+}
+
+/// What the syllable of `spans` holds, in order.
+fn holds(spans: &[Span]) -> impl Iterator<Item = Sung> + '_ {
+    spans.iter().map(|span| span.sung).filter(is_held)
+}
+
 /// Until when two plans of one note have a singer do the same, `None`
 /// when they are the same plan: how far a note that is being sung can be
 /// laid out anew without a jump of the mouth.
@@ -56,17 +79,18 @@ pub(crate) fn same_until(a: &Plan, b: &Plan) -> Option<f64> {
         return Some(f64::NEG_INFINITY);
     }
     let (ours, theirs) = (a.spans(), b.spans());
+    // A consonant is made in the mouth of the vowel beside it, so where
+    // one plan has no time left for a vowel that the other holds, its
+    // consonants are others from the start.
+    if !holds(ours).eq(holds(theirs)) {
+        return Some(a.start());
+    }
     let same = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
-    // A sound that is still while it lasts is the same sound in a longer
-    // span, until the mouth moves on from the shorter one.
-    let still = |sung| match sung {
-        Sung::Sound(sound) => sound.manner() != Manner::Affricate,
-        Sung::Unwritten => true,
-        Sung::Moving { .. } => false,
-    };
     match (ours.get(same), theirs.get(same)) {
         (None, None) => None,
-        (Some(a), Some(b)) if a.sung == b.sung && a.start == b.start && still(a.sung) => {
+        // A sound that is still while it lasts is the same sound in a
+        // longer span, until the mouth moves on from the shorter one.
+        (Some(a), Some(b)) if a.sung == b.sung && a.start == b.start && is_still(a.sung) => {
             Some(moves_on_at(a).min(moves_on_at(b)))
         }
         // Another sound follows: the mouth moves on to it from the span
@@ -184,12 +208,7 @@ pub(crate) fn still_until(plan: &Plan, t: f64) -> f64 {
         let spent = spans.last().is_none_or(|last| t >= last.end + LETS_GO);
         return if spent && quiet { f64::INFINITY } else { t };
     };
-    let steady = match span.sung {
-        Sung::Unwritten => true,
-        Sung::Sound(sound) => sound.manner() != Manner::Affricate,
-        Sung::Moving { .. } => false,
-    };
-    if steady && quiet && t >= span.start {
+    if is_still(span.sung) && quiet && t >= span.start {
         moves_on_at(span).max(t)
     } else {
         t
@@ -237,6 +256,72 @@ mod tests {
         let m = at(&hummed, hummed.start() + 0.01);
         assert_eq!((m.mouth.lips, m.mouth.nose), (0.0, 1.0));
         assert_eq!(m.mouth.tongue, mouth_of(Sound::Ah).tongue);
+    }
+
+    #[test]
+    fn two_plans_are_the_same_until_the_time_given_whatever_differs() {
+        let lyrics = [
+            "",
+            "ɑ",
+            "lɑ",
+            "ɑt",
+            "tɑt",
+            "m",
+            "stɹɑŋks",
+            "aɪ",
+            "aɪː",
+            "splaɪnts",
+            "tʃaɪːtʃ",
+            "dʒɑdʒ",
+            "aɪːŋkts",
+            "pɑp",
+            "hm",
+        ];
+        let cuts = [0.0, 0.01, 0.03, 0.06, 0.1, 0.15];
+        let mut differ = 0;
+        for ipa in lyrics {
+            let syllable = Syllable::parse(ipa);
+            for length in [0.03, 0.08, 0.12, 0.2, 0.3, 0.45, 0.7, 1.2] {
+                for ahead in [0.0, 0.04, 0.2] {
+                    let planned = |cut| plan(&syllable, Room { ahead, length, cut });
+                    for (a, b) in cuts
+                        .iter()
+                        .flat_map(|&a| cuts.map(|b| (planned(a), planned(b))))
+                    {
+                        let Some(until) = same_until(&a, &b) else {
+                            assert_eq!(a, b);
+                            continue;
+                        };
+                        assert_ne!(a, b);
+                        assert_eq!(same_until(&b, &a), Some(until));
+                        differ += 1;
+                        let mut t = a.start();
+                        while t < until {
+                            for unwritten in [Sound::Ah, Sound::I] {
+                                let pose = |plan| pose_at(plan, t, unwritten, mouth_of);
+                                assert_eq!(pose(&a), pose(&b), "{ipa} {length} {ahead} at {t}");
+                            }
+                            t += 0.0007;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(differ > 1000, "{differ}");
+        // And no earlier than need be: a vowel held for longer is the
+        // same until the mouth moves on from the shorter one.
+        let (long, short) = (sung("lɑ", 1.0), sung("lɑ", 0.9));
+        assert_eq!(same_until(&long, &short), Some(0.9 - MOVES_ON));
+        // Plans that begin at different times have nothing the same.
+        let late = plan(
+            &Syllable::parse("lɑ"),
+            Room {
+                ahead: 0.0,
+                length: 1.0,
+                cut: 0.0,
+            },
+        );
+        assert_eq!(same_until(&long, &late), Some(f64::NEG_INFINITY));
     }
 
     #[test]

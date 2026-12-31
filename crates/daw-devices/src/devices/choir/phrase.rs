@@ -4,8 +4,9 @@
 //! the vowel are sung ahead of the note and the ones after it close the
 //! note. [`plan`] works that out for one note from its syllable and the
 //! room around it alone, so it gives the same answer wherever playback
-//! starts. A note played live has no known end: it is planned open, and
-//! [`close`] plans its end when the key is let go.
+//! starts. A note with no known end can be planned open, and [`close`]
+//! plans its end; the choir does not do so, since only written notes
+//! have lyrics and their length is known.
 //!
 //! Two notes in a row share the time where they meet. [`given_up`] says
 //! how much of the earlier note the later one's consonants get, and both

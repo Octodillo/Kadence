@@ -12,16 +12,22 @@
 use daw_core::event::NoteId;
 
 use super::lyrics::{MAX_CLUSTER, Syllable};
-use super::mouthing::same_until;
+use super::mouthing::{MOVES_ON, same_until};
 use super::phrase::{LONGEST, MAX_LEAD, MOVE, Plan, Room, given_up, lead, plan};
 use crate::events::Ahead;
 
 /// How long before a note the choir wants to hear of it, in seconds: by
-/// then the note before it has not begun anything that the new note
-/// changes. That is the consonants ahead of that note, and from its end
-/// back, what it gives up, its closing consonants and the move of a
-/// diphthong.
-pub const NOTICE: f64 = 2.0 * MAX_LEAD + MAX_CLUSTER as f64 * LONGEST + MOVE;
+/// then the note before it has not sung anything that the new note
+/// changes. From the end of that note back, that is what it gives up, its
+/// closing consonants, the move of a diphthong and the mouth's move on
+/// from what it holds; and the new note's own consonants ahead of it.
+///
+/// One kind of note this is too short for: a diphthong that moves at
+/// once (`aɪː`) on a note so full of closing consonants that the move
+/// has less than its time, which makes it another move when the note
+/// gives up some of its end. Like a note told of late, it then keeps its
+/// end and the next note's consonants are late ([`Written::cut_end`]).
+pub const NOTICE: f64 = 2.0 * MAX_LEAD + MAX_CLUSTER as f64 * LONGEST + MOVE + MOVES_ON;
 /// The most notes kept: those to come and those just over. One told of
 /// past this is sung without its lyric.
 const MAX_WRITTEN: usize = 128;
@@ -159,21 +165,23 @@ impl Score {
         if let Some(syllable) = syllable
             && let Some(before) = self.followed_by(&note)
         {
+            // Below zero where the note before runs on into this one: it
+            // ends that much earlier, too.
             let gap = (start as f64 - before.end as f64) / rate;
-            let silence = gap.max(0.0);
-            let wanted = lead(&syllable) - silence;
+            let wanted = lead(&syllable) - gap;
             note.after = (gap < SUNG_ON).then_some(before.id);
             before.next = Some(note.id);
-            // A note without a lyric has no plan to cut: its singers are
-            // taken from it where the new note is sung on.
             let gave = match before.plan {
                 Some(_) => before.cut_end(wanted, now, rate),
-                None => Some(Relaid(false)),
+                // A note without a lyric has no plan to cut. Its singers
+                // are taken from it where the new note is sung on; after
+                // a rest it is held to its end.
+                None => note.after.map(|_| Relaid(false)),
             };
             let given = gave
                 .as_ref()
                 .map_or(0.0, |_| given_up(before.room.length, wanted));
-            note.room.ahead = (silence + given).min(notice);
+            note.room.ahead = (gap + given).clamp(0.0, notice);
             changed = gave.filter(|relaid| relaid.0).map(|_| before.id);
         }
         note.lay_out();
@@ -208,6 +216,21 @@ impl Score {
         before.next = None;
         let relaid = before.cut_end(0.0, now, rate)?;
         relaid.0.then_some(before.id)
+    }
+
+    /// The note `id` ended at `now`, when that is before its written end:
+    /// a note that follows it is one that starts about now.
+    pub fn ended(&mut self, id: NoteId, now: u64) {
+        if let Some(note) = self.get_mut(id).filter(|note| note.started) {
+            note.end = note.end.min(now);
+        }
+    }
+
+    /// Every note that has started ended at `now`.
+    pub fn all_ended(&mut self, now: u64) {
+        for note in self.notes.iter_mut().filter(|note| note.started) {
+            note.end = note.end.min(now);
+        }
     }
 
     /// A note with a lyric that singers are to begin by `now`, marked as
@@ -430,6 +453,26 @@ mod tests {
         assert!(plan_of(&mut score, 0).end() < 1.0);
     }
 
+    /// A score told of `first` for `length` seconds and then of `next`,
+    /// `gap` seconds after its end, both with full notice: the room
+    /// `next` got ahead of it, when the choir's clock says `first` ends
+    /// and `next` begins, and whether the plan of `first` runs to where
+    /// its room ends.
+    fn met(first: &str, length: f64, gap: f64, next: &str) -> Option<(f64, f64, f64, bool)> {
+        let follows = 1.0 + length + gap;
+        if follows <= 1.0 {
+            return None;
+        }
+        let mut score = told(&[(first, 60, 1.0, length), (next, 62, follows, 1.0)]);
+        let begins = plan_of(&mut score, 1).start();
+        let first = note(&mut score, 0);
+        let (ends, fits) = first.plan.map_or((length, true), |plan| {
+            let given = given_up(length, first.room.cut);
+            (plan.end(), (plan.end() - (length - given)).abs() < 1e-9)
+        });
+        Some((-begins, 1.0 + ends, follows + begins, fits))
+    }
+
     #[test]
     fn the_notice_asked_for_is_enough_for_the_note_before_to_give_way() {
         let lyrics = [
@@ -439,32 +482,116 @@ mod tests {
             "aɪ",
             "aɪː",
             "splaɪnts",
+            "aɪːŋkts",
+            "aɪːmpst",
             "tʃaɪːtʃ",
             "m",
-            "",
         ];
-        let nexts = ["ɑ", "lɑ", "stɹɑ", "splɑ"];
-        for (i, first) in lyrics.iter().enumerate() {
-            for (j, next) in nexts.iter().enumerate() {
-                for length in [0.05, 0.2, 0.45, 0.9, 1.7, 4.0] {
-                    for gap in [-0.04, 0.0, 0.005, 0.07, 0.15] {
-                        let start = 1.0 + (i * 7 + j) as f64 * 0.013;
-                        let follows = start + length + gap;
-                        if follows <= start {
-                            continue;
-                        }
-                        let mut score =
-                            told(&[(first, 60, start, length), (next, 62, follows, 1.0)]);
-                        let case = format!("{first} {length} {gap} {next}");
-                        let wanted = lead(&Syllable::parse(next)) - gap.max(0.0);
-                        let room = given_up(length, wanted) + gap.max(0.0);
-                        let begins = -plan_of(&mut score, 1).start();
-                        let most = lead(&Syllable::parse(next));
-                        assert!((begins - room.min(most)).abs() < 1e-6, "{case}: {begins}");
-                    }
+        let nexts = ["ɑ", "lɑ", "sɑ", "tʃɑ", "stɹɑ", "splɑ"];
+        for (first, next) in lyrics
+            .iter()
+            .flat_map(|a| nexts.iter().map(move |b| (a, b)))
+        {
+            let lead = lead(&Syllable::parse(next));
+            for (length, gap) in (1..=400)
+                .map(|i| f64::from(i) * 0.005)
+                .flat_map(|length| [-0.04, 0.0, 0.005, 0.07, 0.15].map(|gap| (length, gap)))
+            {
+                let Some((room, ends, begins, fits)) = met(first, length, gap, next) else {
+                    continue;
+                };
+                let case = format!("{first} {length} {gap} {next}");
+                let given = given_up(length, lead - gap);
+                let wanted = (gap + given).clamp(0.0, lead);
+                assert!((room - wanted).abs() < 1e-6, "{case}: {room} of {wanted}");
+                // The one ends where the other begins, unless a rest is
+                // between them or the first is too short for its words.
+                if fits && gap + given >= 0.0 && gap < lead {
+                    assert!((ends - begins).abs() < 1e-6, "{case}: {ends} {begins}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_diphthong_that_cannot_give_way_any_more_keeps_its_end() {
+        // Its move, at the start of the note, would be another, and the
+        // note was begun before the next one was told of.
+        let mut kept = 0;
+        for length in (1..=400).map(|i| f64::from(i) * 0.005) {
+            let (room, ends, _, _) = met("aɪːtʃtʃtʃtʃ", length, 0.0, "stɹɑ").unwrap();
+            let given = given_up(length, lead(&Syllable::parse("stɹɑ")));
+            if room == 0.0 {
+                kept += 1;
+                assert_eq!(ends, 1.0 + length, "{length}");
+            } else {
+                assert!((room - given).abs() < 1e-9, "{length}: {room}");
+            }
+        }
+        assert!(kept > 0);
+    }
+
+    #[test]
+    fn a_note_that_runs_on_into_the_next_ends_where_that_one_begins() {
+        let (room, ends, begins, _) = met("lɑt", 1.0, -0.03, "stɑ").unwrap();
+        let lead = lead(&Syllable::parse("stɑ"));
+        assert!((room - lead).abs() < 1e-9);
+        assert!((ends - begins).abs() < 1e-9 && (ends - (1.97 - lead)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn after_a_rest_a_note_without_a_lyric_gives_nothing() {
+        let (room, ..) = met("", 1.0, 0.03, "stɑ").unwrap();
+        assert!((room - 0.03).abs() < 1e-9, "{room}");
+    }
+
+    #[test]
+    fn a_note_told_of_late_gets_no_more_room_than_the_time_left() {
+        let mut score = told(&[("lɑt", 60, 1.0, 1.0)]);
+        let whole = plan_of(&mut score, 0);
+        while score.due(frames(1.5)).is_some() {}
+        // Told of as it starts: nothing is asked of the note before.
+        assert_eq!(
+            tell(&mut score, frames(2.0), 1, ("stɑ", 62, 2.0, 1.0)),
+            None
+        );
+        assert_eq!(plan_of(&mut score, 0), whole);
+        assert_eq!(plan_of(&mut score, 1).start(), 0.0);
+        // Told of 40 ms ahead, after a note without a lyric whose singers
+        // it takes: it begins then, not earlier.
+        let mut score = told(&[("", 60, 1.0, 1.0)]);
+        tell(&mut score, frames(1.96), 1, ("stɑ", 62, 2.0, 1.0));
+        assert!((plan_of(&mut score, 1).start() + 0.04).abs() < 1e-9);
+        assert_eq!(score.next_due(), Some(frames(1.96)));
+    }
+
+    #[test]
+    fn a_note_that_ended_early_is_followed_from_where_it_ended() {
+        // The first is written to 3.0 s and its key is let go at 1.0 s.
+        let mut score = told(&[("lɑ", 62, 0.5, 2.5), ("lɑ", 50, 2.0, 1.0)]);
+        score.get_mut(0).unwrap().started = true;
+        score.get_mut(1).unwrap().started = true;
+        score.ended(0, frames(1.0));
+        score.ended(77, frames(1.0));
+        tell(
+            &mut score,
+            frames(3.0) - frames(NOTICE),
+            2,
+            ("li", 60, 3.0, 1.0),
+        );
+        assert_eq!(note(&mut score, 2).after, Some(1));
+        // A note that has not started has not ended; one that ended at
+        // its written end stays as it was.
+        let mut score = told(&[("lɑ", 62, 0.5, 2.5)]);
+        score.all_ended(frames(1.0));
+        score.get_mut(0).unwrap().started = true;
+        score.all_ended(frames(3.2));
+        tell(&mut score, frames(3.0) - 10, 1, ("li", 60, 3.0, 1.0));
+        assert_eq!(note(&mut score, 1).after, Some(0));
+        score.all_ended(frames(2.0));
+        score.call_off(1, frames(2.0));
+        tell(&mut score, frames(3.0) - 10, 2, ("li", 60, 3.0, 1.0));
+        assert_eq!(note(&mut score, 2).after, None);
     }
 
     #[test]
