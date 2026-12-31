@@ -1,13 +1,17 @@
-# Builds Kadence the way users get it on each Plasma distribution, installs
-# the result, and runs the smoke test from the installed files on X11,
-# Wayland and several scale factors (ci/smoke-matrix.sh).
+# Builds Kadence the way users get it as a package, installs the result, and
+# runs the smoke test from the installed files on X11, Wayland and several
+# scale factors (ci/smoke-matrix.sh).
 #
 # - Arch: the PKGBUILD, through makepkg (latest Qt and KDE Frameworks).
 # - Fedora: the RPM spec, built offline from the vendored source tarball.
-# - KDE neon: CMake install from source (latest Plasma on Ubuntu LTS).
-# - Debian 13: CMake install from source, the oldest Qt (6.8) and KDE
-#   Frameworks (6.13) we support.
 # - Flatpak: the KDE runtime manifest, built and run in its sandbox.
+#
+# These are full release builds without a build cache, the most expensive
+# jobs there are, so a pull request runs them only when it changes what a
+# package is made from: the recipes, the installed data, the build scripts
+# or the dependencies. A change to the code alone is built as a package
+# once it is on main (.github/workflows/install.yml builds and installs it
+# from source before that). See docs/process/pull-requests.md, "How often CI runs".
 #
 # The package jobs run the scripts the Release workflow runs (ci/*-package.sh).
 # The weekly run also checks the dependencies against the RustSec advisories.
@@ -16,16 +20,28 @@ name: Packaging
 on:
   push:
     branches: [main]
+    # Everything but the documentation. README.md goes into the packages.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**.md'
+      - README.md
   pull_request:
     paths:
       - packaging/**
+      - '!packaging/**.md'
       - data/**
       - ci/**
+      # Translations are installed; the template is not.
+      - po/**
+      - '!po/kadence.pot'
       - CMakeLists.txt
       - Cargo.lock
-      - crates/**
-      - Cargo.toml
+      - '**/Cargo.toml'
+      - crates/*/build.rs
       - rust-toolchain.toml
+      - README.md
+      - LICENSE
       - .github/workflows/packaging.yml
   schedule:
     # Weekly, to catch distro updates that break the build.
@@ -33,10 +49,12 @@ on:
   workflow_dispatch:
 
 # A new push to a pull request cancels the run it outdates, which would only
-# hold runners the newer run needs. Every other run (main, schedule, manual)
-# is a group of its own, so none is cancelled or held back.
+# hold runners the newer run needs. On main a run is never cancelled once it
+# has started, but only the newest waits behind it: when several merges land
+# during one run, the next run builds the last of them and the ones between
+# show as cancelled. Scheduled and manual runs are each a group of their own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref_name) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -95,90 +113,6 @@ jobs:
           name: fedora-package
           path: out/*.x86_64.rpm
           if-no-files-found: error
-
-  neon:
-    name: KDE neon install
-    runs-on: ubuntu-latest
-    container: ubuntu:24.04
-    steps:
-      # Before git is installed, so this is a plain download; nothing
-      # below needs the history.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install system packages, with the KDE neon archive
-        # Skips the job on a neon archive outage; see the script.
-        id: neon
-        run: >-
-          bash ci/neon-archive.sh
-          build-essential git cmake ninja-build clang lld pkg-config
-          qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-wayland
-          kf6-kirigami-dev qml6-module-org-kde-kirigami kf6-qqc2-desktop-style
-          qml6-module-qtquick-dialogs
-          kf6-kcoreaddons-dev kf6-ki18n-dev kf6-kcrash-dev kf6-kconfig-dev
-          kf6-kcolorscheme-dev kf6-kiconthemes-dev kf6-breeze-icon-theme
-          extra-cmake-modules gettext python3 libjack-jackd2-dev liblilv-dev
-          weston xvfb xauth
-      - name: Install Rust
-        if: steps.neon.outputs.available == 'true'
-        run: ci/install-rustup.sh
-      - if: steps.neon.outputs.available == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # The crates the CMake build compiles, in its target directory;
-          # only Kadence's own are built afresh. Saved from main only, so
-          # pull requests do not fill the cache with copies of it.
-          workspaces: . -> build/cargo
-          key: neon-install
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build and install to /usr
-        if: steps.neon.outputs.available == 'true'
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build build
-          cmake --install build
-      - name: Smoke test (installed)
-        if: steps.neon.outputs.available == 'true'
-        run: |
-          useradd -m tester
-          su tester -c "REQUIRE_ALL=1 ci/smoke-matrix.sh /usr/bin/kadence"
-
-  debian:
-    name: Debian 13 install (oldest Qt and KF6)
-    runs-on: ubuntu-latest
-    container: debian:trixie
-    steps:
-      - name: Install system packages
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates curl build-essential git cmake ninja-build clang lld pkg-config \
-            qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-wayland \
-            libkirigami-dev qml6-module-org-kde-kirigami qml6-module-org-kde-desktop \
-            qml6-module-qtquick-dialogs \
-            libkf6coreaddons-dev libkf6i18n-dev libkf6crash-dev libkf6config-dev \
-            libkf6colorscheme-dev libkf6iconthemes-dev breeze-icon-theme \
-            extra-cmake-modules gettext python3 libjack-jackd2-dev liblilv-dev \
-            weston xvfb xauth
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        # Debian's is older than the workspace's rust-version.
-        run: ci/install-rustup.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # As in the neon job.
-          workspaces: . -> build/cargo
-          key: debian-install
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build and install to /usr
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build build
-          cmake --install build
-      - name: Smoke test (installed)
-        run: |
-          useradd -m tester
-          su tester -c "REQUIRE_ALL=1 ci/smoke-matrix.sh /usr/bin/kadence"
 
   flatpak:
     name: Flatpak (KDE runtime)

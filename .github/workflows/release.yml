@@ -10,7 +10,7 @@
 # - SHA256SUMS over all of them.
 #
 # Each package is built, installed and smoke-tested before it is attached,
-# by the scripts the Packaging workflow runs on every pull request
+# by the scripts the Packaging workflow runs on main
 # (ci/*-package.sh).
 #
 # Tags are vX.Y.Z for a release, or vX.Y.Z-suffix (for example
