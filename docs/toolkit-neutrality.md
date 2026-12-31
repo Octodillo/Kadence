@@ -10,7 +10,8 @@ is the crate `daw-frontend`, which builds and is tested without Qt, and
 `daw-app` holds only the Qt binding. CI refuses a dependency on a known
 toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
 goes by a list of crate names). Of the logic that sat in Qt-bound
-code, all nine items below have moved. The sections below are the audit
+code, all nine items of the audit have moved, and of what a later
+review found (issue #325) the items after them. The sections below are the audit
 as written, with notes where something has been done.
 
 ## Summary
@@ -173,8 +174,11 @@ come back with new features. Those moved so far:
     settings in their own start-up code, and `AppSettings` decided what a
     general setting does (the autosave interval, the note preview, return
     on stop, follow) and held the longest autosave interval to a rule of
-    its own. *Done: `saved_settings.rs`. The state takes every saved
-    setting when it is created (`AppState::load_settings`),
+    its own. *Done: `saved_settings.rs`. The state takes the saved MIDI,
+    general and click settings when it is created
+    (`AppState::load_settings`; the `Engine` bridge still hands the saved
+    audio settings to `AudioControl::start`, and plugin folders and the
+    recent list are read where they are used),
     `AppState::change_general` brings a change into range
     (`GeneralSettings::in_range`, which loading uses too), saves it and
     puts it in effect, and the bridges show `AppState::general`. A chosen

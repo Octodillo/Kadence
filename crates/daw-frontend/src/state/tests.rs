@@ -702,6 +702,30 @@ fn the_shared_state_starts_at_the_saved_settings_on_first_use() {
     .unwrap();
 }
 
+/// Turning the note preview off is in effect at once: the note a held key
+/// sounds ends, and is not started again by the next input.
+#[test]
+fn turning_the_preview_off_ends_the_note_a_held_key_sounds() {
+    let mut s = state();
+    s.doc
+        .execute(AddTrack::new(0, Track::new(TrackKind::Instrument, "Keys")))
+        .unwrap();
+    s.sync();
+    s.sync_piano();
+    s.piano.resize(800.0, 400.0);
+    let press = daw_arrange::Pointer::left(5.0, 100.0);
+    s.with_view(|roll: &mut PianoRoll, doc, env| roll.press(doc, env, press));
+    s.sync_audition();
+    assert!(s.auditioning.is_some(), "the key sounds");
+    let mut store = MemoryStore::default();
+    s.change_general(&mut store, |g| g.preview_notes = false);
+    assert_eq!(s.auditioning, None);
+    s.sync_audition();
+    assert_eq!(s.auditioning, None);
+    s.change_general(&mut store, |g| g.preview_notes = true);
+    assert!(s.auditioning.is_some(), "the key is still held");
+}
+
 #[test]
 #[should_panic(expected = "already started audio")]
 fn saved_settings_named_after_audio_started_are_refused() {

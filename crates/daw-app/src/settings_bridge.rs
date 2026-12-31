@@ -200,6 +200,7 @@ impl qobject::AppSettings {
     }
 
     fn choose_autosave_minutes(self: Pin<&mut Self>, minutes: i32) {
+        // Only QML's `int` made a number: the range is `change_general`'s.
         let minutes = u32::try_from(minutes).unwrap_or(0);
         self.change_general(|g| g.autosave_minutes = minutes);
     }

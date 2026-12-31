@@ -889,7 +889,7 @@ impl EngineHandle for StubEngine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use daw_session::host::PretendServer;
 
@@ -994,7 +994,7 @@ mod tests {
     }
 
     /// A [`SessionEngine`] on a pretend server, and that server.
-    fn on_pretend_server(saved: Option<&AudioConfig>) -> (SessionEngine, DummySystem) {
+    pub(crate) fn on_pretend_server(saved: Option<&AudioConfig>) -> (SessionEngine, DummySystem) {
         on_server(saved, |system| Rc::new(PretendServer(system)))
     }
 

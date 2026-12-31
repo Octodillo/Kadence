@@ -179,7 +179,8 @@ impl AppState {
         self.silence();
     }
 
-    /// Stops the transport. With [`return_on_stop`](Self::return_on_stop),
+    /// Stops the transport. With
+    /// [`return_on_stop`](crate::settings::GeneralSettings::return_on_stop),
     /// playback that was running leaves the playhead where it started, or
     /// where a take started or the user put it meanwhile, in view on both
     /// pages, ready for the next take.
@@ -363,8 +364,9 @@ impl AppState {
         result
     }
 
-    /// [`set_bpm`](Self::set_bpm) for a tempo the user chose: one that
-    /// cannot be set says why in the status line.
+    /// [`set_bpm`](Self::set_bpm) for a tempo the user chose: it is held
+    /// to the model's limits, and should the document refuse the edit all
+    /// the same, the status line says why.
     pub fn choose_bpm(&mut self, bpm: f64) {
         if let Err(e) = self.set_bpm(bpm) {
             self.report(e.into());
@@ -372,7 +374,7 @@ impl AppState {
     }
 
     /// [`set_meter`](Self::set_meter) for a time signature the user
-    /// chose: one that cannot be set says why in the status line.
+    /// chose, as [`choose_bpm`](Self::choose_bpm) for a tempo.
     pub fn choose_meter(&mut self, numerator: u8, denominator: u8) {
         if let Err(e) = self.set_meter(numerator, denominator) {
             self.report(e.into());

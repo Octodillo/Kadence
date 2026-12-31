@@ -50,6 +50,8 @@ impl AppState {
 mod tests {
     use daw_session::MetronomeSettings;
 
+    use daw_backend::{PortDirection, PortKind};
+
     use crate::engine::StubEngine;
     use crate::settings::{
         self, ClickSettings, GeneralSettings, MAX_AUTOSAVE_MINUTES, MemoryStore, MidiSettings,
@@ -60,44 +62,46 @@ mod tests {
         AppState::with_engine(Box::new(StubEngine::default()))
     }
 
-    fn saved() -> MemoryStore {
-        let mut store = MemoryStore::default();
-        settings::save_general_settings(
-            &mut store,
-            &GeneralSettings {
-                autosave_minutes: 0,
-                preview_notes: false,
-                return_on_stop: false,
-                follow_playhead: false,
-                ..GeneralSettings::default()
-            },
-        );
-        settings::save_click_settings(
-            &mut store,
-            &ClickSettings {
-                metronome: MetronomeSettings {
-                    enabled: true,
-                    ..MetronomeSettings::default()
-                },
-                count_in_bars: 2,
-            },
-        );
-        let mut midi = MidiSettings::default();
-        midi.use_new_devices = !midi.use_new_devices;
-        settings::save_midi_settings(&mut store, &midi);
-        store
-    }
-
+    /// Every saved setting is in effect after start-up, in the engine
+    /// too: the MIDI source has its port and the session has the click.
     #[test]
     fn start_up_takes_every_saved_setting() {
-        let store = saved();
-        let mut s = state();
+        let mut store = MemoryStore::default();
+        let general = GeneralSettings {
+            autosave_minutes: 0,
+            preview_notes: false,
+            return_on_stop: false,
+            follow_playhead: false,
+            ..GeneralSettings::default()
+        };
+        settings::save_general_settings(&mut store, &general);
+        let loud = ClickSettings {
+            metronome: MetronomeSettings {
+                enabled: true,
+                volume_db: 100.0,
+            },
+            count_in_bars: 2,
+        };
+        settings::save_click_settings(&mut store, &loud);
+        let mut midi = MidiSettings {
+            use_new_devices: false,
+            ..MidiSettings::default()
+        };
+        midi.set_used("keys:out", true);
+        settings::save_midi_settings(&mut store, &midi);
+
+        let (engine, system) = crate::engine::tests::on_pretend_server(None);
+        system.add_port("keys:out", PortKind::Midi, PortDirection::Output, true);
+        let mut s = AppState::with_engine(Box::new(engine));
         s.load_settings(&store);
-        assert_eq!(*s.general(), settings::load_general_settings(&store));
-        assert_eq!(s.click(), settings::load_click_settings(&store));
-        assert!(s.click().metronome.enabled);
-        assert_eq!(s.midi, settings::load_midi_settings(&store));
-        assert_ne!(s.midi, MidiSettings::default());
+        assert_eq!(*s.general(), general);
+        assert_eq!(s.midi, midi);
+        let inputs: Vec<String> = s.engine.midi_inputs().into_iter().map(|i| i.0).collect();
+        assert_eq!(inputs, ["keys:out"]);
+        // The click is in range, and the session has it.
+        assert_eq!(s.click(), loud.clamped());
+        assert_ne!(s.click(), loud);
+        assert_eq!(s.engine.session().unwrap().metronome(), s.click().metronome);
     }
 
     #[test]

@@ -175,8 +175,8 @@ thread_local! {
 }
 
 /// Tells [`with`] where the saved settings are, so the state it creates
-/// starts audio at the saved ones and then
-/// [takes the rest](AppState::load_settings). A front end calls this on
+/// starts audio at the saved ones and then takes the
+/// [MIDI, general and click settings](AppState::load_settings). A front end calls this on
 /// the GUI thread before anything uses the state; `open` runs once, when
 /// the state is created (by then the front end's settings can be read).
 /// Without it audio starts at what the engine picks and every setting is
