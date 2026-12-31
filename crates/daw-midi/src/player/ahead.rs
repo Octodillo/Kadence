@@ -2,14 +2,16 @@
 //!
 //! [`Ahead`] keeps the notes that were announced and have not started, with
 //! the note id each will start with. Every one of them ends in a note on or,
-//! when it will not start after all, a note off with that id.
+//! when it will not start after all, a note off with that id. That note off
+//! waits here until the output list has room for it, and not among the
+//! note-offs the player owes by key: those end whatever sounds on the key.
 
 use std::ops::Range;
 
 use daw_core::event::{EventKind, EventList, NoteId};
 use daw_core::node::TransportLoop;
 
-use super::{Owed, Shared, next_id, push};
+use super::{Shared, key_off, next_id, push};
 use crate::sequence::{SeqNote, Sequence};
 
 /// Most notes announced and not yet started. Past this a note is announced
@@ -25,13 +27,15 @@ struct Coming {
     note: SeqNote,
     note_id: NoteId,
     wrap: Option<Wrap>,
+    /// It will not start, and its note-off has not gone out yet.
+    called_off: bool,
 }
 
-/// Where a note-off for a note that will not start goes.
-pub(super) struct Out<'a> {
-    pub events: &'a mut EventList,
-    pub owed: &'a mut Owed,
-    pub shared: &'a Shared,
+impl Coming {
+    /// Whether this is `note`, announced and still to start.
+    fn is(&self, note: &SeqNote) -> bool {
+        !self.called_off && self.note.uid == note.uid && self.note.start == note.start
+    }
 }
 
 /// The stretches of the timeline that play in the `window` frames after
@@ -75,37 +79,60 @@ impl Ahead {
         self.coming.clear();
     }
 
-    /// Calls off every announced note that `keep` does not keep.
-    fn call_off_unless(&mut self, out: &mut Out, mut keep: impl FnMut(&mut Coming) -> bool) {
-        let mut i = 0;
-        while i < self.coming.len() {
-            if keep(&mut self.coming[i]) {
-                i += 1;
-                continue;
-            }
-            let Coming { note, note_id, .. } = self.coming.swap_remove(i);
-            out.owed
-                .note_off(out.events, out.shared, 0, (note.channel, note.key), note_id);
+    /// Calls off every announced note that `keep` does not keep, and sends
+    /// the note-offs that are due as far as `out` has room.
+    fn call_off_unless(
+        &mut self,
+        out: &mut EventList,
+        shared: &Shared,
+        mut keep: impl FnMut(&Coming) -> bool,
+    ) {
+        for coming in &mut self.coming {
+            coming.called_off |= !keep(coming);
         }
+        self.settle(out, shared);
+    }
+
+    /// Sends the note-offs of called-off notes, those that earlier blocks
+    /// had no room for too.
+    pub(super) fn settle(&mut self, out: &mut EventList, shared: &Shared) {
+        self.coming.retain(|coming| {
+            let Coming { note, note_id, .. } = *coming;
+            let off = key_off(note.channel, note.key, note_id);
+            !(coming.called_off && push(out, shared, 0, off))
+        });
     }
 
     /// Playback stopped: nothing announced will start.
-    pub(super) fn stop(&mut self, out: &mut Out) {
-        self.call_off_unless(out, |_| false);
+    pub(super) fn stop(&mut self, out: &mut EventList, shared: &Shared) {
+        self.call_off_unless(out, shared, |_| false);
     }
 
     /// The play position jumped `from` one place `to` another. Only the
     /// notes announced across that very loop wrap still start when they
     /// were said to.
-    pub(super) fn jump(&mut self, out: &mut Out, from: i64, to: i64) {
-        self.call_off_unless(out, |coming| coming.wrap.take() == Some((to, from)));
+    pub(super) fn jump(&mut self, out: &mut EventList, shared: &Shared, from: i64, to: i64) {
+        self.call_off_unless(out, shared, |coming| coming.wrap == Some((to, from)));
+        // The wrap is behind those: they start straight on.
+        for coming in &mut self.coming {
+            coming.wrap = None;
+        }
     }
 
     /// A new sequence plays: a note that is not in it as it was announced
     /// will not start, or not as announced.
-    pub(super) fn follow(&mut self, out: &mut Out, seq: &Sequence) {
-        self.call_off_unless(out, |coming| {
+    pub(super) fn follow(&mut self, out: &mut EventList, shared: &Shared, seq: &Sequence) {
+        self.call_off_unless(out, shared, |coming| {
             seq.find(coming.note.start, coming.note.uid) == Some(&coming.note)
+        });
+    }
+
+    /// The player moved on to `pos` in a new sequence without starting the
+    /// notes before it: one of them that was due (its note-on found the
+    /// output list full) will not start now.
+    pub(super) fn skip_to(&mut self, out: &mut EventList, shared: &Shared, pos: i64) {
+        self.call_off_unless(out, shared, |coming| {
+            coming.wrap.is_some() || coming.note.start.0 >= pos
         });
     }
 
@@ -113,9 +140,14 @@ impl Ahead {
     /// to. That is a note behind a loop that was moved or switched off, a
     /// note past the end of a loop that was set since, and every note when
     /// nobody listens any more.
-    pub(super) fn settle(&mut self, out: &mut Out, looping: Option<TransportLoop>) {
+    pub(super) fn follow_loop(
+        &mut self,
+        out: &mut EventList,
+        shared: &Shared,
+        looping: Option<TransportLoop>,
+    ) {
         let listened_to = self.window > 0;
-        self.call_off_unless(out, |coming| {
+        self.call_off_unless(out, shared, |coming| {
             listened_to
                 && match (coming.wrap, looping) {
                     (None, None) => true,
@@ -130,14 +162,13 @@ impl Ahead {
     pub(super) fn id_of(&self, note: &SeqNote) -> Option<NoteId> {
         self.coming
             .iter()
-            .find(|c| c.wrap.is_none() && c.note.uid == note.uid && c.note.start == note.start)
+            .find(|c| c.wrap.is_none() && c.is(note))
             .map(|c| c.note_id)
     }
 
     /// `note` started with the id it was announced with.
     pub(super) fn started(&mut self, note: &SeqNote) {
-        self.coming
-            .retain(|c| c.wrap.is_some() || c.note.uid != note.uid || c.note.start != note.start);
+        self.coming.retain(|c| c.wrap.is_some() || !c.is(note));
     }
 
     /// Announces the notes of `seq` that start within the window after the
@@ -146,13 +177,14 @@ impl Ahead {
     /// note that finds the output list full is announced in a later block.
     pub(super) fn announce(
         &mut self,
-        out: &mut Out,
+        out: &mut EventList,
+        shared: &Shared,
         seq: &Sequence,
         next_note_id: &mut NoteId,
         (pos, frames): (i64, u32),
         looping: Option<TransportLoop>,
     ) {
-        if self.window == 0 {
+        if self.window == 0 || frames == 0 {
             return;
         }
         let window = i64::from(self.window);
@@ -165,8 +197,7 @@ impl Ahead {
                 if note.start.0 >= stretch.end || self.coming.len() == MAX_COMING {
                     break;
                 }
-                let announced = |c: &Coming| c.note.uid == note.uid && c.note.start == note.start;
-                if self.coming.iter().any(announced) {
+                if self.coming.iter().any(|c| c.is(note)) {
                     continue;
                 }
                 // From the start of the block to the note's start.
@@ -184,13 +215,14 @@ impl Ahead {
                     length: (note.end.0 - note.start.0).min(i64::from(u32::MAX)) as u32,
                     uid: note.uid,
                 };
-                if !push(out.events, out.shared, frame as u32, kind) {
+                if !push(out, shared, frame as u32, kind) {
                     return;
                 }
                 self.coming.push(Coming {
                     note: *note,
                     note_id: *next_note_id,
                     wrap,
+                    called_off: false,
                 });
                 *next_note_id = next_id(*next_note_id);
             }

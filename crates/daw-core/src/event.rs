@@ -32,12 +32,20 @@ pub enum EventKind {
     /// Plain (not normalised) value.
     ParamValue { param: ParamId, value: f64 },
     /// A written note that has not started yet: its note on, with this `note_id`, follows
-    /// `starts_in` frames after this event. Sent only to a node that asked to hear of notes
-    /// early ([`Node::look_ahead`](crate::node::Node::look_ahead)), so a singer can breathe in
-    /// and say a consonant before the beat. A note played live is never announced, and one
-    /// that starts sooner than the node asked for (right after a jump) comes with less
-    /// notice or none. An announced note that will not start after all (it was edited away,
-    /// or playback stopped or jumped) gets a note off with its `note_id` instead of a note on.
+    /// `starts_in` frames after this event. A note source sends these when a node its
+    /// events go to asked to hear of notes early
+    /// ([`Node::look_ahead`](crate::node::Node::look_ahead)), so a singer can breathe in
+    /// and say a consonant before the beat; every node the source feeds gets them, with
+    /// the longest notice any of them asked for.
+    ///
+    /// - A note played live is never announced, and one that starts sooner than the node
+    ///   asked for (right after a jump) comes with less notice or none.
+    /// - An announced note that will not start after all (it was edited away, or playback
+    ///   stopped or jumped) gets a note off with its `note_id` instead of a note on.
+    /// - A source whose event list is full may send the note on later than it said, never
+    ///   earlier.
+    /// - A reset ([`Node::reset`](crate::node::Node::reset)) ends every announcement
+    ///   without a note off: source and listener are reset together.
     ///
     /// Plugin formats have no such event: it is not passed on to them.
     NoteAhead {

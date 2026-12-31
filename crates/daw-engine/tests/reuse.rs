@@ -517,11 +517,27 @@ fn look_ahead_follows_nodes_that_are_reused() {
     ctl.set_graph(g).unwrap();
     assert_eq!(told.load(Relaxed), 300);
 
-    // Nobody listens any more.
+    ctl.collect_garbage();
+}
+
+#[test]
+fn a_reused_note_source_hears_that_nobody_listens_any_more() {
+    const NOTES: NodeKey = NodeKey(7);
+    let (mut ctl, mut proc) = engine();
     let mut g = ctl.graph(0, 1);
     let (teller, told) = Teller::new();
-    g.add_device("other notes", Box::new(teller));
+    let teller = g.add_device("notes", Box::new(teller));
+    g.set_key(teller, NOTES);
+    let listener = g.add_device("listener", Box::new(Listener(100)));
+    g.connect_events(teller, listener);
     ctl.set_graph(g).unwrap();
+    run(&mut proc, 4);
+    assert_eq!(told.load(Relaxed), 100);
+
+    let mut g = ctl.graph(0, 1);
+    g.reuse(NOTES).unwrap();
+    ctl.set_graph(g).unwrap();
+    run(&mut proc, 4);
     assert_eq!(told.load(Relaxed), 0);
     ctl.collect_garbage();
 }

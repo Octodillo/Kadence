@@ -24,13 +24,13 @@
 //! - **Preview.** [`PlayerHandle::preview`] sounds one note for an editor
 //!   (a key clicked in the piano roll, a note being dragged) whether or not
 //!   the transport plays. It bypasses the input gate and is never recorded.
-//!
 //! - **Notes ahead.** An instrument that asks to hear of notes early
 //!   ([`Node::look_ahead`]) gets an [`EventKind::NoteAhead`] that long before
 //!   each note of the sequence starts, across a loop's wrap too. An
 //!   announced note that will not start (an edit, a stop, a jump) gets a
 //!   note-off instead of its note-on. Live input and previews have no
 //!   future to announce.
+//!
 //! - **Full output.** An event that does not fit in the output list is
 //!   counted ([`PlayerHandle::take_event_overflows`]) and the player's
 //!   state follows what went out: a note-off or sustain-pedal lift is sent
@@ -53,7 +53,7 @@ use crate::sequence::{SeqNote, Sequence};
 
 mod ahead;
 
-use ahead::{Ahead, Out};
+use ahead::Ahead;
 
 /// Most notes the player sounds at once. Past this, the note that ends
 /// soonest is stopped early.
@@ -685,20 +685,6 @@ impl MidiPlayer {
         self.preview_seen = word;
     }
 
-    /// Runs `f` on the announced notes, with where their note-offs go.
-    fn with_ahead<R>(
-        &mut self,
-        out: &mut EventList,
-        f: impl FnOnce(&mut Ahead, &mut Out, &Sequence, &mut NoteId) -> R,
-    ) -> R {
-        let mut to = Out {
-            events: out,
-            owed: &mut self.owed,
-            shared: &self.shared,
-        };
-        f(&mut self.ahead, &mut to, &self.seq, &mut self.next_note_id)
-    }
-
     fn all_off(&mut self, out: &mut EventList) {
         for i in 0..self.active.len() {
             self.note_off(out, 0, self.active[i]);
@@ -794,7 +780,7 @@ impl MidiPlayer {
         let Some(seq) = newest else { return };
         let old = std::mem::replace(&mut self.seq, seq);
         self.retire(old);
-        self.with_ahead(out, |ahead, to, seq, _| ahead.follow(to, seq));
+        self.ahead.follow(out, &self.shared, &self.seq);
         let now = self.expected.unwrap_or(i64::MIN);
         let mut i = 0;
         while i < self.active.len() {
@@ -818,6 +804,7 @@ impl MidiPlayer {
                 if self.shared.chase.load(Relaxed) {
                     self.chase(out, pos);
                 }
+                self.ahead.skip_to(out, &self.shared, pos);
                 self.seq.first_at_or_after(pos)
             }
             None => 0,
@@ -886,6 +873,7 @@ impl Node for MidiPlayer {
     fn process(&mut self, ctx: &mut ProcessContext) {
         let out = &mut *ctx.events_out;
         self.owed.settle(out);
+        self.ahead.settle(out, &self.shared);
         self.receive(out);
         let gate = InputGate {
             open: self.shared.input_open.load(Relaxed),
@@ -907,7 +895,7 @@ impl Node for MidiPlayer {
         if !t.playing {
             if let Some(at) = self.expected.take() {
                 self.all_off(out);
-                self.with_ahead(out, |ahead, to, _, _| ahead.stop(to));
+                self.ahead.stop(out, &self.shared);
                 if self.capturing {
                     self.capture(Captured::Stop { at: SampleTime(at) });
                 }
@@ -920,7 +908,7 @@ impl Node for MidiPlayer {
         if self.expected != Some(pos) {
             if let Some(from) = self.expected {
                 self.all_off(out);
-                self.with_ahead(out, |ahead, to, _, _| ahead.jump(to, from, pos));
+                self.ahead.jump(out, &self.shared, from, pos);
                 if self.capturing {
                     self.capture(Captured::Jump {
                         from: SampleTime(from),
@@ -970,7 +958,7 @@ impl Node for MidiPlayer {
             self.captured = captured;
         }
 
-        self.with_ahead(out, |ahead, to, _, _| ahead.settle(to, t.looping));
+        self.ahead.follow_loop(out, &self.shared, t.looping);
         let end = pos + ctx.frames as i64;
         let frame_of = |time: i64| (time - pos).clamp(0, ctx.frames as i64 - 1) as u32;
         loop {
@@ -1001,9 +989,14 @@ impl Node for MidiPlayer {
                 }
             }
         }
-        self.with_ahead(out, |ahead, to, seq, next_note_id| {
-            ahead.announce(to, seq, next_note_id, (pos, ctx.frames), t.looping)
-        });
+        self.ahead.announce(
+            out,
+            &self.shared,
+            &self.seq,
+            &mut self.next_note_id,
+            (pos, ctx.frames),
+            t.looping,
+        );
         self.expected = Some(end);
     }
 

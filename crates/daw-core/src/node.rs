@@ -285,16 +285,20 @@ pub trait Node: Send {
         0
     }
     /// How long before a written note starts this node wants to hear of it, in frames; 0
-    /// for not at all. Read after `prepare`. The node sending it notes then announces each
-    /// with an [`EventKind::NoteAhead`](crate::event::EventKind::NoteAhead) this far ahead,
-    /// where it knows the future (a note player does; live playing has none).
+    /// for not at all. Read once, after `prepare`, when the node is first compiled into a
+    /// graph: like its latency, it must not change after. The node sending it notes then
+    /// announces each with an [`EventKind::NoteAhead`](crate::event::EventKind::NoteAhead)
+    /// this far ahead, where it knows the future (a note player does; live playing has
+    /// none).
     fn look_ahead(&self) -> u32 {
         0
     }
     /// Tells a node that sends notes how far ahead those listening to its events want to
-    /// hear of them: the largest [`look_ahead`](Self::look_ahead) among them. Real-time
-    /// safe: the engine calls it when a graph is compiled, and on the audio thread when a
-    /// running node moves into a new graph.
+    /// hear of them: the largest [`look_ahead`](Self::look_ahead) among the nodes its
+    /// event output is connected to (not those further on: a node that passes events
+    /// through would have to pass both calls on). Must be real-time safe: the engine calls
+    /// it when a graph is compiled, and on the audio thread when a running node moves into
+    /// a new graph.
     fn announce_ahead(&mut self, _frames: u32) {}
     /// Clear internal state (delay lines, envelopes) without reallocating.
     fn reset(&mut self) {}
