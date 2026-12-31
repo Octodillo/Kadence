@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Flatpak build of Kadence on the KDE runtime. Cargo builds offline from
 # cargo-sources.json, which packaging/flatpak/cargo-sources.py makes from

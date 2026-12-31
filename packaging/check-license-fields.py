@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Check the package recipes' license fields against what the binary links.
 
     packaging/check-license-fields.py THIRD-PARTY-LICENSES
@@ -21,7 +21,7 @@ import os
 import re
 import sys
 
-OWN = "GPL-3.0-or-later"
+OWN = "MIT"
 PACKAGING = os.path.dirname(os.path.abspath(__file__))
 CRATE_LINE = re.compile(r"^(\S+ \S+): (.+)$")
 

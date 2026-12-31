@@ -10,3 +10,6 @@ agents follow the same process:
 In short: one subject per pull request, tests with the change, an
 independent review posted on the pull request with every finding answered
 and resolved, and green required checks before merging.
+
+Kadence is under the [MIT License](LICENSE), and contributions are
+accepted under the same license.

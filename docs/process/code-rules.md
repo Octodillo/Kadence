@@ -111,7 +111,9 @@ you change.
 ## Dependencies
 
 `cargo deny` checks licenses and sources on every PR and advisories
-weekly. The project is GPL-3.0-or-later; a new dependency must be
-compatible, and worth its weight. The minimum Rust version (1.95, in
+weekly. The project is MIT; a new dependency must have a license on the
+allow list in `deny.toml` (permissive, or file-level copyleft such as
+MPL-2.0; nothing that would put the binary under the GPL or LGPL), and
+must be worth its weight. The minimum Rust version (1.95, in
 `Cargo.toml`) is checked by a CI job; raising it is its own decision, said
 in the PR.

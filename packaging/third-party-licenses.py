@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Write the license notices of every crate linked into the kadence binary.
 
     packaging/third-party-licenses.py OUTPUT [--cargo CARGO]
@@ -7,7 +7,7 @@
 Walks `cargo metadata` from the daw-app crate along normal (not dev or
 build) dependencies for the host platform, skips proc-macros (they run in
 the compiler, not in kadence) and workspace crates (they are Kadence's own
-GPL code), and writes each remaining crate's name, version, SPDX license
+code), and writes each remaining crate's name, version, SPDX license
 and license, copyright and notice files to OUTPUT. Cargo goes offline when
 the build is (CARGO_NET_OFFLINE, vendored sources), and only needs the
 host's crates. Standard library only.
@@ -27,9 +27,8 @@ HEADER = """\
 Third-party software in Kadence
 ===============================
 
-Kadence is licensed under the GNU General Public License, version 3 or
-later (see LICENSE). The kadence binary also contains the Rust crates
-listed below, each under its own license. Their license, copyright and
+Kadence is licensed under the MIT License (see LICENSE). The kadence
+binary also contains the Rust crates listed below, each under its own license. Their license, copyright and
 notice files follow, as shipped in each crate's source.
 
 Source code for every crate, including those under the Mozilla Public
