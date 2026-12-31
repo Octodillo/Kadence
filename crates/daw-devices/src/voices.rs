@@ -9,7 +9,7 @@
 //!
 //! The pool owns which slot is free, playing or fading, each voice's age and
 //! the fade; an instrument supplies what a voice is ([`Stealable`]) and renders
-//! it. Nothing here allocates.
+//! it. The slots are made with the pool; nothing here allocates after that.
 
 /// Fade-out time for a stolen voice.
 const STEAL_FADE_MS: f64 = 3.0;
