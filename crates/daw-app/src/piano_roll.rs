@@ -122,6 +122,10 @@ pub mod qobject {
         fn wheel(self: Pin<&mut PianoRoll>, x: f64, y: f64, dx: f64, dy: f64, modifiers: i32);
         #[qinvokable]
         fn pinch(self: Pin<&mut PianoRoll>, scale: f64, x: f64, y: f64);
+        /// A step of a middle-button drag begun at (x, y): pans by
+        /// (dx, dy), or zooms about (x, y) with `zoom`.
+        #[qinvokable]
+        fn drag_view(self: Pin<&mut PianoRoll>, x: f64, y: f64, dx: f64, dy: f64, zoom: bool);
         /// A pinch by fingers `dx`, `dy` apart, which zooms each axis by
         /// how far the fingers lie along it.
         #[qinvokable]
@@ -604,6 +608,11 @@ impl qobject::PianoRoll {
 
     fn pinch(self: Pin<&mut Self>, scale: f64, x: f64, y: f64) {
         self.input(Input::Pinch { scale, x, y });
+    }
+
+    fn drag_view(self: Pin<&mut Self>, x: f64, y: f64, dx: f64, dy: f64, zoom: bool) {
+        let out = state::with(|s| s.piano.drag_view(x, y, dx, dy, zoom));
+        self.after(out);
     }
 
     fn pinch_along(self: Pin<&mut Self>, scale: f64, dx: f64, dy: f64, x: f64, y: f64) {

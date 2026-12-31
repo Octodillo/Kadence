@@ -1082,3 +1082,27 @@ fn a_pinch_zooms_along_the_line_of_the_fingers() {
         );
     }
 }
+
+#[test]
+fn a_view_drag_pans_with_the_pointer_or_zooms_about_where_it_began() {
+    let mut r = Rig::new(vec![n(0, Q, 60), n(8 * Q, Q, 60)]);
+    // Room to scroll both ways.
+    r.pr.view.scroll_by(200.0);
+    let (x, y) = (r.x(8 * Q), r.y(60));
+    r.pr.drag_view(x, y, -30.0, 20.0, false);
+    // What was grabbed went along.
+    assert!((r.x(8 * Q) - (x - 30.0)).abs() < 1e-6);
+    assert!((r.y(60) - (y + 20.0)).abs() < 1e-6);
+
+    // With zoom: right is time in, up is keys in, each by its own distance,
+    // and the place the drag began at stays put.
+    let (x, y) = (r.x(8 * Q), r.y(60));
+    let (beat, key) = (r.pr.view.px_per_beat, r.pr.key_height);
+    r.pr.drag_view(x, y, 240.0, 0.0, true);
+    assert_eq!(r.pr.view.px_per_beat, beat * 2.0);
+    assert_eq!(r.pr.key_height, key);
+    r.pr.drag_view(x, y, 0.0, -120.0, true);
+    assert_eq!(r.pr.view.px_per_beat, beat * 2.0);
+    assert!(r.pr.key_height > key);
+    assert!((r.x(8 * Q) - x).abs() < 1.0 && (r.y(60) - y).abs() < 1.0);
+}

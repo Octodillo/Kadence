@@ -9,7 +9,8 @@ import QtQuick
 // menu as a right click does (where `holds` says there is one), and a
 // second finger can take the touch over for a pinch. Menu or Shift+F10
 // emits `menuKeyPressed`. With `middleDrags`, holding the middle button
-// drags the view: it pans, or with Ctrl zooms about where the drag began.
+// drags the view: the canvas's `dragView` gets each step with where the drag
+// began and whether Ctrl is held.
 //
 // The canvas provides press, motion, release, hover, cancelDrag, wheel,
 // touchPans, fingerReach, mouseReach, tapSlide and cursorShape (an
@@ -38,6 +39,8 @@ MouseArea {
     property bool moved: false
     // The middle button is dragging the view.
     property bool dragging: false
+    // Buttons pressed during that drag, whose releases are not the canvas's.
+    property int ignored: Qt.NoButton
     // Whether the canvas was last told that a finger is pointing.
     property bool finger: false
     property point last
@@ -65,25 +68,11 @@ MouseArea {
         canvas.release(start.x, start.y, 0);
     }
 
-    // The middle drag moved by (dx, dy): as the wheel does, so that the
-    // content follows the pointer. With Ctrl, right zooms time in and up
-    // zooms the keys in.
-    function dragView(m, dx: real, dy: real): void {
-        if (!(m.modifiers & Qt.ControlModifier)) {
-            canvas.wheel(m.x, m.y, dx, dy, 0);
-            return;
-        }
-        if (dx !== 0) {
-            canvas.wheel(start.x, start.y, 0, dx, Qt.ControlModifier);
-        }
-        if (dy !== 0) {
-            canvas.wheel(start.x, start.y, 0, -dy, Qt.ControlModifier | Qt.ShiftModifier);
-        }
-    }
-
     onPressed: (m) => {
-        // Another button during a middle drag does nothing.
+        // Another button during a middle drag does nothing, and neither
+        // does its release, whenever that comes.
         if (dragging) {
+            ignored |= m.button;
             return;
         }
         forceActiveFocus();
@@ -119,7 +108,8 @@ MouseArea {
             return;
         }
         if (dragging) {
-            dragView(m, m.x - last.x, m.y - last.y);
+            canvas.dragView(start.x, start.y, m.x - last.x, m.y - last.y,
+                            (m.modifiers & Qt.ControlModifier) !== 0);
             last = Qt.point(m.x, m.y);
             return;
         }
@@ -150,10 +140,11 @@ MouseArea {
     }
     onReleased: (m) => {
         hold.stop();
+        if (ignored & m.button) {
+            ignored &= ~m.button;
+            return;
+        }
         if (dragging) {
-            if (m.button !== Qt.MiddleButton) {
-                return;
-            }
             dragging = false;
         } else if (panning) {
             panning = false;
@@ -188,6 +179,7 @@ MouseArea {
         hold.stop();
         panning = false;
         dragging = false;
+        ignored = Qt.NoButton;
         canvas.cancelDrag();
         pointWith(false);
     }
