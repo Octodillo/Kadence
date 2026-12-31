@@ -449,6 +449,16 @@ impl TempoData {
     /// Largest time signature denominator the UI offers (a 1/32 note).
     pub const MAX_DENOMINATOR: u8 = 32;
 
+    /// The time signature denominators the UI offers, smallest first: the
+    /// powers of two up to [`MAX_DENOMINATOR`](Self::MAX_DENOMINATOR),
+    /// which are the ones [`with_meter_at`](Self::with_meter_at) keeps as
+    /// given.
+    pub fn denominators() -> impl Iterator<Item = u8> {
+        (0..u8::BITS)
+            .map(|power| 1 << power)
+            .take_while(|d| *d <= Self::MAX_DENOMINATOR)
+    }
+
     /// The tempo point in effect at `tick`: the last one at or before it.
     pub fn tempo_index_at(&self, tick: TickTime) -> usize {
         self.tempos

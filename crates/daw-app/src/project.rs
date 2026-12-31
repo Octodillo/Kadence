@@ -225,10 +225,10 @@ pub mod qobject {
         #[qinvokable]
         fn collect_files(self: Pin<&mut Project>) -> i32;
 
-        /// Runs the state's beat now and shows what it left, for a caller
-        /// that cannot wait for the clock's: after an edit through the
-        /// Mixer, and in the self test. The UI's clock runs the beat
-        /// itself (`Clock.trigger`), and `UiClock.qml` then calls `sync`.
+        /// Runs the state's beat now and shows what it left, for the self
+        /// test, which cannot wait for the clock's. The UI's clock runs
+        /// the beat itself (`Clock.trigger`), and `UiClock.qml` then calls
+        /// `sync`.
         #[qinvokable]
         fn tick(self: Pin<&mut Project>);
         /// Whether closing or replacing the project now would lose
@@ -238,8 +238,9 @@ pub mod qobject {
         #[qinvokable]
         fn has_unsaved_work(self: Pin<&mut Project>) -> bool;
         /// Shows an edit made through another bridge (`Tracks`,
-        /// `Transport`, `Arrangement`): moves `revision` if the state
-        /// changed. Called by the UI's clock.
+        /// `Transport`, `Arrangement`, `Mixer`): moves `revision` if the
+        /// state changed. Called by the UI's clock, and by a row after its
+        /// edit through the Mixer.
         #[qinvokable]
         fn sync(self: Pin<&mut Project>);
 

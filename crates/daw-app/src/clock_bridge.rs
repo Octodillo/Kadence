@@ -1,6 +1,7 @@
 //! `Clock`: the QML-facing side of the application's clock (see
-//! [`daw_frontend::clock`]). `UiClock.qml` owns the timer that triggers it
-//! and passes each step on to the object that shows it.
+//! [`daw_frontend::clock`]). `UiClock.qml` owns the timer that triggers
+//! it, asks it to show each change to the project, and passes each step on
+//! to the object that shows it.
 
 use std::pin::Pin;
 use std::time::{Duration, Instant};
@@ -26,6 +27,12 @@ pub mod qobject {
         /// their order.
         #[qinvokable]
         fn trigger(self: Pin<&mut Clock>);
+        /// The project changed: emits the signals for showing it, in their
+        /// order (`tracksTurn`, `transportTurn`, `arrangementTurn`,
+        /// `viewsTurn`). Keeps no state, so it may be called while
+        /// `trigger` is emitting.
+        #[qinvokable]
+        fn revise(self: Pin<&mut Clock>);
 
         /// The state ran a beat: show the project again.
         #[qsignal]
@@ -54,6 +61,15 @@ pub mod qobject {
         /// The transport runs: draw the playhead.
         #[qsignal]
         fn frame(self: Pin<&mut Clock>);
+        /// The project changed: the track list follows it.
+        #[qsignal]
+        fn tracks_turn(self: Pin<&mut Clock>);
+        /// After the track list and the transport: the arrangement.
+        #[qsignal]
+        fn arrangement_turn(self: Pin<&mut Clock>);
+        /// Last: the views lay out and draw again.
+        #[qsignal]
+        fn views_turn(self: Pin<&mut Clock>);
     }
 }
 
@@ -85,6 +101,15 @@ impl qobject::Clock {
             })
         };
         self.as_mut().set_interval(millis(interval));
+        self.take(steps);
+    }
+
+    fn revise(self: Pin<&mut Self>) {
+        self.take(Clock::REVISION);
+    }
+
+    /// Emits the signal of each step, in order.
+    fn take(mut self: Pin<&mut Self>, steps: impl IntoIterator<Item = Step>) {
         for step in steps {
             let this = self.as_mut();
             match step {
@@ -97,6 +122,9 @@ impl qobject::Clock {
                 Step::Audio => this.audio_turn(),
                 Step::Midi => this.midi_turn(),
                 Step::Frame => this.frame(),
+                Step::Tracks => this.tracks_turn(),
+                Step::Arrangement => this.arrangement_turn(),
+                Step::Views => this.views_turn(),
             }
         }
     }

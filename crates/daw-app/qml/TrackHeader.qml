@@ -442,7 +442,7 @@ Column {
                             checked: index === outputMenu.stripInfo.outputIndex
                             onTriggered: {
                                 Mixer.setOutput(row.strip, index);
-                                Project.tick();
+                                Project.sync();
                             }
                         }
                     }

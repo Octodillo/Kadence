@@ -7,14 +7,18 @@
 //! names one thing the front end shows or polls; the clock decides when
 //! and in which order, so every front end polls alike. The timer then
 //! waits [`Clock::interval`].
+//!
+//! The clock also says in which order a change to the project is shown,
+//! whenever it comes: [`Clock::REVISION`].
 
 use std::time::{Duration, Instant};
 
 use crate::state::AppState;
 
 /// One thing a front end does on a trigger of its timer, after the state
-/// has run its beat. [`Clock::trigger`] returns them in the order to take
-/// them in.
+/// has run its beat, or to show a change to the project.
+/// [`Clock::trigger`] and [`Clock::REVISION`] give them in the order to
+/// take them in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Step {
     /// The state ran a beat: show the project again.
@@ -41,6 +45,14 @@ pub enum Step {
     /// The transport runs: draw the playhead. After the beat's own steps,
     /// so a view draws what the beat read.
     Frame,
+    /// The project changed: the track list follows it.
+    Tracks,
+    /// After the track list and the transport: the arrangement's rows,
+    /// lanes and selection follow the project.
+    Arrangement,
+    /// Last: every view lays out and draws again, against what the steps
+    /// before it brought up to date.
+    Views,
 }
 
 /// Counts the front end's timer into beats and the slower turns.
@@ -65,6 +77,17 @@ impl Clock {
     /// The longest time a beat says has passed, so that meters do not leap
     /// after a stall.
     pub const LONGEST_BEAT: Duration = Duration::from_millis(250);
+    /// How a change to the project is shown, whoever made it and whenever
+    /// (a front end takes these steps when the project's or the lanes'
+    /// revision moves): what views lay out against comes first, the track
+    /// list before the arrangement that counts its rows, and the views
+    /// last.
+    pub const REVISION: [Step; 4] = [
+        Step::Tracks,
+        Step::Transport,
+        Step::Arrangement,
+        Step::Views,
+    ];
 
     /// A clock whose first beat is counted from `now`.
     pub fn new(now: Instant) -> Self {
@@ -157,6 +180,19 @@ mod tests {
             Step::Beat(seconds) => Some(*seconds),
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_change_shows_in_the_tracks_the_transport_the_arrangement_then_the_views() {
+        assert_eq!(
+            Clock::REVISION,
+            [
+                Step::Tracks,
+                Step::Transport,
+                Step::Arrangement,
+                Step::Views
+            ]
+        );
     }
 
     #[test]

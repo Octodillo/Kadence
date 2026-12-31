@@ -12,8 +12,8 @@ import io.github.octodillo.daw
 // it. Views that show polled state listen to the signals below while they
 // are on screen rather than keep a timer of their own.
 //
-// It also says in which order a change to the project is shown: see
-// `revised`.
+// It also has a change to the project shown, in the order `Clock` gives:
+// see `revised`.
 //
 // It runs from its first use, which is the pages' own (they listen to it).
 QtObject {
@@ -53,25 +53,22 @@ QtObject {
         function onAudioTurn() { Engine.poll(); }
         function onMidiTurn() { AppSettings.refreshMidi(); }
         function onFrame() { clock.frame(); }
+        function onTracksTurn() { Tracks.sync(); }
+        function onArrangementTurn() { Arrangement.sync(); }
+        function onViewsTurn() { clock.revised(); }
     }
 
-    // A change is shown in this order: the track list, the transport and
-    // the arrangement, then everything that listens to `revised`. Transport
-    // and Arrangement follow the project only through here (and Transport
-    // on every beat as well).
-    function revise(): void {
-        Tracks.sync();
-        Transport.sync();
-        Arrangement.sync();
-        clock.revised();
-    }
+    // A change is shown in the order `Clock.revise` takes: the track list,
+    // the transport and the arrangement, then everything that listens to
+    // `revised`. Tracks and Arrangement follow the project only through
+    // here (and Transport on every beat as well).
     property Connections projectChanges: Connections {
         target: Project
-        function onRevisionChanged() { clock.revise(); }
+        function onRevisionChanged() { Clock.revise(); }
     }
     property Connections laneChanges: Connections {
         target: Automation
-        function onRevisionChanged() { clock.revise(); }
+        function onRevisionChanged() { Clock.revise(); }
     }
     // An edit made through another bridge shows everywhere at once, not on
     // the next beat: the project's revision moves, and `revise` follows.

@@ -54,6 +54,13 @@ fn edits_are_clamped_to_valid_values() {
         assert_eq!(m.meter_at(TickTime(0)).1, want, "denominator {den}");
         m.validate().unwrap();
     }
+    // The denominators on offer are the ones kept as given.
+    let offered: Vec<u8> = TempoData::denominators().collect();
+    assert_eq!(offered, [1, 2, 4, 8, 16, 32]);
+    for den in 0..=u8::MAX {
+        let kept = t.with_meter_at(TickTime(0), 4, den).meter_at(TickTime(0)).1;
+        assert_eq!(kept == den, offered.contains(&den), "denominator {den}");
+    }
     assert_eq!(
         t.with_meter_at(TickTime(0), 0, 4).meter_at(TickTime(0)).0,
         1

@@ -203,6 +203,16 @@ come back with new features. Those moved so far:
     `AppState::prepare_notes_view` and `humanize_notes`; the numbers are
     the bridge's `PianoRoll.NoteView` enum, which QML uses too, and a
     value that names no view is ignored.*
+13. **What QML still ordered and limited** (`UiClock.qml`,
+    `TransportBar.qml`, `RowHeader.qml`, `TrackHeader.qml`). QML spelled
+    the order a change to the project is shown in (track list, transport,
+    arrangement, then the views), ran the state's whole beat after an edit
+    through the Mixer to show it, and wrote the limits of tempo and time
+    signature a second time. *Done: `Clock::REVISION` is the order, taken
+    by `Clock.revise`; the rows call `Project.sync`, which shows an edit
+    without a beat; the transport bar reads its limits and its beat note
+    values from `Transport`, which has them from `TempoData`, and leaves
+    holding a dragged tempo to them to `choose_bpm`.*
 
 ## Leaks in the other direction
 

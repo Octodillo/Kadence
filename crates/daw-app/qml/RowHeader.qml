@@ -150,7 +150,7 @@ Rectangle {
     // After an edit through the Mixer: the rows show it at once, not on
     // the next beat, as after an edit in the track header.
     function edited(): void {
-        Project.tick();
+        Project.sync();
     }
 
     function readStrip(): void {

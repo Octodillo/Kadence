@@ -460,6 +460,15 @@ Item {
             check(Transport.bpm === 120, "undo the tempo drag in one step");
             Project.redo();
             check(Transport.bpm === 98.5, "redo");
+            // The limits the bar offers are the model's, which holds a
+            // tempo to them.
+            check(Transport.minBpm === 20 && Transport.maxBpm === 999 && Transport.maxMeterNumerator === 32
+                  && Transport.meterDenominators.join() === "1,2,4,8,16,32",
+                  "the transport names the limits of tempo and time signature");
+            Transport.setTempo(Transport.maxBpm + 1);
+            check(Transport.bpm === Transport.maxBpm, "a tempo past the fastest is the fastest");
+            Project.undo();
+            check(Transport.bpm === 98.5, "undo the fastest tempo");
             Transport.setTimeSignature(3, 4);
             // The metronome, with its settings open, for a screenshot.
             Transport.setMetronomeEnabled(true);
@@ -616,7 +625,8 @@ Item {
             Project.tick();
             check(Project.undoText === "Change Send Tap", "pre-fader send");
             Mixer.setOutput(2, 1);
-            Project.tick();
+            // As a row does after its edit: shown without a beat.
+            Project.sync();
             check(Project.undoText === "Change Track Output", "output to the bus");
             Project.undo();
             Mixer.removeSend(1, 0);

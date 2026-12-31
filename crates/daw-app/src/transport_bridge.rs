@@ -11,19 +11,23 @@
 use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QList, QString};
 
 use crate::kconfig::KConfigStore;
+use crate::qt_lists::list;
 use daw_frontend::page::Page;
 use daw_frontend::settings::{ClickSettings, SettingsStore};
 use daw_frontend::state::{self, AppState};
 use daw_frontend::transport::TransportMark;
+use daw_model::TempoData;
 
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_i32 = cxx_qt_lib::QList<i32>;
     }
 
     #[auto_cxx_name]
@@ -44,6 +48,14 @@ pub mod qobject {
         /// The time signature in effect at the playhead.
         #[qproperty(i32, meter_numerator)]
         #[qproperty(i32, meter_denominator)]
+        /// The slowest and the fastest tempo on offer; `setTempo` holds a
+        /// tempo to them.
+        #[qproperty(f64, min_bpm)]
+        #[qproperty(f64, max_bpm)]
+        /// The most beats a bar may have.
+        #[qproperty(i32, max_meter_numerator)]
+        /// The beat note values on offer, smallest number first.
+        #[qproperty(QList_i32, meter_denominators)]
         /// The click sounds while playing.
         #[qproperty(bool, metronome)]
         /// The click's level in dB.
@@ -131,6 +143,10 @@ pub struct TransportRust {
     bpm: f64,
     meter_numerator: i32,
     meter_denominator: i32,
+    min_bpm: f64,
+    max_bpm: f64,
+    max_meter_numerator: i32,
+    meter_denominators: QList<i32>,
     metronome: bool,
     metronome_volume: f64,
     count_in_bars: i32,
@@ -140,7 +156,13 @@ pub struct TransportRust {
 }
 
 impl cxx_qt::Initialize for qobject::Transport {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
+        self.as_mut().set_min_bpm(TempoData::MIN_BPM);
+        self.as_mut().set_max_bpm(TempoData::MAX_BPM);
+        self.as_mut()
+            .set_max_meter_numerator(i32::from(TempoData::MAX_NUMERATOR));
+        self.as_mut()
+            .set_meter_denominators(list(TempoData::denominators().map(i32::from)));
         // The state took the saved click when it was created.
         self.sync();
     }
