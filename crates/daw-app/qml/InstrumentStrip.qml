@@ -7,10 +7,12 @@ import org.kde.kirigami as Kirigami
 import io.github.octodillo.daw
 
 // The instruments collapsed to a strip (see InstrumentList): for each
-// instrument track its colour and a button that makes it the current one,
-// over the switches its header has: how its notes show, record, mute and
-// solo. It has no scroll bar, which would lie over the buttons: the wheel,
-// a finger and the Tab key move through it.
+// instrument track its colour and a button with the start of its name
+// that makes it the current one, over the switches its header has: how
+// its notes show, record, mute and solo. The names in full, the track's
+// menu and its rows are the list's. The strip keeps the current
+// instrument in sight; it has no scroll bar, which would lie over the
+// buttons, so the wheel or a finger moves it.
 ListView {
     id: strip
 
@@ -18,13 +20,20 @@ ListView {
     required property InstrumentList instruments
 
     // The delegate of the track in `row`, scrolled into view.
-    function entry(row: int): Item {
+    function entryAt(row: int): Item {
         positionViewAtIndex(row, ListView.Contain);
         forceLayout();
         return itemAtIndex(row);
     }
 
+    // What fits on a button of a name: its first two characters.
+    function shortName(name: string): string {
+        return Array.from(name.trim()).slice(0, 2).join("");
+    }
+
     model: Tracks
+    // The view follows its current item, here the current instrument.
+    currentIndex: instruments.roll.trackIndex
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     Accessible.role: Accessible.List
@@ -45,6 +54,9 @@ ListView {
         readonly property PianoRoll roll: strip.instruments.roll
         readonly property int revision: strip.instruments.revision
         readonly property bool current: index === roll.trackIndex
+        // Whether the note under the pointer is this instrument's: the
+        // strip's form of the list's line that names it.
+        readonly property bool hovered: roll.hoverInstrument !== "" && roll.hoverInstrument === name
         readonly property alias pickButton: pickButton
         readonly property alias eyeButton: eyeButton
         readonly property alias armButton: armButton
@@ -65,8 +77,19 @@ ListView {
             visible: entry.current
         }
         Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            border.width: 2
+            border.color: Kirigami.Theme.highlightColor
+            visible: entry.hovered
+        }
+        Rectangle {
+            anchors {
+                left: parent.left
+                top: parent.top
+                bottom: parent.bottom
+            }
             width: Math.round(Kirigami.Units.smallSpacing)
-            height: parent.height
             color: entry.color
         }
 
@@ -77,16 +100,14 @@ ListView {
 
             QQC2.ToolButton {
                 id: pickButton
-                icon.name: "audio-midi"
-                display: QQC2.AbstractButton.IconOnly
-                text: entry.name
-                checked: entry.current
+                // As wide as the icon buttons under it, whatever the letters.
+                width: eyeButton.width
+                display: QQC2.AbstractButton.TextOnly
+                text: strip.shortName(entry.name)
+                Accessible.name: entry.name
                 Accessible.description: entry.current ? i18nc("@info:accessible", "current instrument") : ""
-                onClicked: {
-                    Arrangement.selectTrack(entry.index);
-                    strip.instruments.picked();
-                }
-                QQC2.ToolTip.text: text
+                onClicked: strip.instruments.pick(entry.index)
+                QQC2.ToolTip.text: entry.name
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             }

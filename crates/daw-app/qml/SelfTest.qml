@@ -917,7 +917,7 @@ Item {
             const notesWidth = roll.width;
             list.collapseButton.click();
             check(AppSettings.editInstrumentsCollapsed && list.collapsed && list.strip !== null
-                  && list.width === list.collapsedWidth && list.width < fullWidth && roll.width > notesWidth
+                  && list.width < fullWidth && roll.width === notesWidth + fullWidth - list.width
                   && !list.master.visible, "the list collapses to a strip and the notes take the room");
         },
         () => {
@@ -927,10 +927,14 @@ Item {
             const instruments = edit.instrumentRows();
             // No frame is drawn between two steps, so the layout is asked.
             list.contentItem.ensurePolished();
-            const slim = list.strip.entry(instruments[1]);
-            check(slim !== null && slim.visible && !slim.current && slim.eyeButton.visible && slim.armButton.visible
-                  && slim.muteButton.visible && slim.soloButton.visible && slim.pickButton.width <= list.width,
-                  "the strip has an instrument's eye, record, mute and solo");
+            const strip = list.strip;
+            const slim = strip.entryAt(instruments[1]);
+            const other = strip.entryAt(instruments[1] - 1);
+            check(slim !== null && slim.visible && slim.height > 0 && !slim.current
+                  && slim.pickButton.text === strip.shortName(Tracks.get(instruments[1]).name) && slim.pickButton.text.length === 2
+                  && slim.eyeButton.visible && slim.armButton.visible && slim.muteButton.visible && slim.soloButton.visible,
+                  "the strip has an instrument's name in short, its eye, record, mute and solo");
+            check(other !== null && !other.visible && other.height === 0, "a track without notes has no place in the strip");
             slim.eyeButton.click();
             check(roll.noteSetting(instruments[1]) === InstrumentList.Faded && slim.eyeButton.setting === InstrumentList.Faded,
                   "the strip's eye fades the notes");
@@ -943,17 +947,32 @@ Item {
             check(Tracks.get(instruments[1]).muted && slim.muteButton.checked, "the strip mutes its instrument");
             Project.undo();
             check(!Tracks.get(instruments[1]).muted && !slim.muteButton.checked, "undo unmutes it");
+            slim.soloButton.click();
+            check(Tracks.get(instruments[1]).soloed && slim.soloButton.checked, "the strip solos it");
+            Project.undo();
+            check(!Tracks.get(instruments[1]).soloed, "undo ends the solo");
+            const armed = Tracks.get(instruments[1]).armed;
+            slim.armButton.click();
+            check(Tracks.get(instruments[1]).armed === !armed && slim.armButton.checked === !armed, "and its record button arms it or ends that");
+            Project.undo();
+            check(Tracks.get(instruments[1]).armed === armed, "which undo takes back");
             slim.pickButton.click();
-            check(roll.trackIndex === instruments[1] && slim.current && !list.strip.entry(0).current,
+            check(roll.trackIndex === instruments[1] && slim.current && !strip.entryAt(0).current
+                  && strip.currentIndex === instruments[1],
                   "the strip's first button makes its instrument the current one");
-            list.strip.entry(0).pickButton.click();
+            strip.entryAt(0).pickButton.click();
             check(roll.trackIndex === 0, "and the other one again");
-            // A new name needs the list.
-            list.rename(0);
-            check(!AppSettings.editInstrumentsCollapsed && !list.collapsed && list.width === window.trackHeaderWidth
-                  && list.master.visible && list.header(0).renaming,
-                  "renaming opens the list again");
-            list.header(0).dismiss();
+            // The toolbar's button puts the strip away as it does the list.
+            const listToggle = edit.editActions[23];
+            listToggle.trigger();
+            check(!list.visible && AppSettings.editInstrumentsCollapsed, "the Instruments button hides the strip");
+            listToggle.trigger();
+            check(list.visible && list.collapsed && list.width === list.collapsedWidth, "and shows it again, still collapsed");
+            list.collapseButton.click();
+            check(!AppSettings.editInstrumentsCollapsed && !list.collapsed && list.strip === null
+                  && list.width === window.trackHeaderWidth && list.master.visible
+                  && list.header(instruments[1]) !== null,
+                  "the same button opens the list again");
             Arrangement.selectTrack(instruments[1]);
             roll.refresh();
             check(roll.trackIndex === test.stripRow + 1, "choosing an instrument makes it the current one");
