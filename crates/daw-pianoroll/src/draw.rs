@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use daw_arrange::scene::{Align, Rgba};
-use daw_arrange::{Env, Prim, Rect, Scene, TimeGrid, track_colors};
+use daw_arrange::{ClipFrame, Env, Prim, Rect, Scene, TimeGrid, track_colors};
 use daw_midi::NoteData;
 use daw_midi::grid::Meter;
 use daw_model::{NoteUid, Project, TrackId};
@@ -61,6 +61,12 @@ impl Covered {
 }
 
 const NOTE_RADIUS: f64 = 2.0;
+/// How much of its colour an audio clip behind the notes has.
+const CLIP_STRENGTH: f64 = 0.16;
+/// The height of the line a clip's name is written on, and the least
+/// room a name is written in, in pixels.
+const CLIP_LABEL_HEIGHT: f64 = 16.0;
+const CLIP_LABEL_ROOM: f64 = 12.0;
 /// How much of its colour a faded instrument's note keeps.
 const FADED_STRENGTH: f64 = 0.3;
 /// How far a note under another instrument's note sticks out above and
@@ -111,8 +117,31 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         s.push(Prim::PushClip(n));
     }
 
-    // Notes, layer over layer in their tracks' colours.
     let colors: HashMap<TrackId, Rgba> = track_colors(project).map(|(t, c)| (t.id, c)).collect();
+    // The audio clips, behind every note: framed as on the arrange view,
+    // but see-through, so that the grid and the selected time still
+    // show, and named where there is room.
+    for clip in pr.clip_boxes(project) {
+        let color = colors.get(&clip.track).copied().unwrap_or(pal.highlight);
+        let frame = ClipFrame::of(&pal, color, clip.muted);
+        let r = clip.rect;
+        s.push(Prim::RoundRect {
+            r,
+            radius: ClipFrame::RADIUS,
+            fill: frame.tint.with_alpha(CLIP_STRENGTH),
+            stroke: frame.stroke,
+            stroke_width: 1.0,
+        });
+        // The name ends where the clip or the view does.
+        let x = ClipFrame::name_x(r.x, n.x);
+        let room = r.right().min(n.right()) - x - ClipFrame::NAME_INSET;
+        if room > CLIP_LABEL_ROOM && r.h >= CLIP_LABEL_HEIGHT {
+            let line = Rect::new(x, r.y + 1.0, room, CLIP_LABEL_HEIGHT);
+            s.text(line, clip.label, pal.text, false);
+        }
+    }
+
+    // Notes, layer over layer in their tracks' colours.
     let color = |l: &Layer| colors.get(&l.track).copied().unwrap_or(pal.highlight);
     // A layer's notes in view, with their rectangles.
     let in_view = |l: &Layer| -> Vec<(NoteUid, NoteData, Rect)> {
