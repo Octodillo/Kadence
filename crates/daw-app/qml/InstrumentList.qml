@@ -168,7 +168,7 @@ QQC2.Pane {
                     readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : PianoRoll.NotesShown
 
                     // Tracks without notes have no row here.
-                    visible: kind === Tracks.InstrumentTrack
+                    visible: takesNotes
                     width: ListView.view.width
                     height: visible ? implicitHeight : 0
                     listTrackHeight: list.trackHeight
