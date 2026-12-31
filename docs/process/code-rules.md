@@ -60,7 +60,8 @@ or block. Tests prove it with `daw_test_support::no_alloc`; see
 
 ## Messages, names and translation
 
-Rust never holds an English sentence for the user.
+Rust never holds an English sentence for the user. The QML files named
+here are in `crates/daw-app/qml/`.
 
 - Errors carry data, not text. The app reports with
   `AppState::report(Message)`; a `Message` becomes `Fields` (a context, a
@@ -71,8 +72,12 @@ Rust never holds an English sentence for the user.
   `daw-frontend/src/message.rs`, the matching qenum value in the bridge,
   name for name, and the QML case.
 - Undo and redo step names are translated through `qml/EditNames.qml`,
-  and device and parameter names through `qml/DeviceNames.qml`. Tests scan
-  the crates and fail on a missing or a stale entry.
+  and device and parameter names through `qml/DeviceNames.qml`. Two tests
+  scan every crate and fail on a missing or a stale entry. They are in
+  `daw-app` (`tests/edit_names.rs`, `tests/device_names.rs`), so they need
+  Qt: `cargo test -p daw-app --test edit_names --test device_names`.
+  Without Qt, a new step name in `daw-model` or a new parameter in
+  `daw-devices` looks green locally and fails on the Arch and neon jobs.
 - Default names (project, master, new tracks, clips) are worded in QML
   and stored empty or passed in; never store an English default in the
   model.

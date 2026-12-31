@@ -36,6 +36,25 @@ The review leaves an audit trail on the PR:
    not a bug.
 4. Resolve every thread. The branch ruleset refuses the merge otherwise.
 
+With `gh`, where OWNER, REPO and N are the pull request's:
+
+```sh
+# review.json: {"commit_id": "<head sha>", "event": "COMMENT",
+#   "body": "<summary>",
+#   "comments": [{"path": "<file>", "line": <line>, "side": "RIGHT",
+#                 "body": "<finding>"}]}
+gh api -X POST repos/OWNER/REPO/pulls/N/reviews --input review.json
+# the comments' ids, then one reply per finding
+gh api repos/OWNER/REPO/pulls/N/comments --jq '.[] | "\(.id) \(.path):\(.line)"'
+gh api -X POST repos/OWNER/REPO/pulls/N/comments/ID/replies -f body='Fixed in <sha>: ...'
+# resolve: thread ids from the first call, one mutation per thread
+gh api graphql -f query='{ repository(owner:"OWNER", name:"REPO") {
+  pullRequest(number:N) { reviewThreads(first:100) { nodes {
+    id isResolved comments(first:1) { nodes { databaseId } } } } } } }'
+gh api graphql -f query='mutation {
+  resolveReviewThread(input:{threadId:"THREAD_ID"}) { thread { isResolved } } }'
+```
+
 Things learned doing this:
 
 - When the author and the reviewer post from the same GitHub account, the
@@ -57,7 +76,10 @@ Things learned doing this:
 | `fmt, clippy, tests (Ubuntu)` | rustfmt, the toolkit guard, clippy and tests for everything except `daw-app`, JACK tests on jackd and PipeWire, the translation template |
 | `cargo deny (licenses, sources)` | Dependency licenses and sources |
 | `Arch Linux` | The whole workspace with Qt: clippy, tests, the song smoke test, the install layout, screenshots |
-| `KDE neon (Ubuntu 24.04)` | The same build on the newest Plasma |
+| `KDE neon (Ubuntu 24.04)` | The workspace with Qt on the newest Plasma: clippy, tests, the install layout. No screenshots |
+
+When the KDE neon archive is down, that job skips its steps and still
+passes: a green neon check is not proof by itself, so look at the Arch job.
 
 These names are in the branch ruleset. Renaming a job in
 `.github/workflows/ci.yml` without the maintainer updating the ruleset in
@@ -75,9 +97,11 @@ old head is expected. Never skip, disable or loosen a test to get green.
 1. The review is posted, every finding answered, every thread resolved.
 2. The PR head is green.
 3. If `main` moved since the branch was cut, merge `main` in locally and
-   run the workspace build, tests and clippy on the result. Push that merge
-   only if GitHub reports a conflict or the local run needed a fix: a push
-   restarts CI, and the checks are not required to be up to date.
+   run the workspace build, tests and clippy on the result. Without Qt on
+   the machine, do that in the container of [building.md](building.md).
+   Push that merge only if GitHub reports a conflict, the local run
+   needed a fix, or you could not run it locally: a push restarts CI, and
+   the checks are not required to be up to date.
 4. Squash merge.
 5. Watch the CI run on `main` that the merge starts. If it goes red, fix
    it at once, ahead of other work: everyone else builds on it.
@@ -95,8 +119,8 @@ resolving it by hand.
   another.
 - After a wave of merges, check `main` as a whole, and tell whoever has
   open work what merged underneath them.
-- CI runners are shared and limited (about 20 jobs at once, 11 to 13 per
-  push). More open PRs than the queue can serve makes everything slower;
+- CI runners are shared and limited (about 20 jobs at once, and a push starts 5 to 12
+  depending on the paths it touches). More open PRs than the queue can serve makes everything slower;
   push when a change is ready, not after every edit.
 - Follow-ups you decide not to do in a PR become issues, so they are not
   lost.
@@ -106,5 +130,7 @@ resolving it by hand.
 Changing repository settings and rulesets, pushing tags, publishing
 releases and deleting branches need the maintainer. Prepare the change,
 say exactly what to click or run, and carry on with other work.
-Publishing means a GitHub release; Kadence is not submitted to app stores
-or distribution repositories.
+Publishing means a GitHub release. By the maintainer's decision Kadence
+is not submitted to Flathub, app stores or distribution repositories for
+now; the Flathub section of [packaging/README.md](../../packaging/README.md)
+is reference for a later day, not a task.

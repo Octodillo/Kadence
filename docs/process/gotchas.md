@@ -3,14 +3,18 @@
 Each of these compiled, or looked right, and was wrong. Add to the list
 when you find another; remove an entry when the code makes it impossible.
 
+Paths without a crate are in `crates/daw-app/`.
+
 ## QML
 
 - **Bindings on a revision counter.** A binding written as a block,
   `{ revision; return x }`, may not be evaluated again when `revision`
   changes. Write `revision >= 0 ? x : fallback`.
-- **One timer.** `UiClock.qml` is the UI's only timer. Polled state
-  listens to `UiClock.onTicked` (about 30 a second), `onSlow` or `onFrame`
-  (while playing); views redraw on `UiClock.revised`. Do not add a `Timer`.
+- **One polling timer.** `UiClock.qml` owns the only timer that polls.
+  Polled state listens to `UiClock.onTicked` (about 30 a second), `onSlow`
+  or `onFrame` (while playing); views redraw on `UiClock.revised`. Do not
+  add a repeating `Timer` to a view. A one-shot delay (a long press, a
+  debounced save) is fine.
 - **Singleton state follows the app through `sync()`,** which `UiClock`
   calls on every revision. A property that looks stale is usually missing
   from a `sync()`.
@@ -26,7 +30,13 @@ when you find another; remove an entry when the code makes it impossible.
   the binding on click. Use `autoExclusive` and set `checked` when the
   menu opens.
 - **List literals** cannot mix ids with inline objects or use spread.
-- **QML singletons** are registered in `build.rs` with `.singleton(true)`.
+- **New QML files** are listed in `QML_FILES` in `build.rs`; singletons
+  are registered there with `.singleton(true)` instead.
+- **QML is compiled ahead of time,** which is stricter than at run time:
+  no default parameter values in functions, no inline objects in an
+  `actions: [...]` list.
+- **`SelfTest.qml` finds toolbar actions by index.** A change that moves,
+  adds or removes an action usually means updating it.
 - **Pointer and touch** on the timeline and piano roll go through
   `CanvasPointer.qml` and the toolkit-free `daw_arrange::{Surface, Input}`;
   do not add a second path. Touch needs larger reach than a mouse; see the
@@ -40,8 +50,10 @@ when you find another; remove an entry when the code makes it impossible.
 - **Qenums mirror Rust enums name for name** (message contexts and
   reasons, for example). Add the value on both sides in the same change.
 - **One bridge per file.**
-- **Do not name a method `label` in `daw-app`** unless it is an undo step
-  name: the edit-names test reads `fn label(&self)` as one.
+- **Do not name a method `label`, in any crate,** unless it gives an undo
+  step name: `crates/daw-app/tests/edit_names.rs` scans every crate's
+  `src/` and reads `fn label(&self)` and lines starting `let label = ` as
+  step names.
 - **KDE Frameworks calls without Rust bindings** live in
   `src/cpp/kadence.cpp`, reached through plain `cxx`.
 - **The integration tests link the library,** so `daw-app` is a lib and a
@@ -63,8 +75,11 @@ when you find another; remove an entry when the code makes it impossible.
 
 - **Never link `system:` ports in a test.** On PipeWire's JACK they are
   the default sink and source, which means real speakers and a real
-  microphone. Tests use the fake hardware client; auto-connect is off by
-  default, and the app's test modes use `HostConfig::quiet`.
+  microphone. Tests use the fake hardware client. Mind the default:
+  `HostConfig::default()` in `daw-session` connects to the physical ports
+  on start, as the app should. A test or tool starts from
+  `HostConfig::quiet(name)`, which connects to nothing; the app's test
+  modes do.
 - **PipeWire shows other clients' ports and links asynchronously.** Wait
   until a port is visible before connecting to it.
 - **Client names carry the process id:** PipeWire does not rename

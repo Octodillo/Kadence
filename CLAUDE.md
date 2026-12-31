@@ -10,8 +10,8 @@ read it before changing anything. The details are in
 
 1. **Every change goes through a pull request, and every pull request gets
    an independent adversarial review before it merges.** The review is by a
-   reviewer that did not write the code (a separate agent or
-   `/code-review`), posted on the PR as a formal GitHub review with one
+   reviewer that did not write the code (a separate agent, or
+   `/code-review` at high effort), posted on the PR as a formal GitHub review with one
    inline comment per finding. Answer each finding with the fixing commit
    or the reason it is not a bug, resolve every thread, then merge. Your
    own read-through, passing tests and green CI are not a review.
@@ -47,6 +47,11 @@ read it before changing anything. The details are in
 | `daw-app` | The Plasma front end: CXX-Qt bridges, painting, QML (binary `kadence`) |
 | `daw-test-support`, `daw-clap-test-plugin` | Test helpers |
 
+`third_party/livi` is a vendored LV2 host library with local fixes. Open
+work is in the GitHub issues; the labels `adversarial-review` and
+`user-story` mark findings of the whole-project review and wishes from
+the user research in `docs/user-research/`.
+
 Other documents: [user guide](docs/user-guide.md),
 [project file format](docs/project-format.md), [testing](docs/testing.md),
 [toolkit neutrality](docs/toolkit-neutrality.md),
@@ -66,7 +71,8 @@ cargo test -p daw-frontend --lib      # app logic alone, quick
 po/extract-messages.sh --check        # after touching any i18n string
 ```
 
-`daw-app` needs Qt 6 and KDE Frameworks 6; drop `--exclude daw-app` where
+While working, run only the tests of what changed; run the whole list
+before opening a PR. `daw-app` needs Qt 6 and KDE Frameworks 6; drop `--exclude daw-app` where
 they are installed. Without them, build it in an Arch container:
 [docs/process/building.md](docs/process/building.md).
 
@@ -76,8 +82,9 @@ they are installed. Without them, build it in an Arch container:
 - A file format change follows
   [the versioning rules](docs/project-format.md#versioning-and-migration):
   bump `SCHEMA_VERSION`, append a migration, add the keys file, document it.
-- New undo step names have an entry in `qml/EditNames.qml`; new i18n
-  strings are in `po/kadence.pot`.
+- New undo step names have an entry in `crates/daw-app/qml/EditNames.qml`
+  (its test needs Qt, see the code rules); new i18n strings are in
+  `po/kadence.pot`.
 - The user guide is updated when behaviour a user sees changes.
 - You have read [docs/process/gotchas.md](docs/process/gotchas.md) if you
   touched QML or a CXX-Qt bridge.

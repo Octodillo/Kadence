@@ -21,7 +21,7 @@ On Debian or Ubuntu:
 
 ```sh
 sudo apt-get install -y --no-install-recommends \
-    pkg-config libasound2-dev libjack-jackd2-dev liblilv-dev lv2-dev xvfb
+    pkg-config libjack-jackd2-dev liblilv-dev lv2-dev lv2-examples xvfb gettext
 ```
 
 ```sh
@@ -29,8 +29,16 @@ cargo fmt --all --check
 ci/check-toolkit-free.py
 cargo clippy --workspace --exclude daw-app --all-targets -- -D warnings
 xvfb-run -a -s "-noreset" cargo test --workspace --exclude daw-app --no-fail-fast
-cargo test --workspace --exclude daw-app --doc
+cargo test --manifest-path third_party/livi/Cargo.toml
 ```
+
+`third_party/livi` is a vendored LV2 host library with Kadence's fixes, a
+workspace of its own; `third_party/livi/KADENCE.md` says what was changed
+and why.
+
+While working, run only the tests of what changed
+(`cargo test -p <crate> --lib <name>`). Run the whole list before opening
+a PR, or sooner when a change reaches widely.
 
 - Tests that need LV2 test plugins (`mda-lv2`, `x42-plugins`) skip
   themselves when the plugins are missing. CI sets
@@ -40,7 +48,7 @@ cargo test --workspace --exclude daw-app --doc
   output is harmless.
 - The JACK tests are `#[ignore]`d. `ci/pipewire-jack-tests.sh` runs them
   on a private, headless PipeWire with a null sink and source; it needs
-  `pipewire pipewire-jack wireplumber dbus`.
+  `pipewire pipewire-jack wireplumber dbus` and `cargo-nextest`.
 - CI also runs clippy with `--release`; code behind `debug_assertions`
   can pass one and fail the other.
 
@@ -49,9 +57,16 @@ builds it. Prefer the container below to pushing and waiting.
 
 ## With Qt (`daw-app`)
 
-`ci/arch-build-deps.sh stable rustfmt clippy` installs everything on Arch
-Linux; the `neon` job in `.github/workflows/ci.yml` shows the KDE neon
-packages. Then the commands above work without `--exclude daw-app`.
+`ci/arch-build-deps.sh` holds the Arch Linux package list, and the `neon`
+job in `.github/workflows/ci.yml` the KDE neon one. The script is for a
+fresh container or CI image only: it upgrades the whole system without
+asking and changes the default Rust toolchain. On a machine someone uses,
+install the packages it lists by hand. Then the commands above work
+without `--exclude daw-app`.
+
+Without a system `lld`, linking `daw-app`'s test binaries can fail with an
+undefined `cxx_qt_init_*` reference; `RUSTFLAGS='-C link-arg=-fuse-ld=lld'`
+uses the one Rust ships.
 
 Running the app in tests or without a display:
 

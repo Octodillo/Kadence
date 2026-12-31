@@ -36,8 +36,7 @@ every pull request.
 [docs/testing.md](docs/testing.md) covers the shared test helpers and the
 environment switches the tests read.
 [docs/toolkit-neutrality.md](docs/toolkit-neutrality.md) says which code is
-tied to Qt, and the plan to move the rest into a crate another front end
-can use.
+tied to Qt and which a second front end can use as it is.
 
 ## Contributing
 
