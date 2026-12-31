@@ -46,8 +46,8 @@ QQC2.Pane {
     // on both sides.
     readonly property real collapsedWidth: collapseButton.implicitWidth + Kirigami.Units.smallSpacing * 2
     readonly property alias collapseButton: collapseButton
-    // The strip, while there is one.
-    readonly property InstrumentStrip strip: stripLoader.item as InstrumentStrip
+    // The strip (an InstrumentStrip), while there is one.
+    readonly property Item strip: stripLoader.item
 
     // An instrument was made the current one. The roll learns which before
     // the rows ask it how each one shows.
@@ -203,7 +203,10 @@ QQC2.Pane {
                 anchors.fill: parent
                 active: list.collapsed
                 sourceComponent: InstrumentStrip {
-                    instruments: list
+                    roll: list.roll
+                    revision: list.revision
+                    onPickRequested: (row) => list.pick(row)
+                    onCycleRequested: (row) => list.cycleView(row)
                 }
             }
         }

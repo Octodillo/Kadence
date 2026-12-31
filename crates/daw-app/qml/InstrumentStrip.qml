@@ -16,8 +16,16 @@ import io.github.octodillo.daw
 ListView {
     id: strip
 
-    // The list this is the collapsed form of.
-    required property InstrumentList instruments
+    // The editor the instruments are about, and the count that goes up
+    // whenever how they show may have changed (see InstrumentList, which
+    // this cannot name as a property's type: the list's file names this
+    // one, and the oldest Qt refuses to load two types that do so).
+    required property PianoRoll roll
+    required property int revision
+    // The buttons' wishes: make the instrument in `row` the current one,
+    // move how its notes show on.
+    signal pickRequested(int row)
+    signal cycleRequested(int row)
 
     // The delegate of the track in `row`, scrolled into view.
     function entryAt(row: int): Item {
@@ -33,7 +41,7 @@ ListView {
 
     model: Tracks
     // The view follows its current item, here the current instrument.
-    currentIndex: instruments.roll.trackIndex
+    currentIndex: roll.trackIndex
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     Accessible.role: Accessible.List
@@ -51,8 +59,8 @@ ListView {
         required property bool armed
         required property bool canRecord
 
-        readonly property PianoRoll roll: strip.instruments.roll
-        readonly property int revision: strip.instruments.revision
+        readonly property PianoRoll roll: strip.roll
+        readonly property int revision: strip.revision
         readonly property bool current: index === roll.trackIndex
         // Whether the note under the pointer is this instrument's: the
         // strip's form of the list's line that names it.
@@ -106,7 +114,7 @@ ListView {
                 text: strip.shortName(entry.name)
                 Accessible.name: entry.name
                 Accessible.description: entry.current ? i18nc("@info:accessible", "current instrument") : ""
-                onClicked: strip.instruments.pick(entry.index)
+                onClicked: strip.pickRequested(entry.index)
                 QQC2.ToolTip.text: entry.name
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -115,7 +123,7 @@ ListView {
                 id: eyeButton
                 setting: entry.revision >= 0 ? entry.roll.noteSetting(entry.index) : InstrumentList.Shown
                 inFocus: entry.revision >= 0 && entry.roll.isFocused(entry.index)
-                onClicked: strip.instruments.cycleView(entry.index)
+                onClicked: strip.cycleRequested(entry.index)
             }
             ArmButton {
                 id: armButton
