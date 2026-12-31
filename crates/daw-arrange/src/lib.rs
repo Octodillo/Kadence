@@ -297,10 +297,12 @@ impl Outcome {
 
 #[derive(Clone, Debug)]
 enum Drag {
-    /// Pressed but not moved past the threshold yet.
+    /// Pressed but not moved past the threshold yet. `before` is what was
+    /// selected before a press that may begin a copying drag.
     Pending {
         start: Pointer,
         hit: Hit,
+        before: Option<Selected>,
     },
     /// Clips being edited, and the undo step that holds the edit so far.
     Edit {
@@ -314,9 +316,11 @@ enum Drag {
         y1: f64,
         base: BTreeSet<ClipId>,
     },
-    /// A time range being drawn in the ruler from `from`; `before` is
-    /// what was selected, which Escape brings back.
+    /// A time range being drawn in the ruler from `from`, the grid line
+    /// by the press at `click`; `before` is what was selected, which
+    /// Escape brings back.
     Range {
+        click: TickTime,
         from: TickTime,
         before: Selected,
     },
@@ -331,6 +335,17 @@ struct Places {
     to: Vec<(ClipId, TrackId, TickTime)>,
     /// Whether that is anywhere but where the drag began.
     moved: bool,
+}
+
+impl Drag {
+    /// A press at `start` on `hit` that cannot begin a copying drag.
+    fn pending(start: Pointer, hit: Hit) -> Self {
+        Self::Pending {
+            start,
+            hit,
+            before: None,
+        }
+    }
 }
 
 /// Whether the clip `id` is on `track` and starts at `start`.
@@ -355,6 +370,10 @@ enum ClipDrag {
         /// With Ctrl down at the press, the IDs of the copies the drag
         /// places, one for each of `clips`: the originals then stay.
         copies: Option<Vec<ClipId>>,
+        /// For a copying drag, what was selected before its press (which
+        /// put the grabbed clip among the selected ones): Escape brings
+        /// it back.
+        before: Option<Selected>,
     },
     Trim {
         clip: ClipId,
@@ -399,6 +418,15 @@ impl ClipDrag {
         } else {
             clips.iter().map(|c| c.0).collect()
         })
+    }
+
+    /// What a copying drag that is taken back leaves selected: what was
+    /// before its press. `None` for any other drag.
+    fn selected_before(self) -> Option<Selected> {
+        match self {
+            Self::Move { before, .. } => before,
+            _ => None,
+        }
     }
 
     fn cursor(&self) -> Cursor {
@@ -986,6 +1014,9 @@ impl Arrange {
             Button::Right => self.under(project, p.x, p.y),
             _ => self.hit(project, p.x, p.y),
         };
+        // What a copying drag that is taken back brings back: this press
+        // changes it before it is known to begin one.
+        let before = (p.ctrl && p.button == Button::Left).then(|| self.selected());
         // A press that selects something else ends the time range; a
         // context menu inside it is about it.
         if p.button == Button::Left && !matches!(hit, Hit::Ruler(_)) {
@@ -1024,7 +1055,7 @@ impl Arrange {
                 } else {
                     // A click moves the playhead, a drag selects a time
                     // range: which it is shows on the way.
-                    self.drag = Some(Drag::Pending { start: p, hit });
+                    self.drag = Some(Drag::pending(p, hit));
                     Outcome::view()
                 }
             }
@@ -1040,16 +1071,17 @@ impl Arrange {
                     }
                     self.selection.insert(clip);
                 }
-                self.drag = Some(Drag::Pending { start: p, hit });
+                let start = p;
+                self.drag = Some(Drag::Pending { start, hit, before });
                 Outcome::view()
             }
             Hit::Lane { track, .. } => {
                 self.selected_track = Some(track);
-                self.drag = Some(Drag::Pending { start: p, hit });
+                self.drag = Some(Drag::pending(p, hit));
                 Outcome::view()
             }
             Hit::Empty(_) => {
-                self.drag = Some(Drag::Pending { start: p, hit });
+                self.drag = Some(Drag::pending(p, hit));
                 Outcome::view()
             }
             Hit::Automation { .. } => unreachable!("handled by press_lane"),
@@ -1068,11 +1100,11 @@ impl Arrange {
         };
         self.relayout(doc.project());
         match drag {
-            Drag::Pending { start, hit } => {
+            Drag::Pending { start, hit, before } => {
                 if !self.reach.dragged((start.x, start.y), (p.x, p.y)) {
                     return Outcome::default();
                 }
-                self.begin_drag(doc, start, hit);
+                self.begin_drag(doc, start, hit, before);
                 self.motion(doc, env, p)
             }
             Drag::Edit { edit, mut step } => {
@@ -1101,9 +1133,9 @@ impl Arrange {
                 });
                 Outcome::view()
             }
-            Drag::Range { from, before } => {
+            Drag::Range { from, .. } => {
                 let to = self.ruler_tick(doc.project(), p);
-                self.drag = Some(Drag::Range { from, before });
+                self.drag = Some(drag);
                 self.select_time_range(from, to)
             }
             Drag::Loop { from } => {
@@ -1127,7 +1159,7 @@ impl Arrange {
         }
         let drag = self.drag.take();
         match drag {
-            Some(Drag::Pending { hit, start }) => match hit {
+            Some(Drag::Pending { hit, start, .. }) => match hit {
                 // A click on the ruler moves the playhead there and ends
                 // the time range.
                 Hit::Ruler(t) => {
@@ -1156,8 +1188,9 @@ impl Arrange {
             }
             Some(Drag::Rubber { .. }) => Outcome::view(),
             // A new range starts playback from its start. A drag that
-            // came back to where it began is a click after all.
-            Some(Drag::Range { from, before }) => {
+            // came back to where it began is a click after all, and moves
+            // the playhead to where it pressed, as a click does.
+            Some(Drag::Range { click, before, .. }) => {
                 if self.range.is_none() {
                     self.restore(Selected {
                         range: None,
@@ -1165,7 +1198,7 @@ impl Arrange {
                     });
                 }
                 Outcome {
-                    locate: Some(self.range.map_or(from, |(from, _)| from)),
+                    locate: Some(self.range.map_or(click, |(from, _)| from)),
                     ..Outcome::view()
                 }
             }
@@ -1183,7 +1216,9 @@ impl Arrange {
         match self.drag.take() {
             Some(Drag::Edit { step, edit }) => {
                 let o = step.cancel(doc);
-                self.select_dragged(doc.project(), &edit);
+                if let Some(before) = edit.selected_before() {
+                    self.restore(before);
+                }
                 o
             }
             Some(Drag::Range { before, .. }) => {
@@ -1256,7 +1291,13 @@ impl Arrange {
         }
     }
 
-    fn begin_drag(&mut self, doc: &mut Document, start: Pointer, hit: Hit) {
+    fn begin_drag(
+        &mut self,
+        doc: &mut Document,
+        start: Pointer,
+        hit: Hit,
+        before: Option<Selected>,
+    ) {
         let project = doc.project();
         let tick = self.view.x_to_tick(start.x);
         let edit = |edit| {
@@ -1293,6 +1334,7 @@ impl Arrange {
                     row,
                     lead: clip,
                     clips,
+                    before: before.filter(|_| copies.is_some()),
                     copies,
                 })
             }
@@ -1334,7 +1376,8 @@ impl Arrange {
                     }),
                 }
             }),
-            Hit::Ruler(_) => Some(Drag::Range {
+            Hit::Ruler(click) => Some(Drag::Range {
+                click,
                 from: self.ruler_tick(project, start),
                 before: self.selected(),
             }),
@@ -1373,6 +1416,7 @@ impl Arrange {
                 lead,
                 ref clips,
                 ref copies,
+                ..
             } => {
                 let to = self.places(project, p, tick, row, lead, clips)?;
                 match copies {

@@ -505,24 +505,46 @@ fn a_ctrl_drag_onto_a_track_that_takes_no_clips_copies_along_its_own() {
     assert!(!r.arrange.selection.contains(&a));
 }
 
+/// #319: Escape left the grabbed clip selected with the rest, whatever
+/// was selected before the press.
 #[test]
-fn a_cancelled_ctrl_drag_leaves_no_copy_and_the_originals_selected() {
+fn a_cancelled_ctrl_drag_leaves_no_copy_and_the_selection_as_it_was() {
     let mut r = Rig::new();
     let a = r.clip(0, BAR, BAR);
+    let b = r.clip(0, 5 * BAR, BAR);
     let position = r.doc.history().position();
     let (x, y) = (r.x(BAR + BAR / 2), r.y(0));
+    // The grabbed clip not selected, alone, and with another.
+    for before in [vec![], vec![b], vec![a], vec![a, b]] {
+        let before: std::collections::BTreeSet<ClipId> = before.into_iter().collect();
+        r.arrange.selection = before.clone();
+        r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
+        r.motion(x + 128.0, y);
+        assert!(
+            r.starts(0).contains(&(2 * BAR)),
+            "a copy of the grabbed clip"
+        );
+        r.arrange.cancel(&mut r.doc);
+        assert_eq!(r.starts(0), [BAR, 5 * BAR]);
+        assert_eq!(r.arrange.selection, before);
+        assert_eq!(r.doc.history().position(), position);
+        assert_eq!(r.doc.history().redo_len(), 0);
+    }
+
+    // The time range the press ended comes back too.
+    r.arrange.selection.clear();
+    r.arrange.select_time_range(TickTime(0), TickTime(BAR));
     r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
     r.motion(x + 128.0, y);
-    assert_eq!(r.starts(0), [BAR, 2 * BAR]);
+    assert_eq!(r.arrange.time_range(), None);
     r.arrange.cancel(&mut r.doc);
-    assert_eq!(r.starts(0), [BAR]);
-    assert_eq!(r.arrange.selection, [a].into());
-    assert_eq!(r.doc.history().position(), position);
-    assert_eq!(r.doc.history().redo_len(), 0);
+    assert_eq!(r.arrange.time_range(), Some((TickTime(0), TickTime(BAR))));
+    r.arrange.clear_time_range();
 
     // A Ctrl+click without a drag still only toggles.
+    r.arrange.selection = [a].into();
     r.arrange.press(&mut r.doc, Rig::ctrl(x, y));
     r.arrange.release(&mut r.doc, Rig::ctrl(x, y));
     assert!(r.arrange.selection.is_empty());
-    assert_eq!(r.starts(0), [BAR]);
+    assert_eq!(r.starts(0), [BAR, 5 * BAR]);
 }

@@ -131,8 +131,12 @@ impl Arrange {
     fn retime(&mut self, doc: &mut Document, env: &Env, edit: Retime, label: &str) -> Outcome {
         self.end_drag(doc);
         // Asked only for the clips that are cut: it may open the file.
+        let params = self.params.clone();
         let rate = |clip: &daw_model::Clip| self.file_rate(env, &clip.source);
-        let edits = match edit.edits(doc.project(), env, label, rate) {
+        let held = |track: &daw_model::Track, lane: &daw_model::AutomationLane| {
+            crate::automation::lane_scale(params.as_ref(), track, lane.target).is_stepped()
+        };
+        let edits = match edit.edits(doc.project(), env, label, rate, held) {
             Ok(edits) if edits.is_empty() => return Outcome::view(),
             Ok(edits) => edits,
             Err(refusal) => return Outcome::refused(refusal),

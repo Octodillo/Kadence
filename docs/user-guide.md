@@ -262,6 +262,10 @@ Escape while dragging brings back what was selected before.
   the start is cut there. The range stays, now over the empty stretch.
 - A note belongs where it starts: one that starts before the range and
   sounds into it stays whole, at its length.
+- Automation plays before and after the range what it played: where its
+  line crosses an edge of the range, it gets a point on that edge. A bent
+  line that is cut there keeps its look as closely as one bend can. A lane
+  whose points were all in the range keeps its value on the edges.
 - The loop and the playhead stay where they are when time is inserted or
   deleted.
 - A box of a linked region cannot be cut. Delete leaves a box alone that
