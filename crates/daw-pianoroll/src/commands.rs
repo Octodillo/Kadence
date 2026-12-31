@@ -70,12 +70,15 @@ impl PianoRoll {
             .collect()
     }
 
-    /// Runs `edit` on each layer's selected notes, as one undo step.
+    /// Runs `edit` on each layer's selected notes, as one undo step. A
+    /// gesture under way ends first, as before every command: a button
+    /// may be held while a key is pressed, and the two would edit by turns.
     pub(crate) fn per_layer(
         &mut self,
         doc: &mut Document,
         edit: impl Fn(&Layer, &[NoteUid]) -> Option<Box<dyn Command>>,
     ) -> Outcome {
+        self.end_drag(doc);
         let selected = self.selected(doc.project());
         if selected.is_empty() {
             return Outcome::default();
@@ -113,6 +116,7 @@ impl PianoRoll {
         label: &str,
         op: impl FnOnce(&mut [Placed]),
     ) -> Outcome {
+        self.end_drag(doc);
         let before = self.selected_in_song(doc.project());
         let mut after = before.clone();
         op(&mut after);
@@ -150,6 +154,7 @@ impl PianoRoll {
         if self.layers(doc.project()).is_empty() {
             return Outcome::default();
         }
+        self.select_whole_time_range(doc.project());
         let out = self.per_layer(doc, |l, ids| glue::delete_selection(l.home, ids));
         self.selection.clear();
         out
@@ -190,7 +195,7 @@ impl PianoRoll {
             edit::nudge(n, dt);
         });
         if out.document {
-            self.follow_time_range(doc.project(), range, dt);
+            self.follow_time_range(range, dt);
         }
         out
     }
@@ -258,6 +263,7 @@ impl PianoRoll {
     /// the selected automation points, or else the selected notes. With a
     /// time range, the copies start where it ends.
     pub fn duplicate(&mut self, doc: &mut Document) -> Outcome {
+        self.end_drag(doc);
         if self.lanes.points_selected(doc.project()) {
             let frame = self.selected_frame(doc.project());
             let grid = self.lane_grid(doc.project());
@@ -283,7 +289,7 @@ impl PianoRoll {
         let out = self.add_notes(doc, one_step(parts), ids.concat());
         // The stretch goes with the copies, so duplicating again goes on.
         if out.document {
-            self.follow_time_range(doc.project(), range, offset);
+            self.follow_time_range(range, offset);
         }
         out
     }

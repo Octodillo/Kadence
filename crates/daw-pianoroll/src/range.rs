@@ -5,16 +5,19 @@
 //! are then the selection like any other, so Delete, Transpose and the
 //! rest act on them. What the stretch adds: dragging it in the ruler moves
 //! its notes in time, Duplicate puts the copy right after the stretch
-//! however much of it the notes fill, and the front end loops it. A
-//! stretch that is moved, nudged, duplicated or pasted onto notes takes
-//! those that start in it at the new place too.
+//! however much of it the notes fill, and the front end loops it.
 //!
-//! The range lasts while it says what is selected. Selecting notes any
-//! other way ends it, and so does showing or hiding an instrument, an edit
-//! of the roll's own that leaves the selection other than the notes that
-//! start in the stretch, and any change to the notes from elsewhere (an
-//! undo, a recording): the stretch would be left where its notes no longer
-//! are.
+//! The range lasts while it says where the selected notes are. Selecting
+//! notes any other way ends it, and so does showing or hiding an
+//! instrument, an edit of the roll's own that leaves a selected note
+//! starting outside the stretch, and any change to the notes from
+//! elsewhere (an undo, a recording): the stretch would be left where its
+//! notes no longer are.
+//!
+//! A stretch that is moved, nudged or duplicated onto notes does not take
+//! them: they would be carried off by the next move, and a pattern
+//! repeated with Duplicate would grow. They are not selected, the stretch
+//! stays, and only Delete, which empties the stretch, removes them too.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -62,7 +65,10 @@ impl PianoRoll {
         let Some((from, to)) = self.range else {
             return;
         };
-        if edit == Edit::Other || self.selection != self.starting_in(project, from, to) {
+        // The stretch may hold notes that are not selected (see the
+        // module documentation), but no selected note is outside it.
+        let inside = self.starting_in(project, from, to);
+        if edit == Edit::Other || !self.selection.is_subset(&inside) {
             self.range = None;
         }
     }
@@ -80,19 +86,18 @@ impl PianoRoll {
     /// Puts the time range where `range` is after a move by `dt` ticks:
     /// for an edit that moved its notes that far. The edit's own
     /// [`sync`](Self::sync) saw the notes away from the stretch, so the
-    /// stretch is set again from what it was before. It takes the notes
-    /// that start there already too, as a pasted stretch does: the range
-    /// goes on saying what is selected.
-    pub(crate) fn follow_time_range(
-        &mut self,
-        project: &Project,
-        range: Option<(TickTime, TickTime)>,
-        dt: i64,
-    ) {
+    /// stretch is set again from what it was before. Notes that start
+    /// there already are not taken: the next move would carry them off.
+    pub(crate) fn follow_time_range(&mut self, range: Option<(TickTime, TickTime)>, dt: i64) {
         self.range = range.map(|(from, to)| {
             let dt = dt.max(-from.0);
             (TickTime(from.0 + dt), TickTime(to.0 + dt))
         });
+    }
+
+    /// Selects every note that starts in the time range, for emptying it:
+    /// after a move the stretch may lie on notes that did not come along.
+    pub(crate) fn select_whole_time_range(&mut self, project: &Project) {
         if let Some((from, to)) = self.range {
             self.selection = self.starting_in(project, from, to);
         }

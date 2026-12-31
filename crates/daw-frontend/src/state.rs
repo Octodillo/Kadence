@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use daw_arrange::{Arrange, Env, Outcome, TimelineView};
+use daw_arrange::{Arrange, Env, TimelineView};
 use daw_core::plugin::PluginError;
 use daw_core::time::{SegmentTempoMap, TickTime};
 use daw_devices::SampleBuffer;
@@ -131,8 +131,8 @@ pub struct AppState {
     /// What Copy or Cut took last (see `clipboard.rs`).
     pub(crate) clipboard: Option<crate::clipboard::Held>,
     /// The note editor's view settings as the project's bundle holds them
-    /// (see `note_views.rs`).
-    pub(crate) note_views_saved: daw_model::ViewSettings,
+    /// (see `note_views.rs`); `None` where that is not known.
+    pub(crate) note_views_saved: Option<daw_model::ViewSettings>,
     /// Held on the open bundle so other Kadence windows know it is in use.
     bundle_lock: Option<DirLock>,
     /// Unsaved work earlier sessions left, newest first, to offer.
@@ -310,7 +310,7 @@ impl AppState {
             scratch_base: None,
             scratch_saved: None,
             clipboard: None,
-            note_views_saved: Default::default(),
+            note_views_saved: None,
             bundle_lock: None,
             recovery: Vec::new(),
             shut_down: false,
@@ -1097,18 +1097,6 @@ impl AppState {
         f(self);
         self.sync();
         self.touch();
-    }
-
-    /// Runs `command`, an edit of the note editor's from a key or a menu.
-    /// A button may still be held on a note or a point: that gesture ends
-    /// first and keeps what it did, so the two do not edit by turns.
-    pub fn note_command(
-        &mut self,
-        command: impl FnOnce(&mut PianoRoll, &mut Document) -> Outcome,
-    ) -> Outcome {
-        self.end_drag();
-        self.flush_plugin_changes();
-        command(&mut self.piano, &mut self.doc)
     }
 
     pub fn bundle_root(&self) -> Option<PathBuf> {

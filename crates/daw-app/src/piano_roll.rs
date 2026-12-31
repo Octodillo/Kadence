@@ -681,15 +681,6 @@ impl qobject::PianoRoll {
         self.after(out);
     }
 
-    /// Runs an edit of the roll's from a key or a menu (see
-    /// `AppState::note_command`).
-    fn command(
-        self: Pin<&mut Self>,
-        f: impl FnOnce(&mut Roll, &mut daw_model::Document) -> daw_arrange::Outcome,
-    ) {
-        self.act(|s| s.note_command(f));
-    }
-
     fn quantize(self: Pin<&mut Self>, strength: f64, ends: bool) {
         let q = Quantize {
             strength,
@@ -699,39 +690,39 @@ impl qobject::PianoRoll {
                 QuantizeEnds::KeepLength
             },
         };
-        self.command(|piano, doc| piano.quantize(doc, q));
+        self.act(|s| s.piano.quantize(&mut s.doc, q));
     }
 
     fn transpose(self: Pin<&mut Self>, semitones: i32) {
-        self.command(|piano, doc| piano.transpose(doc, semitones));
+        self.act(|s| s.piano.transpose(&mut s.doc, semitones));
     }
 
     fn nudge(self: Pin<&mut Self>, steps: i32) {
-        self.command(|piano, doc| piano.nudge(doc, steps));
+        self.act(|s| s.piano.nudge(&mut s.doc, steps));
     }
 
     fn toggle_mute(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.toggle_mute(doc));
+        self.act(|s| s.piano.toggle_mute(&mut s.doc));
     }
 
     fn set_velocity(self: Pin<&mut Self>, velocity: f64) {
-        self.command(|piano, doc| piano.set_velocity(doc, velocity));
+        self.act(|s| s.piano.set_velocity(&mut s.doc, velocity));
     }
 
     fn scale_velocity(self: Pin<&mut Self>, factor: f64) {
-        self.command(|piano, doc| piano.scale_velocity(doc, factor));
+        self.act(|s| s.piano.scale_velocity(&mut s.doc, factor));
     }
 
     fn legato(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.legato(doc));
+        self.act(|s| s.piano.legato(&mut s.doc));
     }
 
     fn glue(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.glue(doc));
+        self.act(|s| s.piano.glue(&mut s.doc));
     }
 
     fn fix_overlaps(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.fix_overlaps(doc));
+        self.act(|s| s.piano.fix_overlaps(&mut s.doc));
     }
 
     fn humanize(self: Pin<&mut Self>) {
@@ -740,11 +731,11 @@ impl qobject::PianoRoll {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
-        self.command(|piano, doc| piano.humanize(doc, seed));
+        self.act(|s| s.piano.humanize(&mut s.doc, seed));
     }
 
     fn reverse(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.reverse(doc));
+        self.act(|s| s.piano.reverse(&mut s.doc));
     }
 
     fn copy(self: Pin<&mut Self>) {
@@ -781,17 +772,17 @@ impl qobject::PianoRoll {
     }
 
     fn duplicate(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.duplicate(doc));
+        self.act(|s| s.piano.duplicate(&mut s.doc));
     }
 
     fn delete_selection(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.delete_selection(doc));
+        self.act(|s| s.piano.delete_selection(&mut s.doc));
     }
 
     fn split_at_playhead(self: Pin<&mut Self>) {
         self.act(|s| {
             let at = s.playhead();
-            s.note_command(|piano, doc| piano.split_at(doc, at))
+            s.piano.split_at(&mut s.doc, at)
         });
     }
 
@@ -805,11 +796,11 @@ impl qobject::PianoRoll {
 
     fn set_point_shape(self: Pin<&mut Self>, i: i32) {
         let to = shape(PointShape { repr: i });
-        self.command(|piano, doc| piano.set_point_shape(doc, to));
+        self.act(|s| s.piano.set_point_shape(&mut s.doc, to));
     }
 
     fn delete_points(self: Pin<&mut Self>) {
-        self.command(|piano, doc| piano.delete_points(doc));
+        self.act(|s| s.piano.delete_points(&mut s.doc));
     }
 
     fn zoom(self: Pin<&mut Self>, factor: f64) {

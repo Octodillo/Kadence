@@ -213,6 +213,7 @@ impl PianoRoll {
 
     /// Gives the segments after the selected points `shape`.
     pub fn set_point_shape(&mut self, doc: &mut Document, shape: PointShape) -> Outcome {
+        self.end_drag(doc);
         let frame = self.selected_frame(doc.project());
         self.lanes.set_point_shape(doc, frame.as_ref(), shape)
     }
@@ -225,6 +226,7 @@ impl PianoRoll {
 
     /// Deletes the selected points.
     pub fn delete_points(&mut self, doc: &mut Document) -> Outcome {
+        self.end_drag(doc);
         let frame = self.selected_frame(doc.project());
         self.lanes.delete_points(doc, frame.as_ref())
     }

@@ -33,7 +33,7 @@ impl AppState {
         // As the roll took them: with a current instrument, and without
         // the tracks that are gone. Until they differ from this, there is
         // nothing to write.
-        self.note_views_saved = self.piano.view_settings().clone();
+        self.note_views_saved = Some(self.piano.view_settings().clone());
     }
 
     /// Writes the view settings into the project's bundle, if it has one
@@ -41,20 +41,20 @@ impl AppState {
     /// reported: nothing of the song is lost with them, and the next save
     /// tries again.
     pub(crate) fn save_note_views(&mut self) {
-        if *self.piano.view_settings() != self.note_views_saved {
+        if Some(self.piano.view_settings()) != self.note_views_saved.as_ref() {
             self.write_note_views();
         }
     }
 
     /// Writes the view settings into the project's bundle whether or not
     /// they changed: the project was saved to another folder, which has
-    /// none of them yet, or another project's.
+    /// none of them yet, or another project's. After a failure nothing is
+    /// known of what the folder has, so the next save writes too.
     pub(crate) fn write_note_views(&mut self) {
         let settings = self.piano.view_settings();
-        if let Some(bundle) = self.doc.bundle()
-            && bundle.save_view(settings).is_ok()
-        {
-            self.note_views_saved = settings.clone();
+        if let Some(bundle) = self.doc.bundle() {
+            let written = bundle.save_view(settings).is_ok();
+            self.note_views_saved = written.then(|| settings.clone());
         }
     }
 
@@ -116,11 +116,9 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use daw_arrange::Pointer;
     use daw_core::time::{PPQ, TickTime};
     use daw_model::commands::AddTrack;
     use daw_model::{Document, Note, NoteView, Project, Track, TrackId, TrackKind};
-    use daw_pianoroll::PianoRoll;
 
     use crate::engine::StubEngine;
     use crate::page::Page;
@@ -213,39 +211,6 @@ mod tests {
         s.new_document();
         s.open(&copy).unwrap();
         assert_eq!(s.piano.note_view(bass), NoteView::Hidden);
-    }
-
-    #[test]
-    fn a_command_from_a_key_ends_the_drag_of_a_new_note() {
-        let mut s = state();
-        let (keys, _) = two_instruments(&mut s);
-        s.piano.resize(800.0, 600.0);
-        s.piano.view.scroll_x = 0.0;
-        s.sync_piano();
-        // An empty place on the grid.
-        let (x, y) = (s.piano.keyboard_width + 300.0, s.piano.ruler_height + 100.0);
-        let notes = |s: &AppState| s.doc.project().track(keys).unwrap().notes.len();
-        let steps = s.doc.history().undo_len();
-
-        // A double click adds a note; the button stays down and sizes it.
-        let at = Pointer::left(x, y);
-        s.with_view(|piano: &mut PianoRoll, doc, env| {
-            piano.press(doc, env, at);
-            piano.double_click(doc, at);
-            piano.motion(doc, Pointer::left(at.x + 60.0, y));
-        });
-        assert_eq!(notes(&s), 2);
-
-        // Delete, then the pointer moves on: the note stays deleted, as
-        // two undo steps.
-        s.note_command(|piano, doc| piano.delete_selection(doc));
-        assert_eq!(notes(&s), 1);
-        s.with_view(|piano: &mut PianoRoll, doc, _| {
-            piano.motion(doc, Pointer::left(at.x + 120.0, y));
-            piano.release(doc, Pointer::left(at.x + 120.0, y));
-        });
-        assert_eq!(notes(&s), 1);
-        assert_eq!(s.doc.history().undo_len(), steps + 2);
     }
 
     #[test]
