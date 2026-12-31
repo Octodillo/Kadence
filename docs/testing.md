@@ -54,6 +54,7 @@ All start with `KADENCE_`. The first four are on when set to any value, even
 | `KADENCE_VST3_AGAIN` | Path of a built `again.vst3` from the VST3 SDK, for the tests that load a real SDK plugin. |
 | `KADENCE_VST3_REQUIRE_SDK_PLUGINS` | Fail, rather than skip, those tests when the bundle is missing. The VST3 workflow sets it. |
 | `KADENCE_TEST_PHYSICAL_PORTS=1` | Says the JACK server's physical ports reach no hardware (`jackd -d dummy`), so the auto-connect test may link them. |
+| `KADENCE_CHOIR_LISTEN` | Directory in which the choir's tests (`daw-devices`) write short sung pieces as WAV files, for judging a change to its sound by ear. |
 | `KADENCE_SMOKE_OUT` | Directory in which the song smoke test keeps its project and render. |
 | `KADENCE_SMOKE_TEST_CONFIG` | Directory in which `kadence --smoke-test` keeps the settings it writes, instead of a throwaway one; see `packaging/README.md`. |
 | `KADENCE_LOG` | The most detailed log level written to stderr: `off`, `error`, `warn` (default), `info`, `debug`, `trace`. Not only for tests; see `daw_core::logging`. |

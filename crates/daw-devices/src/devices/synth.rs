@@ -7,7 +7,7 @@ use daw_core::event::{NoteId, ParamId};
 use daw_core::node::{Node, PortLayout, ProcessContext};
 
 use crate::dsp::{Adsr, DEVICE_FLOOR_DB, Smoother, Svf, SvfMode, Waveform, device_gain, key_to_hz};
-use crate::events::{Note, Segmented, output, process_segmented, releases};
+use crate::events::{Note, Segmented, output, process_segmented, releases, takes_over};
 use crate::param::{ParamSpec, ParamStore, ParamUnit};
 use crate::voices::{self, VoicePool};
 use crate::{DeviceCategory, DeviceInfo, impl_device};
@@ -247,20 +247,6 @@ struct Voice {
     filter: Svf,
 }
 
-impl Voice {
-    /// Whether a new note `id` on `key` plays on this voice, so that its envelopes continue
-    /// smoothly, instead of on a voice of its own.
-    ///
-    /// It does when the voice is on that key and nothing holds it any more, or when the two
-    /// notes could not be told apart at a note off anyway ([`releases`]): the same note again, or
-    /// a note without an id (raw MIDI), which is the key itself. A voice held by another note
-    /// is left alone: a live note and a clip note on one key each end at their own note off.
-    fn takes_over(&self, key: u8, id: NoteId) -> bool {
-        self.key == key
-            && (self.amp_env.is_releasing() || releases(Some(key), id, self.key, self.id))
-    }
-}
-
 impl voices::Stealable for Voice {
     fn is_releasing(&self) -> bool {
         self.amp_env.is_releasing()
@@ -324,7 +310,9 @@ impl Synth {
     fn note_on(&mut self, key: u8, velocity: f32, id: NoteId) {
         let sens = self.params.get_f32(VELOCITY);
         let limit = self.polyphony();
-        let (v, retriggered) = self.voices.start_or_reuse(limit, |v| v.takes_over(key, id));
+        let (v, retriggered) = self.voices.start_or_reuse(limit, |v| {
+            takes_over(key, id, v.key, v.id, v.amp_env.is_releasing())
+        });
         if !retriggered {
             v.phase2 = 0.25;
         }

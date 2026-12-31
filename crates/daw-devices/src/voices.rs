@@ -181,7 +181,11 @@ impl<V: Stealable, const N: usize> VoicePool<V, N> {
 
     /// Stop everything at once.
     pub fn clear(&mut self) {
-        self.slots = [Slot::default(); N];
+        // One at a time: this runs on the audio thread, where a whole pool
+        // of large voices built on the side would not fit the stack.
+        for slot in &mut self.slots {
+            *slot = Slot::default();
+        }
     }
 
     /// One sample of every sounding voice. `render` gets the voice and its
