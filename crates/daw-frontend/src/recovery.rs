@@ -19,7 +19,7 @@
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use daw_model::{Bundle, FormatError, Project, bundle};
@@ -107,6 +107,16 @@ pub fn take_back_audio(files: &[PathBuf], bundle_root: &Path) {
     let _ = fs::remove_dir(audio_dir(bundle_root));
 }
 
+/// Whether `file` is in the folder of a project that was never saved, of
+/// any Kadence: a scratch folder under `base`, or the folder that stands in
+/// for one ([`TempFolder`]). Such a file is gone once its project is saved
+/// or dropped. Goes by the path as written, and a path that climbs with
+/// `..` is none Kadence wrote, so it is in no such folder.
+pub fn in_unsaved_folder(base: Option<&Path>, file: &Path) -> bool {
+    let climbs = file.components().any(|c| c == Component::ParentDir);
+    !climbs && (base.is_some_and(|base| file.starts_with(base)) || TempFolder::holds(file))
+}
+
 /// A folder of this process's own in the temporary folder, made by whoever
 /// first writes into it and removed when dropped. It stands in for the
 /// scratch folder while there is none (before the session starts, as in
@@ -115,9 +125,20 @@ pub fn take_back_audio(files: &[PathBuf], bundle_root: &Path) {
 pub struct TempFolder(PathBuf);
 
 impl TempFolder {
+    /// What the name of every such folder starts with.
+    const PREFIX: &str = "kadence-";
+
     pub fn new() -> Self {
         let id = uuid::Uuid::new_v4().simple().to_string();
-        Self(std::env::temp_dir().join(format!("kadence-{}-{}", std::process::id(), &id[..8])))
+        let name = format!("{}{}-{}", Self::PREFIX, std::process::id(), &id[..8]);
+        Self(std::env::temp_dir().join(name))
+    }
+
+    /// Whether `path` is inside such a folder, this process's or another's.
+    fn holds(path: &Path) -> bool {
+        let inside = path.strip_prefix(std::env::temp_dir()).ok();
+        let folder = inside.and_then(|rest| rest.iter().next()?.to_str());
+        folder.is_some_and(|name| name.starts_with(Self::PREFIX))
     }
 
     pub fn dir(&self) -> &Path {

@@ -735,6 +735,7 @@ impl AppState {
         // An unsaved project's audio is looked for in the scratch folder
         // now: what was recorded before there was one comes along.
         if self.scratch.is_some() && recovery::bring_audio(&stand_in, self.unsaved_root()).is_ok() {
+            self.rehome_clipboard();
             let _ = std::fs::remove_dir_all(recovery::audio_dir(&stand_in));
         }
         self.resync();
@@ -846,14 +847,16 @@ impl AppState {
     /// this Kadence's or another's: it is gone once that project is saved
     /// or dropped, so nothing that is to last may name it there.
     pub(crate) fn is_unsaved_audio(&self, file: &Path) -> bool {
-        let scratch = self.scratch_base.as_deref();
-        scratch.is_some_and(|base| file.starts_with(base)) || file.starts_with(self.unsaved_root())
+        recovery::in_unsaved_folder(self.scratch_base.as_deref(), file)
     }
 
     /// Deletes the audio recorded into a project that had no bundle, once
-    /// it is saved (the bundle has it) or dropped.
-    fn remove_unsaved_audio(&self) {
-        let _ = std::fs::remove_dir_all(recovery::audio_dir(self.unsaved_root()));
+    /// it is saved (the bundle has it) or dropped. A clipboard that still
+    /// names a file of it pastes nothing from then on.
+    fn remove_unsaved_audio(&mut self) {
+        let audio = recovery::audio_dir(self.unsaved_root());
+        self.clipboard_loses(&audio);
+        let _ = std::fs::remove_dir_all(audio);
     }
 
     /// Puts the open bundle first in the recent list.
@@ -1347,6 +1350,7 @@ impl AppState {
         self.save_note_views();
         // Relative audio paths are inside the new bundle now.
         self.resync();
+        self.rehome_clipboard();
         if was_untitled {
             self.remove_unsaved_audio();
             if let Some(s) = &self.scratch {
@@ -1613,9 +1617,12 @@ impl StoredAudio {
 /// Opens `file` as audio, so a file that can't be played is refused before
 /// it is added, and returns what the file says about itself.
 pub fn probe_audio(file: &Path) -> Result<AudioFileInfo, Message> {
-    Decoder::open(file)
-        .map(|d| d.info().clone())
-        .map_err(|e| Message::ImportDecode(file.to_path_buf(), e))
+    open_as_audio(file).map_err(|e| Message::ImportDecode(file.to_path_buf(), e))
+}
+
+/// What `file` says about itself when opened as audio.
+pub(crate) fn open_as_audio(file: &Path) -> Result<AudioFileInfo, daw_media::MediaError> {
+    Decoder::open(file).map(|d| d.info().clone())
 }
 
 #[cfg(test)]
