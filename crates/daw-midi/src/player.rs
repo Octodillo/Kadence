@@ -123,7 +123,7 @@ fn pack_preview(serial: u32, preview: Option<Preview>) -> u32 {
 }
 
 fn unpack_preview(word: u32) -> Option<Preview> {
-    (word & 1 << 19 != 0).then(|| Preview {
+    (word & 1 << 19 != 0).then_some(Preview {
         key: (word & 0x7F) as u8,
         channel: (word >> 8 & 0x0F) as u8,
         velocity: (word >> 12 & 0x7F) as f32 / 127.0,

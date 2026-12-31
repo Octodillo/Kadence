@@ -12,3 +12,6 @@ crate-type = ["cdylib"]
 [dependencies]
 clack-plugin = "0.2"
 clack-extensions = { version = "0.2", features = ["audio-ports", "gui", "latency", "note-ports", "params", "state", "clack-plugin"] }
+
+[lints]
+workspace = true
