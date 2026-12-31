@@ -59,11 +59,11 @@ Column {
     readonly property real laneHeight: arrange ? arrange.laneHeight : listLaneHeight
 
     // In the note editor, how the instrument's notes show (an
-    // InstrumentList.NoteView); -1 elsewhere.
+    // PianoRoll.NoteView); -1 elsewhere.
     property int noteView: -1
     // How it is set to show, whatever is in focus; and whether it is in
     // focus, which fades the instruments that are not.
-    property int noteSetting: InstrumentList.Shown
+    property int noteSetting: PianoRoll.NotesShown
     property bool focused: false
     // Whether this is the instrument that takes new notes.
     property bool current: false
@@ -456,9 +456,9 @@ Column {
                 }
                 Repeater {
                     model: row.noteView >= 0 ? [
-                        { view: InstrumentList.Shown, text: i18nc("@action:inmenu how an instrument's notes show", "Show Notes") },
-                        { view: InstrumentList.Faded, text: i18nc("@action:inmenu how an instrument's notes show", "Fade Notes") },
-                        { view: InstrumentList.Hidden, text: i18nc("@action:inmenu how an instrument's notes show", "Hide Notes") }
+                        { view: PianoRoll.NotesShown, text: i18nc("@action:inmenu how an instrument's notes show", "Show Notes") },
+                        { view: PianoRoll.NotesFaded, text: i18nc("@action:inmenu how an instrument's notes show", "Fade Notes") },
+                        { view: PianoRoll.NotesHidden, text: i18nc("@action:inmenu how an instrument's notes show", "Hide Notes") }
                     ] : []
                     delegate: QQC2.MenuItem {
                         required property var modelData

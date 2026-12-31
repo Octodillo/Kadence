@@ -15,19 +15,19 @@ import io.github.octodillo.daw
 QQC2.ToolButton {
     id: button
 
-    // The instrument's own setting, an InstrumentList.NoteView.
+    // The instrument's own setting, an PianoRoll.NoteView.
     required property int setting
     // Whether the instrument is in focus.
     required property bool inFocus
 
     icon.name: inFocus ? "zoom-select"
-        : setting === InstrumentList.Hidden ? "view-visible-off"
-        : setting === InstrumentList.Faded ? "view-hidden" : "view-visible"
+        : setting === PianoRoll.NotesHidden ? "view-visible-off"
+        : setting === PianoRoll.NotesFaded ? "view-hidden" : "view-visible"
     display: QQC2.AbstractButton.IconOnly
     text: inFocus ? i18nc("@action:button", "End Focus")
-        : setting === InstrumentList.Shown
+        : setting === PianoRoll.NotesShown
         ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
-        : setting === InstrumentList.Faded
+        : setting === PianoRoll.NotesFaded
         ? i18nc("@action:button fade the notes of every other instrument", "Focus")
         : i18nc("@action:button show an instrument's notes again", "Show Notes")
     QQC2.ToolTip.text: text

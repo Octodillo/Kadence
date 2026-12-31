@@ -195,6 +195,14 @@ come back with new features. Those moved so far:
     `AppState::start`,
     `AppState::select_track` beside `select_track_by`, and
     `Arrange::has_selection`.*
+12. **The note editor's bridge** (`piano_roll.rs`). It ordered what brings
+    the editor up to date before it paints, picked Humanize's seed, and
+    spelled the three ways an instrument's notes show as the numbers 0, 1
+    and 2, which `InstrumentList.qml` spelled again as an enum of its own
+    (an unknown number meant shown). *Done:
+    `AppState::prepare_notes_view` and `humanize_notes`; the numbers are
+    the bridge's `PianoRoll.NoteView` enum, which QML uses too, and a
+    value that names no view is ignored.*
 
 ## Leaks in the other direction
 

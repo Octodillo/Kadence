@@ -24,13 +24,6 @@ QQC2.Pane {
     // Counts up whenever how the instruments show may have changed.
     property int revision: 0
 
-    // How the notes of an instrument show, as PianoRoll.noteView gives it.
-    enum NoteView {
-        Shown,
-        Faded,
-        Hidden
-    }
-
     // The page's actions on the selected track (see TrackActions).
     required property list<Kirigami.Action> trackActions
     required property list<Kirigami.Action> trackSwitchActions
@@ -105,9 +98,9 @@ QQC2.Pane {
     }
     function viewName(view: int): string {
         switch (view) {
-        case InstrumentList.Faded:
+        case PianoRoll.NotesFaded:
             return i18nc("@info how an instrument's notes show in the editor", "faded");
-        case InstrumentList.Hidden:
+        case PianoRoll.NotesHidden:
             return i18nc("@info how an instrument's notes show in the editor", "hidden");
         default:
             return i18nc("@info how an instrument's notes show in the editor", "shown");
@@ -172,7 +165,7 @@ QQC2.Pane {
                 delegate: TrackHeader {
                     id: entry
 
-                    readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : InstrumentList.Shown
+                    readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : PianoRoll.NotesShown
 
                     // Tracks without notes have no row here.
                     visible: kind === Tracks.InstrumentTrack
@@ -182,7 +175,7 @@ QQC2.Pane {
                     listLaneHeight: list.laneHeight
                     current: index === list.roll.trackIndex
                     noteView: visible ? showing : -1
-                    noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
+                    noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : PianoRoll.NotesShown
                     focused: visible && list.revision >= 0 && list.roll.isFocused(index)
                     trackActions: list.trackActions
                     trackSwitchActions: list.trackSwitchActions

@@ -121,7 +121,7 @@ ListView {
             }
             NoteViewButton {
                 id: eyeButton
-                setting: entry.revision >= 0 ? entry.roll.noteSetting(entry.index) : InstrumentList.Shown
+                setting: entry.revision >= 0 ? entry.roll.noteSetting(entry.index) : PianoRoll.NotesShown
                 inFocus: entry.revision >= 0 && entry.roll.isFocused(entry.index)
                 onClicked: strip.cycleRequested(entry.index)
             }
