@@ -563,9 +563,10 @@ fn phrase() -> [NoteData; 3] {
 fn the_pointer_gives_the_time_on_the_grid_and_the_pitches_stay() {
     let mut rig = Rig::new(&phrase(), &[]);
     let copied = rig.copy_and_point(4 * Q, 72);
+    let pointer = rig.pr.pointer.unwrap();
     let (at, semitones) = rig
         .pr
-        .pointer_place(rig.doc.project(), &copied, false)
+        .place_at(rig.doc.project(), &copied, pointer, false)
         .unwrap();
     assert_eq!((at, semitones), (TickTime(5 * Q), 0));
 }
@@ -574,9 +575,10 @@ fn the_pointer_gives_the_time_on_the_grid_and_the_pitches_stay() {
 fn to_the_row_moves_the_lowest_of_the_earliest_notes_under_the_pointer() {
     let mut rig = Rig::new(&phrase(), &[]);
     let copied = rig.copy_and_point(4 * Q, 66);
+    let pointer = rig.pr.pointer.unwrap();
     let (at, semitones) = rig
         .pr
-        .pointer_place(rig.doc.project(), &copied, true)
+        .place_at(rig.doc.project(), &copied, pointer, true)
         .unwrap();
     assert_eq!((at, semitones), (TickTime(5 * Q), 2));
     rig.pr
@@ -598,17 +600,14 @@ fn a_transposed_paste_keeps_its_intervals_at_the_end_of_the_keyboard() {
 }
 
 #[test]
-fn with_no_pointer_on_the_timeline_there_is_no_place() {
+fn a_point_over_the_keyboard_is_no_place() {
     let mut rig = Rig::new(&phrase(), &[]);
     let copied = rig.copy_and_point(4 * Q, 66);
     let y = rig.pr.pointer.unwrap().1;
-    for pointer in [None, Some((1.0, y))] {
-        rig.pr.pointer = pointer;
-        assert_eq!(
-            rig.pr.pointer_place(rig.doc.project(), &copied, false),
-            None
-        );
-    }
+    assert_eq!(
+        rig.pr.place_at(rig.doc.project(), &copied, (1.0, y), false),
+        None
+    );
 }
 
 #[test]

@@ -13,7 +13,7 @@
 //! not there. With a time range, the stretch is copied with its notes: the
 //! paste is as long as the stretch and the range moves onto it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use daw_arrange::Outcome;
 use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome};
@@ -87,18 +87,18 @@ impl PianoRoll {
         check_paste_time(at)
     }
 
-    /// Where the pointer says `clipboard` belongs: the time of the grid
-    /// cell under it, and how far to transpose. With `to_row` the lowest of
-    /// the earliest notes comes to the pointer's row; otherwise, and off the
-    /// note rows, pitches stay. `None` when the pointer is not over the
-    /// timeline.
-    pub fn pointer_place(
+    /// Where a pointer at (`x`, `y`) says `clipboard` belongs: the time of
+    /// the grid cell under it, and how far to transpose. With `to_row` the
+    /// lowest of the earliest notes comes to the pointer's row; otherwise,
+    /// and off the note rows, pitches stay. `None` when the point is not
+    /// over the timeline.
+    pub fn place_at(
         &self,
         project: &Project,
         clipboard: &Clipboard,
+        (x, y): (f64, f64),
         to_row: bool,
     ) -> Option<(TickTime, i32)> {
-        let (x, y) = self.pointer?;
         let area = self.area(x, y);
         if matches!(area, Area::Keyboard | Area::Corner) {
             return None;
@@ -176,31 +176,38 @@ impl PianoRoll {
                     .flat_map(|(_, c)| c.notes.iter().map(|n| i32::from(n.key)));
                 let (low, high) = (keys.clone().min(), keys.max());
                 let semitones = semitones.clamp(-low.unwrap_or(0), 127 - high.unwrap_or(127));
-                let mut there = Vec::new();
+                // The notes already there that a pasted one would hide.
+                let mut there: Vec<daw_model::NoteUid> = Vec::new();
                 let pasted = places.iter().filter_map(|(layer, copied)| {
                     let mut moved = copied.notes.to_vec();
                     for note in &mut moved {
                         note.key = (i32::from(note.key) + semitones) as u8;
                     }
                     let start = layer.home_time(at);
-                    moved.retain(|note| {
-                        let twin = layer.notes.iter().filter(|_| skip_twins).find(|n| {
-                            n.key == note.key
-                                && n.length == note.length
-                                && n.start.0 == note.start.0 + start.0
+                    if skip_twins {
+                        // Looked up, not searched for each: both can be many.
+                        let place =
+                            |key: u8, from: TickTime, length: TickTime| (key, from.0, length.0);
+                        let twins: HashMap<_, _> = layer
+                            .notes
+                            .iter()
+                            .map(|n| (place(n.key, n.start, n.length), n.id))
+                            .collect();
+                        moved.retain(|note| {
+                            let from = TickTime(note.start.0 + start.0);
+                            let twin = twins.get(&place(note.key, from, note.length));
+                            there.extend(twin.copied());
+                            twin.is_none()
                         });
-                        there.extend(twin.map(|n| n.id));
-                        twin.is_none()
-                    });
+                    }
                     glue::paste_notes(layer.home, &moved, start)
                 });
                 let (edits, ids): (Vec<_>, Vec<_>) = pasted.unzip();
                 let tracks: Vec<TrackId> = places.iter().map(|(layer, _)| layer.track).collect();
-                let ids = ids.concat();
-                let o = self.add_notes(doc, one_step(edits), ids.clone());
+                let mut ids = ids.concat();
+                ids.extend(there);
+                let o = self.add_notes(doc, one_step(edits), ids);
                 let o = paste_outcome(o, next)?;
-                self.selection = ids.into_iter().chain(there).collect();
-                self.clear_time_range();
                 // What was pasted is to be seen.
                 if tracks.iter().any(|t| self.note_view(*t) != NoteView::Shown) {
                     for track in tracks {

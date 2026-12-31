@@ -29,6 +29,16 @@ pub(crate) struct Held {
     text: String,
 }
 
+/// Where a paste goes.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// Where the pointer is over the piano roll, else the playhead.
+    Pointer,
+    /// At this point of the piano roll, if it is on its timeline.
+    Point(f64, f64),
+    Playhead,
+}
+
 impl AppState {
     /// Copies the selection of `page`. Returns the text for the system
     /// clipboard, or `None` with nothing selected, when the clipboard is
@@ -69,26 +79,40 @@ impl AppState {
     /// playhead alone. Otherwise it goes to the playhead and moves it on,
     /// except while the song plays.
     pub fn paste(&mut self, page: Page) {
-        self.paste_placed(page, false);
+        self.paste_placed(page, Place::Pointer, false);
     }
 
     /// As [`paste`](Self::paste) in the piano roll, with the lowest of the
     /// earliest notes moved to the pointer's row.
     pub fn paste_to_row(&mut self) {
-        self.paste_placed(Page::Notes, true);
+        self.paste_placed(Page::Notes, Place::Pointer, true);
     }
 
-    fn paste_placed(&mut self, page: Page, to_row: bool) {
+    /// As [`paste`](Self::paste) for a menu, which knows where it was
+    /// opened while the pointer is on the menu by now: at that point of the
+    /// piano roll, or at the playhead for `None` (opened from the keyboard).
+    pub fn paste_at(&mut self, page: Page, point: Option<(f64, f64)>) {
+        self.paste_placed(
+            page,
+            point.map_or(Place::Playhead, |(x, y)| Place::Point(x, y)),
+            false,
+        );
+    }
+
+    fn paste_placed(&mut self, page: Page, place: Place, to_row: bool) {
         let Some(held) = self.clipboard.clone() else {
             return;
         };
         self.edit(|s| {
-            let place = match page {
-                Page::Arrange => None,
-                Page::Notes => s
-                    .piano
-                    .pointer_place(s.doc.project(), &held.clipboard, to_row),
+            let point = match place {
+                Place::Pointer => s.piano.pointer,
+                Place::Point(x, y) => Some((x, y)),
+                Place::Playhead => None,
             };
+            let place = point.filter(|_| page == Page::Notes).and_then(|point| {
+                let project = s.doc.project();
+                s.piano.place_at(project, &held.clipboard, point, to_row)
+            });
             let (at, semitones) = place.unwrap_or_else(|| (s.playhead(), 0));
             let pasted = match page {
                 Page::Arrange => s.arrange.paste(&mut s.doc, &held.clipboard, at),
@@ -233,6 +257,31 @@ mod tests {
         s.paste(Notes);
         assert_eq!(starts(&s, keys), [PPQ, 2 * PPQ]);
         assert_eq!(s.playhead(), TickTime(2 * PPQ));
+    }
+
+    #[test]
+    fn a_menus_paste_goes_where_the_menu_says_whatever_the_pointer_does() {
+        let (mut s, keys, _) = state();
+        s.piano.resize(800.0, 600.0);
+        s.piano.select_all(s.doc.project());
+        s.copy(Notes).unwrap();
+        let x = |s: &AppState, beats: i64| {
+            s.piano.keyboard_width + s.piano.view.tick_to_x(TickTime(beats * PPQ)) + 1.0
+        };
+        let y = s.piano.ruler_height + 1.0;
+        let hovered = Some((x(&s, 6), y));
+        s.piano.pointer = hovered;
+
+        // Opened by the pointer at beat 2: there, not where it hovers now.
+        s.paste_at(Notes, Some((x(&s, 2), y)));
+        assert_eq!(starts(&s, keys), [PPQ, 2 * PPQ]);
+        assert_eq!(s.piano.pointer, hovered, "the hover is not the menu's");
+
+        // Opened from the keyboard: the playhead, though the pointer rests
+        // over the notes.
+        s.locate(TickTime(4 * PPQ));
+        s.paste_at(Notes, None);
+        assert_eq!(starts(&s, keys), [PPQ, 2 * PPQ, 4 * PPQ]);
     }
 
     #[test]

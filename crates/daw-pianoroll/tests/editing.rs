@@ -1105,4 +1105,8 @@ fn a_view_drag_pans_with_the_pointer_or_zooms_about_where_it_began() {
     assert_eq!(r.pr.view.px_per_beat, beat * 2.0);
     assert!(r.pr.key_height > key);
     assert!((r.x(8 * Q) - x).abs() < 1.0 && (r.y(60) - y).abs() < 1.0);
+
+    // A broken step does not lose the view for good.
+    r.pr.drag_view(x, y, f64::NAN, f64::NAN, false);
+    assert!(r.pr.scroll_y.is_finite() && r.pr.view.scroll_x.is_finite());
 }

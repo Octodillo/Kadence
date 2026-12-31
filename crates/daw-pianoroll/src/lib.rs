@@ -93,6 +93,25 @@ pub enum Area {
     Corner,
 }
 
+/// A note the pointer is sounding.
+#[derive(Clone, Copy, Debug)]
+struct Audition {
+    preview: Preview,
+    /// The track whose note it is; `None` for the current instrument's (a
+    /// key pressed, a note just drawn).
+    from: Option<TrackId>,
+}
+
+impl Audition {
+    /// One for the current instrument to sound.
+    fn own(preview: Preview) -> Self {
+        Self {
+            preview,
+            from: None,
+        }
+    }
+}
+
 /// The piano roll's state. See the crate docs.
 #[derive(Clone, Debug)]
 pub struct PianoRoll {
@@ -150,10 +169,7 @@ pub struct PianoRoll {
     lane_menu_requested: Option<bool>,
     gesture: Option<Gesture>,
     /// The note the pointer is sounding, if any.
-    audition: Option<Preview>,
-    /// The track whose note [`audition`](Self::audition) is, `None` for
-    /// the current instrument's (a key pressed, a note just drawn).
-    audition_from: Option<TrackId>,
+    audition: Option<Audition>,
     menu_requested: bool,
     /// Fit the view to the notes once the item has a size, with this song
     /// position at the left.
@@ -225,7 +241,6 @@ impl PianoRoll {
             lane_menu_requested: None,
             gesture: None,
             audition: None,
-            audition_from: None,
             fit_pending: None,
             sized: false,
             live: Vec::new(),

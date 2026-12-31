@@ -157,10 +157,12 @@ MouseArea {
         } else {
             canvas.release(m.x, m.y, m.modifiers);
         }
+        // A finger that lifted is over nothing: only a mouse hovers.
+        const lifted = finger;
         pointWith(false);
         // The drag may have ended over something else, or off the canvas
         // (no exit comes after a release).
-        if (containsMouse) {
+        if (containsMouse && !lifted) {
             canvas.hover(m.x, m.y);
         } else {
             canvas.hover(-1, -1);

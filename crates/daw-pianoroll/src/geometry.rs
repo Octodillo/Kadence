@@ -74,8 +74,10 @@ impl PianoRoll {
 
     pub(crate) fn clamp_scroll(&mut self) {
         let max = (self.content_height() - self.notes_rect().h).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, max);
-        self.view.scroll_x = self.view.scroll_x.max(0.0);
+        // Not `clamp` and `max` alone, which keep a NaN for good.
+        let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
+        self.scroll_y = finite(self.scroll_y).clamp(0.0, max);
+        self.view.scroll_x = finite(self.view.scroll_x).max(0.0);
     }
 
     /// Keeps the playhead over the note grid while playing (see
