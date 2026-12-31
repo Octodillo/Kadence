@@ -80,3 +80,16 @@ fn edits_on_another_track_are_their_own_step() {
     assert_eq!(notes_of(&doc, other_home), [other_note]);
     assert_eq!(notes_of(&doc, home).len(), 1);
 }
+
+#[test]
+fn the_document_knows_where_its_content_ends_after_every_change() {
+    let (mut doc, home) = doc_with_track(vec![note(0, 10, 60)]);
+    assert_eq!(doc.content_end(), TickTime(10));
+    let notes = vec![note(100, 10, 64)];
+    doc.execute(AddNotes { home, notes }).unwrap();
+    assert_eq!(doc.content_end(), TickTime(110));
+    doc.undo().unwrap();
+    assert_eq!(doc.content_end(), TickTime(10));
+    doc.redo().unwrap();
+    assert_eq!(doc.content_end(), doc.project().content_end());
+}

@@ -311,7 +311,7 @@ impl qobject::ArrangeView {
             (
                 a.view.scroll_x,
                 a.scroll_y,
-                a.content_width(&project),
+                a.content_width(s.doc.content_end()),
                 a.content_height(&project),
                 a.track_height,
             )

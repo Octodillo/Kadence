@@ -662,13 +662,26 @@ fn a_long_song_costs_no_more_to_draw_or_to_point_at_than_what_is_in_view() {
         std::hint::black_box(r.pr.cursor(r.doc.project(), x, y));
     }
     let per_move = start.elapsed() / 600;
-    eprintln!("{prims} primitives, {per_frame:?} per frame, {per_move:?} per pointer move");
+    // The front end brings the roll in line with the project once a
+    // frame, also with notes selected.
+    let selected = r.doc.project().tracks[0].notes[0].id;
+    r.pr.selection.insert(selected);
+    let start = Instant::now();
+    for _ in 0..60 {
+        r.pr.sync(r.doc.project(), None);
+    }
+    let per_sync = start.elapsed() / 60;
+    assert!(r.pr.selection.contains(&selected));
+    eprintln!(
+        "{prims} primitives, {per_frame:?} per frame, {per_move:?} per pointer move, {per_sync:?} per sync"
+    );
     // About 26 notes a row of beats for each of seven instruments.
     assert!(prims < 2_500, "{prims} primitives for one screen");
     // Generous for debug builds on slow CI (some forty times what it
     // takes), and still less than visiting all 200 000 notes would.
     assert!(per_frame.as_millis() < 3, "{per_frame:?} per frame");
     assert!(per_move.as_micros() < 500, "{per_move:?} per pointer move");
+    assert!(per_sync.as_micros() < 500, "{per_sync:?} per sync");
 }
 
 #[test]

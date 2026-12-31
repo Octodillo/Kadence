@@ -707,11 +707,11 @@ impl Arrange {
         }
     }
 
-    /// Width the timeline content needs: past the end of the song, with
-    /// room to add more, and never less than the view.
-    pub fn content_width(&self, project: &Project) -> f64 {
-        let end = project.content_end().0;
-        let x = end as f64 * self.view.px_per_tick() + self.width;
+    /// Width the timeline content needs: past the end of the song's
+    /// content (`content_end`, which the document keeps between changes),
+    /// with room to add more, and never less than the view.
+    pub fn content_width(&self, content_end: TickTime) -> f64 {
+        let x = content_end.0 as f64 * self.view.px_per_tick() + self.width;
         x.max(self.width + self.view.scroll_x)
     }
 

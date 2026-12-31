@@ -11,6 +11,48 @@ use daw_model::{NoteUid, Project, TrackId};
 use crate::layer::Layer;
 use crate::{PianoRoll, is_black, note_name};
 
+/// The stretches of time that the notes of the layers above cover on one
+/// key. Between two layers they are put in order and overlapping ones made
+/// one, so a note finds whether it is under another without a look at
+/// each: with the whole song in view that is every note of the key.
+#[derive(Default)]
+struct Covered {
+    /// From and to, in song ticks.
+    spans: Vec<(i64, i64)>,
+}
+
+impl Covered {
+    /// Takes a note in. [`settle`](Self::settle) comes before the next
+    /// [`covers`](Self::covers).
+    fn add(&mut self, note: &NoteData) {
+        self.spans.push((note.start.0, note.end().0));
+    }
+
+    /// Orders the stretches by start, which also orders their ends: no
+    /// two overlap after it.
+    fn settle(&mut self) {
+        self.spans.sort_unstable();
+        self.spans.dedup_by(|next, kept| {
+            let overlap = next.0 < kept.1;
+            if overlap {
+                kept.1 = kept.1.max(next.1);
+            }
+            overlap
+        });
+    }
+
+    /// Whether a note above sounds during some of `note`.
+    fn covers(&self, note: &NoteData) -> bool {
+        let (start, end) = (note.start.0, note.end().0);
+        // The first stretch that ends after the note starts is the one
+        // that starts earliest of those that do.
+        let reaching = self.spans.partition_point(|&(_, to)| to <= start);
+        self.spans
+            .get(reaching)
+            .is_some_and(|&(from, _)| from < end)
+    }
+}
+
 const NOTE_RADIUS: f64 = 2.0;
 /// How much of its colour a faded instrument's note keeps.
 const FADED_STRENGTH: f64 = 0.3;
@@ -88,18 +130,15 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     // greyed, velocity as opacity. A note under another instrument's note
     // on the same key is drawn taller, so its outline stays in sight.
     let visible: Vec<_> = layers.iter().map(in_view).collect();
-    let mut above: HashMap<u8, Vec<(i64, i64)>> = HashMap::new();
+    let mut above: HashMap<u8, Covered> = HashMap::new();
     let mut hidden_under: Vec<Vec<bool>> = vec![Vec::new(); layers.len()];
     for (i, notes) in visible.iter().enumerate().rev() {
-        let covered = |d: &NoteData| {
-            let over = above.get(&d.key).into_iter().flatten();
-            over.into_iter()
-                .any(|&(start, end)| start < d.end().0 && d.start.0 < end)
-        };
+        let covered = |d: &NoteData| above.get(&d.key).is_some_and(|c| c.covers(d));
         hidden_under[i] = notes.iter().map(|(_, d, _)| covered(d)).collect();
         for (_, d, _) in notes {
-            above.entry(d.key).or_default().push((d.start.0, d.end().0));
+            above.entry(d.key).or_default().add(d);
         }
+        above.values_mut().for_each(Covered::settle);
     }
     for ((l, notes), under) in layers.iter().zip(&visible).zip(&hidden_under) {
         let own = color(l);
@@ -297,5 +336,55 @@ impl PianoRoll {
             width: n.w,
             palette: self.palette,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn covered(notes: impl IntoIterator<Item = (i64, i64)>) -> Covered {
+        let mut covered = Covered::default();
+        for (start, length) in notes {
+            covered.add(&NoteData::new(start, length, 60, 1.0));
+        }
+        covered.settle();
+        covered
+    }
+
+    #[test]
+    fn a_note_is_covered_by_a_note_that_sounds_during_it() {
+        // Lengths and gaps of every kind, from a fixed scramble of numbers.
+        let mut seed = 7u64;
+        let mut next = |below: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as i64 % below
+        };
+        let above: Vec<_> = (0..200).map(|_| (next(1_000), next(40))).collect();
+        let spans = covered(above.iter().copied());
+        for _ in 0..2_000 {
+            let (start, length) = (next(1_100) - 50, next(40));
+            let overlaps = |&(s, l): &(i64, i64)| s < start + length && start < s + l;
+            let note = NoteData::new(start, length, 60, 1.0);
+            let expected = above.iter().any(overlaps);
+            assert_eq!(spans.covers(&note), expected, "{start} for {length}");
+        }
+    }
+
+    #[test]
+    fn a_long_song_in_view_is_not_searched_note_by_note() {
+        // Notes with gaps between them, so none makes one stretch with
+        // its neighbour.
+        let count = 200_000;
+        let spans = covered((0..count).map(|k| (k * 10, 5)));
+        assert_eq!(spans.spans.len(), count as usize);
+        let start = Instant::now();
+        let under = (0..count).filter(|k| spans.covers(&NoteData::new(k * 10 + 7, 2, 60, 1.0)));
+        assert_eq!(under.count(), 0);
+        // A look at every stretch for every note would be 40 000 million
+        // looks; this is 200 000 searches.
+        assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
     }
 }

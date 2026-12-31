@@ -1365,11 +1365,12 @@ impl Session {
 
     fn send_clips(&mut self, snapshot: &ProjectSnapshot, all: bool) {
         let mut built = self.built.take().expect("built before clips");
+        let sources = snapshot.note_sources();
         for track in snapshot.all_tracks() {
             let Some(handle) = built.midi.get_mut(&track.id) else {
                 continue;
             };
-            let Some(source) = snapshot.note_source(track.id) else {
+            let Some(source) = sources.of(track.id) else {
                 continue;
             };
             let compiled = built.midi_notes.get(&track.id);

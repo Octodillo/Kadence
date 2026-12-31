@@ -124,6 +124,9 @@ pub struct PianoRoll {
     /// The longest note of each instrument, as of the last
     /// [`sync`](Self::sync).
     longest: Longest,
+    /// The instruments whose notes the selection was last checked against
+    /// (see [`check_selection`](Self::check_selection)).
+    selectable: Vec<TrackId>,
     /// The selected stretch of time (see `range.rs`).
     range: Option<(TickTime, TickTime)>,
     pub view: TimelineView,
@@ -210,6 +213,7 @@ impl PianoRoll {
         Self {
             settings: ViewSettings::default(),
             longest: Longest::default(),
+            selectable: Vec::new(),
             range: None,
             pointer: None,
             view: TimelineView {
@@ -441,10 +445,7 @@ impl PianoRoll {
                 None => self.selection.clear(),
             }
         }
-        if !self.selection.is_empty() {
-            let ids = layer::note_ids(&self.layers(project));
-            self.selection.retain(|s| ids.contains(s));
-        }
+        self.check_selection(project, notes_changed);
         if notes_changed {
             self.check_time_range(project, edit);
         }
@@ -452,6 +453,25 @@ impl PianoRoll {
         self.lanes.check(project);
         self.forget_hidden_points(project);
         self.clamp_scroll();
+    }
+
+    /// Drops from the selection the notes that are gone or no longer shown.
+    /// That takes a look at every shown note, so it is done only when
+    /// notes changed (`notes_changed`) or other instruments are shown, and
+    /// not on every call of [`sync`](Self::sync), which comes once a frame.
+    fn check_selection(&mut self, project: &Project, notes_changed: bool) {
+        let layers = self.layers(project);
+        let shown = layers.iter().map(|l| l.track);
+        if !notes_changed && shown.clone().eq(self.selectable.iter().copied()) {
+            return;
+        }
+        self.selectable = shown.collect();
+        if !self.selection.is_empty() {
+            // The selection is the smaller set to look things up in.
+            let notes = layers.iter().flat_map(|l| l.notes);
+            let found = notes.filter(|n| self.selection.contains(&n.id));
+            self.selection = found.map(|n| n.id).collect();
+        }
     }
 
     /// The selected notes of every layer, placed in the song.
