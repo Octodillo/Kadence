@@ -433,3 +433,174 @@ fn escape_brings_selected_points_back() {
     assert_eq!(r.arrange.time_range(), None);
     assert!(r.arrange.lanes.points_selected(r.doc.project()));
 }
+
+/// Gives the audio track's volume lane `points`.
+fn with_points(r: &mut Rig, points: Vec<AutomationPoint>) {
+    let lane = r.doc.project().track(r.audio).unwrap().automation[0].id;
+    let field = daw_model::commands::LaneField::Points(points);
+    r.doc
+        .execute(daw_model::commands::SetLane { id: lane, field })
+        .unwrap();
+    r.doc.seal();
+}
+
+/// What the audio track's volume lane plays at each of `ticks`.
+fn played(r: &Rig, ticks: &[i64]) -> Vec<f64> {
+    let lane = &r.doc.project().track(r.audio).unwrap().automation[0];
+    let at = |&t: &i64| lane.value_at(TickTime(t)).unwrap();
+    ticks.iter().map(at).collect()
+}
+
+fn point_ticks(r: &Rig) -> Vec<i64> {
+    let lane = &r.doc.project().track(r.audio).unwrap().automation[0];
+    lane.points.iter().map(|p| p.tick.0).collect()
+}
+
+/// #319: the points in the range went, and the line between the points
+/// left on either side was drawn anew across it. (`retime.rs` tests the
+/// points of each case; this the three edits as the user makes them.)
+#[test]
+fn automation_outside_the_range_plays_as_it_did() {
+    let point = |bar: i64, value| AutomationPoint::new(TickTime(bar * BAR), value);
+    let peak = vec![point(0, 0.0), point(2, 1.0), point(4, 0.0)];
+    let ramp = vec![point(0, 0.0), point(4, 1.0)];
+
+    // Delete over bars 1 to 3: an edge point on each side, as one step.
+    let mut r = Rig::new();
+    with_points(&mut r, peak);
+    let outside = [BAR / 2, BAR, 3 * BAR + BAR / 2, 4 * BAR];
+    let was = played(&r, &outside);
+    r.select(BAR, 3 * BAR);
+    r.run(|a, doc, env| a.delete(doc, env));
+    assert_eq!(played(&r, &outside), was);
+    assert_eq!(point_ticks(&r), [0, BAR, 3 * BAR, 4 * BAR]);
+    r.doc.undo().unwrap();
+    assert_eq!(point_ticks(&r), [0, 2 * BAR, 4 * BAR]);
+
+    // Insert Time in the middle of a ramp: it holds across the gap.
+    let mut r = Rig::new();
+    with_points(&mut r, ramp.clone());
+    let was = played(&r, &[BAR, 2 * BAR, 3 * BAR]);
+    r.select(2 * BAR, 6 * BAR);
+    r.run(|a, doc, env| a.insert_time(doc, env));
+    assert_eq!(played(&r, &[BAR, 2 * BAR, 7 * BAR]), was);
+    assert_eq!(played(&r, &[4 * BAR, 6 * BAR]), [0.5, 0.5]);
+
+    // Delete Time out of the middle of a ramp: a jump where it closes.
+    let mut r = Rig::new();
+    with_points(&mut r, ramp);
+    r.select(BAR, 3 * BAR);
+    r.run(|a, doc, env| a.delete_time(doc, env));
+    assert_eq!(
+        played(&r, &[BAR / 2, BAR, BAR + BAR / 2]),
+        [0.125, 0.75, 0.875]
+    );
+}
+
+/// A parameter that takes steps holds each point's value: its lane gets
+/// no points for lines it does not play.
+#[test]
+fn a_stepped_parameters_lane_gets_no_edge_points() {
+    use daw_arrange::{LaneScale, ParamCatalog};
+    use daw_core::event::ParamId;
+    use daw_core::plugin::Steps;
+    use daw_model::{Device, DeviceSource};
+
+    #[derive(Debug)]
+    struct Switches;
+    impl ParamCatalog for Switches {
+        fn automatable(&self, _: &Device) -> Vec<ParamId> {
+            vec![0]
+        }
+        fn scale(&self, _: &Device, _: ParamId) -> Option<LaneScale> {
+            let steps = Some(Steps(3));
+            Some(LaneScale::Range {
+                min: 0.0,
+                max: 2.0,
+                log: false,
+                steps,
+            })
+        }
+        fn default_value(&self, _: &Device, _: ParamId) -> Option<f64> {
+            Some(0.0)
+        }
+        fn is_instrument(&self, _: &Device) -> bool {
+            false
+        }
+    }
+
+    let mut r = Rig::new();
+    let kind = "daw.eq".into();
+    let device = Device::new("EQ", DeviceSource::Builtin { kind });
+    let mut lane = AutomationLane::new(AutomationTarget::DeviceParam {
+        device: device.id,
+        param: 0,
+    });
+    let point = |bar: i64, value| AutomationPoint::new(TickTime(bar * BAR), value);
+    lane.points = vec![point(0, 0.0), point(4, 2.0)];
+    let (track, id) = (r.audio, lane.id);
+    let add = daw_model::commands::AddDevice {
+        track,
+        index: 0,
+        device,
+    };
+    r.doc.execute(add).unwrap();
+    r.doc.execute(AddLane { track, lane }).unwrap();
+    r.doc.seal();
+    r.arrange.params = Some(Arc::new(Switches));
+
+    r.select(BAR, 2 * BAR);
+    r.run(|a, doc, env| a.insert_time(doc, env));
+    let lanes = &r.doc.project().track(track).unwrap().automation;
+    let lane = lanes.iter().find(|l| l.id == id).unwrap();
+    let ticks: Vec<_> = lane.points.iter().map(|p| p.tick.0).collect();
+    assert_eq!(ticks, [0, 5 * BAR]);
+}
+
+/// #319: a piece without a fade forgot which shape the clip fades with.
+#[test]
+fn the_pieces_of_a_cut_clip_keep_its_fade_shapes() {
+    use daw_model::FadeShape::EqualPower;
+    let mut r = Rig::new();
+    let source = "missing.wav";
+    let mut clip = Clip::new(
+        "take",
+        TickTime(0),
+        TickTime(8 * BAR),
+        source,
+        SampleTime(0),
+    );
+    clip.fade_in = Fade::new(TickTime(BEAT), EqualPower);
+    clip.fade_out = Fade::new(TickTime(BEAT), EqualPower);
+    r.doc.execute(AddClip::new(r.audio, clip)).unwrap();
+    r.doc.seal();
+    r.select(2 * BAR, 4 * BAR);
+    r.run(|a, doc, env| a.delete(doc, env));
+    let clips = &r.doc.project().track(r.audio).unwrap().clips;
+    let fades: Vec<_> = clips.iter().map(|c| (c.fade_in, c.fade_out)).collect();
+    let (none, beat) = (
+        Fade::new(TickTime(0), EqualPower),
+        Fade::new(TickTime(BEAT), EqualPower),
+    );
+    assert_eq!(fades, [(beat, none), (none, beat)]);
+}
+
+/// #319: a click that slid a little landed on the grid line, up to half a
+/// bar away when zoomed out, where a still click lands where it is.
+#[test]
+fn a_ruler_click_that_wobbles_moves_the_playhead_like_a_still_one() {
+    let mut r = Rig::new();
+    let tempo = r.tempo.clone();
+    let env = Rig::env(&tempo);
+    let x = r.x(BEAT / 3);
+    let press = Pointer::left(x, 5.0);
+    r.arrange.press(&mut r.doc, press);
+    let still = r.arrange.release(&mut r.doc, press).locate;
+    assert!(still.is_some_and(|t| t != TickTime(0) && t.0 < BEAT / 2));
+
+    r.arrange.press(&mut r.doc, press);
+    let wobble = Pointer::left(x + 9.0, 5.0);
+    r.arrange.motion(&mut r.doc, &env, wobble);
+    assert_eq!(r.arrange.release(&mut r.doc, wobble).locate, still);
+    assert_eq!(r.arrange.time_range(), None);
+}
