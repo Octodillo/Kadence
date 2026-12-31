@@ -20,7 +20,6 @@ use crate::automation_bridge::{shape, shape_index};
 use crate::clipboard;
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
 use crate::tracks_bridge::row_list;
-use daw_frontend::lanes::TrackAt;
 use daw_frontend::page::Page;
 use daw_frontend::state;
 use daw_frontend::tracks::HeaderRow;
@@ -449,8 +448,8 @@ impl qobject::PianoRoll {
                 track_index: row.map_or(-1, |i| i as i32),
                 lane_count: p.lane_count() as i32,
                 lanes: (lanes_seen != Some(lanes_at)).then(|| {
-                    row.map(|row| s.lane_rows(TrackAt::Listed(row)))
-                        .unwrap_or_default()
+                    let track = p.track(project);
+                    track.map(|t| s.lane_rows(t)).unwrap_or_default()
                 }),
                 lanes_at,
             }

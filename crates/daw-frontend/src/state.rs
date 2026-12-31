@@ -448,6 +448,13 @@ impl AppState {
             .flat_map(|t| t.devices.iter())
     }
 
+    /// The track whose id reads `id`, as views name tracks; the master is
+    /// one of them.
+    pub fn track_by_id(&self, id: &str) -> Option<daw_model::TrackId> {
+        let mut tracks = self.doc.project().all_tracks();
+        tracks.find(|t| t.id.to_string() == id).map(|t| t.id)
+    }
+
     /// The device whose id reads `id`, as views name devices.
     pub fn device_by_id(&self, id: &str) -> Option<daw_model::DeviceId> {
         self.devices()

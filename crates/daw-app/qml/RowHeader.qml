@@ -23,7 +23,11 @@ import io.github.octodillo.daw
 Rectangle {
     id: rowHeader
 
+    // The track's row in Tracks, for the edits of the list's tracks.
     property int track: -1
+    // The track's ID (the `trackId` role of Tracks), which names it for
+    // its rows and controls.
+    property string trackId
     // The track's strip among the Mixer's rows (the `strip` role of
     // Tracks), for the Mixer's actions on it.
     property int strip: -1
@@ -218,7 +222,7 @@ Rectangle {
         if (!isControl) {
             return;
         }
-        const control = Automation.rowControl(track, index);
+        const control = Automation.rowControl(trackId, index);
         value = control.value;
         choice = control.choice;
         following = control.following;
@@ -309,7 +313,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             text: rowHeader.name
-            onClicked: Automation.setRowOpen(rowHeader.track, rowHeader.index, !rowHeader.open)
+            onClicked: Automation.setRowOpen(rowHeader.trackId, rowHeader.index, !rowHeader.open)
             Accessible.name: rowHeader.name
             Accessible.description: rowHeader.open
                 ? i18nc("@info:whatsthis a group of controls", "Open. Closing it leaves only the automated controls in view.")
@@ -487,23 +491,23 @@ Rectangle {
             // A press and its release are one gesture, and one undo step;
             // a key press is a gesture of its own.
             function move(): void {
-                Automation.setRowPosition(rowHeader.track, rowHeader.index, value);
-                rowHeader.value = Automation.rowControl(rowHeader.track, rowHeader.index).value;
+                Automation.setRowPosition(rowHeader.trackId, rowHeader.index, value);
+                rowHeader.value = Automation.rowControl(rowHeader.trackId, rowHeader.index).value;
             }
             onMoved: {
                 if (pressed) {
                     move();
                     return;
                 }
-                Automation.beginRowControl(rowHeader.track, rowHeader.index);
+                Automation.beginRowControl(rowHeader.trackId, rowHeader.index);
                 move();
-                Automation.endRowControl(rowHeader.track, rowHeader.index);
+                Automation.endRowControl(rowHeader.trackId, rowHeader.index);
             }
             onPressedChanged: {
                 if (pressed) {
-                    Automation.beginRowControl(rowHeader.track, rowHeader.index);
+                    Automation.beginRowControl(rowHeader.trackId, rowHeader.index);
                 } else {
-                    Automation.endRowControl(rowHeader.track, rowHeader.index);
+                    Automation.endRowControl(rowHeader.trackId, rowHeader.index);
                 }
             }
             Accessible.name: rowHeader.name
@@ -540,7 +544,7 @@ Rectangle {
             value: Math.round(rowHeader.value)
             editable: true
             onValueModified: {
-                Automation.setRowValue(rowHeader.track, rowHeader.index, value);
+                Automation.setRowValue(rowHeader.trackId, rowHeader.index, value);
                 rowHeader.readValue();
                 // Keep following the control, as it may refuse the change.
                 value = Qt.binding(() => Math.round(rowHeader.value));
@@ -559,7 +563,7 @@ Rectangle {
             text: rowHeader.valueText
             font: Kirigami.Theme.smallFont
             onToggled: {
-                Automation.setRowValue(rowHeader.track, rowHeader.index, checked ? 1 : 0);
+                Automation.setRowValue(rowHeader.trackId, rowHeader.index, checked ? 1 : 0);
                 rowHeader.readValue();
                 // Keep following the control, as it may refuse the change.
                 checked = Qt.binding(() => rowHeader.value >= 0.5);
@@ -605,7 +609,7 @@ Rectangle {
             displayText: rowHeader.sampler !== "" && count === 0
                 ? i18nc("@item:inlistbox a sampler without a sample", "No Sample") : currentText
             onActivated: (i) => {
-                Automation.chooseRowOption(rowHeader.track, rowHeader.index, i);
+                Automation.chooseRowOption(rowHeader.trackId, rowHeader.index, i);
                 rowHeader.readValue();
                 // Keep following the control, as it may refuse the choice.
                 currentIndex = Qt.binding(() => rowHeader.choice);
@@ -648,7 +652,7 @@ Rectangle {
             ]
             currentIndex: modes.indexOf(rowHeader.mode)
             onActivated: (i) => {
-                Automation.setRowMode(rowHeader.track, rowHeader.index, modes[i]);
+                Automation.setRowMode(rowHeader.trackId, rowHeader.index, modes[i]);
                 // Choosing Off without a lane changes nothing: show that.
                 currentIndex = Qt.binding(() => modes.indexOf(rowHeader.mode));
             }
@@ -679,9 +683,9 @@ Rectangle {
             onClicked: {
                 if (removes) {
                     removedAt = Date.now();
-                    Automation.removeLane(rowHeader.track, rowHeader.lane);
+                    Automation.removeLane(rowHeader.trackId, rowHeader.lane);
                 } else if (Date.now() - removedAt > Qt.styleHints.mouseDoubleClickInterval) {
-                    Automation.resetRow(rowHeader.track, rowHeader.index);
+                    Automation.resetRow(rowHeader.trackId, rowHeader.index);
                     rowHeader.readValue();
                 }
             }
@@ -746,7 +750,7 @@ Rectangle {
                 height: visible ? implicitHeight : 0
                 text: rowHeader.open ? i18nc("@action:inmenu a group of controls", "Close") : i18nc("@action:inmenu a group of controls", "Open")
                 icon.name: rowHeader.open ? "arrow-right" : "arrow-down"
-                onTriggered: Automation.setRowOpen(rowHeader.track, rowHeader.index, !rowHeader.open)
+                onTriggered: Automation.setRowOpen(rowHeader.trackId, rowHeader.index, !rowHeader.open)
             }
             QQC2.MenuItem {
                 visible: rowHeader.isControl
@@ -754,7 +758,7 @@ Rectangle {
                 enabled: rowHeader.lane >= 0
                 text: i18nc("@action:inmenu", "Remove Automation")
                 icon.name: "list-remove"
-                onTriggered: Automation.removeLane(rowHeader.track, rowHeader.lane)
+                onTriggered: Automation.removeLane(rowHeader.trackId, rowHeader.lane)
             }
             Repeater {
                 model: [rowHeader.addSampleAction, rowHeader.replaceSampleAction, rowHeader.removeSampleAction,
@@ -781,7 +785,7 @@ Rectangle {
             QQC2.MenuItem {
                 text: i18nc("@action:inmenu", "Hide Controls")
                 icon.name: "arrow-right"
-                onTriggered: Automation.setExpanded(rowHeader.track, false)
+                onTriggered: Automation.setExpanded(rowHeader.trackId, false)
             }
         }
     }

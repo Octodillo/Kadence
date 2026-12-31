@@ -19,7 +19,7 @@ use daw_session::PluginStatus;
 
 use crate::device_panel::ParamDesc;
 use crate::instrument::{self, InstrumentChoice};
-use crate::lanes::{LaneKind, LaneMode, TargetName, TrackAt, group_name, target_name};
+use crate::lanes::{LaneKind, LaneMode, TargetName, group_name, target_name};
 use crate::session_mixer;
 use crate::state::AppState;
 
@@ -175,8 +175,7 @@ impl AppState {
         let project = self.doc.project();
         let strips = session_mixer::strip_rows(project);
         daw_arrange::track_colors(project)
-            .enumerate()
-            .filter_map(|(row, (t, color))| {
+            .filter_map(|(t, color)| {
                 let instrument = instrument::instrument_of(t).map(|d| InstrumentRow {
                     name: d.name.clone(),
                     device: d.id.to_string(),
@@ -198,7 +197,7 @@ impl AppState {
                     strip: strips.get(&t.id).copied(),
                     expanded,
                     rows: if expanded {
-                        self.header_rows(TrackAt::Listed(row))
+                        self.header_rows(t.id)
                     } else {
                         Vec::new()
                     },
@@ -209,8 +208,8 @@ impl AppState {
 
     /// The rows the track `track` shows under it when expanded, as the
     /// timeline lays them out; none for no such track.
-    pub fn header_rows(&self, track: TrackAt) -> Vec<HeaderRow> {
-        let Some(t) = self.track_at(track) else {
+    pub fn header_rows(&self, track: TrackId) -> Vec<HeaderRow> {
+        let Some(t) = self.doc.project().track(track) else {
             return Vec::new();
         };
         let rows = self.arrange.rows_of(t);
@@ -261,7 +260,7 @@ impl AppState {
                     );
                     HeaderRow {
                         depth: r.depth,
-                        ..self.control_row(track, t, target, named)
+                        ..self.control_row(t, target, named)
                     }
                 }
             });
@@ -274,26 +273,20 @@ impl AppState {
 
     /// The automation lanes of the track `track` alone, in lane order;
     /// none for no such track.
-    pub fn lane_rows(&self, track: TrackAt) -> Vec<HeaderRow> {
-        let Some(t) = self.track_at(track) else {
+    pub fn lane_rows(&self, track: TrackId) -> Vec<HeaderRow> {
+        let Some(t) = self.doc.project().track(track) else {
             return Vec::new();
         };
         let lanes = t.automation.iter();
         lanes
-            .map(|l| self.control_row(track, t, l.target, false))
+            .map(|l| self.control_row(t, l.target, false))
             .collect()
     }
 
-    /// The row of the control `target` of track `t` (at `track`), outside
+    /// The row of the control `target` of track `t`, outside
     /// any group. `under_device`: it is listed under its device's heading,
     /// which names the device for it.
-    fn control_row(
-        &self,
-        track: TrackAt,
-        t: &Track,
-        target: AutomationTarget,
-        under_device: bool,
-    ) -> HeaderRow {
+    fn control_row(&self, t: &Track, target: AutomationTarget, under_device: bool) -> HeaderRow {
         let mut name = target_name(self.doc.project(), &self.lanes.params, t, target);
         if under_device && name.kind == LaneKind::DeviceParam {
             name.detail.clear();
@@ -304,8 +297,8 @@ impl AppState {
             depth: 0,
             open: false,
             lane,
-            mode: lane.map_or(LaneMode::Read, |l| self.lane_mode(track, l as i32)),
-            param: self.target_param(track, target),
+            mode: lane.map_or(LaneMode::Read, |l| self.lane_mode(t.id, l as i32)),
+            param: self.target_param(t.id, target),
             item: match target {
                 AutomationTarget::SendLevel { send } => t.sends.iter().position(|s| s.id == send),
                 _ => None,
@@ -368,6 +361,13 @@ impl AppState {
 
     fn track_id(&self, row: usize) -> Option<TrackId> {
         self.doc.project().tracks.get(row).map(|t| t.id)
+    }
+
+    /// The ID of the track at place `row` of the list, for tests that
+    /// build a project and name its tracks by place.
+    #[cfg(test)]
+    pub(crate) fn listed(&self, row: usize) -> TrackId {
+        self.track_id(row).expect("a track at this place")
     }
 
     /// The number for the next default track name of `kind`, as in
@@ -721,7 +721,7 @@ mod tests {
 
         // The instrument comes first in the chain; the effects after it
         // count from 0, as the Mixer's inserts do.
-        let rows = s.header_rows(TrackAt::Listed(1));
+        let rows = s.header_rows(s.listed(1));
         let items = |kind| -> Vec<Option<usize>> {
             rows.iter()
                 .filter(|r| r.name.kind == kind)
@@ -737,9 +737,9 @@ mod tests {
     fn device_headings_carry_their_device_and_bypass_it() {
         let mut s = state();
         s.add_track(TrackKind::Instrument, "Keys".into());
-        s.set_lanes_expanded(TrackAt::Listed(0), true);
+        s.set_lanes_expanded(s.listed(0), true);
         let heading = |s: &AppState| {
-            s.header_rows(TrackAt::Listed(0))
+            s.header_rows(s.listed(0))
                 .into_iter()
                 .find(|r| r.device.is_some())
                 .and_then(|r| r.device)
@@ -797,8 +797,8 @@ mod tests {
             .execute(daw_model::commands::AddTrack::new(0, t))
             .unwrap();
         s.sync();
-        s.set_lanes_expanded(TrackAt::Listed(0), true);
-        let rows = s.header_rows(TrackAt::Listed(0));
+        s.set_lanes_expanded(s.listed(0), true);
+        let rows = s.header_rows(s.listed(0));
         let effects = rows.iter().find(|r| r.on.is_some()).unwrap();
         assert_eq!((effects.on, effects.count), (Some(1), Some(1)));
         let instrument = rows
@@ -815,9 +815,9 @@ mod tests {
         s.add_track(TrackKind::Instrument, "Keys".into());
         let keys = 1;
         let track = s.doc.project().tracks[keys].id;
-        s.set_lanes_expanded(TrackAt::Listed(keys), true);
+        s.set_lanes_expanded(s.listed(keys), true);
         let counts = |s: &AppState| -> Vec<(Option<usize>, Option<usize>)> {
-            let rows = s.header_rows(TrackAt::Listed(keys)).into_iter();
+            let rows = s.header_rows(s.listed(keys)).into_iter();
             rows.filter(|r| r.count.is_some() || r.on.is_some())
                 .map(|r| (r.on, r.count))
                 .collect()

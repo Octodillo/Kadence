@@ -69,6 +69,12 @@ Item {
     // screenshots were asked for.
     // Adds an instrument track called `name` as the first track, in two
     // undo steps; every strip moves a row on.
+    // The ID of the track in row `row` of Tracks, which names it to
+    // Automation.
+    function trackId(row: int): string {
+        return Tracks.get(row).trackId;
+    }
+
     function addTrackInFront(name: string): void {
         Tracks.add(Tracks.InstrumentTrack, name);
         for (let i = 0; i < Tracks.count; i++) {
@@ -198,8 +204,8 @@ Item {
             // Show the Bass and Keys lanes, then add a point to Bass's
             // volume lane with a click.
             const v = window.pageStack.currentItem.view;
-            Automation.setExpanded(0, true);
-            Automation.setExpanded(2, true);
+            Automation.setExpanded(test.trackId(0), true);
+            Automation.setExpanded(test.trackId(2), true);
             // Under the track: its controls, and the headings of the groups
             // the rest fold into. A lane is drawn in its control's row.
             const rows = track => Tracks.get(track).rows;
@@ -211,9 +217,9 @@ Item {
             check(rows(0)[1].kind === Automation.PanLane && rows(0)[1].lane === -1, "pan has no lane yet");
             const effects = rows(0).findIndex(r => r.kind === Automation.EffectsGroup);
             check(effects > 1 && !rows(0)[effects].open && rows(0)[effects].depth === 0, "Effects starts closed");
-            Automation.setRowOpen(0, effects, true);
+            Automation.setRowOpen(test.trackId(0), effects, true);
             check(rows(0)[effects].open && v.rowHeight(0) === v.trackHeight + rows(0).length * v.laneHeight, "Effects opens");
-            Automation.setRowOpen(0, effects, false);
+            Automation.setRowOpen(test.trackId(0), effects, false);
             check(rows(0).length === count, "Effects closes");
             // A lane header's lower edge resizes the lanes, within limits;
             // a double-click puts the default back.
@@ -243,33 +249,33 @@ Item {
             Project.undo();
             Project.undo();
             check(rows(0)[1].lane === -1 && Project.undoText === "Edit Automation", "undo takes the new lane away");
-            Automation.setRowMode(0, 0, Automation.LaneOff);
+            Automation.setRowMode(test.trackId(0), 0, Automation.LaneOff);
             Project.tick();
             check(volume0().mode === Automation.LaneOff && Project.undoText === "Toggle Automation", "lane off");
             // An off lane's control sets the fader; a playing one follows
             // its points and can't be moved.
-            const off = Automation.rowControl(0, 0);
+            const off = Automation.rowControl(test.trackId(0), 0);
             check(!off.following, "an off lane doesn't follow its points");
             check(!off.writes, "a lane in read mode doesn't write");
             const volume = off.value;
-            Automation.beginRowControl(0, 0);
-            Automation.setRowPosition(0, 0, 0.25);
-            Automation.setRowPosition(0, 0, 1);
-            Automation.endRowControl(0, 0);
+            Automation.beginRowControl(test.trackId(0), 0);
+            Automation.setRowPosition(test.trackId(0), 0, 0.25);
+            Automation.setRowPosition(test.trackId(0), 0, 1);
+            Automation.endRowControl(test.trackId(0), 0);
             Project.tick();
-            const moved = Automation.rowControl(0, 0);
+            const moved = Automation.rowControl(test.trackId(0), 0);
             check(moved.value > volume && moved.position === 1, "a row's control sets the volume");
             // The next gesture (a key press) is its own undo step.
-            Automation.beginRowControl(0, 0);
-            Automation.setRowPosition(0, 0, 0.5);
-            Automation.endRowControl(0, 0);
+            Automation.beginRowControl(test.trackId(0), 0);
+            Automation.setRowPosition(test.trackId(0), 0, 0.5);
+            Automation.endRowControl(test.trackId(0), 0);
             Project.undo();
-            check(Automation.rowControl(0, 0).position === 1, "each control gesture is its own undo step");
+            check(Automation.rowControl(test.trackId(0), 0).position === 1, "each control gesture is its own undo step");
             Project.undo();
-            check(Automation.rowControl(0, 0).value === volume, "a control drag is one undo step");
-            Automation.setRowMode(0, 0, Automation.LaneWrite);
-            check(volume0().mode === Automation.LaneWrite && Automation.rowControl(0, 0).writes, "lane in write mode writes");
-            Automation.setRowMode(0, 0, Automation.LaneRead);
+            check(Automation.rowControl(test.trackId(0), 0).value === volume, "a control drag is one undo step");
+            Automation.setRowMode(test.trackId(0), 0, Automation.LaneWrite);
+            check(volume0().mode === Automation.LaneWrite && Automation.rowControl(test.trackId(0), 0).writes, "lane in write mode writes");
+            Automation.setRowMode(test.trackId(0), 0, Automation.LaneRead);
             Project.undo();
             Project.undo();
             Project.undo();
@@ -277,7 +283,7 @@ Item {
             // parameters.
             const instrument = rows(2).findIndex(r => r.kind === Automation.InstrumentGroup);
             const closed = rows(2).length;
-            Automation.setRowOpen(2, instrument, true);
+            Automation.setRowOpen(test.trackId(2), instrument, true);
             const param = rows(2)[instrument + 1];
             check(instrument >= 0 && rows(2).length > closed && param.depth === 1
                   && param.kind === Automation.DeviceParamLane && param.detail === "",
@@ -294,23 +300,23 @@ Item {
                   "an instrument track's header: record with its MIDI input, mute and solo");
             // A parameter that is one of a list has a box of its options;
             // choosing one is one undo step.
-            const option = rows(2).findIndex((r, i) => r.kind === Automation.DeviceParamLane && Automation.rowControl(2, i).choice >= 0);
-            const was = option >= 0 ? Automation.rowControl(2, option).choice : -1;
+            const option = rows(2).findIndex((r, i) => r.kind === Automation.DeviceParamLane && Automation.rowControl(test.trackId(2), i).choice >= 0);
+            const was = option >= 0 ? Automation.rowControl(test.trackId(2), option).choice : -1;
             const box = keys.rowHeader(option)?.choiceBox ?? null;
             check(option > instrument && box !== null && box.visible && box.count > 1 && box.currentIndex === was,
                   "an option parameter shows its options (row " + option + ")");
             const other = (was + 1) % (box?.count ?? 1);
-            Automation.chooseRowOption(2, option, other);
+            Automation.chooseRowOption(test.trackId(2), option, other);
             keys.rowHeader(option).readValue();
-            check(Automation.rowControl(2, option).choice === other && box.currentIndex === other, "choose an option");
+            check(Automation.rowControl(test.trackId(2), option).choice === other && box.currentIndex === other, "choose an option");
             Project.undo();
             keys.rowHeader(option).readValue();
-            check(Automation.rowControl(2, option).choice === was && box.currentIndex === was, "choosing an option is one undo step");
+            check(Automation.rowControl(test.trackId(2), option).choice === was && box.currentIndex === was, "choosing an option is one undo step");
             // A whole-number parameter is set by its value, one undo step
             // a change, and a row whose control left its default offers to
             // put it back.
             const whole = rows(2).findIndex(r => r.kind === Automation.DeviceParamLane && r.control === "integer");
-            const start = Automation.rowControl(2, whole);
+            const start = Automation.rowControl(test.trackId(2), whole);
             const up = start.value < rows(2)[whole].maximum ? start.value + 1 : start.value - 1;
             const wholeRow = keys.rowHeader(whole);
             const number = wholeRow?.numberBox ?? null;
@@ -321,26 +327,26 @@ Item {
             // As the user's change of the box.
             number.value = up;
             number.valueModified();
-            const set = Automation.rowControl(2, whole);
+            const set = Automation.rowControl(test.trackId(2), whole);
             check(set.value === up && number.value === up && (set.resets || up === set.default),
                   "a whole-number parameter is set by its box");
             check(clear.enabled === set.resets && clear.icon.name === "edit-reset", "a control off its default offers a reset");
             clear.click();
-            const reset = Automation.rowControl(2, whole);
+            const reset = Automation.rowControl(test.trackId(2), whole);
             check(reset.value === reset.default && !reset.resets && !clear.enabled && number.value === reset.default,
                   "a row's reset puts its control back to the default");
             Project.undo();
-            check(Automation.rowControl(2, whole).value === up, "the reset is one undo step");
+            check(Automation.rowControl(test.trackId(2), whole).value === up, "the reset is one undo step");
             Project.undo();
-            check(Automation.rowControl(2, whole).value === start.value, "and so is the change");
+            check(Automation.rowControl(test.trackId(2), whole).value === start.value, "and so is the change");
             // Volume resets the same way, to 0 dB.
             const volumeRow = keys.rowHeader(0);
             check(!volumeRow.clearButton.enabled, "a fader at 0 dB has nothing to reset");
-            Automation.setRowValue(2, 0, -6);
+            Automation.setRowValue(test.trackId(2), 0, -6);
             volumeRow.readValue();
-            check(Automation.rowControl(2, 0).value === -6 && volumeRow.clearButton.enabled, "a fader off 0 dB offers a reset");
+            check(Automation.rowControl(test.trackId(2), 0).value === -6 && volumeRow.clearButton.enabled, "a fader off 0 dB offers a reset");
             volumeRow.clearButton.click();
-            check(Automation.rowControl(2, 0).value === 0 && !volumeRow.clearButton.enabled, "which puts it back to 0 dB");
+            check(Automation.rowControl(test.trackId(2), 0).value === 0 && !volumeRow.clearButton.enabled, "which puts it back to 0 dB");
             Project.undo();
             Project.undo();
             // Mute and Solo are separate buttons; neither changes the other.
@@ -363,9 +369,9 @@ Item {
             const strip = Tracks.get(0).strip;
             check(strip >= 0 && Mixer.get(strip).name === Tracks.get(0).name, "a track knows its strip");
             const effects = rows().findIndex(r => r.kind === Automation.EffectsGroup);
-            Automation.setRowOpen(0, effects, true);
+            Automation.setRowOpen(test.trackId(0), effects, true);
             const sends = rows().findIndex(r => r.kind === Automation.SendsGroup);
-            Automation.setRowOpen(0, sends, true);
+            Automation.setRowOpen(test.trackId(0), sends, true);
             demoStrip = Mixer.get(strip);
             check(Mixer.addInsert(strip, 0), "add an effect from the Effects row");
             check(Mixer.get(strip).sendChoices.length > 0 && Mixer.addSend(strip, 0), "add a send from the Sends row");
@@ -427,13 +433,13 @@ Item {
             }
             check(JSON.stringify(Mixer.get(strip).inserts) === JSON.stringify(demoStrip.inserts)
                   && Mixer.get(strip).sends.length === demoStrip.sends.length, "undo takes the effect and send back off");
-            Automation.setRowOpen(0, rows.findIndex(r => r.kind === Automation.SendsGroup), false);
+            Automation.setRowOpen(test.trackId(0), rows.findIndex(r => r.kind === Automation.SendsGroup), false);
             const effects = Tracks.get(0).rows.findIndex(r => r.kind === Automation.EffectsGroup);
-            Automation.setRowOpen(0, effects, false);
+            Automation.setRowOpen(test.trackId(0), effects, false);
         },
         () => {
-            Automation.setExpanded(0, false);
-            Automation.setExpanded(2, false);
+            Automation.setExpanded(test.trackId(0), false);
+            Automation.setExpanded(test.trackId(2), false);
             check(!Tracks.get(0).expanded, "lanes hidden");
         },
         () => {
@@ -779,10 +785,10 @@ Item {
             // named beside them, toggled from the toolbar.
             const lanes = roll.laneCount;
             // Arming a control that has no lane for writing gives it one.
-            Automation.setExpanded(roll.trackIndex, true);
+            Automation.setExpanded(test.trackId(roll.trackIndex), true);
             const free = Tracks.get(roll.trackIndex).rows.findIndex(r => r.kind <= Automation.DeviceParamLane && r.lane < 0);
-            Automation.setRowMode(roll.trackIndex, free, Automation.LaneWrite);
-            Automation.setRowMode(roll.trackIndex, free, Automation.LaneRead);
+            Automation.setRowMode(test.trackId(roll.trackIndex), free, Automation.LaneWrite);
+            Automation.setRowMode(test.trackId(roll.trackIndex), free, Automation.LaneRead);
             roll.refresh();
             check(roll.laneCount === lanes + 1 && roll.lanesHeight > 0
                   && roll.lanesHeight <= roll.laneCount * roll.laneHeight,
@@ -1013,14 +1019,14 @@ Item {
                     row = i;
                 }
             }
-            Automation.setExpanded(row, true);
+            Automation.setExpanded(test.trackId(row), true);
             const rows = () => Tracks.get(row).rows;
             const sampleRow = () => rows().findIndex(r => r.sampler !== "");
             // The sampler is one of the instruments; which, the rows say.
             Instruments.refresh();
             for (let i = 0; i < Instruments.count && sampleRow() < 0; i++) {
                 Tracks.setInstrument(row, i, Instruments.revision);
-                Automation.setRowOpen(row, rows().findIndex(r => r.kind === Automation.InstrumentGroup), true);
+                Automation.setRowOpen(test.trackId(row), rows().findIndex(r => r.kind === Automation.InstrumentGroup), true);
             }
             const at = sampleRow();
             const instrument = rows().findIndex(r => r.kind === Automation.InstrumentGroup);
@@ -1053,11 +1059,11 @@ Item {
             // Another one goes last and plays.
             Tracks.addSample(sampler, "file://" + TestHelper.makeFilesTest() + "/found/snare.wav");
             check(rows()[at].choices.length === 2 && rows()[at].choices[1] === "snare" && rows()[at].automatable
-                  && Automation.rowControl(row, at).choice === 1,
+                  && Automation.rowControl(test.trackId(row), at).choice === 1,
                   "an added sample goes last and plays: " + rows()[at].choices);
             check(shown() === "true,true,2,1,snare", "the box lists the samples and nothing else (" + shown() + ")");
             box?.activated(0);
-            check(Automation.rowControl(row, at).choice === 0 && shown() === "true,true,2,0,demo-export",
+            check(Automation.rowControl(test.trackId(row), at).choice === 0 && shown() === "true,true,2,0,demo-export",
                   "choosing a sample in the box switches to it");
             // Replace is about the sample the row shows, in its place.
             sampleHeader?.replaceSampleAction.trigger();
@@ -1065,7 +1071,7 @@ Item {
             dialog.take("file://" + TestHelper.makeFilesTest() + "/found/snare.wav");
             dialog.close();
             check(rows()[at].choices.length === 2 && rows()[at].choices[0].startsWith("snare")
-                  && Automation.rowControl(row, at).choice === 0 && Project.undoText === "Replace Sample",
+                  && Automation.rowControl(test.trackId(row), at).choice === 0 && Project.undoText === "Replace Sample",
                   "a replaced sample keeps its place: " + rows()[at].choices);
             Project.undo();
             // A sample whose file has gone shows on its row while the
@@ -1078,7 +1084,7 @@ Item {
             check(rows()[at].choices.length === 1 && rows()[at].choices[0] === "demo-export" && shown() === "true,true,1,0,demo-export",
                   "removing takes the one the row shows off the list: " + rows()[at].choices);
             Project.undo();
-            check(rows()[at].choices.length === 2 && Automation.rowControl(row, at).choice === 1, "as one undo step");
+            check(rows()[at].choices.length === 2 && Automation.rowControl(test.trackId(row), at).choice === 1, "as one undo step");
         },
         () => {
             // A project with a file outside it and a missing one.

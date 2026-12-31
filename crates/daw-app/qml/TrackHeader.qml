@@ -181,7 +181,7 @@ Column {
                 icon.name: row.expanded ? "arrow-down" : "arrow-right"
                 display: QQC2.AbstractButton.IconOnly
                 text: row.expanded ? i18nc("@action:button", "Hide Controls") : i18nc("@action:button", "Show Controls")
-                onClicked: Automation.setExpanded(header.index, !row.expanded)
+                onClicked: Automation.setExpanded(row.trackId, !row.expanded)
                 QQC2.ToolTip.text: text
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -435,7 +435,7 @@ Column {
                 QQC2.MenuItem {
                     text: row.expanded ? i18nc("@action:inmenu", "Hide Controls") : i18nc("@action:inmenu", "Show Controls")
                     icon.name: row.expanded ? "arrow-down" : "arrow-right"
-                    onTriggered: Automation.setExpanded(header.index, !row.expanded)
+                    onTriggered: Automation.setExpanded(row.trackId, !row.expanded)
                 }
                 // Where the track's sound goes: the master or a bus, as
                 // the strip's output list on the Mix page.
@@ -553,6 +553,7 @@ Column {
             width: row.width
             height: row.laneHeight
             track: row.index
+            trackId: row.trackId
             strip: row.strip
             hasInstrument: row.instrument !== ""
             instrument: row.instrument
