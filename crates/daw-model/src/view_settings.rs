@@ -1,10 +1,11 @@
-//! How the note editor shows each instrument: view settings, kept beside
-//! the project and not in it.
+//! How the note editor shows each instrument, and which of its automation
+//! lanes have a row under the notes: view settings, kept beside the
+//! project and not in it.
 //!
 //! Everything in a [`Project`] changes through an undoable command and
-//! marks the project as modified. How an instrument's notes are drawn is
-//! neither an edit nor something to undo, so it lives in a value of its
-//! own, saved as `view.json` in the bundle (see
+//! marks the project as modified. How an instrument's notes are drawn, and
+//! whether a lane has its row, is neither an edit nor something to undo,
+//! so it lives in a value of its own, saved as `view.json` in the bundle (see
 //! [`Bundle::save_view`](crate::Bundle::save_view)). The file has no part
 //! in the project's schema version: a missing or unreadable one means the
 //! defaults, and what it says of tracks that are gone is dropped.
@@ -13,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::TrackId;
+use crate::id::{LaneId, TrackId};
 use crate::model::Project;
 
 /// How the note editor draws one instrument's notes. It changes nothing
@@ -47,6 +48,10 @@ pub struct ViewSettings {
     /// when the focus ends.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     focused: BTreeSet<TrackId>,
+    /// The automation lanes kept out of the rows under the notes. They
+    /// play all the same.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden_lanes: BTreeSet<LaneId>,
 }
 
 impl ViewSettings {
@@ -65,6 +70,21 @@ impl ViewSettings {
     /// How `track` is set to be drawn, whatever is current or in focus.
     pub fn set_view_of(&self, track: TrackId) -> NoteView {
         self.views.get(&track).copied().unwrap_or_default()
+    }
+
+    /// Whether the automation lane `lane` has a row under the notes.
+    pub fn lane_shown(&self, lane: LaneId) -> bool {
+        !self.hidden_lanes.contains(&lane)
+    }
+
+    /// Gives the automation lane `lane` a row under the notes, or keeps
+    /// it out.
+    pub fn set_lane_shown(&mut self, lane: LaneId, shown: bool) {
+        if shown {
+            self.hidden_lanes.remove(&lane);
+        } else {
+            self.hidden_lanes.insert(lane);
+        }
     }
 
     /// Whether `track` is one of the instruments in focus.
@@ -130,12 +150,26 @@ impl ViewSettings {
     }
 
     /// Forgets what is said of tracks `project` does not have, or that
-    /// hold no notes.
+    /// hold no notes. What is said of lanes stays: see
+    /// [`forget_lost_lanes`](Self::forget_lost_lanes).
     pub fn prune(&mut self, project: &Project) {
         let holds_notes = |id: &TrackId| project.track(*id).is_some_and(|t| t.kind.takes_notes());
         self.views.retain(|id, _| holds_notes(id));
         self.focused.retain(holds_notes);
         self.current = self.current.filter(holds_notes);
+    }
+
+    /// Forgets the lanes kept out that `project` does not have, or has on
+    /// a track that holds no notes: for settings just read. Not while a
+    /// project is worked on, where a lane that an edit removed comes back
+    /// with Undo and is then kept out as it was.
+    pub fn forget_lost_lanes(&mut self, project: &Project) {
+        self.hidden_lanes.retain(|lane| {
+            let track = project.lane_location(*lane).map(|(track, _)| track);
+            track
+                .and_then(|id| project.track(id))
+                .is_some_and(|t| t.kind.takes_notes())
+        });
     }
 }
 
@@ -208,6 +242,40 @@ mod tests {
         assert_eq!(v.view(keys_id), NoteView::Faded);
         assert_eq!(v.view(voice_id), NoteView::Shown);
         assert_eq!(v.view(gone), NoteView::Shown);
+    }
+
+    #[test]
+    fn a_hidden_lane_is_remembered_while_the_project_has_it() {
+        use crate::model::{AutomationLane, AutomationTarget};
+        let mut project = Project::new("p");
+        let mut keys = Track::new(TrackKind::Instrument, "Keys");
+        let lane = AutomationLane::new(AutomationTarget::Volume);
+        let (here, gone) = (lane.id, LaneId::new());
+        keys.automation.push(lane);
+        project.tracks.push(keys.into());
+        let mut voice = Track::new(TrackKind::Audio, "Voice");
+        let lane = AutomationLane::new(AutomationTarget::Volume);
+        let no_notes = lane.id;
+        voice.automation.push(lane);
+        project.tracks.push(voice.into());
+        let mut v = ViewSettings::default();
+        assert!(v.lane_shown(here), "the default");
+        v.set_lane_shown(here, false);
+        v.set_lane_shown(gone, false);
+        v.set_lane_shown(no_notes, false);
+        let text = serde_json::to_string(&v).unwrap();
+        assert!(text.contains(r#""hidden_lanes":["#), "{text}");
+        let back: ViewSettings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, v);
+
+        v.prune(&project);
+        assert!(!v.lane_shown(gone), "kept while the project is worked on");
+        v.forget_lost_lanes(&project);
+        assert!(!v.lane_shown(here));
+        assert!(v.lane_shown(gone), "a lane that is gone is forgotten");
+        assert!(v.lane_shown(no_notes), "and one with no notes over it");
+        v.set_lane_shown(here, true);
+        assert_eq!(v, ViewSettings::default(), "and nothing is written for it");
     }
 
     #[test]

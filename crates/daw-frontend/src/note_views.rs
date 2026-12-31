@@ -1,5 +1,7 @@
 //! The note editor's view of the instruments: which of them show, faded or
 //! not at all, which is the current one, and the selected stretch of time.
+//! (Which automation lanes have a row under the notes is one of the same
+//! settings; its call is with the rows, [`AppState::set_row_shown`].)
 //!
 //! How the instruments show belongs to the project but is no edit of it:
 //! it is kept in its own file in the bundle ([`daw_model::ViewSettings`]),

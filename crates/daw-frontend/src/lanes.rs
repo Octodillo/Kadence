@@ -508,6 +508,22 @@ impl AppState {
         self.apply(out);
     }
 
+    /// Gives the lane of row `row` a row under the notes of the note
+    /// editor, or keeps it out; it plays either way. Kept with the
+    /// project's view settings, so it is no undo step and no unsaved
+    /// change. A lane that an edit removes and Undo brings back is kept
+    /// out as it was. Nothing for a row without a lane, or of a track
+    /// that holds no notes: its lanes are never under any.
+    pub fn set_row_shown(&mut self, track: TrackId, row: i32, shown: bool) {
+        let holds_notes = self.track(track).is_some_and(|t| t.kind.takes_notes());
+        let lane = self.row_at(track, row).and_then(|r| r.lane);
+        let Some(lane) = lane.filter(|_| holds_notes) else {
+            return;
+        };
+        self.piano.set_lane_shown(self.doc.project(), lane, shown);
+        self.touch();
+    }
+
     /// Sets the mode of row `row`'s lane. Arming a control that has no
     /// lane for writing gives it one, to record into.
     pub fn set_row_mode(&mut self, track: TrackId, row: i32, mode: LaneMode) {
@@ -1691,5 +1707,84 @@ mod tests {
         assert_eq!(s.doc.history().undo_len(), before.0);
         assert_eq!(*s.doc.project(), before.1);
         assert!(s.arrange.expanded.is_empty());
+    }
+
+    #[test]
+    fn a_lanes_eye_takes_its_row_from_under_the_notes_and_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("Song");
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        s.add_track(crate::tracks::TrackKind::Instrument, "Keys".into());
+        s.add_track(crate::tracks::TrackKind::Audio, "Voice".into());
+        let (keys, voice) = (s.listed(0), s.listed(1));
+        for track in [keys, voice] {
+            s.set_lanes_expanded(track, true);
+            s.set_row_mode(track, 0, LaneMode::Write);
+        }
+        let eye = |s: &AppState, track| s.header_rows(track)[0].shown;
+        assert_eq!(eye(&s, keys), Some(true));
+        assert_eq!(eye(&s, voice), None, "no notes, so no rows under them");
+        assert_eq!(s.header_rows(keys)[1].shown, None, "no lane, no eye");
+        s.piano
+            .open(s.doc.project(), keys, daw_core::time::TickTime(0));
+        assert_eq!((s.lane_rows(keys).len(), s.piano.lane_count()), (1, 1));
+
+        let steps = s.doc.history().undo_len();
+        let seen = s.view_revision;
+        s.set_row_shown(keys, 0, false);
+        assert_eq!(eye(&s, keys), Some(false));
+        assert_eq!((s.lane_rows(keys).len(), s.piano.lane_count()), (0, 0));
+        assert_ne!(s.view_revision, seen, "views draw again");
+        assert_eq!(s.doc.history().undo_len(), steps, "no undo step");
+        let lane = &s.doc.project().tracks[0].automation[0];
+        let kept_out = lane.id;
+        assert!(lane.enabled, "it still plays");
+        // The Arrange page draws every lane beside its row.
+        assert!(s.arrange.lane_frame(s.doc.project(), lane.id).is_some());
+        // A row without a lane, and one that cannot show, have nothing to set.
+        let before = s.piano.view_settings().clone();
+        s.set_row_shown(keys, 1, false);
+        s.set_row_shown(voice, 0, false);
+        assert_eq!(*s.piano.view_settings(), before);
+        let rows = s.header_rows(voice);
+        assert!(!rows[0].under_notes && s.header_rows(keys)[1].under_notes);
+
+        // An edit that removes the lane and its Undo leave it kept out,
+        // whether or not the note editor looked in between.
+        for look in [false, true] {
+            s.remove_lane(keys, 0);
+            if look {
+                s.sync_piano();
+            }
+            s.undo();
+            s.sync_piano();
+            assert_eq!(eye(&s, keys), Some(false), "looked: {look}");
+            assert_eq!(s.doc.project().tracks[0].automation[0].id, kept_out);
+        }
+
+        s.save_as(&song).unwrap();
+        assert!(!s.is_modified());
+        // A plain save writes the choice, and it is no unsaved change.
+        s.set_row_shown(keys, 0, true);
+        s.set_row_shown(keys, 0, false);
+        s.set_row_shown(keys, 0, true);
+        assert!(!s.is_modified());
+        s.save().unwrap();
+        s.new_document();
+        s.open(&song).unwrap();
+        let keys = s.listed(0);
+        s.set_lanes_expanded(keys, true);
+        assert_eq!(eye(&s, keys), Some(true), "as the plain save left it");
+        s.set_row_shown(keys, 0, false);
+        s.save().unwrap();
+        s.new_document();
+        s.open(&song).unwrap();
+        let keys = s.listed(0);
+        s.set_lanes_expanded(keys, true);
+        assert_eq!(eye(&s, keys), Some(false), "remembered with the project");
+        assert!(s.lane_rows(keys).is_empty());
+        s.set_row_shown(keys, 0, true);
+        assert_eq!(eye(&s, keys), Some(true));
+        assert_eq!(s.lane_rows(keys).len(), 1);
     }
 }

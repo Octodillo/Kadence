@@ -101,8 +101,11 @@ unreadable file means the defaults, and unknown fields are ignored.
 | `current` | track ID or null | The instrument track that takes new notes. |
 | `views` | map of track ID to `"faded"` or `"hidden"` | Instrument tracks whose notes do not show in full. Tracks left out are shown. The current one shows while it is current, whatever is set for it here. |
 | `focused` | list of track IDs | Instrument tracks in focus. While there are any, the tracks that are not in focus and are set to be shown are drawn faded; `views` is not changed for it. Left out while nothing is in focus. A track is never both here and in `views`. |
+| `hidden_lanes` | list of automation lane IDs | Lanes of instrument tracks that have no row under the notes of the note editor. They play all the same, and the Arrange page draws them. Left out while there are none. |
 
-Entries for tracks that are gone are dropped the next time it is written.
+Entries for tracks that are gone are dropped the next time it is written;
+lanes that are gone, when it is next read (a lane that Undo brings back
+is kept out as it was).
 
 ## Project file
 

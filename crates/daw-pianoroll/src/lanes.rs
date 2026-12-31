@@ -17,7 +17,7 @@ use daw_arrange::{
     Button, Cursor, LaneFrame, LaneGrid, Outcome, PointShape, Pointer, Prim, Reach, Rect, Scene,
     track_color,
 };
-use daw_model::{Document, LaneId, Project, Track};
+use daw_model::{AutomationLane, Document, LaneId, Project, Track};
 
 use crate::{PianoRoll, outcome_view};
 
@@ -28,10 +28,16 @@ impl PianoRoll {
     // -----------------------------------------------------------------------
     // Geometry
 
-    /// Lanes on the current instrument, as of the last
+    /// Lane rows of the current instrument, as of the last
     /// [`sync`](Self::sync).
     pub fn lane_count(&self) -> usize {
         self.lane_count
+    }
+
+    /// Counts the lane rows of the current instrument again.
+    pub(crate) fn count_lanes(&mut self, project: &Project) {
+        let track = self.lane_track(project);
+        self.lane_count = track.map_or(0, |t| self.shown_lanes(t).count());
     }
 
     /// The height of one lane row: `lane_height`, or less when the rows
@@ -84,13 +90,20 @@ impl PianoRoll {
         project.tracks.iter().position(|t| t.id == track)
     }
 
-    fn frame_at(&self, track: &Track, index: usize) -> Option<LaneFrame> {
-        let lane = track.automation.get(index)?;
-        Some(LaneFrame::new(
+    /// The lanes of `track` that have a row under the notes, in row
+    /// order: all but those the view settings keep out.
+    pub fn shown_lanes<'a>(&'a self, track: &'a Track) -> impl Iterator<Item = &'a AutomationLane> {
+        let lanes = track.automation.iter();
+        lanes.filter(|l| self.settings.lane_shown(l.id))
+    }
+
+    /// The frame of lane row `index`, which `lane` is drawn in.
+    fn frame_at(&self, track: &Track, index: usize, lane: &AutomationLane) -> LaneFrame {
+        LaneFrame::new(
             self.view,
             self.lane_rect(index),
             target_scale(self.params.as_ref(), track, lane.target),
-        ))
+        )
     }
 
     /// The frame `lane` is drawn in, if it shows.
@@ -103,8 +116,11 @@ impl PianoRoll {
         if t.id != track.id {
             return None;
         }
-        let index = track.automation.iter().position(|l| l.id == lane)?;
-        self.frame_at(track, index)
+        let (index, lane) = self
+            .shown_lanes(track)
+            .enumerate()
+            .find(|(_, l)| l.id == lane)?;
+        Some(self.frame_at(track, index, lane))
     }
 
     pub(crate) fn lane_grid(&self, project: &Project) -> LaneGrid {
@@ -129,15 +145,15 @@ impl PianoRoll {
             return None;
         }
         let index = ((y - r.y) / self.lane_row_height()).floor() as usize;
-        let lane = track.automation.get(index)?;
-        let frame = self.frame_at(track, index)?;
+        let lane = self.shown_lanes(track).nth(index)?;
+        let frame = self.frame_at(track, index, lane);
         let point = frame.point_at(lane, x, y, reach);
         Some((lane.id, frame, point))
     }
 
-    /// Drops a point selection on a lane that no longer shows (hidden, or
-    /// not on the current instrument), so Delete can't remove points no one
-    /// sees.
+    /// Drops a point selection on a lane that no longer shows (the rows
+    /// are hidden, the lane is kept out of them, or it is not on the
+    /// current instrument), so Delete can't remove points no one sees.
     pub(crate) fn forget_hidden_points(&mut self, project: &Project) {
         if let Some(lane) = self.lanes.selected_lane()
             && self.lane_frame(project, lane).is_none()
@@ -256,10 +272,8 @@ impl PianoRoll {
         s.rect(r, pal.background.mix(pal.text, 0.04));
         s.push(Prim::PushClip(r));
         self.timeline(&meter).grid_lines(s, r.y, r.bottom());
-        for (i, lane) in track.automation.iter().enumerate() {
-            let Some(frame) = self.frame_at(track, i) else {
-                continue;
-            };
+        for (i, lane) in self.shown_lanes(track).enumerate() {
+            let frame = self.frame_at(track, i, lane);
             if frame.rect.y > r.bottom() {
                 break;
             }

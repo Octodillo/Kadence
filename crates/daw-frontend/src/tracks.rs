@@ -77,6 +77,15 @@ pub struct HeaderRow {
     pub lane: Option<usize>,
     /// The lane's mode; a control without a lane reads.
     pub mode: LaneMode,
+    /// Whether the row is a control of a track that holds notes: the note
+    /// editor gives the lanes of such a track rows under its notes, so
+    /// the control's row has a place for the eye that keeps its lane out
+    /// of them.
+    pub under_notes: bool,
+    /// Whether the control's lane has a row under the notes. `None` where
+    /// there is nothing to show there: a control without a lane, and a
+    /// row that is not [`under_notes`](Self::under_notes).
+    pub shown: Option<bool>,
     /// How a device parameter's value is worded; `None` for other rows
     /// and for parameters nothing describes.
     pub param: Option<ParamDesc>,
@@ -263,6 +272,8 @@ impl AppState {
                     open: r.open,
                     lane: None,
                     mode: LaneMode::Read,
+                    under_notes: false,
+                    shown: None,
                     param: None,
                     item: match g {
                         Group::Device(id) => instrument::effect_index(t, id),
@@ -309,13 +320,13 @@ impl AppState {
         out
     }
 
-    /// The automation lanes of the track `track` alone, in lane order;
-    /// none for no such track.
+    /// The automation lanes of the track `track` that have a row under
+    /// the notes, in the order of the rows; none for no such track.
     pub fn lane_rows(&self, track: TrackId) -> Vec<HeaderRow> {
         let Some(t) = self.doc.project().track(track) else {
             return Vec::new();
         };
-        let lanes = t.automation.iter();
+        let lanes = self.piano.shown_lanes(t);
         lanes
             .map(|l| self.control_row(t, l.target, false))
             .collect()
@@ -330,12 +341,16 @@ impl AppState {
             name.detail.clear();
         }
         let lane = t.automation.iter().position(|l| l.target == target);
+        let under_notes = t.kind.takes_notes();
+        let shown = lane.filter(|_| under_notes);
         HeaderRow {
             name,
             depth: 0,
             open: false,
             lane,
             mode: lane.map_or(LaneMode::Read, |l| self.lane_mode(t.id, l as i32)),
+            under_notes,
+            shown: shown.map(|l| self.piano.has_row(t.automation[l].id)),
             param: self.target_param(t.id, target),
             item: match target {
                 AutomationTarget::SendLevel { send } => t.sends.iter().position(|s| s.id == send),
