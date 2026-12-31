@@ -527,6 +527,10 @@ page does:
   **Sends** how many sends there are.
 - A device's rows list every parameter it has. One that the plugin does
   not let a host automate has its control, but no automation.
+  A plugin's parameter that was never set from Kadence shows what the
+  plugin itself is set to, from its own window or a preset, and follows
+  it there. Once you set it from its row or automate it, Kadence's value
+  is the one that shows and plays.
 - A parameter that is one of a list of options has a combo box on its row,
   an on/off parameter a switch, and one that takes whole numbers a box to
   type or step them; a slider whose parameter has only a few values stops

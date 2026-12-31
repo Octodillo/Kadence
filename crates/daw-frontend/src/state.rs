@@ -990,12 +990,21 @@ impl AppState {
             self.arrange.relayout(self.doc.project());
             self.touch();
         }
+        // A plugin that says its state changed may hold other values.
+        if !report.state_changed.is_empty() {
+            self.plugin_values_moved();
+        }
         self.record_plugin_changes(report.state_changed);
         // A device's heading shows a crash, a plugin back from a reload,
         // and (told by a warning) one that does not run in real time.
         if report.plugin_status_changed || !report.warnings.is_empty() {
             self.touch();
         }
+        // One that is back holds what it was loaded with.
+        if report.plugin_status_changed {
+            self.plugin_values_moved();
+        }
+        self.reread_plugin_values();
         if let Some(w) = report.warnings.into_iter().next() {
             self.report(Message::Warning(w));
         }
