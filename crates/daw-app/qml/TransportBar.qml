@@ -24,16 +24,13 @@ QQC2.ToolBar {
         clickPopup.close();
     }
 
-    // Beat note values the time signature offers.
-    readonly property list<int> denominators: [1, 2, 4, 8, 16, 32]
-
     // The controls set their own values when used, which replaces a plain
     // binding; follow the project (undo, moving the playhead) from here.
     Connections {
         target: Transport
         function onBpmChanged() { tempoField.value = Math.round(Transport.bpm * tempoField.scale); }
         function onMeterNumeratorChanged() { numeratorField.value = Transport.meterNumerator; }
-        function onMeterDenominatorChanged() { denominatorField.currentIndex = bar.denominators.indexOf(Transport.meterDenominator); }
+        function onMeterDenominatorChanged() { denominatorField.currentIndex = Transport.meterDenominators.indexOf(Transport.meterDenominator); }
         function onMetronomeChanged() { metronomeButton.checked = Transport.metronome; }
     }
 
@@ -99,8 +96,8 @@ QQC2.ToolBar {
 
                 readonly property int scale: 100
 
-                from: 20 * scale
-                to: 999 * scale
+                from: Transport.minBpm * scale
+                to: Transport.maxBpm * scale
                 stepSize: scale
                 value: Math.round(Transport.bpm * scale)
                 editable: true
@@ -109,8 +106,8 @@ QQC2.ToolBar {
                 textFromValue: (v, locale) => Number(v / scale).toLocaleString(locale, "f", v % scale === 0 ? 0 : 2)
                 valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * scale)
                 validator: DoubleValidator {
-                    bottom: 20
-                    top: 999
+                    bottom: Transport.minBpm
+                    top: Transport.maxBpm
                     decimals: 2
                     notation: DoubleValidator.StandardNotation
                 }
@@ -131,7 +128,7 @@ QQC2.ToolBar {
                     onTranslationChanged: {
                         if (active) {
                             const steps = Math.round(-translation.y / (Kirigami.Units.gridUnit / 3));
-                            Transport.setTempo(Math.max(20, Math.min(999, startValue + steps)));
+                            Transport.setTempo(startValue + steps);
                         }
                     }
                 }
@@ -161,8 +158,8 @@ QQC2.ToolBar {
             }
             QQC2.SpinBox {
                 id: numeratorField
-                from: 1
-                to: 32
+                from: Transport.minMeterNumerator
+                to: Transport.maxMeterNumerator
                 value: Transport.meterNumerator
                 editable: true
                 wheelEnabled: true
@@ -175,9 +172,9 @@ QQC2.ToolBar {
             }
             QQC2.ComboBox {
                 id: denominatorField
-                model: bar.denominators
-                currentIndex: bar.denominators.indexOf(Transport.meterDenominator)
-                onActivated: (index) => Transport.setTimeSignature(Transport.meterNumerator, bar.denominators[index])
+                model: Transport.meterDenominators
+                currentIndex: Transport.meterDenominators.indexOf(Transport.meterDenominator)
+                onActivated: (index) => Transport.setTimeSignature(Transport.meterNumerator, Transport.meterDenominators[index])
                 Accessible.name: i18nc("@info:accessible", "Beat note value")
             }
         }

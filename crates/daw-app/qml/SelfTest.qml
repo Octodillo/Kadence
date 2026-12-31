@@ -32,6 +32,17 @@ Item {
     property var demoStrip: ({})
     // What the export dialog reported last, and where it exported to.
     property var exportMessage: ({})
+    // The clock's turns for showing a change, in the order they came
+    // (what `Clock` emits; which object UiClock passes each on to is not
+    // seen from here).
+    property var turns: []
+    Connections {
+        target: Clock
+        function onTracksTurn() { test.turns.push("tracks"); }
+        function onTransportTurn() { test.turns.push("transport"); }
+        function onArrangementTurn() { test.turns.push("arrangement"); }
+        function onViewsTurn() { test.turns.push("views"); }
+    }
     property url exportUrl
 
     EngineErrorText {
@@ -446,7 +457,11 @@ Item {
             // Tempo and time signature: edits in a row are one undo step.
             check(Transport.bpm === 120 && Transport.meterNumerator === 4 && Transport.meterDenominator === 4,
                   "demo starts at 120 bpm in 4/4");
+            // An edit is shown in the clock's order.
+            test.turns = [];
             Transport.setTempo(96);
+            check(test.turns.join() === "tracks,transport,arrangement,views",
+                  "a change shows in the track list, the transport, the arrangement, then the views");
             Transport.setTempo(98.5);
             check(Transport.bpm === 98.5, "tempo set");
             check(Project.undoText === "Change Tempo" && Project.undoText in editNames.names, "tempo edit undoes");
@@ -460,6 +475,16 @@ Item {
             check(Transport.bpm === 120, "undo the tempo drag in one step");
             Project.redo();
             check(Transport.bpm === 98.5, "redo");
+            // The limits the bar offers are the model's, which holds a
+            // tempo to them.
+            check(Transport.minBpm === 20 && Transport.maxBpm === 999
+                  && Transport.minMeterNumerator === 1 && Transport.maxMeterNumerator === 32
+                  && Transport.meterDenominators.join() === "1,2,4,8,16,32",
+                  "the transport names the limits of tempo and time signature");
+            Transport.setTempo(Transport.maxBpm + 1);
+            check(Transport.bpm === Transport.maxBpm, "a tempo past the fastest is the fastest");
+            Project.undo();
+            check(Transport.bpm === 98.5, "undo the fastest tempo");
             Transport.setTimeSignature(3, 4);
             // The metronome, with its settings open, for a screenshot.
             Transport.setMetronomeEnabled(true);
@@ -616,7 +641,8 @@ Item {
             Project.tick();
             check(Project.undoText === "Change Send Tap", "pre-fader send");
             Mixer.setOutput(2, 1);
-            Project.tick();
+            // As a row does after its edit: shown without a beat.
+            Project.sync();
             check(Project.undoText === "Change Track Output", "output to the bus");
             Project.undo();
             Mixer.removeSend(1, 0);

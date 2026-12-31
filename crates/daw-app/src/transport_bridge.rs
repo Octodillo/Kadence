@@ -11,19 +11,23 @@
 use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QList, QString};
 
 use crate::kconfig::KConfigStore;
+use crate::qt_lists::list;
 use daw_frontend::page::Page;
 use daw_frontend::settings::{ClickSettings, SettingsStore};
 use daw_frontend::state::{self, AppState};
 use daw_frontend::transport::TransportMark;
+use daw_model::TempoData;
 
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_i32 = cxx_qt_lib::QList<i32>;
     }
 
     #[auto_cxx_name]
@@ -44,6 +48,15 @@ pub mod qobject {
         /// The time signature in effect at the playhead.
         #[qproperty(i32, meter_numerator)]
         #[qproperty(i32, meter_denominator)]
+        /// The slowest and the fastest tempo on offer; `setTempo` holds a
+        /// tempo to them.
+        #[qproperty(f64, min_bpm, READ = min_bpm, CONSTANT)]
+        #[qproperty(f64, max_bpm, READ = max_bpm, CONSTANT)]
+        /// The fewest and the most beats a bar may have.
+        #[qproperty(i32, min_meter_numerator, READ = min_meter_numerator, CONSTANT)]
+        #[qproperty(i32, max_meter_numerator, READ = max_meter_numerator, CONSTANT)]
+        /// The beat note values on offer, smallest number first.
+        #[qproperty(QList_i32, meter_denominators, READ = meter_denominators, CONSTANT)]
         /// The click sounds while playing.
         #[qproperty(bool, metronome)]
         /// The click's level in dB.
@@ -53,6 +66,12 @@ pub mod qobject {
         /// A count-in is under way.
         #[qproperty(bool, counting_in)]
         type Transport = super::TransportRust;
+
+        fn min_bpm(self: &Transport) -> f64;
+        fn max_bpm(self: &Transport) -> f64;
+        fn min_meter_numerator(self: &Transport) -> i32;
+        fn max_meter_numerator(self: &Transport) -> i32;
+        fn meter_denominators(self: &Transport) -> QList_i32;
 
         /// Copies the state into the properties if the project or the
         /// playhead moved since the last time. Called by the UI's clock
@@ -147,6 +166,26 @@ impl cxx_qt::Initialize for qobject::Transport {
 }
 
 impl qobject::Transport {
+    fn min_bpm(&self) -> f64 {
+        TempoData::MIN_BPM
+    }
+
+    fn max_bpm(&self) -> f64 {
+        TempoData::MAX_BPM
+    }
+
+    fn min_meter_numerator(&self) -> i32 {
+        i32::from(TempoData::MIN_NUMERATOR)
+    }
+
+    fn max_meter_numerator(&self) -> i32 {
+        i32::from(TempoData::MAX_NUMERATOR)
+    }
+
+    fn meter_denominators(&self) -> QList<i32> {
+        list(TempoData::denominators().map(i32::from))
+    }
+
     fn sync(mut self: Pin<&mut Self>) {
         let seen = self.seen;
         let Some((at, shown)) = state::with(|s| s.transport_view(seen)) else {
