@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-21 18:28-0700\n"
+"POT-Creation-Date: 2026-12-31 06:34+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1122,6 +1122,11 @@ msgctxt "@info"
 msgid ""
 "Kadence is still looking for the installed plugins. This one is bypassed "
 "until it is found."
+msgstr ""
+
+#: crates/daw-app/qml/DevicePanelDrawer.qml
+msgctxt "@info"
+msgid "The plugin is loading. It is bypassed until it is ready."
 msgstr ""
 
 #: crates/daw-app/qml/DevicePanelDrawer.qml

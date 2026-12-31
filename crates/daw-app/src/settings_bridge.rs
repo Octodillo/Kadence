@@ -62,7 +62,6 @@ pub mod qobject {
         #[qproperty(bool, flat_note_names)]
         /// The Edit page shows the list of instruments.
         #[qproperty(bool, edit_instruments_shown)]
-        /// The Edit page shows the current instrument's track strip.
         /// The Edit page shows the current instrument's automation lanes.
         #[qproperty(bool, edit_lanes_shown)]
         /// Stopping puts the playhead back where playback started.

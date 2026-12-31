@@ -237,6 +237,20 @@ impl ParamDesc {
         }
     }
 
+    /// Which of an option parameter's choices `value` is, counted from 0;
+    /// `None` for another kind of control.
+    pub fn choice_at(&self, value: f64) -> Option<usize> {
+        let last = self.choices().len().checked_sub(1)?;
+        let step = (self.sanitize(value) - self.min).round().max(0.0) as usize;
+        Some(step.min(last))
+    }
+
+    /// Where on its scale an option parameter's choice `choice` is; `None`
+    /// for another kind of control or a choice it does not have.
+    pub fn choice_position(&self, choice: usize) -> Option<f64> {
+        (choice < self.choices().len()).then(|| self.to_normalized(self.min + choice as f64))
+    }
+
     /// How QML names the kind of control: "continuous", "integer",
     /// "toggle", "choice" or "steps".
     pub fn control_name(&self) -> &'static str {

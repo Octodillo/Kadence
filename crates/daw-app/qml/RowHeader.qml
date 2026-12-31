@@ -116,6 +116,8 @@ Rectangle {
     // The control as it is now: its value in its unit, and whether its
     // lane's points set it as it plays.
     property real value: 0
+    // Which of its choices an option parameter is at; -1 for other controls.
+    property int choice: -1
     property bool following: false
     // Moving the control during playback records over its lane.
     property bool writes: false
@@ -135,6 +137,7 @@ Rectangle {
         }
         const control = Automation.rowControl(track, index);
         value = control.value;
+        choice = control.choice;
         following = control.following;
         writes = control.writes;
         editable = control.editable;
@@ -379,8 +382,8 @@ Rectangle {
             opacity: rowHeader.mode === Automation.LaneOff ? 0.6 : 1
         }
 
-        // An option parameter: its choices, by name. Choosing moves the
-        // control to that step on its scale, as one undo step.
+        // An option parameter: its choices, by name. Choosing one is one
+        // undo step.
         QQC2.ComboBox {
             id: choiceBox
             visible: rowHeader.isChoice
@@ -389,15 +392,12 @@ Rectangle {
             Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
             font: Kirigami.Theme.smallFont
             model: rowHeader.paramChoices.map(c => DeviceNames.name(c))
-            currentIndex: Math.round(rowHeader.value)
+            currentIndex: rowHeader.choice
             onActivated: (i) => {
-                const last = rowHeader.paramChoices.length - 1;
-                Automation.beginRowControl(rowHeader.track, rowHeader.index);
-                Automation.setRowPosition(rowHeader.track, rowHeader.index, last > 0 ? i / last : 0);
-                Automation.endRowControl(rowHeader.track, rowHeader.index);
+                Automation.chooseRowOption(rowHeader.track, rowHeader.index, i);
                 rowHeader.readValue();
                 // Keep following the control, as it may refuse the choice.
-                currentIndex = Qt.binding(() => Math.round(rowHeader.value));
+                currentIndex = Qt.binding(() => rowHeader.choice);
             }
             Accessible.name: rowHeader.name
             Accessible.description: rowHeader.valueText

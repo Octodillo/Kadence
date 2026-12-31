@@ -328,10 +328,9 @@ Column {
             QQC2.ToolButton {
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.noteView >= 0
-                checkable: true
-                checked: row.focused
-                icon.name: row.noteView === InstrumentList.Hidden ? "view-hidden" : "view-visible"
-                opacity: row.noteView === InstrumentList.Faded ? 0.45 : 1
+                icon.name: row.focused ? "zoom-select"
+                    : row.noteSetting === InstrumentList.Hidden ? "view-visible-off"
+                    : row.noteSetting === InstrumentList.Faded ? "view-hidden" : "view-visible"
                 display: QQC2.AbstractButton.IconOnly
                 text: row.focused ? i18nc("@action:button", "End Focus")
                     : row.noteSetting === InstrumentList.Shown
