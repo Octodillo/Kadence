@@ -10,8 +10,8 @@
 //! MIDI arms the target track's note player and collects what it captures
 //! while playing. The take is overdubbed onto that instrument's notes,
 //! where it was played in the song. With nothing armed, Record records
-//! MIDI on the current instrument (the one the Edit page shows), else the
-//! selected track, else the first instrument track.
+//! MIDI on the selected track, else the current instrument (the one the
+//! Edit page shows), else the first instrument track.
 
 use std::path::PathBuf;
 

@@ -85,11 +85,9 @@ fn position_text(bar: i64, beat: i64) -> String {
 
 /// A time in seconds as "m:ss.s".
 fn time_text(seconds: f64) -> String {
-    format!(
-        "{}:{:04.1}",
-        (seconds / 60.0).floor() as i64,
-        seconds % 60.0
-    )
+    // Rounded before the minutes are split off, or 59.97 reads "0:60.0".
+    let tenths = (seconds * 10.0).round() as i64;
+    format!("{}:{:02}.{}", tenths / 600, tenths % 600 / 10, tenths % 10)
 }
 
 /// The bar line a step back from `at` goes to: the start of its bar, or
@@ -163,17 +161,8 @@ impl AppState {
         } else if self.engine.is_playing() {
             self.stop_playback();
         } else {
-            self.mark_play_start();
-            self.engine.play();
-        }
-    }
-
-    /// Notes where playback is about to start, for
-    /// [`stop_playback`](Self::stop_playback); playback already running
-    /// keeps its own start.
-    fn mark_play_start(&mut self) {
-        if !self.engine.is_playing() {
             self.play_from = Some(self.playhead());
+            self.engine.play();
         }
     }
 
@@ -191,9 +180,9 @@ impl AppState {
     }
 
     /// Stops the transport. With [`return_on_stop`](Self::return_on_stop),
-    /// playback that was running leaves the playhead where it started (or
-    /// where the user last put it meanwhile), in view, ready for the next
-    /// take.
+    /// playback that was running leaves the playhead where it started, or
+    /// where a take started or the user put it meanwhile, in view on both
+    /// pages, ready for the next take.
     pub(crate) fn stop_playback(&mut self) {
         let back = self
             .play_from
@@ -227,11 +216,11 @@ impl AppState {
         }
     }
 
-    /// Moves the playhead to `t` and scrolls the arrange view to show it
-    /// there, if it doesn't already.
+    /// Moves the playhead to `t` and scrolls each view that doesn't show
+    /// it there, the Edit page's as well as the Arrange page's.
     fn go_to(&mut self, t: TickTime) {
         self.locate(t);
-        self.arrange.follow(t);
+        self.follow_in_views(t);
     }
 
     /// Moves the playhead, and the arrange view, to the start.
@@ -417,8 +406,10 @@ impl AppState {
     }
 
     /// Starts playback for a take: after the count-in, when one is set.
+    /// Stop returns to where the take starts, also when playback was
+    /// running already.
     pub(crate) fn play_for_recording(&mut self) {
-        self.mark_play_start();
+        self.play_from = Some(self.playhead());
         let bars = self.click.count_in_bars;
         match self.engine.session_mut() {
             Some(session) if bars > 0 => {
@@ -500,6 +491,79 @@ mod tests {
         assert_eq!(time_text(0.0), "0:00.0");
         assert_eq!(time_text(65.5), "1:05.5");
         assert_eq!(time_text(600.0), "10:00.0");
+        // The tenth is rounded before the minutes are split off.
+        assert_eq!(time_text(59.94), "0:59.9");
+        assert_eq!(time_text(59.97), "1:00.0");
+        assert_eq!(time_text(119.99), "2:00.0");
+    }
+
+    /// A project with one instrument whose only note ends at `beat`.
+    fn with_a_note_ending_at(s: &mut AppState, beat: i64) {
+        let mut doc = Document::new(Project::new("t"));
+        let mut track = Track::new(TrackKind::Instrument, "keys");
+        let note = daw_model::Note::new(TickTime((beat - 1) * PPQ), TickTime(PPQ), 60, 0.8);
+        track.notes = vec![note].into();
+        doc.execute(daw_model::commands::AddTrack::new(0, track))
+            .unwrap();
+        s.replace_document(doc);
+    }
+
+    /// The Edit page's roll has its own zoom: a place the arrange view
+    /// shows without scrolling can be far outside it.
+    #[test]
+    fn a_key_that_moves_the_playhead_shows_it_on_the_edit_page_too() {
+        let mut s = state();
+        with_a_note_ending_at(&mut s, 32);
+        s.arrange.resize(s.doc.project(), 800.0, 400.0);
+        s.piano.resize(800.0, 400.0);
+        s.arrange.view.px_per_beat = 20.0;
+        s.piano.view.px_per_beat = 80.0;
+        s.share_position();
+        s.sync_piano();
+        let shown = |s: &mut AppState| {
+            // What a front end does before it draws either view.
+            s.share_position();
+            let at = s.playhead();
+            let x = |view: &daw_arrange::TimelineView| view.tick_to_x(at);
+            (x(&s.arrange.view), x(&s.piano.view))
+        };
+        let in_view = |(arrange, piano): (f64, f64)| {
+            (0.0..=800.0).contains(&arrange) && (0.0..=800.0).contains(&piano)
+        };
+
+        s.go_to_end();
+        assert_eq!(s.playhead(), TickTime(32 * PPQ));
+        let at = shown(&mut s);
+        assert!(in_view(at), "after Go to End: {at:?}");
+        for _ in 0..6 {
+            s.previous_bar();
+        }
+        let at = shown(&mut s);
+        assert!(in_view(at), "after Previous Bar: {at:?}");
+        for _ in 0..6 {
+            s.next_bar();
+        }
+        let at = shown(&mut s);
+        assert!(in_view(at), "after Next Bar: {at:?}");
+    }
+
+    /// The guide: "The playhead returns to where the take started".
+    #[test]
+    fn stop_after_recording_began_while_playing_returns_to_the_takes_start() {
+        let mut s = state();
+        with_a_note_ending_at(&mut s, 4);
+        let play_start = TickTime(4 * PPQ);
+        s.locate(play_start);
+        s.toggle_play();
+        let begun = Instant::now();
+        while s.playhead() <= play_start && begun.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        s.start_recording().unwrap();
+        let take_start = s.play_from.expect("playing");
+        assert!(take_start > play_start, "{take_start:?}");
+        s.stop_transport();
+        assert_eq!(s.playhead(), take_start);
     }
 
     #[test]

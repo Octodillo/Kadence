@@ -1176,10 +1176,11 @@ impl AppState {
     }
 
     /// Keeps the playhead, at `at`, in the arrange view and in the piano
-    /// roll while playing, each turning its own pages: they differ in width and zoom,
-    /// so one view's page is not the other's. Neither moves while the
-    /// pointer is held down in one of them. Returns whether a view moved.
-    fn follow_in_views(&mut self, at: TickTime) -> bool {
+    /// roll, while playing and when a key moved it. Each turns its own
+    /// pages: they differ in width and zoom, so one view's page is not the
+    /// other's. Neither moves while the pointer is held down in one of
+    /// them. Returns whether a view moved.
+    pub(crate) fn follow_in_views(&mut self, at: TickTime) -> bool {
         if self.arrange.dragging() || self.piano.dragging() {
             return false;
         }
