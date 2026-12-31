@@ -890,18 +890,21 @@ Item {
             const laneTrack = edit.instrumentList.header(roll.trackIndex);
             const eyed = () => laneTrack.rowHeader(free);
             Tracks.sync();
-            check(eyed().laneEye.visible && eyed().info.shown, "a row with a lane has an eye");
+            check(eyed().laneEye.enabled && eyed().laneShown, "a row with a lane has an eye");
+            const eyeless = laneTrack.rowHeader(free === 0 ? 1 : 0);
+            check(eyeless.lane >= 0 || (eyeless.laneEye.visible && !eyeless.laneEye.enabled && eyeless.laneEye.width === eyed().laneEye.width),
+                  "a control without a lane keeps the eye's place, empty");
             const laneUndo = Project.undoText;
             eyed().laneEye.click();
             Tracks.sync();
             roll.refresh();
-            check(roll.laneCount === lanes && !eyed().info.shown && eyed().lane >= 0 && Project.undoText === laneUndo,
+            check(roll.laneCount === lanes && !eyed().laneShown && eyed().lane >= 0 && Project.undoText === laneUndo,
                   "the eye takes the lane's row from under the notes, and is no undo step");
             check(roll.lanes.length === lanes, "the names beside the rows follow");
             eyed().laneEye.click();
             Tracks.sync();
             roll.refresh();
-            check(roll.laneCount === lanes + 1 && eyed().info.shown && roll.lanes.length === lanes + 1,
+            check(roll.laneCount === lanes + 1 && eyed().laneShown && roll.lanes.length === lanes + 1,
                   "and brings it back");
             const lanesToggle = edit.editActions[25];
             lanesToggle.trigger();

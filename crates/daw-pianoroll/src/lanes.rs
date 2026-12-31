@@ -92,10 +92,7 @@ impl PianoRoll {
 
     /// The lanes of `track` that have a row under the notes, in row
     /// order: all but those the view settings keep out.
-    pub(crate) fn shown_lanes<'a>(
-        &'a self,
-        track: &'a Track,
-    ) -> impl Iterator<Item = &'a AutomationLane> {
+    pub fn shown_lanes<'a>(&'a self, track: &'a Track) -> impl Iterator<Item = &'a AutomationLane> {
         let lanes = track.automation.iter();
         lanes.filter(|l| self.settings.lane_shown(l.id))
     }

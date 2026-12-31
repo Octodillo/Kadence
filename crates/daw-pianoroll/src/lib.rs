@@ -309,13 +309,14 @@ impl PianoRoll {
     /// Takes over saved view settings, of a project just opened.
     pub fn set_view_settings(&mut self, project: &Project, settings: ViewSettings) {
         self.settings = settings;
+        self.settings.forget_lost_lanes(project);
         self.selection.clear();
         self.range = None;
         self.sync(project, None);
     }
 
     /// Whether the automation lane `lane` has a row under the notes.
-    pub fn lane_shown(&self, lane: daw_model::LaneId) -> bool {
+    pub fn has_row(&self, lane: daw_model::LaneId) -> bool {
         self.settings.lane_shown(lane)
     }
 

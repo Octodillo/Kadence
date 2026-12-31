@@ -376,7 +376,7 @@ fn row_map(lane: &HeaderRow) -> QVariant {
     put("mode", QVariant::from(&lane_mode_value(lane.mode)));
     // Whether the row has an eye (its lane can show under the notes), and
     // whether the lane shows there.
-    put("hides", QVariant::from(&lane.shown.is_some()));
+    put("underNotes", QVariant::from(&lane.under_notes));
     put("shown", QVariant::from(&lane.shown.unwrap_or(true)));
     put("item", QVariant::from(&index_or_none(lane.item)));
     put("control", text(param.map_or("", |p| p.control_name())));

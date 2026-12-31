@@ -180,9 +180,9 @@ fn a_lane_kept_out_has_no_row_and_its_points_cannot_be_touched() {
     let copied = r.pr.copy(r.doc.project()).expect("the point is copied");
     let rows = r.pr.lanes_rect();
 
-    assert!(r.pr.lane_shown(r.pan));
+    assert!(r.pr.has_row(r.pan));
     r.pr.set_lane_shown(r.doc.project(), r.pan, false);
-    assert!(!r.pr.lane_shown(r.pan));
+    assert!(!r.pr.has_row(r.pan));
     // The volume lane has the one row that is left, at the bottom.
     assert_eq!(r.pr.lane_count(), 1);
     assert_eq!(r.pr.lanes_rect().h, r.pr.lane_height);

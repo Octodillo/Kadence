@@ -510,10 +510,14 @@ impl AppState {
 
     /// Gives the lane of row `row` a row under the notes of the note
     /// editor, or keeps it out; it plays either way. Kept with the
-    /// project's view settings, so it is no undo step. Nothing for a row
-    /// without a lane.
+    /// project's view settings, so it is no undo step and no unsaved
+    /// change. A lane that an edit removes and Undo brings back is kept
+    /// out as it was. Nothing for a row without a lane, or of a track
+    /// that holds no notes: its lanes are never under any.
     pub fn set_row_shown(&mut self, track: TrackId, row: i32, shown: bool) {
-        let Some(lane) = self.row_at(track, row).and_then(|r| r.lane) else {
+        let holds_notes = self.track(track).is_some_and(|t| t.kind.takes_notes());
+        let lane = self.row_at(track, row).and_then(|r| r.lane);
+        let Some(lane) = lane.filter(|_| holds_notes) else {
             return;
         };
         self.piano.set_lane_shown(self.doc.project(), lane, shown);
@@ -1733,15 +1737,46 @@ mod tests {
         assert_ne!(s.view_revision, seen, "views draw again");
         assert_eq!(s.doc.history().undo_len(), steps, "no undo step");
         let lane = &s.doc.project().tracks[0].automation[0];
+        let kept_out = lane.id;
         assert!(lane.enabled, "it still plays");
         // The Arrange page draws every lane beside its row.
         assert!(s.arrange.lane_frame(s.doc.project(), lane.id).is_some());
         // A row without a lane, and one that cannot show, have nothing to set.
+        let before = s.piano.view_settings().clone();
         s.set_row_shown(keys, 1, false);
         s.set_row_shown(voice, 0, false);
-        assert_eq!(eye(&s, voice), None);
+        assert_eq!(*s.piano.view_settings(), before);
+        let rows = s.header_rows(voice);
+        assert!(!rows[0].under_notes && s.header_rows(keys)[1].under_notes);
+
+        // An edit that removes the lane and its Undo leave it kept out,
+        // whether or not the note editor looked in between.
+        for look in [false, true] {
+            s.remove_lane(keys, 0);
+            if look {
+                s.sync_piano();
+            }
+            s.undo();
+            s.sync_piano();
+            assert_eq!(eye(&s, keys), Some(false), "looked: {look}");
+            assert_eq!(s.doc.project().tracks[0].automation[0].id, kept_out);
+        }
 
         s.save_as(&song).unwrap();
+        assert!(!s.is_modified());
+        // A plain save writes the choice, and it is no unsaved change.
+        s.set_row_shown(keys, 0, true);
+        s.set_row_shown(keys, 0, false);
+        s.set_row_shown(keys, 0, true);
+        assert!(!s.is_modified());
+        s.save().unwrap();
+        s.new_document();
+        s.open(&song).unwrap();
+        let keys = s.listed(0);
+        s.set_lanes_expanded(keys, true);
+        assert_eq!(eye(&s, keys), Some(true), "as the plain save left it");
+        s.set_row_shown(keys, 0, false);
+        s.save().unwrap();
         s.new_document();
         s.open(&song).unwrap();
         let keys = s.listed(0);

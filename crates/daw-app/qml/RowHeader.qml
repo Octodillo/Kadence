@@ -61,6 +61,10 @@ Rectangle {
     readonly property string name: info ? rowName.text(kind, info.detail, info.param) : ""
     // The control's lane among the track's lanes, -1 without one.
     readonly property int lane: info ? info.lane : -1
+    // A control of a track that holds notes: the note editor gives its
+    // lane a row under them, unless the row's eye keeps it out.
+    readonly property bool underNotes: info ? info.underNotes : false
+    readonly property bool laneShown: info ? info.shown : true
     // An Automation.LaneMode.
     readonly property int mode: info ? info.mode : Automation.LaneRead
     // An effect heading's insert, or a send level's send, on the strip;
@@ -743,11 +747,14 @@ Rectangle {
 
         // Whether the row's lane shows under the notes of the note editor,
         // where each lane takes a row of its own; kept out, it plays all
-        // the same. Only on a row that has such a lane.
+        // the same. On the controls of a track that holds notes; without a
+        // lane it keeps its place, so the controls stay in line.
         QQC2.ToolButton {
             id: laneEye
-            readonly property bool shown: rowHeader.info ? rowHeader.info.shown : true
-            visible: rowHeader.info ? rowHeader.info.hides : false
+            readonly property bool shown: rowHeader.laneShown
+            visible: rowHeader.underNotes
+            enabled: rowHeader.lane >= 0
+            opacity: enabled ? 1 : 0
             Layout.alignment: Qt.AlignVCenter
             icon.name: shown ? "view-visible" : "view-hidden"
             display: QQC2.AbstractButton.IconOnly
