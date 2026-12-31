@@ -425,9 +425,7 @@ impl Arrange {
         // A lane that can't be edited has no point menu: the press says why.
         let menu = menu && frame.editable();
         let o = self.lanes.press(doc, &frame, &grid, p, lane, point);
-        // Over a point, which the press selected, the menu is about the
-        // selected points.
-        let shape = point.and_then(|_| self.point_shape(doc.project()));
+        let shape = self.lanes.menu_shape(doc.project(), &frame, point);
         Outcome {
             context_menu: menu.then_some(Menu::Points(shape)),
             ..o

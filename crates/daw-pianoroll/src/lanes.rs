@@ -196,9 +196,7 @@ impl PianoRoll {
         let menu = p.button == Button::Right && frame.editable();
         let out = self.lanes.press(doc, &frame, &grid, p, lane, point);
         if menu {
-            // Over a point, which the press selected, the menu is about
-            // the selected points.
-            let shape = point.and_then(|_| self.point_shape(doc.project()));
+            let shape = self.lanes.menu_shape(doc.project(), &frame, point);
             self.menu_requested = Some(Menu::Points(shape));
         }
         out
@@ -232,7 +230,8 @@ impl PianoRoll {
         self.lanes.set_point_shape(doc, frame.as_ref(), shape)
     }
 
-    /// The selected points' shape, if they share one.
+    /// The shape of the first selected point (see
+    /// [`LaneEditor::selected_shape`]).
     pub fn point_shape(&self, project: &Project) -> Option<PointShape> {
         let frame = self.selected_frame(project);
         self.lanes.selected_shape(project, frame.as_ref())

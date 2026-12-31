@@ -1770,10 +1770,12 @@ impl Arrange {
     /// The menu a right click on the selection would open, for the Menu
     /// key: no place on the timeline is the keyboard's.
     pub fn selection_menu(&self, project: &Project) -> Menu {
-        match self.point_shape(project) {
-            shape @ Some(_) => Menu::Points(shape),
-            None if self.has_selection(project) => Menu::Clips,
-            None => Menu::Timeline,
+        if self.lanes.points_selected(project) {
+            Menu::Points(self.point_shape(project))
+        } else if self.clips_selected(project) {
+            Menu::Clips
+        } else {
+            Menu::Timeline
         }
     }
 

@@ -725,6 +725,18 @@ impl LaneEditor {
         Some(PointShape::of(p))
     }
 
+    /// The shape the point menu shows after a right press on `frame`:
+    /// over a `point`, which the press selected, the menu is about the
+    /// selected points; beside them it is about the lane.
+    pub fn menu_shape(
+        &self,
+        project: &Project,
+        frame: &LaneFrame,
+        point: Option<usize>,
+    ) -> Option<PointShape> {
+        point.and_then(|_| self.selected_shape(project, Some(frame)))
+    }
+
     // -----------------------------------------------------------------------
     // Drawing
 

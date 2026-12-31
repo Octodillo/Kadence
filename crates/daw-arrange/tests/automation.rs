@@ -428,6 +428,44 @@ fn the_point_menu_says_the_shape_of_the_point_under_it() {
     assert_eq!(right(&mut r, x, y), None);
 }
 
+/// Selected points whose shape can't be told (their lane does not show)
+/// still have the point menu, not the clips'.
+#[test]
+fn the_menu_key_opens_the_point_menu_for_points_without_a_shape() {
+    let mut r = Rig::new();
+    r.add_lane(0, AutomationTarget::Pan);
+    r.click(r.x(BAR), r.y(0, 0, 0.0));
+    // The lane goes out of sight without the view's own command, which
+    // would deselect its points.
+    r.arrange.expanded.remove(&r.tracks[0]);
+    r.arrange.relayout(r.doc.project());
+    assert!(r.arrange.has_selection(r.doc.project()));
+    assert_eq!(r.arrange.point_shape(r.doc.project()), None);
+    assert_eq!(
+        r.arrange.selection_menu(r.doc.project()),
+        Menu::Points(None)
+    );
+}
+
+/// The timeline's menu is not about points selected on a lane either: a
+/// right click on the ruler, which a left press there leaves selected,
+/// deselects them.
+#[test]
+fn a_right_click_on_the_ruler_deselects_the_points() {
+    let mut r = Rig::new();
+    r.add_lane(0, AutomationTarget::Pan);
+    r.click(r.x(BAR), r.y(0, 0, 0.0));
+    assert!(r.arrange.has_selection(r.doc.project()));
+    let p = Pointer {
+        button: daw_arrange::Button::Right,
+        ..Pointer::left(r.x(BAR), 2.0)
+    };
+    let out = r.input(Input::Press(p));
+    assert_eq!(out.context_menu, Some(Menu::Timeline));
+    assert!(!r.arrange.has_selection(r.doc.project()));
+    assert_eq!(r.arrange.selection_menu(r.doc.project()), Menu::Timeline);
+}
+
 #[test]
 fn level_lanes_reach_silence_and_lanes_toggle_and_remove() {
     let mut r = Rig::new();
