@@ -77,6 +77,7 @@ ListView {
         height: visible ? buttons.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
         Accessible.role: Accessible.ListItem
         Accessible.name: name
+        Accessible.ignored: !takesNotes
 
         Rectangle {
             anchors.fill: parent

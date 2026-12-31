@@ -183,6 +183,7 @@ QQC2.Pane {
                     onFocusRequested: list.toggleFocus(index)
                     onCycleRequested: list.cycleView(index)
                     onPicked: list.picked()
+                    Accessible.ignored: !takesNotes
                     Accessible.name: current
                         ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewText(showing, focused))
                         : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewText(showing, focused))

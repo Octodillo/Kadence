@@ -212,7 +212,7 @@ Item {
             check(Tracks.count === 4, "demo has three tracks and a bus");
             // Show an armed instrument track listening to one channel.
             for (let i = 0; i < Tracks.count; i++) {
-                if (Tracks.get(i).kind === Tracks.InstrumentTrack) {
+                if (Tracks.get(i).takesNotes) {
                     Tracks.setArmed(i, true);
                     Tracks.setMidiInput(i, "", 0);
                     break;
@@ -978,10 +978,15 @@ Item {
             check(roll.trackIndex === 0 && roll.instrumentName === "Strip Test", "a new instrument is the current one");
             const instruments = test.noteRows();
             check(instruments.length === 2 && instruments[1] === test.stripRow + 1,
-                  "the Edit page lists the instruments");
+                  "Tracks says which tracks hold notes");
             // Its notes fade and come back, and are shown again when it
             // becomes the current instrument.
             const list = edit.instrumentList;
+            const without = [...Array(Tracks.count).keys()].find(row => !instruments.includes(row));
+            const listed = list.header(instruments[1]);
+            const unlisted = list.header(without);
+            check(listed !== null && listed.visible && listed.height > 0, "the Edit page lists an instrument");
+            check(unlisted !== null && !unlisted.visible && unlisted.height === 0, "and no track without notes");
             list.setView(instruments[1], PianoRoll.NotesFaded);
             check(roll.noteView(instruments[1]) === PianoRoll.NotesFaded, "fade an instrument's notes");
             // A number that names no view changes nothing.

@@ -244,7 +244,8 @@ model_roles!(
         Armed => "armed",
         /// Whether it can be armed: a bus does not record.
         CanRecord => "canRecord",
-        /// Whether it holds notes, so has a row beside the note editor.
+        /// Whether it holds notes: it then has a row beside the note
+        /// editor and a MIDI input.
         TakesNotes => "takesNotes",
         /// The first hardware input an audio track records, from 0.
         Input => "input",
