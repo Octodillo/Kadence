@@ -55,6 +55,9 @@ impl Mouth {
     /// the ear: where a glide toward it may stop.
     pub fn reached(&self, to: &Self) -> bool {
         let near = |a: f32, b: f32| (a - b).abs() <= REACHED * b.abs();
+        // These two come to rest at nothing, which nothing is near in
+        // proportion.
+        let at = |a: f32, b: f32| (a - b).abs() <= REACHED;
         near(self.tongue, to.tongue)
             && near(self.gap, to.gap)
             && near(self.throat, to.throat)
@@ -62,8 +65,8 @@ impl Mouth {
             && near(self.lips, to.lips)
             && near(self.length, to.length)
             && near(self.touch, to.touch)
-            && near(self.shut, to.shut)
-            && near(self.nose, to.nose)
+            && at(self.shut, to.shut)
+            && at(self.nose, to.nose)
     }
 
     /// The same position in the mouth of another singer, who is `build`
@@ -712,5 +715,19 @@ mod tests {
             assert_eq!(Voices::from_index(i), voices);
         }
         assert_eq!(all.len(), Voices::LABELS.len());
+    }
+
+    #[test]
+    fn a_mouth_that_opens_again_after_a_consonant_comes_to_rest() {
+        let vowel = Mouth::default();
+        for shut in [Mouth { shut: 1.0, ..vowel }, Mouth { nose: 1.0, ..vowel }] {
+            let mut mouth = shut;
+            let mut steps = 0;
+            while !mouth.reached(&vowel) {
+                mouth = mouth.toward(&vowel, 0.1);
+                steps += 1;
+                assert!(steps < 100, "{mouth:?}");
+            }
+        }
     }
 }

@@ -491,4 +491,29 @@ mod singing_tests {
             .built(singer.seat.build);
         assert_eq!(singer.mouth, wanted, "and arrives exactly");
     }
+
+    /// A singer that has sung `key` from `seat` for a second.
+    fn sung(singer: &mut Singer, key: u8, seat: Seat) {
+        singer.set_envelope(5.0, 50.0, 48000.0);
+        singer.sing((key, 0, 0.8), seat, 1, 48000.0);
+        for _ in 0..48000 {
+            singer.tick(&direction(0.0));
+        }
+    }
+
+    #[test]
+    fn a_singer_given_another_key_or_seat_takes_the_mouth_of_that_one() {
+        // The mouth a note asks for is kept between updates, and must
+        // not be kept from one note to the next.
+        let (first, other) = (Seat::new(0, 16, 1.0, 1.0), Seat::new(3, 16, 1.0, 1.0));
+        for (key, seat) in [(76, first), (43, other), (76, other)] {
+            let mut fresh = Singer::default();
+            sung(&mut fresh, key, seat);
+            let mut again = Singer::default();
+            sung(&mut again, 43, first);
+            assert!(!again.mouth.reached(&fresh.mouth), "{key}");
+            sung(&mut again, key, seat);
+            assert!(again.mouth.reached(&fresh.mouth), "{key}");
+        }
+    }
 }

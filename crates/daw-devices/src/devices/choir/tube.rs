@@ -2,15 +2,18 @@
 //! short sections of different width and is partly thrown back wherever
 //! the width changes (a Kelly-Lochbaum waveguide). The resonances of a
 //! vowel are not set anywhere: they follow from the shape of the tube.
+//!
+//! Consonants need three things more. The tongue can go up to the roof of
+//! the mouth and shut it. The nose is a second tube that leaves the first
+//! half way up, behind a door. And air that is forced through a narrow
+//! place hisses there.
 
 use std::f32::consts::{PI, TAU};
 
 use super::vowels::Mouth;
-#[cfg(test)]
-use super::vowels::TOUCH_AT_REST;
 
-/// The most sections a tube has: the longest throat at the highest rate a
-/// tube runs at ([`TUBE_RATE`]).
+/// The most sections a mouth has: the longest throat at the highest rate
+/// a tube runs at ([`TUBE_RATE`]).
 pub(crate) const MAX_SECTIONS: usize = 56;
 
 /// The speed of sound in the warm, damp air of a mouth, in cm/s. A section
@@ -39,12 +42,16 @@ const LIPS_CM: f32 = 1.0;
 /// length.
 const TONGUE_REACH: f32 = 0.22;
 
-/// How far to each side of where it touches the roof of the mouth the
-/// tongue narrows the tube, as a share of its length: fully to the first,
-/// and less and less out to the second. The first is over half a section
-/// at any rate and length, so a tongue that shuts the tube always shuts a
-/// whole section, wherever it is.
-const TOUCH_REACH: (f32, f32) = (0.035, 0.065);
+/// How far from a section the place where the tongue touches the roof of
+/// the mouth may be, as a share of the tube's length, for the section to
+/// be narrowed in full, and beyond that less and less out to the second.
+/// The section the tongue touches in is always narrowed in full, so a
+/// tongue that shuts the tube shuts it at any rate and length.
+const TOUCH_REACH: (f32, f32) = (0.02, 0.05);
+
+/// The share of its width a tongue that shuts the mouth leaves it: less
+/// than [`NARROWEST`] of the widest mouth.
+const SHUT_LEAVES: f32 = 1e-5;
 
 /// Where the way to the nose leaves the throat, from the voice box (0) to
 /// the lips (1).
@@ -53,11 +60,13 @@ const NOSE_AT: f32 = 0.5;
 /// that makes at the highest rate.
 const NOSE_CM: f32 = 11.0;
 const MAX_NOSE: usize = 32;
-/// The width of the way into the nose when it is wide open, of the nose
-/// at its widest and of the nostrils, in cm².
+/// The width of the door to the nose when it is wide open, of the nose at
+/// its widest and of the nostrils, in cm².
 const NOSE_DOOR: f32 = 1.2;
 const NOSE_WIDEST: f32 = 3.5;
 const NOSTRILS: f32 = 0.7;
+/// A door narrower than this is shut.
+const DOOR_SHUT: f32 = 0.01;
 /// Sound dies away faster in the soft, folded walls of the nose than in
 /// the mouth: the width, in Hz, this gives its resonances.
 const NOSE_LOSS_HZ: f32 = 120.0;
@@ -65,23 +74,30 @@ const NOSE_LOSS_HZ: f32 = 120.0;
 const NOSTRIL_RETURN: f32 = 0.9;
 
 /// How far back from the lips a hiss can form, from the voice box (0) to
-/// the lips (1): at the narrowest place in front of this.
+/// the lips (1): in front of the narrowest place that is in front of
+/// this.
 const HISS_FROM: f32 = 0.45;
 
 /// Places a section's width is measured at. One alone would make the shape
 /// jump as the tongue moves past the section's edges.
 const MEASURES: usize = 4;
 
-/// The narrowest a section gets, in cm².
-const NARROWEST: f32 = 0.001;
+/// The narrowest a section gets, in cm²: what a shut mouth is.
+const NARROWEST: f32 = 1e-4;
 
-/// The sections a tube of `length_cm` has at `rate` steps a second.
+/// The sections a tube of `length_cm` has at `rate` steps a second, were
+/// there no limit to them.
+fn sections_of(length_cm: f32, rate: f32) -> usize {
+    (length_cm * rate / SOUND_SPEED).round() as usize
+}
+
+/// The sections the tube of a mouth `length_cm` long has at `rate`.
 pub(crate) fn sections(length_cm: f32, rate: f32) -> usize {
-    ((length_cm * rate / SOUND_SPEED).round() as usize).clamp(4, MAX_SECTIONS)
+    sections_of(length_cm, rate).clamp(4, MAX_SECTIONS)
 }
 
 /// The width of `mouth` at `x` of the way from the voice box (0) to the
-/// lips (1), in cm².
+/// lips (1), in cm², were the tongue not touching the roof of the mouth.
 fn area_at(mouth: &Mouth, x: f32) -> f32 {
     if x * mouth.length < VOICE_BOX_CM {
         return VOICE_BOX_AREA;
@@ -97,258 +113,167 @@ fn area_at(mouth: &Mouth, x: f32) -> f32 {
     open - (open - mouth.gap) * raised
 }
 
-/// How much of the width at `x` is left by a tongue that goes up to the
-/// roof of the mouth, 0 to 1.
-fn touch_leaves(mouth: &Mouth, x: f32) -> f32 {
+/// How much of its width is left to section `i` of `n` by a tongue that
+/// goes up to the roof of the mouth, 0 to 1. It goes by how far the place
+/// is from the section, not from its middle, so it changes evenly as the
+/// place moves and the section the place is in gets all of it.
+fn touch_leaves(mouth: &Mouth, i: usize, n: usize) -> f32 {
     let (all, some) = TOUCH_REACH;
-    let reached = ((some - (x - mouth.touch).abs()) / (some - all)).clamp(0.0, 1.0);
-    1.0 - mouth.shut * reached
+    let middle = (i as f32 + 0.5) / n as f32;
+    let away = ((middle - mouth.touch).abs() - 0.5 / n as f32).max(0.0);
+    let reached = ((some - away) / (some - all)).clamp(0.0, 1.0);
+    // By ratio, not by amount: next to a narrow place a small amount is
+    // a large change.
+    (1.0 - mouth.shut).max(SHUT_LEAVES).powf(reached)
 }
 
 /// The width of the nose at `x` of the way from its door (0) to the
-/// nostrils (1), in cm², behind a door of width `door`.
-fn nose_area_at(x: f32, door: f32) -> f32 {
+/// nostrils (1), in cm².
+fn nose_area_at(x: f32) -> f32 {
     let wide = NOSE_WIDEST * (PI * x).sin().sqrt();
-    let ends = door + (NOSTRILS - door) * x;
+    let ends = NOSE_DOOR + (NOSTRILS - NOSE_DOOR) * x;
     wide.max(ends)
 }
 
-/// The side branch of the tube that m, n and ŋ sound through. It costs
-/// nothing while its door is shut.
+/// The open end of a pipe: low sound is thrown back into it, high sound
+/// leaves it, the more so the wider the opening.
 #[derive(Clone, Copy)]
-struct Nose {
-    /// The width of the door, in cm²: 0 when shut.
-    door: f32,
-    /// The rate the turns were worked out for.
-    rate: f32,
-    sections: usize,
-    turn: [f32; MAX_NOSE],
-    up: [[f32; MAX_NOSE]; 2],
-    down: [[f32; MAX_NOSE]; 2],
-    wall: f32,
-    /// The section of the mouth the door opens in front of, and the
-    /// widths of the mouth behind and in front of the door.
-    at: usize,
-    behind: f32,
-    ahead: f32,
-    nostril_coef: f32,
-    nostril_state: f32,
+struct OpenEnd {
+    returned: f32,
+    coef: f32,
+    state: f32,
 }
 
-impl Default for Nose {
+impl Default for OpenEnd {
     fn default() -> Self {
         Self {
-            door: 0.0,
-            rate: 0.0,
-            sections: 4,
-            turn: [0.0; MAX_NOSE],
-            up: [[0.0; MAX_NOSE]; 2],
-            down: [[0.0; MAX_NOSE]; 2],
-            wall: 1.0,
-            at: 1,
-            behind: 1.0,
-            ahead: 1.0,
-            nostril_coef: 1.0,
-            nostril_state: 0.0,
+            returned: 0.9,
+            coef: 1.0,
+            state: 0.0,
         }
     }
 }
 
-impl Nose {
-    /// Moves the sound in the nose one section on, and lets it meet the
-    /// sound of the mouth at the door: `met` are the waves that arrive
-    /// there from the throat and from the mouth, `leave` the ones that
-    /// go back to them, which this replaces. `now` says which of the two
-    /// sets of waves is the current one. Returns what flows out of the
-    /// nostrils.
+impl OpenEnd {
+    /// An opening `area` cm² wide that throws `returned` of the low sound
+    /// back, at `rate` steps a second.
+    fn open(&mut self, area: f32, returned: f32, rate: f32) {
+        self.returned = returned;
+        // Sound whose wave is shorter than the opening leaves the pipe.
+        let leaves_hz = (1.5 * SOUND_SPEED / (TAU * (area / PI).sqrt())).min(0.45 * rate);
+        self.coef = 1.0 - (-TAU * leaves_hz / rate).exp();
+    }
+
+    /// Takes the sound that arrives at the end. Returns what flows out,
+    /// and what goes back into the pipe.
     #[inline]
-    fn step(
-        &mut self,
-        now: usize,
-        (rising, falling): (f32, f32),
-        (back, on): (&mut f32, &mut f32),
-        mouth_wall: f32,
-    ) -> f32 {
-        let n = self.sections;
-        let next = 1 - now;
-        let wall = self.wall;
-        for i in 1..n {
-            let (rising, falling) = (self.up[now][i - 1], self.down[now][i]);
-            let turned = self.turn[i] * (rising + falling);
-            self.up[next][i] = wall * (rising - turned);
-            self.down[next][i - 1] = wall * (falling + turned);
-        }
-        // Three ways meet at the door. The pressure there is one, and
-        // what flows in flows out: each way gets its width's share of
-        // the pressure, less what it brought.
-        let from_nose = self.down[now][0];
-        let pressure =
-            2.0 * (rising + falling + from_nose) / (self.behind + self.ahead + self.door);
-        *back = mouth_wall * (self.behind * pressure - rising);
-        *on = mouth_wall * (self.ahead * pressure - falling);
-        self.up[next][0] = wall * (self.door * pressure - from_nose);
-        let returned = NOSTRIL_RETURN * self.nostril_state;
-        self.down[next][n - 1] = -wall * returned;
-        let at_nostrils = self.up[now][n - 1];
-        self.nostril_state += self.nostril_coef * (at_nostrils - self.nostril_state);
-        at_nostrils + returned
-    }
-
-    fn silence(&mut self) {
-        self.up = [[0.0; MAX_NOSE]; 2];
-        self.down = [[0.0; MAX_NOSE]; 2];
-        self.nostril_state = 0.0;
-    }
-
-    /// Opens the door `open` far (0 to 1) at `rate` steps a second.
-    fn shape(&mut self, open: f32, rate: f32) {
-        let door = NOSE_DOOR * open.clamp(0.0, 1.0);
-        if door == self.door && rate == self.rate {
-            return;
-        }
-        if door <= 0.0 {
-            // What is left in a nose that is shut is never heard.
-            self.silence();
-        }
-        self.door = door.max(0.0);
-        self.rate = rate;
-        let n = ((NOSE_CM * rate / SOUND_SPEED).round() as usize).clamp(4, MAX_NOSE);
-        self.sections = n;
-        let mut before = 0.0;
-        for (i, turn) in self.turn[..n].iter_mut().enumerate() {
-            let area = nose_area_at((i as f32 + 0.5) / n as f32, door).max(NARROWEST);
-            *turn = if i == 0 {
-                0.0
-            } else {
-                (before - area) / (before + area)
-            };
-            before = area;
-        }
-        self.wall = (-PI * NOSE_LOSS_HZ / rate).exp();
-        let leaves_hz = (1.5 * SOUND_SPEED / (TAU * (NOSTRILS / PI).sqrt())).min(0.45 * rate);
-        self.nostril_coef = 1.0 - (-TAU * leaves_hz / rate).exp();
+    fn step(&mut self, arriving: f32) -> (f32, f32) {
+        let back = self.returned * self.state;
+        self.state += self.coef * (arriving - self.state);
+        (arriving + back, -back)
     }
 }
 
-/// The two waves in the tube: the one going up to the lips and the one
-/// coming back, per section.
+/// A row of up to `N` sections with an open end. What comes in at its
+/// first section is the business of whoever owns the pipe.
+///
+/// The two waves in it, the one going up to the open end and the one
+/// coming back, are waves of flow, kept twice: now and next, which swap
+/// every step. `now` in the methods says which of the two is current.
+///
+/// The fields stay in this order in memory, what every step reads and
+/// writes together: with the widths in front of them, the largest choir
+/// was measured to cost a tenth more.
 #[derive(Clone, Copy)]
-struct Waves {
-    up: [f32; MAX_SECTIONS],
-    down: [f32; MAX_SECTIONS],
-}
-
-impl Default for Waves {
-    fn default() -> Self {
-        Self {
-            up: [0.0; MAX_SECTIONS],
-            down: [0.0; MAX_SECTIONS],
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Tube {
+#[repr(C)]
+struct Pipe<const N: usize> {
     sections: usize,
     /// How much is thrown back between a section and the one before it:
     /// their difference in width over their sum. The first is unused.
-    turn: [f32; MAX_SECTIONS],
-    /// Now and next, swapped by `now` every step.
-    waves: [Waves; 2],
-    now: bool,
+    turn: [f32; N],
+    up: [[f32; N]; 2],
+    down: [[f32; N]; 2],
+    /// The width of each section, in cm².
+    area: [f32; N],
+    /// What is left of the sound after a step along the walls.
     wall: f32,
-    /// The open end: low sound is thrown back into the mouth, high sound
-    /// leaves it, the more so the wider the lips.
-    lip_return: f32,
-    lip_coef: f32,
-    lip_state: f32,
-    /// The section a hiss is let in at: just in front of the narrowest
-    /// place of the mouth, where the air that is forced through it breaks
-    /// up.
-    hiss_at: usize,
-    nose: Nose,
+    end: OpenEnd,
 }
 
-impl Default for Tube {
+impl<const N: usize> Default for Pipe<N> {
     fn default() -> Self {
         Self {
             sections: 4,
-            turn: [0.0; MAX_SECTIONS],
-            waves: [Waves::default(); 2],
-            now: false,
+            area: [1.0; N],
+            turn: [0.0; N],
+            up: [[0.0; N]; 2],
+            down: [[0.0; N]; 2],
             wall: 1.0,
-            lip_return: 0.9,
-            lip_coef: 1.0,
-            lip_state: 0.0,
-            hiss_at: 3,
-            nose: Nose::default(),
+            end: OpenEnd::default(),
         }
     }
 }
 
-impl Tube {
-    /// Gives the tube the shape of `mouth`, at `rate` steps a second. The
-    /// sound in it carries on, also when the tube gets longer or shorter.
-    pub fn shape(&mut self, mouth: &Mouth, rate: f32) {
-        let n = sections(mouth.length, rate);
-        if n > self.sections {
-            // The sound in the tube carries on; what joins it is empty,
-            // whatever was left there when the tube was last this long.
-            for waves in &mut self.waves {
-                waves.up[self.sections..n].fill(0.0);
-                waves.down[self.sections..n].fill(0.0);
-            }
-        }
-        self.sections = n;
-        let door = ((NOSE_AT * n as f32) as usize).clamp(1, n - 1);
-        let hiss_from = (HISS_FROM * n as f32) as usize;
+impl<const N: usize> Pipe<N> {
+    /// Gives the pipe `n` sections of the widths `area_of` says, with
+    /// walls that give its resonances a width of `loss_hz` at `rate`.
+    ///
+    /// The sound in it carries on. Where a section changes width, what is
+    /// in it keeps its energy (flow squared over width) and no more: left
+    /// as it is, the flow in a section that narrows would be that much
+    /// more sound, and a mouth that shuts and opens would grow louder
+    /// without end.
+    fn shape(
+        &mut self,
+        now: usize,
+        n: usize,
+        (loss_hz, rate): (f32, f32),
+        area_of: impl Fn(usize) -> f32,
+    ) {
+        let n = n.clamp(4, N);
+        let (up, down) = (&mut self.up[now], &mut self.down[now]);
         let mut before = 0.0;
-        let mut areas = [0.0; MAX_SECTIONS];
-        for (i, turn) in self.turn[..n].iter_mut().enumerate() {
-            let measured = (0..MEASURES).map(|m| {
-                let x = (i * MEASURES + m) as f32 + 0.5;
-                area_at(mouth, x / (n * MEASURES) as f32)
-            });
-            let left = touch_leaves(mouth, (i as f32 + 0.5) / n as f32);
-            let area = (measured.sum::<f32>() / MEASURES as f32 * left).max(NARROWEST);
-            *turn = if i == 0 {
+        for i in 0..n {
+            let area = area_of(i).max(NARROWEST);
+            if i >= self.sections {
+                // What joins the pipe is empty, whatever was left there
+                // when it was last this long.
+                (up[i], down[i]) = (0.0, 0.0);
+            } else if area != self.area[i] {
+                let kept = (area / self.area[i]).sqrt();
+                up[i] *= kept;
+                down[i] *= kept;
+                if i + 1 == self.sections {
+                    // The open end remembers what flowed in the last
+                    // section.
+                    self.end.state *= kept;
+                }
+            }
+            self.area[i] = area;
+            self.turn[i] = if i == 0 {
                 0.0
             } else {
                 (before - area) / (before + area)
             };
-            if i == door {
-                (self.nose.behind, self.nose.ahead) = (before, area);
-            }
-            areas[i] = area;
             before = area;
         }
-        // In front of the whole narrow place, which may be several
-        // sections long.
-        let front = &areas[hiss_from..n];
-        let narrowest = front.iter().copied().fold(f32::INFINITY, f32::min);
-        let last_narrow = front.iter().rposition(|&area| area <= 2.0 * narrowest);
-        self.hiss_at = (hiss_from + last_narrow.unwrap_or(0) + 1).min(n - 1);
-        self.nose.at = door;
-        self.nose.shape(mouth.nose, rate);
-        self.wall = (-PI * WALL_LOSS_HZ / rate).exp();
-        self.lip_return = 0.98 - 0.18 * (mouth.lips / 5.0).min(1.0);
-        // Sound whose wave is shorter than the opening leaves the mouth.
-        let leaves_hz = (1.5 * SOUND_SPEED / (TAU * (mouth.lips / PI).sqrt())).min(0.45 * rate);
-        self.lip_coef = 1.0 - (-TAU * leaves_hz / rate).exp();
+        self.sections = n;
+        self.wall = (-PI * loss_hz / rate).exp();
     }
 
-    /// Lets `input` in at the voice box and `hiss` in at the narrowest
-    /// place of the mouth, and moves the sound one section on. Returns
-    /// what flows out between the lips and from the nose.
+    /// Moves the sound one section on, everywhere but into the first
+    /// section. Returns what flows out of the open end.
     #[inline]
-    pub fn step(&mut self, input: f32, hiss: f32) -> f32 {
+    fn step(&mut self, now: usize) -> f32 {
         let n = self.sections;
-        let [a, b] = &mut self.waves;
-        let (now, next) = if self.now { (&*b, a) } else { (&*a, b) };
         let wall = self.wall;
-        let (up, down) = (&now.up[..n], &now.down[..n]);
+        let [a, b] = &mut self.up;
+        let (up, next_up) = if now == 0 { (&*a, b) } else { (&*b, a) };
+        let [a, b] = &mut self.down;
+        let (down, next_down) = if now == 0 { (&*a, b) } else { (&*b, a) };
+        let (up, down) = (&up[..n], &down[..n]);
         let turn = &self.turn[..n];
-        let (next_up, next_down) = (&mut next.up[..n], &mut next.down[..n]);
+        let (next_up, next_down) = (&mut next_up[..n], &mut next_down[..n]);
         // Every place two sections meet, at once: none depends on another
         // within a step.
         let met = up[..n - 1].iter().zip(&down[1..]).zip(&turn[1..]);
@@ -358,50 +283,137 @@ impl Tube {
             *on = wall * (rising - turned);
             *back = wall * (falling + turned);
         }
-        next_up[0] = wall * (VOICE_BOX_RETURN * down[0] + input);
-        next_up[self.hiss_at] += hiss;
-        let back = self.lip_return * self.lip_state;
-        next_down[n - 1] = -wall * back;
-        let at_lips = up[n - 1];
-        self.lip_state += self.lip_coef * (at_lips - self.lip_state);
-        let from_nose = if self.nose.door > 0.0 {
-            let at = self.nose.at;
-            self.nose.step(
-                usize::from(self.now),
-                (up[at - 1], down[at]),
-                (&mut next_down[at - 1], &mut next_up[at]),
-                wall,
-            )
-        } else {
-            0.0
+        let (out, back) = self.end.step(up[n - 1]);
+        next_down[n - 1] = wall * back;
+        out
+    }
+
+    fn silence(&mut self) {
+        self.up = [[0.0; N]; 2];
+        self.down = [[0.0; N]; 2];
+        self.end.state = 0.0;
+    }
+
+    #[cfg(test)]
+    fn is_silent(&self) -> bool {
+        let waves = self.up.iter().chain(&self.down).flatten();
+        self.end.state == 0.0 && waves.copied().all(|v| v == 0.0)
+    }
+
+    /// Whether the sound in the pipe is still numbers.
+    fn is_sound(&self, now: usize) -> bool {
+        let n = self.sections;
+        let waves = self.up[now][..n].iter().chain(&self.down[now][..n]);
+        self.end.state.is_finite() && waves.copied().all(f32::is_finite)
+    }
+}
+
+/// A throat and mouth with the nose that branches off it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Tube {
+    mouth: Pipe<MAX_SECTIONS>,
+    /// Stepped only while its door is open.
+    nose: Pipe<MAX_NOSE>,
+    door_open: bool,
+    /// The door to the nose lies between this section of the mouth and
+    /// the one before it.
+    door_at: usize,
+    /// The section a hiss is let in at.
+    hiss_at: usize,
+    /// Which of the two sets of waves is the current one.
+    now: bool,
+}
+
+impl Tube {
+    /// Gives the tube the shape of `mouth`, at `rate` steps a second. The
+    /// sound in it carries on, also when the tube gets longer or shorter.
+    pub fn shape(&mut self, mouth: &Mouth, rate: f32) {
+        let now = usize::from(self.now);
+        let n = sections(mouth.length, rate);
+        let width = |i: usize| {
+            let measured = (0..MEASURES).map(|m| {
+                let x = (i * MEASURES + m) as f32 + 0.5;
+                area_at(mouth, x / (n * MEASURES) as f32)
+            });
+            measured.sum::<f32>() / MEASURES as f32 * touch_leaves(mouth, i, n)
         };
+        self.mouth.shape(now, n, (WALL_LOSS_HZ, rate), width);
+        let lips = 0.98 - 0.18 * (mouth.lips / 5.0).min(1.0);
+        self.mouth.end.open(mouth.lips, lips, rate);
+
+        // A hiss forms in front of the narrow place, which may be several
+        // sections long. Where the lips are the narrow place, that is at
+        // the lips.
+        let hiss_from = (HISS_FROM * n as f32) as usize;
+        let front = &self.mouth.area[hiss_from..n];
+        let narrowest = front.iter().copied().fold(f32::INFINITY, f32::min);
+        let last_narrow = front.iter().rposition(|&area| area <= 2.0 * narrowest);
+        self.hiss_at = (hiss_from + last_narrow.unwrap_or(0) + 1).min(n - 1);
+
+        self.door_at = ((NOSE_AT * n as f32) as usize).clamp(1, n - 1);
+        let door = NOSE_DOOR * mouth.nose.clamp(0.0, 1.0);
+        let open = door >= DOOR_SHUT;
+        if open {
+            // The door is the first section of the nose, and as wide as
+            // it stands open.
+            let nose = sections_of(NOSE_CM, rate);
+            let width = |i: usize| match i {
+                0 => door,
+                _ => nose_area_at((i as f32 + 0.5) / nose as f32),
+            };
+            self.nose.shape(now, nose, (NOSE_LOSS_HZ, rate), width);
+            self.nose.end.open(NOSTRILS, NOSTRIL_RETURN, rate);
+        } else if self.door_open {
+            // What is left in a nose that is shut is never heard.
+            self.nose.silence();
+        }
+        self.door_open = open;
+    }
+
+    /// Lets `input` in at the voice box and `hiss` in just in front of
+    /// the narrowest place of the mouth, and moves the sound one section
+    /// on. Returns what flows out between the lips and from the nose.
+    #[inline]
+    pub fn step(&mut self, input: f32, hiss: f32) -> f32 {
+        let now = usize::from(self.now);
+        let next = 1 - now;
+        let mut out = self.mouth.step(now);
+        let mouth = &mut self.mouth;
+        mouth.up[next][0] = mouth.wall * (VOICE_BOX_RETURN * mouth.down[now][0] + input);
+        if self.door_open {
+            out += self.nose.step(now);
+            // Three ways meet at the door: from the throat, from the
+            // mouth and from the nose. The pressure there is one, and
+            // what flows in flows out: each way gets its width's share
+            // of the pressure, less what it brought.
+            let (nose, at) = (&mut self.nose, self.door_at);
+            let (rising, falling, from_nose) = (
+                mouth.up[now][at - 1],
+                mouth.down[now][at],
+                nose.down[now][0],
+            );
+            let (behind, ahead, door) = (mouth.area[at - 1], mouth.area[at], nose.area[0]);
+            let pressure = 2.0 * (rising + falling + from_nose) / (behind + ahead + door);
+            mouth.down[next][at - 1] = mouth.wall * (behind * pressure - rising);
+            mouth.up[next][at] = mouth.wall * (ahead * pressure - falling);
+            nose.up[next][0] = nose.wall * (door * pressure - from_nose);
+        }
+        mouth.up[next][self.hiss_at] += hiss;
         self.now = !self.now;
-        at_lips + back + from_nose
+        out
     }
 
     /// Clears a tube whose sound is not a number any more, which would
     /// never recover by itself.
     pub fn settle(&mut self) {
-        let n = self.sections;
-        let now = &self.waves[usize::from(self.now)];
-        let finite = now.up[..n]
-            .iter()
-            .chain(&now.down[..n])
-            .all(|v| v.is_finite());
-        let nose = &self.nose;
-        let nose_finite = nose.door <= 0.0
-            || nose.up[usize::from(self.now)][..nose.sections]
-                .iter()
-                .chain(&nose.down[usize::from(self.now)][..nose.sections])
-                .all(|v| v.is_finite());
-        if !(finite && nose_finite && self.lip_state.is_finite()) {
+        let now = usize::from(self.now);
+        if !(self.mouth.is_sound(now) && (!self.door_open || self.nose.is_sound(now))) {
             self.silence();
         }
     }
 
     pub fn silence(&mut self) {
-        self.waves = [Waves::default(); 2];
-        self.lip_state = 0.0;
+        self.mouth.silence();
         self.nose.silence();
     }
 }
@@ -409,6 +421,18 @@ impl Tube {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::devices::choir::vowels::TOUCH_AT_REST;
+
+    /// How strongly `hz` is present in `signal`.
+    fn power_at(signal: &[f32], hz: f32, rate: f32) -> f64 {
+        let w = TAU * hz / rate;
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (i, &x) in signal.iter().enumerate() {
+            re += f64::from(x) * f64::from((w * i as f32).cos());
+            im += f64::from(x) * f64::from((w * i as f32).sin());
+        }
+        re * re + im * im
+    }
 
     /// The frequencies between `from` and `to` at which a tube of this
     /// shape rings most, lowest first: its resonances.
@@ -418,15 +442,7 @@ pub(crate) mod tests {
         let ring: Vec<f32> = (0..(rate * 0.3) as usize)
             .map(|i| tube.step(if i == 0 { 1.0 } else { 0.0 }, 0.0))
             .collect();
-        let strength = |hz: f32| {
-            let w = TAU * hz / rate;
-            let (mut re, mut im) = (0.0f64, 0.0f64);
-            for (i, &x) in ring.iter().enumerate() {
-                re += f64::from(x) * f64::from((w * i as f32).cos());
-                im += f64::from(x) * f64::from((w * i as f32).sin());
-            }
-            re * re + im * im
-        };
+        let strength = |hz: f32| power_at(&ring, hz, rate);
         let step = 5.0;
         let spectrum: Vec<f64> = (0..((to - from) / step) as usize)
             .map(|i| strength(from + i as f32 * step))
@@ -493,7 +509,8 @@ pub(crate) mod tests {
         assert_eq!(sections(17.5, 96000.0), 48);
         assert_eq!(sections(0.1, 48000.0), 4);
         assert_eq!(sections(30.0, TUBE_RATE.1), MAX_SECTIONS);
-        assert!(sections(18.2 * 1.05, TUBE_RATE.1) <= MAX_SECTIONS);
+        // The longest mouth of the choir fits at the highest rate.
+        assert!(sections_of(18.2, TUBE_RATE.1) <= MAX_SECTIONS);
     }
 
     #[test]
@@ -570,15 +587,18 @@ pub(crate) mod tests {
         assert!((150.0..450.0).contains(&lowest), "{lowest}");
     }
 
-    #[test]
-    fn a_nose_rings_out_and_leaves_nothing_once_it_is_shut() {
-        let hummed = Mouth {
+    fn hummed() -> Mouth {
+        Mouth {
             nose: 1.0,
             ..shut_at_the_lips()
-        };
+        }
+    }
+
+    #[test]
+    fn a_nose_rings_out_at_every_rate() {
         for rate in [TUBE_RATE.0, 48000.0, TUBE_RATE.1] {
             let mut tube = Tube::default();
-            tube.shape(&hummed, rate);
+            tube.shape(&hummed(), rate);
             tube.step(1.0, 0.0);
             let mut loudest = 0.0f32;
             for _ in 0..rate as usize {
@@ -587,16 +607,125 @@ pub(crate) mod tests {
             let late: f32 = (0..480).map(|_| tube.step(0.0, 0.0).abs()).sum();
             assert!(loudest < 2.0, "{loudest} at {rate}");
             assert!(late < 1e-6, "{late} at {rate}");
+        }
+    }
 
-            // Shut, the tube is the one that never had a nose.
+    #[test]
+    fn a_nose_that_shuts_is_emptied_and_stepped_no_more() {
+        let mut tube = Tube::default();
+        tube.shape(&hummed(), 48000.0);
+        for _ in 0..200 {
             tube.step(1.0, 0.0);
-            tube.shape(&Mouth::default(), rate);
-            tube.silence();
-            let mut plain = Tube::default();
-            plain.shape(&Mouth::default(), rate);
-            for i in 0..2000 {
-                let click = if i == 0 { 1.0 } else { 0.0 };
-                assert_eq!(tube.step(click, 0.0), plain.step(click, 0.0));
+        }
+        assert!(!tube.nose.is_silent());
+        // Nearly shut is shut: a door that glides to nothing gets there.
+        let nearly = Mouth {
+            nose: 0.5 * DOOR_SHUT / NOSE_DOOR,
+            ..hummed()
+        };
+        tube.shape(&nearly, 48000.0);
+        assert!(!tube.door_open && tube.nose.is_silent());
+        for _ in 0..200 {
+            tube.step(1.0, 0.0);
+        }
+        assert!(tube.nose.is_silent());
+        // And it opens again with nothing in it.
+        tube.shape(&hummed(), 48000.0);
+        assert!(tube.door_open && tube.nose.is_silent());
+    }
+
+    #[test]
+    fn a_nose_that_gets_longer_starts_empty_where_it_grew() {
+        let mut tube = Tube::default();
+        tube.shape(&hummed(), TUBE_RATE.1);
+        for _ in 0..500 {
+            tube.step(1.0, 0.0);
+        }
+        tube.shape(&hummed(), TUBE_RATE.0);
+        for _ in 0..TUBE_RATE.0 as usize {
+            tube.step(0.0, 0.0);
+        }
+        tube.shape(&hummed(), TUBE_RATE.1);
+        let loudest = (0..2000).fold(0.0f32, |most, _| most.max(tube.step(0.0, 0.0).abs()));
+        assert!(loudest < 1e-6, "{loudest}");
+    }
+
+    #[test]
+    fn a_sound_in_the_nose_that_is_not_a_number_is_cleared() {
+        let mut tube = Tube::default();
+        tube.shape(&hummed(), 48000.0);
+        tube.step(1.0, 0.0);
+        tube.nose.end.state = f32::INFINITY;
+        tube.settle();
+        assert!(tube.nose.is_silent() && tube.mouth.is_silent());
+        tube.nose.up[0][3] = f32::NAN;
+        tube.nose.up[1][3] = f32::NAN;
+        tube.settle();
+        assert!((0..100).all(|_| tube.step(0.0, 0.0) == 0.0));
+    }
+
+    #[test]
+    fn a_mouth_that_moves_as_fast_as_it_can_adds_no_sound() {
+        // A section that narrows under the sound in it would hold more
+        // sound if its flow were left as it is, and a mouth that shuts
+        // and opens over and over would grow louder without end.
+        let open = Mouth::default();
+        let moves = [
+            Mouth { shut: 1.0, ..open },
+            Mouth { lips: 0.0, ..open },
+            Mouth { nose: 1.0, ..open },
+            hummed(),
+            Mouth {
+                tongue: 0.8,
+                gap: 0.05,
+                length: 15.0,
+                ..open
+            },
+        ];
+        for (which, other) in moves.iter().enumerate() {
+            for every in [1, 2, 7, 16, 60, 64, 128] {
+                let mut tube = Tube::default();
+                tube.shape(&open, 48000.0);
+                let mut loudest = 0.0f32;
+                for i in 0..48000 {
+                    if i % every == 0 {
+                        let to = if (i / every) % 2 == 0 { other } else { &open };
+                        tube.shape(to, 48000.0);
+                    }
+                    let click = if i == 0 { 1.0 } else { 0.0 };
+                    loudest = loudest.max(tube.step(click, 0.0).abs());
+                }
+                assert!(loudest < 4.0, "move {which} every {every}: {loudest}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_sound_changes_evenly_as_the_tongue_moves_along_the_roof() {
+        let narrowed = |touch: f32| Mouth {
+            touch,
+            shut: 0.95,
+            ..Mouth::default()
+        };
+        for rate in [TUBE_RATE.0, 48000.0, TUBE_RATE.1] {
+            let out = |touch: f32| {
+                let mut tube = Tube::default();
+                tube.shape(&narrowed(touch), rate);
+                (0..2400)
+                    .map(|i| tube.step(if i == 0 { 1.0 } else { 0.0 }, 0.0).powi(2))
+                    .sum::<f32>()
+            };
+            let mut before = out(0.7);
+            for step in 1..=250 {
+                let now = out(0.7 + step as f32 * 0.001);
+                let ratio = now / before;
+                // The flip of a section from narrow to wide, which is
+                // what one measure a section gave, was a quarter.
+                assert!(
+                    (0.83..1.2).contains(&ratio),
+                    "{ratio} at step {step}, {rate}"
+                );
+                before = now;
             }
         }
     }
@@ -613,17 +742,10 @@ pub(crate) mod tests {
                 tube.step(0.0, white)
             })
             .collect();
-        let mut power = 0.0f64;
-        for hz in (from..to).step_by(100) {
-            let w = TAU * hz as f32 / rate;
-            let (mut re, mut im) = (0.0f64, 0.0f64);
-            for (i, &x) in hissed.iter().enumerate() {
-                re += f64::from(x) * f64::from((w * i as f32).cos());
-                im += f64::from(x) * f64::from((w * i as f32).sin());
-            }
-            power += re * re + im * im;
-        }
-        power
+        (from..to)
+            .step_by(100)
+            .map(|hz| power_at(&hissed, hz as f32, rate))
+            .sum()
     }
 
     #[test]
@@ -646,27 +768,62 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_hiss_forms_in_front_of_the_narrowest_place() {
+    fn a_hiss_forms_in_front_of_the_whole_narrow_place() {
         let mut tube = Tube::default();
-        let n = sections(Mouth::default().length, 48000.0);
-        let touched = Mouth {
-            touch: 0.8,
-            shut: 0.9,
-            ..Mouth::default()
-        };
-        tube.shape(&touched, 48000.0);
-        let narrow_to = ((0.8 + TOUCH_REACH.0) * n as f32 - 0.5) as usize;
-        assert_eq!(tube.hiss_at, narrow_to + 1);
-        tube.shape(&shut_at_the_lips(), 48000.0);
-        assert_eq!(tube.hiss_at, n - 1);
+        for rate in [TUBE_RATE.0, 48000.0, TUBE_RATE.1] {
+            for touch in [0.62, 0.8, 0.89] {
+                let touched = Mouth {
+                    touch,
+                    shut: 0.95,
+                    ..Mouth::default()
+                };
+                tube.shape(&touched, rate);
+                let (n, at) = (tube.mouth.sections, tube.hiss_at);
+                let area = &tube.mouth.area[..n];
+                let narrowest = area.iter().copied().fold(f32::INFINITY, f32::min);
+                assert!(area[at - 1] <= 2.0 * narrowest, "{touch} at {rate}");
+                assert!(
+                    area[at..].iter().all(|&a| a > 2.0 * narrowest),
+                    "{touch} at {rate}"
+                );
+                assert!(
+                    (at as f32 / n as f32 - touch).abs() < 0.12,
+                    "{touch} at {rate}"
+                );
+            }
+            tube.shape(&shut_at_the_lips(), rate);
+            assert_eq!(tube.hiss_at, tube.mouth.sections - 1);
+        }
+    }
+
+    #[test]
+    fn a_hiss_is_heard_also_where_it_forms_at_the_door_of_an_open_nose() {
+        let mut tube = Tube::default();
+        let mut found = 0;
+        for step in 0..100 {
+            let touched = Mouth {
+                touch: 0.4 + step as f32 * 0.001,
+                shut: 0.95,
+                nose: 1.0,
+                ..Mouth::default()
+            };
+            tube.silence();
+            tube.shape(&touched, 48000.0);
+            if tube.hiss_at != tube.door_at {
+                continue;
+            }
+            found += 1;
+            let out: f32 = (0..2000)
+                .map(|i| tube.step(0.0, (i % 7) as f32 - 3.0).abs())
+                .sum();
+            assert!(out > 1.0, "{out} at step {step}");
+        }
+        assert!(found > 0);
     }
 
     #[test]
     fn the_nose_fits_its_sections_at_every_rate() {
-        let mut nose = Nose::default();
-        nose.shape(1.0, TUBE_RATE.1);
-        assert!(nose.sections < MAX_NOSE);
-        nose.shape(1.0, TUBE_RATE.0);
-        assert!(nose.sections >= 8);
+        assert!(sections_of(NOSE_CM, TUBE_RATE.1) <= MAX_NOSE);
+        assert!(sections_of(NOSE_CM, TUBE_RATE.0) >= 8);
     }
 }
