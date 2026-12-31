@@ -527,6 +527,9 @@ page does:
   **Sends** how many sends there are.
 - A device's rows list every parameter it has. One that the plugin does
   not let a host automate has its control, but no automation.
+  A plugin's rows show what the plugin itself is set to, also where that
+  comes from its own window or a preset and not from Kadence; a change
+  made there shows on the rows within about half a second.
 - A parameter that is one of a list of options has a combo box on its row,
   an on/off parameter a switch, and one that takes whole numbers a box to
   type or step them; a slider whose parameter has only a few values stops

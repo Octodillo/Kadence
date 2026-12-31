@@ -991,6 +991,7 @@ impl AppState {
             self.touch();
         }
         self.record_plugin_changes(report.state_changed);
+        self.reread_owed_values();
         // A device's heading shows a crash, a plugin back from a reload,
         // and (told by a warning) one that does not run in real time.
         if report.plugin_status_changed || !report.warnings.is_empty() {

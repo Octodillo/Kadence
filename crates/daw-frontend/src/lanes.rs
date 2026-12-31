@@ -396,8 +396,26 @@ pub struct Lanes {
     /// for this session only, like a record button.
     pub write: HashSet<LaneId>,
     pub params: Arc<LaneParams>,
-    /// When the plugins' own values were last read for the lanes.
+    /// When the plugins' own values were last read, and which were asked
+    /// for then.
     values_read: Option<Instant>,
+    values_asked: HashSet<(DeviceId, ParamId)>,
+    /// A read was left out for following the last one so closely: the
+    /// engine's tick makes up for it.
+    values_owed: bool,
+}
+
+/// A plugin with more parameters to read than this has only the first of
+/// them read: each read is a round trip to its sandbox, and the plugin
+/// plays silence while it runs.
+const MAX_PLUGIN_READS: usize = 256;
+
+impl Lanes {
+    /// The plugins' own values were read less than `PLUGIN_REREAD` ago.
+    fn read_lately(&self) -> bool {
+        self.values_read
+            .is_some_and(|at| at.elapsed() < PLUGIN_REREAD)
+    }
 }
 
 /// Whether `t` has the control `target` to show and move. The master has
@@ -408,11 +426,17 @@ fn has_control(t: &Track, target: AutomationTarget) -> bool {
 
 impl AppState {
     /// Brings what the lanes know of plugin parameters up to date with the
-    /// session: which plugins are loaded and, for parameters a lane
-    /// automates and the document doesn't store, the value the plugin
-    /// holds (what the device panel shows for it). Each value is a round
-    /// trip to the plugin, so they are read at most every
-    /// `PLUGIN_REREAD`, as for the panel.
+    /// session: which plugins are loaded and, for parameters the document
+    /// doesn't store, the value the plugin itself holds (from its saved
+    /// state, or set in its own window). Those are read for the
+    /// parameters that have a lane or a row ([`Self::unstored_params`]):
+    /// a control shows such a value, and a lane rests at it.
+    ///
+    /// Each read is a round trip to the plugin, so values that were read
+    /// before are read again at most every `PLUGIN_REREAD` (a read left
+    /// out for that is made up for on the engine's tick, see
+    /// [`Self::reread_owed_values`]); one that is asked for the first
+    /// time (its rows were just opened) is read now.
     pub(crate) fn refresh_lane_params(&mut self) {
         let session = self.engine.session();
         let project = self.doc.project();
@@ -420,38 +444,73 @@ impl AppState {
             project.all_tracks().flat_map(|t| t.devices.iter()),
             |device| session?.plugin_params(device),
         );
-        if self
-            .lanes
-            .values_read
-            .is_some_and(|at| at.elapsed() < PLUGIN_REREAD)
-        {
+        let asked = self.unstored_params();
+        if self.lanes.read_lately() && asked.is_subset(&self.lanes.values_asked) {
+            self.lanes.values_owed = !asked.is_empty();
             return;
         }
+        let mut devices: HashMap<DeviceId, Vec<ParamId>> = HashMap::new();
+        for &(device, param) in &asked {
+            devices.entry(device).or_default().push(param);
+        }
+        for (device, mut params) in devices {
+            // The lowest numbers, so that the same ones are read each time.
+            params.sort_unstable();
+            params.truncate(MAX_PLUGIN_READS);
+            self.read_plugin_values(device, &params);
+        }
         self.lanes.values_read = Some(Instant::now());
-        for t in project.all_tracks() {
-            for l in &t.automation {
-                let AutomationTarget::DeviceParam { device, param } = l.target else {
-                    continue;
-                };
-                let unstored = t.devices.iter().any(|d| {
-                    d.id == device
-                        && matches!(d.source, DeviceSource::Plugin { .. })
-                        && !d.params.contains_key(&param)
-                });
-                if unstored {
-                    self.read_plugin_value(device, param);
-                }
-            }
+        self.lanes.values_asked = asked;
+        self.lanes.values_owed = false;
+    }
+
+    /// Makes the read [`refresh_lane_params`](Self::refresh_lane_params)
+    /// left out, once it may be made: without it, the last of several
+    /// changes in a row (a knob turned in the plugin's own window) would
+    /// not show until something else changed.
+    pub(crate) fn reread_owed_values(&mut self) {
+        if self.lanes.values_owed && !self.lanes.read_lately() {
+            self.refresh_lane_params();
+            self.touch();
         }
     }
 
-    /// Notes the value a loaded plugin holds for `param` now.
-    fn read_plugin_value(&self, device: DeviceId, param: ParamId) {
-        let value = self
-            .engine
-            .session()
-            .and_then(|s| s.with_plugin(device, |p| p.param_value(param)));
-        if let Some(value) = value {
+    /// The plugin parameters the document stores no value for and that
+    /// show one: those with a lane, and those with a row under their
+    /// track as its groups are open now.
+    fn unstored_params(&self) -> HashSet<(DeviceId, ParamId)> {
+        let mut out = HashSet::new();
+        for t in self.doc.project().all_tracks() {
+            let unstored = |device: DeviceId, param: ParamId| {
+                t.devices.iter().any(|d| {
+                    d.id == device
+                        && matches!(d.source, DeviceSource::Plugin { .. })
+                        && !d.params.contains_key(&param)
+                })
+            };
+            let lanes = t.automation.iter().map(|l| l.target);
+            let rows = self.arrange.rows_of(t);
+            for target in lanes.chain(rows.iter().filter_map(LaneRow::target)) {
+                if let AutomationTarget::DeviceParam { device, param } = target
+                    && unstored(device, param)
+                {
+                    out.insert((device, param));
+                }
+            }
+        }
+        out
+    }
+
+    /// Notes the values a loaded plugin holds for `params` now, in one
+    /// visit to the plugin.
+    fn read_plugin_values(&self, device: DeviceId, params: &[ParamId]) {
+        let values = self.engine.session().and_then(|s| {
+            s.with_plugin(device, |p| {
+                let read = params.iter().map(|&id| (id, p.param_value(id)));
+                read.collect::<Vec<_>>()
+            })
+        });
+        for (param, value) in values.unwrap_or_default() {
             self.lanes.params.set_value(device, param, value);
         }
     }
@@ -506,6 +565,8 @@ impl AppState {
         let project = self.doc.project().clone();
         let out = self.arrange.set_group_open(&project, id, group, on);
         self.apply(out);
+        // A plugin's parameters that came into sight show what it holds.
+        self.refresh_lane_params();
     }
 
     /// Gives the lane of row `row` a row under the notes of the note
@@ -711,7 +772,7 @@ impl AppState {
     pub fn begin_control(&mut self, track: TrackId, target: AutomationTarget) {
         // A take starts from what the plugin holds now.
         if let AutomationTarget::DeviceParam { device, param } = target {
-            self.read_plugin_value(device, param);
+            self.read_plugin_values(device, &[param]);
         }
         let static_value = self
             .track(track)
@@ -973,6 +1034,172 @@ mod tests {
 
     /// A plugin's parameters have the plugin's own ranges: a lane for one
     /// is drawn and edited along that range, not from 0 to 1.
+    /// A plugin of two parameters that holds values of its own for them,
+    /// as one does after loading its saved state, and counts the visits
+    /// that read them.
+    struct Holding {
+        descriptor: daw_core::plugin::PluginDescriptor,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    const HELD: [f64; 2] = [0.25, 0.75];
+
+    impl daw_core::node::Node for Holding {
+        fn ports(&self) -> daw_core::node::PortLayout {
+            daw_core::node::PortLayout {
+                audio_in: 2,
+                audio_out: 2,
+                ..Default::default()
+            }
+        }
+        fn prepare(&mut self, _sample_rate: f64, _max_frames: u32) {}
+        fn process(&mut self, _ctx: &mut daw_core::node::ProcessContext) {}
+    }
+
+    impl daw_core::plugin::PluginInstance for Holding {
+        fn descriptor(&self) -> &daw_core::plugin::PluginDescriptor {
+            &self.descriptor
+        }
+        fn params(&self) -> Vec<daw_core::plugin::ParamInfo> {
+            let param = |id: u32| daw_core::plugin::ParamInfo {
+                id,
+                name: format!("P{id}"),
+                min: 0.0,
+                max: 1.0,
+                default: 1.0,
+                automatable: true,
+                steps: None,
+            };
+            vec![param(0), param(1)]
+        }
+        fn param_value(&self, id: u32) -> f64 {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            HELD[id as usize]
+        }
+        fn save_state(&mut self) -> Result<Vec<u8>, daw_core::plugin::PluginError> {
+            Ok(Vec::new())
+        }
+        fn load_state(&mut self, _data: &[u8]) -> Result<(), daw_core::plugin::PluginError> {
+            Ok(())
+        }
+        fn has_editor(&self) -> bool {
+            false
+        }
+        fn open_editor(&mut self) -> Result<(), daw_core::plugin::PluginError> {
+            Err(daw_core::plugin::PluginError::Editor("none".into()))
+        }
+        fn close_editor(&mut self) {}
+    }
+
+    struct HoldingLoader(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl daw_session::PluginLoader for HoldingLoader {
+        fn load(
+            &mut self,
+            format: &daw_core::plugin::PluginFormatKind,
+            id: &str,
+            _sample_rate: f64,
+            _max_frames: u32,
+        ) -> Result<daw_session::LoadedPlugin, daw_session::LoadError> {
+            let descriptor = daw_core::plugin::PluginDescriptor {
+                format: format.clone(),
+                id: id.into(),
+                name: id.into(),
+                vendor: String::new(),
+                path: Default::default(),
+                is_instrument: false,
+                ports: (2, 2),
+            };
+            Ok(daw_session::LoadedPlugin {
+                instance: Box::new(Holding {
+                    descriptor,
+                    reads: self.0.clone(),
+                }),
+                monitor: None,
+            })
+        }
+    }
+
+    #[test]
+    fn a_plugins_rows_show_the_values_the_plugin_holds() {
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        let session = s.engine.session_mut().expect("the stub has a session");
+        session.set_plugin_loader(Some(Box::new(HoldingLoader(reads.clone()))));
+        s.add_track(crate::tracks::TrackKind::Audio, "Voice".into());
+        let track = s.listed(0);
+        assert!(s.mixer.add_plugin_insert(
+            &mut s.doc,
+            track.0.as_u128(),
+            daw_core::plugin::PluginFormatKind::Clap,
+            "com.example.holding",
+            "Holding",
+        ));
+        s.doc.seal();
+        s.sync();
+        let plugin = s.doc.project().tracks[0].devices[0].id;
+        let status = s.engine.session().and_then(|e| e.plugin_status(plugin));
+        assert_eq!(status, Some(daw_session::PluginStatus::Running));
+        let target = |param| AutomationTarget::DeviceParam {
+            device: plugin,
+            param,
+        };
+        let shown = |s: &AppState, param| s.target_control(track, target(param)).unwrap().value;
+        assert_eq!(shown(&s, 0), 1.0, "the default while nothing shows it");
+        assert_eq!(
+            reads.load(Ordering::Relaxed),
+            0,
+            "and the plugin is left alone"
+        );
+
+        // Open the track's rows down to the plugin's parameters: they
+        // are read at once, though the lanes were brought up to date a
+        // moment ago.
+        s.set_lanes_expanded(track, true);
+        for heading in [LaneKind::Effects, LaneKind::Device] {
+            let rows = s.header_rows(track);
+            let at = rows.iter().position(|r| r.name.kind == heading).unwrap();
+            s.set_row_open(track, at as i32, true);
+        }
+        assert_eq!((shown(&s, 0), shown(&s, 1)), (HELD[0], HELD[1]));
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
+        let control = s.target_control(track, target(0)).unwrap();
+        assert_eq!(
+            control.default,
+            Some(1.0),
+            "Reset still goes to the default"
+        );
+        assert!(control.resets);
+        let stored = |s: &AppState| s.doc.project().tracks[0].devices[0].params.len();
+        assert_eq!(stored(&s), 0, "showing a value stores nothing");
+
+        // Bringing the lanes up to date again so soon reads nothing anew.
+        s.refresh_lane_params();
+        s.tick_engine();
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
+        // The engine's tick makes up for it once enough time has passed.
+        s.lanes.values_read = Instant::now().checked_sub(PLUGIN_REREAD);
+        s.tick_engine();
+        assert_eq!(reads.load(Ordering::Relaxed), 4);
+        s.tick_engine();
+        assert_eq!(reads.load(Ordering::Relaxed), 4, "once");
+
+        // A value set from its row is the project's from then on, and is
+        // not asked of the plugin again; Undo shows the plugin's own.
+        s.set_control_value(track, target(0), 0.5);
+        assert_eq!((shown(&s, 0), stored(&s)), (0.5, 1));
+        assert!(!s.unstored_params().contains(&(plugin, 0)));
+        assert!(s.unstored_params().contains(&(plugin, 1)));
+        s.undo();
+        assert_eq!((shown(&s, 0), stored(&s)), (HELD[0], 0));
+
+        // Closed again, its parameters are not asked for.
+        let rows = s.header_rows(track);
+        let at = rows.iter().position(|r| r.name.kind == LaneKind::Device);
+        s.set_row_open(track, at.unwrap() as i32, false);
+        assert!(s.unstored_params().is_empty());
+    }
+
     #[test]
     fn a_loaded_plugins_params_have_their_own_ranges_and_names() {
         use daw_core::plugin::ParamInfo;
