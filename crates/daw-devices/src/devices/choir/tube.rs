@@ -28,6 +28,11 @@ pub(crate) const TUBE_RATE: (f32, f32) = (40_000.0, 100_000.0);
 /// How much of the sound comes back from the closed end at the voice box.
 const VOICE_BOX_RETURN: f32 = 0.94;
 
+/// The folds are soft. Sound above this, in Hz, they throw back less and
+/// less of, so the high resonances of a mouth do not ring on as its low
+/// ones do: left to ring, they are the buzz no voice has.
+const VOICE_BOX_DULLS_HZ: f32 = 4000.0;
+
 /// How fast sound dies away along the walls: the width, in Hz, this alone
 /// would give every resonance.
 const WALL_LOSS_HZ: f32 = 20.0;
@@ -324,6 +329,11 @@ pub(crate) struct Tube {
     mouth: Pipe<MAX_SECTIONS>,
     /// Stepped only while its door is open.
     nose: Pipe<MAX_NOSE>,
+    /// What the voice box throws back: the sound that came down to it,
+    /// dulled ([`VOICE_BOX_DULLS_HZ`]), and how much of each new sample
+    /// that takes in.
+    thrown_back: f32,
+    dulls: f32,
     door_open: bool,
     /// The door to the nose lies between this section of the mouth and
     /// the one before it.
@@ -351,6 +361,7 @@ impl Tube {
             measured.sum::<f32>() / MEASURES as f32 * touch_leaves(mouth, i, n)
         };
         self.mouth.shape(now, n, (WALL_LOSS_HZ, rate), width);
+        self.dulls = 1.0 - (-TAU * VOICE_BOX_DULLS_HZ / rate).exp();
         let lips = 0.98 - 0.18 * (mouth.lips / 5.0).min(1.0);
         self.mouth.end.open(mouth.lips, lips, rate);
 
@@ -405,7 +416,8 @@ impl Tube {
         let next = 1 - now;
         let mut out = self.mouth.step(now);
         let mouth = &mut self.mouth;
-        mouth.up[next][0] = mouth.wall * (VOICE_BOX_RETURN * mouth.down[now][0] + input);
+        self.thrown_back += self.dulls * (mouth.down[now][0] - self.thrown_back);
+        mouth.up[next][0] = mouth.wall * (VOICE_BOX_RETURN * self.thrown_back + input);
         if self.door_open {
             out += self.nose.step(now);
             // Three ways meet at the door: from the throat, from the
@@ -433,7 +445,8 @@ impl Tube {
     /// never recover by itself.
     pub fn settle(&mut self) {
         let now = usize::from(self.now);
-        if !(self.mouth.is_sound(now) && (!self.door_open || self.nose.is_sound(now))) {
+        let sound = self.mouth.is_sound(now) && self.thrown_back.is_finite();
+        if !(sound && (!self.door_open || self.nose.is_sound(now))) {
             self.silence();
         }
     }
@@ -441,6 +454,7 @@ impl Tube {
     pub fn silence(&mut self) {
         self.mouth.silence();
         self.nose.silence();
+        self.thrown_back = 0.0;
     }
 }
 
@@ -512,6 +526,38 @@ pub(crate) mod tests {
             let ratio = hz / (quarter * odd);
             assert!((0.93..=1.01).contains(&ratio), "{hz} for {}", quarter * odd);
         }
+    }
+
+    #[test]
+    fn the_high_resonances_of_a_pipe_ring_less_than_its_low_ones_at_every_rate() {
+        // A narrow pipe loses little at its open end, so what is lost is
+        // lost at the voice box and along the walls.
+        for rate in [44100.0, 48000.0, 96000.0] {
+            let mut tube = Tube::default();
+            tube.shape(&pipe(17.5), rate);
+            let ring: Vec<f32> = (0..(rate * 0.3) as usize)
+                .map(|i| tube.step(if i == 0 { 1.0 } else { 0.0 }, 0.0))
+                .collect();
+            let found = resonances(&pipe(17.5), rate, 100.0, 8000.0);
+            assert!(found.len() >= 7, "{found:?}");
+            let strength = |hz: f32| power_at(&ring, hz, rate);
+            let (first, fifth, seventh) =
+                (strength(found[0]), strength(found[4]), strength(found[6]));
+            let told = format!("at {rate}: {first}, {fifth} at {} Hz, {seventh}", found[4]);
+            assert!(fifth < 0.2 * first, "{told}");
+            assert!(seventh < 0.7 * fifth, "{told}");
+        }
+    }
+
+    #[test]
+    fn a_tube_that_is_silenced_is_thrown_nothing_back() {
+        let mut tube = Tube::default();
+        tube.shape(&pipe(17.5), 48000.0);
+        for _ in 0..100 {
+            tube.step(1.0, 0.0);
+        }
+        tube.silence();
+        assert!((0..100).all(|_| tube.step(0.0, 0.0) == 0.0));
     }
 
     #[test]
