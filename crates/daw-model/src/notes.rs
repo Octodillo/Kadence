@@ -74,6 +74,16 @@ impl Project {
         }
     }
 
+    /// Checks that `home` has room for `added` more notes. A region's note
+    /// sounds in each of its boxes, so a few can be too many for the
+    /// project ([`MAX_LINKED_ITEMS`](crate::MAX_LINKED_ITEMS)).
+    pub(crate) fn check_room(&self, home: NoteHome, added: usize) -> Result<(), ModelError> {
+        match home {
+            NoteHome::Track(_) => Ok(()),
+            NoteHome::Region(id, _) => self.linking().check_room(id, added),
+        }
+    }
+
     /// Checks that `notes` may be stored in `home`: each one is sound by
     /// itself, and a region's note starts inside the region.
     pub(crate) fn check_fit(&self, home: NoteHome, notes: &[Note]) -> Result<(), ModelError> {

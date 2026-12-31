@@ -15,6 +15,7 @@ My Song/                      bundle directory
   backups/                    the 10 versions before the current one
     My Song-0001761766000123.kadence
     My Song-before-v5.kadence the file as an older Kadence left it (see History)
+    My Song-before-v5-recovered.kadence  likewise its autosave, if that was recovered
 ```
 
 - The project file is named after the bundle directory when the bundle is
@@ -64,8 +65,11 @@ My Song/                      bundle directory
 - Autosave writes `<name>.kadence.autosave` the same atomic way and never
   touches the project file. A link at that name is replaced, not followed.
   Symlinked `audio/` and `backups/` folders are still followed. Saving
-  deletes it, and so does undoing back to the saved state; a save still
-  succeeds if the autosave cannot be deleted. If one exists when a bundle is
+  deletes it, and so does undoing back to the saved state (an autosave of
+  a schema before 5 is first copied into `backups/` when a save or a newer
+  autosave replaces it, see History; choosing not to recover it deletes
+  it); a
+  save still succeeds if the autosave cannot be deleted. If one exists when a bundle is
   opened, `Document::open` fails with `FormatError::AutosavePending` instead
   of loading the older file: the
   app asks the user, then calls `Document::recover` (load the autosave) or
@@ -291,7 +295,11 @@ instance's box ends by the last tick of a project (2^40); the path of a
 removed note has at most 3 entries; and all instances together, a nested
 box counted in every place it shows, come to at most 2^20 boxes and linked
 notes (`MAX_LINKED_ITEMS`), so that a small file cannot unfold into a song
-too large to play.
+too large to play. A linked note sounds under an ID worked out from its
+instance, the nested instances it is reached through and its own
+(`sounding_id`), and a sounding that becomes a plain note keeps that ID:
+heard notes have IDs of their own as long as every new object gets a new
+ID. A file is not checked for a stored note under a sounding's ID.
 
 ## Versioning and migration
 
@@ -320,5 +328,5 @@ too large to play.
 | 2       | Default names are no longer saved in English: a project name of `"Untitled"` and a master named `"Master"` become `""`, and the UI words them in the user's language. |
 | 3       | Audio clips get `fade_in` and `fade_out`. Missing fades mean no fade, so version 2 files load unchanged. Tracks later gained `armed` and `audio_input` without a version of their own, so a version 3 file may or may not hold them; missing means not armed and the first input, mono, monitoring off. |
 | 4       | Instrument tracks gain `midi_input` (`device`: a source port name or `null` for every input; `channel`: 0–15 or `null` for every channel). Missing means every input, so version 3 files load unchanged. |
-| 5       | Notes live on the instrument track at song positions (`Track.notes`) and can be `muted`; a clip is audio only, with the fields of the old `content` directly in it. MIDI clips are gone: each one's notes move to the track at the clip's start plus their own, without the notes the clip's end left unheard and cut where the clip cut them, and a muted clip's notes become muted notes. Clip names and edges are lost, so the first save of an older file also keeps it as `backups/<name>-before-v5.kadence`, which is never rotated out. |
+| 5       | Notes live on the instrument track at song positions (`Track.notes`) and can be `muted`; a clip is audio only, with the fields of the old `content` directly in it. MIDI clips are gone: each one's notes move to the track at the clip's start plus their own, without the notes the clip's end left unheard and cut where the clip cut them, and a muted clip's notes become muted notes. Clip names and edges are lost, so the first save of an older file also keeps it as `backups/<name>-before-v5.kadence`, which is never rotated out. An older autosave is kept the same way, when the first autosave or save of the recovered work replaces it, as `backups/<name>-before-v5-recovered.kadence`. |
 | 6       | Linked regions: the project gains `regions` and `instances`. A version 5 file has neither, which loads as none. |

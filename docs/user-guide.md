@@ -103,7 +103,9 @@ audio it uses, so it can be copied or backed up as one. **New Project**
 - A project from Kadence 0.1 had its notes in MIDI clips. Opening it puts
   the notes that were heard onto their instrument tracks; the clips and
   their names are gone. The first save keeps the old file as
-  `backups/NAME-before-v5.kadence`, which is never cleared away.
+  `backups/NAME-before-v5.kadence`, which is never cleared away. If you
+  recovered unsaved work of such a project, that is kept too, as
+  `backups/NAME-before-v5-recovered.kadence`.
 - **Save As…** makes a new project folder and copies the project's audio
   into it. Choosing the open project's own file there just saves it.
 - Don't move or rename a project's folder while the project is open:

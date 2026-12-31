@@ -284,7 +284,7 @@ impl Document {
         if let Some(old) = self.bundle.replace(new) {
             // The unsaved edits it held now live in the new bundle. Failing
             // to delete it only means a stale recovery offer later.
-            let _ = old.discard_autosave();
+            let _ = old.retire_autosave();
         }
         self.mark_saved();
         Ok(())
@@ -310,7 +310,7 @@ impl Document {
             // Undone back to the saved state: an older autosave would offer
             // to "recover" edits the user took back.
             if self.autosaved_revision != self.revision {
-                bundle.discard_autosave()?;
+                bundle.retire_autosave()?;
                 self.autosaved_revision = self.revision;
             }
             return Ok(false);

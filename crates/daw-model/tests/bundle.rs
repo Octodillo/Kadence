@@ -985,6 +985,124 @@ fn a_version_4_file_is_kept_once_beside_the_backups() {
     );
 }
 
+/// A bundle with a version 4 project file and a newer version 4
+/// autosave, as Kadence 0.1 left them: the bundle and the two files' text.
+fn version_4_bundle_with_autosave(dir: &std::path::Path) -> (Bundle, String, String) {
+    let mut doc = Document::new(Project::new("Old"));
+    doc.save_as(dir.join("Old")).unwrap();
+    let bundle = doc.bundle().unwrap().clone();
+    let saved = version_4_file(&[(0, 500, false, &[(0, 100, 60)])]);
+    let newer = version_4_file(&[(0, 900, false, &[(0, 100, 60), (600, 100, 64)])]);
+    std::fs::write(bundle.project_file(), &saved).unwrap();
+    std::fs::write(bundle.autosave_file(), &newer).unwrap();
+    (bundle, saved, newer)
+}
+
+/// Renames the first track, so that there is something to save.
+fn rename(doc: &mut Document, name: &str) {
+    let id = doc.project().tracks[0].id;
+    doc.execute(SetTrack::new(id, TrackField::Name(name.into())))
+        .unwrap();
+}
+
+/// The work Kadence 0.1 autosaved is in no other file: whatever first
+/// replaces the autosave once it is recovered keeps it as it was, beside
+/// the older project file.
+#[test]
+fn a_recovered_version_4_autosave_is_kept_too() {
+    let read = |file: std::path::PathBuf| std::fs::read_to_string(file).unwrap();
+
+    // The autosave timer comes first, as it does in the app.
+    let dir = tempfile::tempdir().unwrap();
+    let (bundle, saved, newer) = version_4_bundle_with_autosave(dir.path());
+    let kept = bundle.recovered_unmigrated_file();
+    let mut doc = Document::recover(bundle.project_file()).unwrap();
+    assert!(!kept.exists(), "recovering writes nothing");
+    assert!(doc.autosave().unwrap());
+    assert_eq!(read(kept.clone()), newer);
+    assert_ne!(read(bundle.autosave_file()), newer);
+    // Later autosaves and saves only clear theirs away, and the copy
+    // stays.
+    for i in 0..BACKUPS_KEPT + 3 {
+        rename(&mut doc, &format!("v{i}"));
+        assert!(doc.autosave().unwrap());
+        doc.save().unwrap();
+        assert_eq!(read(kept.clone()), newer);
+    }
+    assert!(!bundle.autosave_file().exists());
+    assert_eq!(read(bundle.unmigrated_file()), saved);
+    assert!(bundle.backups().unwrap().contains(&kept));
+
+    // A save comes first.
+    let dir = tempfile::tempdir().unwrap();
+    let (bundle, _, newer) = version_4_bundle_with_autosave(dir.path());
+    let mut doc = Document::recover(bundle.project_file()).unwrap();
+    doc.save().unwrap();
+    assert!(!bundle.autosave_file().exists());
+    assert_eq!(read(bundle.recovered_unmigrated_file()), newer);
+
+    // Save As comes first: the copy stays with the old project.
+    let dir = tempfile::tempdir().unwrap();
+    let (bundle, _, newer) = version_4_bundle_with_autosave(dir.path());
+    let mut doc = Document::recover(bundle.project_file()).unwrap();
+    doc.save_as(dir.path().join("New")).unwrap();
+    assert!(!bundle.autosave_file().exists());
+    assert_eq!(read(bundle.recovered_unmigrated_file()), newer);
+
+    // Choosing not to recover it drops it.
+    let dir = tempfile::tempdir().unwrap();
+    let (bundle, ..) = version_4_bundle_with_autosave(dir.path());
+    Document::open_discarding_autosave(bundle.project_file()).unwrap();
+    assert!(!bundle.autosave_file().exists());
+    assert!(!bundle.recovered_unmigrated_file().exists());
+}
+
+/// Something else at the copy's name is no copy: the autosave stays, to
+/// be offered again.
+#[test]
+fn a_version_4_autosave_stays_while_it_cannot_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bundle, _, newer) = version_4_bundle_with_autosave(dir.path());
+    let kept = bundle.recovered_unmigrated_file();
+    std::fs::create_dir_all(&kept).unwrap();
+    let mut doc = Document::recover(bundle.project_file()).unwrap();
+    assert!(doc.autosave().is_err());
+    doc.save().unwrap();
+    let autosave = std::fs::read_to_string(bundle.autosave_file()).unwrap();
+    assert_eq!(autosave, newer);
+
+    // Nor does undoing back to the saved state clear it away.
+    rename(&mut doc, "v1");
+    doc.undo().unwrap();
+    assert!(doc.autosave().is_err());
+    assert!(bundle.autosave_file().exists());
+
+    // Once the name is free it is kept.
+    std::fs::remove_dir(&kept).unwrap();
+    rename(&mut doc, "v1");
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), newer);
+    assert!(!bundle.autosave_file().exists());
+}
+
+/// What a bundle from somewhere else has at the autosave's name is not
+/// read by a save: a link is removed, not followed.
+#[cfg(unix)]
+#[test]
+fn a_save_does_not_read_a_link_at_the_autosaves_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bundle, _, newer) = version_4_bundle_with_autosave(dir.path());
+    let outside = dir.path().join("outside.kadence");
+    std::fs::rename(bundle.autosave_file(), &outside).unwrap();
+    let mut doc = Document::open(bundle.project_file()).unwrap();
+    std::os::unix::fs::symlink(&outside, bundle.autosave_file()).unwrap();
+    rename(&mut doc, "v1");
+    doc.save().unwrap();
+    assert!(bundle.autosave_file().symlink_metadata().is_err());
+    assert!(!bundle.recovered_unmigrated_file().exists());
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), newer);
+}
+
 /// A version 4 file could hold a MIDI clip on any track. Only an
 /// instrument track keeps notes now, so such a file is refused whole,
 /// not opened with the notes dropped.

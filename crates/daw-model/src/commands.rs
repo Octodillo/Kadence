@@ -839,6 +839,7 @@ impl Command for AddNotes {
     fn apply(&mut self, project: &mut Project) -> Result<ChangeSet, ModelError> {
         project.notes(self.home)?;
         project.check_fit(self.home, &self.notes)?;
+        project.check_room(self.home, self.notes.len())?;
         let ids: Vec<Uuid> = self.notes.iter().map(|n| n.id.0).collect();
         check_ids_free(project, &ids)?;
         let stored = project.notes_mut(self.home)?;

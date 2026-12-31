@@ -927,6 +927,21 @@ fn a_note_source_tells_when_a_tracks_notes_may_have_changed() {
     )));
     assert!(!keys.same(&source(&r, r.keys)));
     assert!(voice.same(&source(&r, r.voice)));
+    // A note left out of one instance: only on the note's instrument.
+    let (keys, bass) = (source(&r, r.keys), source(&r, r.bass));
+    let stored = r.project().region(region).unwrap().parts[0].notes[0].id;
+    let removed = vec![RemovedNote {
+        path: vec![],
+        note: stored,
+    }];
+    let changes = r.run(EditRegions::one(RegionEdit::SetInstance(
+        id,
+        InstanceField::Removed(removed),
+    )));
+    assert!(!keys.same(&source(&r, r.keys)));
+    assert!(bass.same(&source(&r, r.bass)));
+    assert!(changes.contains(&Change::Notes(r.keys)));
+    assert!(!changes.contains(&Change::Notes(r.bass)));
     // A plain note.
     let keys = source(&r, r.keys);
     r.run(AddNotes {
@@ -1186,6 +1201,23 @@ fn nesting_cannot_multiply_without_end() {
     let second = Instance::new(top, TickTime(length));
     let refused = r.edit(vec![RegionEdit::AddInstance(second.clone())]);
     assert!(refused.is_err());
+    // Nor does a note in the innermost region, which sounds in each of
+    // its boxes: two more would pass the limit, and the saved project
+    // would not open again.
+    let named = |r: &&Arc<Region>| r.name == "R3";
+    let innermost = r.project().regions.iter().find(named).unwrap().id;
+    let before = r.project().clone();
+    let add = |notes| AddNotes {
+        home: NoteHome::Region(innermost, r.keys),
+        notes,
+    };
+    let two = vec![note(0, 1, 61), note(0, 1, 62)];
+    assert!(r.doc.execute(add(two)).is_err());
+    assert_eq!(r.project(), &before);
+    // One fits.
+    r.doc.execute(add(vec![note(0, 1, 61)])).unwrap();
+    assert_eq!(r.project().validate(), Ok(()));
+    r.doc.undo().unwrap();
     // A file made by hand is held to the same.
     let mut project = r.project().clone();
     project.instances.push(second);
