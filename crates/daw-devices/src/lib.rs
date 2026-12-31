@@ -21,6 +21,7 @@ pub mod param;
 mod state;
 mod voices;
 
+pub use devices::choir::Choir;
 pub use devices::compressor::Compressor;
 pub use devices::delay::Delay;
 pub use devices::eq::ParametricEq;
@@ -140,6 +141,11 @@ static CATALOG: &[DeviceEntry] = &[
         info: &devices::synth::INFO,
         params: devices::synth::PARAMS,
         create: || Box::new(Synth::new()),
+    },
+    DeviceEntry {
+        info: &devices::choir::INFO,
+        params: devices::choir::PARAMS,
+        create: || Box::new(Choir::new()),
     },
     DeviceEntry {
         info: &devices::eq::INFO,

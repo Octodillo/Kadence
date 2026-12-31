@@ -1,0 +1,482 @@
+//! One singer: a voice box under the tube of a throat and mouth, at a pitch
+//! that is never quite still.
+
+use std::f32::consts::{FRAC_PI_4, TAU};
+
+use daw_core::event::NoteId;
+
+use super::glottis::{Glottis, Voicing};
+use super::tube::{TUBE_RATE, Tube};
+use super::vowels::{Mouth, Voices, Vowel};
+use crate::dsp::{Adsr, OnePole, key_to_hz, one_pole_coef, one_pole_lowpass_coef};
+use crate::voices::Stealable;
+
+/// Samples between two updates of a singer's pitch and mouth. Both move
+/// slowly next to this (3 kHz at 48 kHz), and a tube costs far less when
+/// its shape is not worked out for every sample.
+const CONTROL_SAMPLES: u8 = 16;
+
+/// How long a mouth takes to get most of the way to a new vowel.
+const VOWEL_GLIDE_MS: f64 = 45.0;
+
+/// At full spread: how far a singer may be out of tune and come in late.
+const DETUNE_CENTS: f32 = 14.0;
+const LATE_MS: f32 = 30.0;
+/// At full spread: how far each of a singer's two slow wanderings takes the
+/// pitch, in cents.
+const DRIFT_CENTS: f32 = 4.0;
+
+/// Vibrato comes in once a note has settled: none before the first time,
+/// all of it from the second, in seconds.
+const VIBRATO_ONSET_S: (f32, f32) = (0.15, 0.6);
+
+/// The darkest and the brightest voice: where the pulse's overtones start
+/// to fall away faster, in Hz, at no effort and at full effort.
+const TILT_HZ: (f32, f32) = (1000.0, 16000.0);
+
+/// The pitch at which a singer is as loud as the settings say. A voice
+/// carries more power the faster its pulses come, which would make high
+/// notes much louder than low ones; each note is evened out against this
+/// pitch, within [`EVENING_RANGE`].
+const LEVEL_HZ: f32 = 220.0;
+const EVENING_RANGE: (f32, f32) = (0.5, 1.3);
+
+/// What the whole choir is asked to sing: the settings every singer shares.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Direction {
+    pub pace: Pace,
+    pub voices: Voices,
+    pub vowel: Vowel,
+    /// Pitch bend, in semitones.
+    pub bend: f32,
+    /// Vibrato depth of a full-voiced singer, in cents.
+    pub vibrato_cents: f32,
+    /// 0 to 1: dark to bright.
+    pub brightness: f32,
+    /// 0 to 1: how much breath is heard in the voice.
+    pub breath: f32,
+}
+
+/// How a singer's own rate relates to the rate of the output. A tube only
+/// forms a mouth within [`TUBE_RATE`], so outside it a singer takes
+/// several steps for each sample out, or one for several.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pace {
+    /// Steps a singer takes a second.
+    pub rate: f32,
+    /// Steps for each sample out, averaged.
+    steps: u8,
+    /// Samples out for each step, with a line drawn between two steps.
+    stride: u8,
+}
+
+impl Pace {
+    pub fn at(sample_rate: f64) -> Self {
+        let sample_rate = sample_rate as f32;
+        let steps = (TUBE_RATE.0 / sample_rate).ceil().clamp(1.0, 255.0);
+        let stride = (sample_rate / TUBE_RATE.1).ceil().clamp(1.0, 255.0);
+        Self {
+            rate: sample_rate * steps / stride,
+            steps: steps as u8,
+            stride: stride as u8,
+        }
+    }
+}
+
+/// What makes one singer of the choir differ from the others. It follows
+/// from the singer's number alone, so the same singer sounds the same on
+/// every note: the first one is exactly in tune, on time and in the middle,
+/// which makes a choir of one a plain solo voice.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Seat {
+    detune_cents: f32,
+    late_s: f32,
+    /// How unlike the first singer's this one's mouth is, -1 to 1.
+    build: f32,
+    vibrato_hz: f32,
+    vibrato_share: f32,
+    drift_hz: [f32; 2],
+    drift_cents: f32,
+    left: f32,
+    right: f32,
+    /// How loud this singer is, so that a choir of any size is as loud as
+    /// one singer alone. It stays with the singer: a choir that changes
+    /// size while notes sound does not change their loudness.
+    share: f32,
+}
+
+impl Seat {
+    /// The seat of singer `number` (from 0) in a choir of `size`, `spread`
+    /// far apart in pitch and time and `width` wide across the stereo
+    /// field (both 0 to 1).
+    pub fn new(number: u8, size: usize, spread: f32, width: f32) -> Self {
+        let n = u32::from(number);
+        // Evenly scattered whatever the size of the choir: each next singer
+        // is the golden ratio further along, wrapped.
+        let scattered = |salt: f32| (n as f32 * 0.618_034 + salt).fract();
+        let others = if number == 0 { 0.0 } else { spread };
+        let position = if number == 0 {
+            0.0
+        } else {
+            (scattered(0.0) * 2.0 - 1.0) * width
+        };
+        let angle = (position + 1.0) * FRAC_PI_4;
+        Self {
+            detune_cents: (scattered(0.37) * 2.0 - 1.0) * DETUNE_CENTS * others,
+            late_s: scattered(0.71) * LATE_MS / 1000.0 * others,
+            build: (scattered(0.13) * 2.0 - 1.0) * others,
+            vibrato_hz: 5.0 + 1.2 * scattered(0.53),
+            vibrato_share: 0.7 + 0.5 * scattered(0.89),
+            drift_hz: [0.31 + 0.3 * scattered(0.23), 0.83 + 0.4 * scattered(0.61)],
+            drift_cents: DRIFT_CENTS * others,
+            left: angle.cos(),
+            right: angle.sin(),
+            share: 1.0 / (size.max(1) as f32).sqrt(),
+        }
+    }
+}
+
+/// One singer on one note.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Singer {
+    pub key: u8,
+    pub id: NoteId,
+    /// Which singer of the choir this is, from 0.
+    pub number: u8,
+    seat: Seat,
+    /// 0 to 1: how hard the note is sung.
+    effort: f32,
+    /// Samples still to wait before coming in.
+    late: u32,
+    /// Samples sung.
+    age: u32,
+    until_control: u8,
+    envelope: Adsr,
+    glottis: Glottis,
+    /// How far the note moves through its cycle in one step.
+    step: f32,
+    voicing: Voicing,
+    /// 0 to 1: how hard the folds are pressed once the note is under way.
+    press: f32,
+    /// Where vibrato and the two slow wanderings start in their cycles.
+    wobble: [f32; 3],
+    tilt: OnePole,
+    tilt_coef: f32,
+    /// The brightness and effort the tilt was worked out for.
+    tilt_for: (f32, f32),
+    /// Evens out the note's pitch and scales its effort.
+    level: f32,
+    mouth: Mouth,
+    /// Whether the mouth is already somewhere: a new singer starts on the
+    /// vowel instead of gliding to it.
+    placed: bool,
+    tube: Tube,
+    /// The last two steps and how many samples of the stride are left,
+    /// when a step lasts several samples.
+    stepped: [f32; 2],
+    stride_left: u8,
+}
+
+impl Stealable for Singer {
+    fn is_releasing(&self) -> bool {
+        self.envelope.is_releasing()
+    }
+
+    fn level(&self) -> f32 {
+        self.envelope.level()
+    }
+}
+
+impl Singer {
+    /// Starts a note after the seat's wait, or on a singer that still
+    /// sounds, sings it again at once from where the voice is. `chance` is a
+    /// random number that sets where a new note's vibrato, wanderings and
+    /// breath start.
+    pub fn sing(
+        &mut self,
+        (key, id, velocity): (u8, NoteId, f32),
+        seat: Seat,
+        chance: u32,
+        sample_rate: f32,
+    ) {
+        // A singer comes in late by the clock, whatever its own rate.
+        let sounding = self.envelope.is_active();
+        self.key = key;
+        self.id = id;
+        self.seat = seat;
+        self.effort = velocity;
+        if !sounding {
+            let part = |shift: u32| ((chance >> shift) & 0xff) as f32 / 256.0;
+            self.wobble = [part(0), part(8), part(16)];
+            self.glottis.start(part(24), chance);
+            self.tube.silence();
+            self.tilt.reset();
+            self.stepped = [0.0; 2];
+            self.stride_left = 0;
+            self.late = (seat.late_s * sample_rate) as u32;
+            self.age = 0;
+            self.until_control = 0;
+            self.placed = false;
+        }
+        self.envelope.gate_on();
+    }
+
+    pub fn set_envelope(&mut self, attack_ms: f64, release_ms: f64, sample_rate: f64) {
+        self.envelope
+            .set(attack_ms, 1.0, 1.0, release_ms, sample_rate);
+    }
+
+    /// Ends the note. A singer that had not come in yet never does.
+    pub fn release(&mut self) {
+        if self.late > 0 {
+            self.late = 0;
+            self.envelope.kill();
+        } else {
+            self.envelope.gate_off();
+        }
+    }
+
+    /// The singer's next sample, left and right, or `None` once the note
+    /// has died away.
+    #[inline]
+    pub fn tick(&mut self, direction: &Direction) -> Option<(f32, f32)> {
+        if self.late > 0 {
+            self.late -= 1;
+            return Some((0.0, 0.0));
+        }
+        let pace = direction.pace;
+        let out = if pace.stride > 1 {
+            if self.stride_left == 0 {
+                self.stepped = [self.stepped[1], self.step(direction)?];
+                self.stride_left = pace.stride;
+            }
+            self.stride_left -= 1;
+            let [from, to] = self.stepped;
+            to + (from - to) * f32::from(self.stride_left) / f32::from(pace.stride)
+        } else {
+            let mut sum = 0.0;
+            for _ in 0..pace.steps {
+                sum += self.step(direction)?;
+            }
+            sum / f32::from(pace.steps)
+        };
+        Some((out * self.seat.left, out * self.seat.right))
+    }
+
+    /// One step of the voice at the singer's own rate.
+    #[inline]
+    fn step(&mut self, direction: &Direction) -> Option<f32> {
+        if self.until_control == 0 {
+            self.control(direction);
+            self.until_control = CONTROL_SAMPLES;
+        }
+        self.until_control -= 1;
+        self.age = self.age.saturating_add(1);
+
+        let source = self.glottis.tick(self.step, self.voicing, direction.breath);
+        let voiced = self.tilt.process(source, self.tilt_coef);
+        let sample = self.tube.step(voiced);
+        let envelope = self.envelope.tick();
+        if !self.envelope.is_active() {
+            return None;
+        }
+        Some(sample * envelope * self.level)
+    }
+
+    /// Moves the pitch and the mouth to where they belong now.
+    fn control(&mut self, d: &Direction) {
+        let seat = &self.seat;
+        let rate = d.pace.rate;
+        let seconds = self.age as f32 / rate;
+        let cycle = |start: f32, hz: f32| (TAU * (start + seconds * hz)).sin();
+        let (none, all) = VIBRATO_ONSET_S;
+        let settled = ((seconds - none) / (all - none)).clamp(0.0, 1.0);
+        let cents = seat.detune_cents
+            + d.vibrato_cents
+                * seat.vibrato_share
+                * settled
+                * cycle(self.wobble[0], seat.vibrato_hz)
+            + seat.drift_cents
+                * (cycle(self.wobble[1], seat.drift_hz[0])
+                    + cycle(self.wobble[2], seat.drift_hz[1]));
+        let hz = key_to_hz(f32::from(self.key) + d.bend + cents / 100.0);
+        self.step = (hz / rate).min(0.45);
+
+        let (low, high) = EVENING_RANGE;
+        self.level =
+            (LEVEL_HZ / hz).sqrt().clamp(low, high) * (0.25 + 0.75 * self.effort) * seat.share;
+
+        if self.tilt_for != (d.brightness, self.effort) || !self.placed {
+            self.tilt_for = (d.brightness, self.effort);
+            let effort = d.brightness * (0.3 + 0.7 * self.effort);
+            let tilt_hz = TILT_HZ.0 * (TILT_HZ.1 / TILT_HZ.0).powf(effort);
+            self.tilt_coef = one_pole_lowpass_coef(f64::from(tilt_hz), f64::from(rate));
+            self.press = effort;
+        }
+        // A note eases in and out: the folds meet gently before they are
+        // pressed together.
+        self.voicing = Voicing::at(self.press * self.envelope.level());
+
+        // The mouth goes by the note that is meant, not by where vibrato
+        // and the singer's wandering take it: it holds still on a held
+        // note, and a tube that keeps its shape costs far less.
+        let meant = key_to_hz(f32::from(self.key) + d.bend);
+        let wanted = d
+            .voices
+            .mouth(d.vowel, f32::from(self.key), meant)
+            .built(seat.build);
+        let mouth = if self.placed && !self.mouth.reached(&wanted) {
+            let per_control = VOWEL_GLIDE_MS / f64::from(CONTROL_SAMPLES);
+            self.mouth
+                .toward(&wanted, one_pole_coef(per_control, f64::from(rate)))
+        } else {
+            wanted
+        };
+        // A mouth that holds still, as on every held note, costs nothing more.
+        if mouth != self.mouth || !self.placed {
+            self.mouth = mouth;
+            self.tube.shape(&mouth, rate);
+        }
+        self.placed = true;
+        self.tube.settle();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_singer_is_in_tune_on_time_and_in_the_middle() {
+        let first = Seat::new(0, 16, 1.0, 1.0);
+        assert_eq!(first.detune_cents, 0.0);
+        assert_eq!(first.late_s, 0.0);
+        assert_eq!(first.build, 0.0);
+        assert_eq!(first.drift_cents, 0.0);
+        assert!((first.left - first.right).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_others_differ_within_the_spread_and_the_width() {
+        let mut lefts = 0;
+        for number in 1..16 {
+            let seat = Seat::new(number, 16, 1.0, 1.0);
+            assert!(seat.detune_cents.abs() <= DETUNE_CENTS);
+            assert!((0.0..=LATE_MS / 1000.0).contains(&seat.late_s));
+            assert!(seat.build.abs() <= 1.0);
+            assert!((seat.left * seat.left + seat.right * seat.right - 1.0).abs() < 1e-5);
+            lefts += usize::from(seat.left > seat.right);
+            assert_ne!(seat, Seat::new(number + 1, 16, 1.0, 1.0));
+        }
+        assert!((5..=10).contains(&lefts), "both sides are filled: {lefts}");
+    }
+
+    #[test]
+    fn no_spread_and_no_width_make_every_singer_the_first() {
+        let first = Seat::new(0, 16, 0.0, 0.0);
+        for number in 1..16 {
+            let seat = Seat::new(number, 16, 0.0, 0.0);
+            assert_eq!(seat.detune_cents, 0.0);
+            assert_eq!(seat.late_s, 0.0);
+            assert_eq!(seat.build, 0.0);
+            assert_eq!((seat.left, seat.right), (first.left, first.right));
+        }
+    }
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+
+    #[test]
+    fn a_singer_keeps_the_output_rate_where_a_tube_can() {
+        for rate in [44100.0, 48000.0, 88200.0, 96000.0] {
+            let pace = Pace::at(rate);
+            assert_eq!((pace.rate, pace.steps, pace.stride), (rate as f32, 1, 1));
+        }
+    }
+
+    #[test]
+    fn a_singer_steps_more_or_less_often_outside_it() {
+        let slow = Pace::at(22050.0);
+        assert_eq!((slow.rate, slow.steps, slow.stride), (44100.0, 2, 1));
+        let fast = Pace::at(192000.0);
+        assert_eq!((fast.rate, fast.steps, fast.stride), (96000.0, 1, 2));
+        for rate in [8000.0, 11025.0, 32000.0, 176400.0, 384000.0] {
+            let pace = Pace::at(rate);
+            assert!((TUBE_RATE.0..=TUBE_RATE.1).contains(&pace.rate), "{rate}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod singing_tests {
+    use super::*;
+
+    fn direction(vibrato_cents: f32) -> Direction {
+        Direction {
+            pace: Pace::at(48000.0),
+            voices: Voices::Sopranos,
+            vowel: Vowel::Oo,
+            bend: 0.0,
+            vibrato_cents,
+            brightness: 0.5,
+            breath: 0.2,
+        }
+    }
+
+    /// A singer at full spread on a note above the lowest resonance of
+    /// its vowel, where the mouth opens for the pitch.
+    fn high_note() -> Singer {
+        let mut singer = Singer::default();
+        singer.set_envelope(10.0, 100.0, 48000.0);
+        singer.sing((76, 1, 0.8), Seat::new(5, 16, 1.0, 1.0), 12345, 48000.0);
+        singer
+    }
+
+    /// Shaping the tube is most of what a singer can cost, so the mouth
+    /// must not follow vibrato or the singer's wandering pitch.
+    #[test]
+    fn the_mouth_holds_still_on_a_held_note_whatever_the_vibrato() {
+        let d = direction(50.0);
+        let mut singer = high_note();
+        for _ in 0..12000 {
+            singer.tick(&d);
+        }
+        let settled = singer.mouth;
+        let mut steps = Vec::new();
+        for _ in 0..48000 {
+            singer.tick(&d);
+            steps.push(singer.step);
+        }
+        assert_eq!(singer.mouth, settled);
+        let (low, high) = steps
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(l, h), &s| (l.min(s), h.max(s)));
+        assert!(high > low * 1.03, "the pitch does move: {low} to {high}");
+    }
+
+    #[test]
+    fn a_glide_to_another_vowel_ends() {
+        let mut d = direction(0.0);
+        let mut singer = high_note();
+        for _ in 0..4800 {
+            singer.tick(&d);
+        }
+        let before = singer.mouth;
+        d.vowel = Vowel::Ee;
+        for _ in 0..480 {
+            singer.tick(&d);
+        }
+        let under_way = singer.mouth;
+        assert!(under_way != before, "it moves");
+        for _ in 0..48000 {
+            singer.tick(&d);
+        }
+        let wanted = d
+            .voices
+            .mouth(d.vowel, 76.0, key_to_hz(76.0))
+            .built(singer.seat.build);
+        assert_eq!(singer.mouth, wanted, "and arrives exactly");
+    }
+}

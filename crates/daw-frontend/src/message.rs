@@ -299,6 +299,11 @@ pub enum Message {
         refusal: PasteRefusal,
         track: String,
     },
+    /// A paste could not bring a clip's audio file into the project.
+    PasteAudio(FormatError),
+    /// A paste would have brought `file` into the project, and it does not
+    /// open as audio.
+    PasteDecode(PathBuf, MediaError),
     Playback(daw_session::SessionError),
     Warning(Warning),
     Record(RecordProblem),
@@ -345,6 +350,22 @@ fn file_fields(context: Context, e: &FormatError) -> Fields {
         FormatError::NoBundle => Fields::new(context, R::NoLocation),
         FormatError::AutosavePending(path) => Fields::new(context, R::AutosavePending).path(path),
     }
+}
+
+/// `file` did not open as audio.
+fn decode_fields(context: Context, file: &Path, e: &MediaError) -> Fields {
+    // A decoder error names the path itself; the headline already does.
+    let detail = match e {
+        MediaError::Io { source, .. } => source.to_string(),
+        MediaError::Decode(d)
+        | MediaError::Encode(d)
+        | MediaError::Resample(d)
+        | MediaError::Unsupported(d)
+        | MediaError::Peaks(d) => d.clone(),
+    };
+    Fields::new(context, Reason::CannotDecode)
+        .file(file)
+        .detail(detail)
 }
 
 fn export_fields(p: &ExportProblem) -> Fields {
@@ -411,21 +432,7 @@ impl Message {
         match self {
             Self::NotLocalFile(context) => Fields::new(*context, R::NotLocalFile),
             Self::File(context, e) => file_fields(*context, e),
-            Self::ImportDecode(file, e) => {
-                // A decoder error names the path itself; the headline
-                // already does.
-                let detail = match e {
-                    MediaError::Io { source, .. } => source.to_string(),
-                    MediaError::Decode(d)
-                    | MediaError::Encode(d)
-                    | MediaError::Resample(d)
-                    | MediaError::Unsupported(d)
-                    | MediaError::Peaks(d) => d.clone(),
-                };
-                Fields::new(C::Import, R::CannotDecode)
-                    .file(file)
-                    .detail(detail)
-            }
+            Self::ImportDecode(file, e) => decode_fields(C::Import, file, e),
             Self::ImportLength(file) => Fields::new(C::Import, R::UnknownLength).file(file),
             Self::ImportName(file) => Fields::new(C::Import, R::NameNotText).file(file),
             Self::ImportCopy(file, e) => file_fields(C::Import, e).file(file),
@@ -437,6 +444,13 @@ impl Message {
             Self::Edit(Refusal::RegionAcrossEdge(name)) => {
                 Fields::new(C::Edit, R::RegionAcrossEdge).name(name)
             }
+            Self::PasteAudio(e) => file_fields(C::Paste, e),
+            // The Paste headline names no file, so the reason does.
+            Self::PasteDecode(file, e) => Fields {
+                reason: R::FileAccess,
+                path: Some(file.clone()),
+                ..decode_fields(C::Paste, file, e)
+            },
             Self::Paste { refusal, track } => {
                 use PasteRefusal as P;
                 let because = |reason| Fields::new(C::Paste, reason);

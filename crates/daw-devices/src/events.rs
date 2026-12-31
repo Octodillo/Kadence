@@ -83,6 +83,23 @@ pub(crate) fn releases(key: Option<u8>, id: NoteId, voice_key: u8, voice_id: Not
     }
 }
 
+/// Whether a new note `id` on `key` plays on the voice that sounds `voice_key` with `voice_id`,
+/// so that the voice continues smoothly, instead of on a voice of its own.
+///
+/// It does when the voice is on that key and nothing holds it any more (`released`), or when
+/// the two notes could not be told apart at a note off anyway ([`releases`]): the same note
+/// again, or a note without an id (raw MIDI), which is the key itself. A voice held by another
+/// note is left alone: a live note and a clip note on one key each end at their own note off.
+pub(crate) fn takes_over(
+    key: u8,
+    id: NoteId,
+    voice_key: u8,
+    voice_id: NoteId,
+    released: bool,
+) -> bool {
+    voice_key == key && (released || releases(Some(key), id, voice_key, voice_id))
+}
+
 /// A device whose processing is split at incoming event frames, so every
 /// event (parameter change or note) takes effect sample-accurately.
 pub(crate) trait Segmented: crate::Device {

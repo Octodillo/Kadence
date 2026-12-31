@@ -173,7 +173,12 @@ text field never starts playback or mutes a track.
 - **Audio Track** (Ctrl+T) for recorded or imported audio.
 - **Instrument Track** (Ctrl+Shift+T) for MIDI. It starts with Kadence's
   synth; click the instrument button on the track header or the channel
-  strip to choose the sampler or a plugin instrument instead. The sampler
+  strip to choose the choir, the sampler or a plugin instrument instead.
+  The choir sings every note with several voices on a vowel: **Section**
+  chooses sopranos, altos, tenors or basses (**Auto** goes by the pitch of
+  each note), **Singers** how many sing each note, and **Spread** how far
+  apart they are in pitch and timing. It has no recorded voices in it, so
+  it sounds like a choir heard through a synthesizer. The sampler
   is silent until it has a sample: choose **Show Instrument Settings** from
   the instrument button and click **Load Sample…** in its device panel.
   It plays the file (WAV, FLAC, Ogg Vorbis, MP3 or AIFF) over every key,
@@ -307,6 +312,13 @@ before anything else.
   Kadence says so and changes nothing.
 - A copy can be pasted into another Kadence window. Copying something
   else in another program empties it.
+- A pasted audio clip plays the same file as the clip it was copied from.
+  The recordings of a project that was never saved go away when it is
+  saved (the saved project has them then) or closed without saving. So a
+  clip copied from such a project and pasted into another project or
+  window brings a copy of its file along. If the project it was copied
+  from was closed without saving first, or saved by another window,
+  nothing is pasted, and Kadence says that the file is gone.
 
 ### Tempo and time signature
 
