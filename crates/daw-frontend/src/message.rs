@@ -144,7 +144,7 @@ pub enum Reason {
     Exported,
     /// The user cancelled the export; no file was written.
     ExportCancelled,
-    /// There is nothing to export: the song has no clips.
+    /// There is nothing to export: the song has no clips or notes.
     EmptySong,
     /// "Loop" was chosen but no loop is set.
     NoLoop,

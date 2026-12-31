@@ -1176,10 +1176,11 @@ impl AppState {
     }
 
     /// Keeps the playhead, at `at`, in the arrange view and in the piano
-    /// roll while playing, each turning its own pages: they differ in width and zoom,
-    /// so one view's page is not the other's. Neither moves while the
-    /// pointer is held down in one of them. Returns whether a view moved.
-    fn follow_in_views(&mut self, at: TickTime) -> bool {
+    /// roll, while playing and when a key moved it. Each turns its own
+    /// pages: they differ in width and zoom, so one view's page is not the
+    /// other's. Neither moves while the pointer is held down in one of
+    /// them. Returns whether a view moved.
+    pub(crate) fn follow_in_views(&mut self, at: TickTime) -> bool {
         if self.arrange.dragging() || self.piano.dragging() {
             return false;
         }
@@ -1189,6 +1190,13 @@ impl AppState {
         let (arrange, piano) = (self.arrange.follow(at), self.piano.follow(at));
         self.left_edges = Self::left_edges_of(&self.arrange.view, &self.piano.view);
         arrange || piano
+    }
+
+    /// Puts the arrange view and the piano roll at the start of the song.
+    pub(crate) fn scroll_views_to_start(&mut self) {
+        self.arrange.view.scroll_x = 0.0;
+        self.piano.view.scroll_x = 0.0;
+        self.left_edges = Self::left_edges_of(&self.arrange.view, &self.piano.view);
     }
 
     /// Plays the note the piano roll is auditioning, if any, through the
@@ -1422,7 +1430,7 @@ impl AppState {
         self.arrange.open.clear();
         self.arrange.relayout(self.doc.project());
         self.arrange.selected_track = None;
-        self.arrange.view.scroll_x = 0.0;
+        self.scroll_views_to_start();
         self.arrange.scroll_y = 0.0;
         self.scratch_saved = None;
         self.relock();

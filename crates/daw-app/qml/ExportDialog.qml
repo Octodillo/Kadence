@@ -65,9 +65,9 @@ Kirigami.Dialog {
         QQC2.Label {
             visible: rangeBox.currentIndex === Exporter.WholeSong
             text: Exporter.songBars > 0
-                  ? i18ncp("@info", "To the end of the last clip: %1 bar",
-                           "To the end of the last clip: %1 bars", Exporter.songBars)
-                  : i18nc("@info", "The song has no clips yet.")
+                  ? i18ncp("@info", "To the end of the last clip or note: %1 bar",
+                           "To the end of the last clip or note: %1 bars", Exporter.songBars)
+                  : i18nc("@info", "The song has no clips or notes yet.")
             wrapMode: Text.Wrap
             Layout.maximumWidth: Kirigami.Units.gridUnit * 16
         }

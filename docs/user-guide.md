@@ -152,7 +152,7 @@ page:
 | | Key | |
 | --- | --- | --- |
 | **Go to Start** | Home | |
-| **Go to End** | End | The end of the last clip. |
+| **Go to End** | End | The end of the last clip or note. |
 | **Previous Bar** | , | Back to the start of the bar, then a bar at a time. |
 | **Next Bar** | . | |
 | **Stop All Sound** | Shift+Space | **Stop** lets reverb and delay tails ring out; this cuts them off. |
@@ -324,7 +324,10 @@ before anything else.
   that already started there are not part of it.
 - Automation points go to the lane you last clicked or selected a point
   in, and replace what the stretch they cover held. On a control of another
-  kind they keep their heights, not their values.
+  kind they keep their heights, not their values. A value that the
+  lane's control does not take (a level above the fader's top, a value
+  between the steps of a stepped control) goes to the nearest it does,
+  when pasted and when repeated with Duplicate.
 - Notes do not paste into the Arrange page, nor clips into the Edit page:
   Kadence says so and changes nothing.
 - A copy can be pasted into another Kadence window. Copying something

@@ -33,7 +33,7 @@ pub fn extension(format: FileFormat) -> &'static str {
 /// Which part of the song to export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Range {
-    /// From the start to the end of the last clip.
+    /// From the start to the end of the last clip or note.
     Song,
     /// The loop range.
     Loop,
@@ -78,8 +78,8 @@ impl AppState {
         Ok((start, end))
     }
 
-    /// How many bars the song spans, counting a bar the last clip ends in
-    /// part way.
+    /// How many bars the song spans, counting a bar the last clip or note
+    /// ends in part way.
     pub fn song_bars(&self) -> i64 {
         let project = self.doc.project();
         let end = project.content_end();
