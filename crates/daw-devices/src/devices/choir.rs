@@ -1,25 +1,35 @@
-//! A choir that sings vowels: every note is sung by several singers, each a
-//! voice box under the tube of a throat and mouth ([`singer`]), a little
-//! apart from the others in pitch, time and place.
+//! A choir that sings vowels and words: every note is sung by several
+//! singers, each a voice box under the tube of a throat and mouth
+//! ([`singer`]), a little apart from the others in pitch, time and place.
 //!
 //! There is no recorded voice in it. The sound is worked out from how a
 //! voice makes it: [`glottis`] is the pulse of air through the vocal
-//! folds, [`tube`] the air in the mouth, and [`vowels`] the shape of the
-//! mouth for each vowel and kind of voice.
+//! folds and the hiss of air, [`tube`] the air in the mouth and nose, and
+//! [`vowels`] the shape of the mouth for each vowel and kind of voice.
 //!
-//! Words are on their way: [`lyrics`] reads a note's lyric into sounds and
-//! [`phrase`] says when each is sung. The singers do not sing them yet.
+//! A note that has a lyric ([`Lyrics`]) is sung on it: [`lyrics`] reads
+//! the lyric into sounds, [`phrase`] says when each is sung,
+//! [`consonants`] how each is made and [`mouthing`] how the mouth gets
+//! from one to the next. The consonants that begin a syllable come before
+//! the vowel, so a note with a lyric is to be sent as far ahead of its
+//! time as its plan begins. Nothing sends lyrics yet: the app has no
+//! place to write them.
 
+mod consonants;
 mod glottis;
 pub mod lyrics;
+mod mouthing;
 pub mod phrase;
 mod singer;
 mod tube;
 mod vowels;
 
+use std::sync::Arc;
+
 use daw_core::event::{NoteId, ParamId};
 use daw_core::node::{Node, PortLayout, ProcessContext};
 
+use self::phrase::Plan;
 use self::singer::{Direction, Pace, Seat, Singer};
 use self::vowels::{Voices, Vowel};
 use crate::dsp::{DEVICE_FLOOR_DB, Smoother, device_gain, next_random};
@@ -175,8 +185,48 @@ pub(crate) static PARAMS: &[ParamSpec] = &[
     .integer(),
 ];
 
+/// How one note is sung.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lyric {
+    /// Its syllable laid out in time ([`phrase::plan`]). A plan without
+    /// an end (a note whose length is not known) is sung without the
+    /// consonants that close it, for now.
+    pub plan: Plan,
+    /// The note before it in a line sung in one breath: the singers of
+    /// that note sing this one on from where they are, and the pitch
+    /// slides. `None` begins a new breath.
+    pub after: Option<NoteId>,
+}
+
+/// The lyrics of the notes a choir is given, for each note that has one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lyrics {
+    /// Ordered by note.
+    notes: Vec<(NoteId, Lyric)>,
+}
+
+impl Lyrics {
+    /// Where a note is named more than once, its last lyric counts. A
+    /// note without a number of its own (below 0, as played live) cannot
+    /// have a lyric: one given for it is left out.
+    pub fn new(notes: impl IntoIterator<Item = (NoteId, Lyric)>) -> Self {
+        let mut notes: Vec<_> = notes.into_iter().filter(|&(note, _)| note >= 0).collect();
+        notes.reverse();
+        notes.sort_by_key(|&(note, _)| note);
+        notes.dedup_by_key(|&mut (note, _)| note);
+        Self { notes }
+    }
+
+    /// The lyric of `note`, if it has one.
+    pub fn of(&self, note: NoteId) -> Option<&Lyric> {
+        let at = self.notes.binary_search_by_key(&note, |&(note, _)| note);
+        at.ok().map(|at| &self.notes[at].1)
+    }
+}
+
 pub struct Choir {
     params: ParamStore,
+    lyrics: Arc<Lyrics>,
     singers: VoicePool<Singer, POOL>,
     sample_rate: f64,
     /// The singers' own rate next to it; their envelopes run at theirs.
@@ -196,6 +246,7 @@ impl Choir {
     pub fn new() -> Self {
         let mut choir = Self {
             params: ParamStore::new(PARAMS),
+            lyrics: Arc::default(),
             singers: VoicePool::new(48000.0),
             sample_rate: 48000.0,
             pace: Pace::at(48000.0),
@@ -205,6 +256,16 @@ impl Choir {
         };
         choir.prepare(48000.0, 0);
         choir
+    }
+
+    /// Gives the choir the lyrics of the notes it is going to get. A note
+    /// that has one is sung from the start of its plan when the note
+    /// arrives; the others are sung on the vowel the choir is set to.
+    ///
+    /// The lyrics that were set before are let go of here, so this is not
+    /// for the audio thread.
+    pub fn set_lyrics(&mut self, lyrics: Arc<Lyrics>) {
+        self.lyrics = lyrics;
     }
 
     /// Singers currently sounding, not counting stolen ones fading out.
@@ -249,20 +310,26 @@ impl Choir {
         let limit = (notes * size).min(self.most_singing());
         let (spread, width) = (self.params.get_f32(SPREAD), self.params.get_f32(WIDTH));
         let (attack, release) = (self.params.get(ATTACK), self.params.get(RELEASE));
+        let lyric = self.lyrics.of(id).copied();
+        let (plan, after) = (lyric.map(|l| l.plan), lyric.and_then(|l| l.after));
         for number in 0..size as u8 {
             let chance = next_random(&mut self.chance);
             // Each singer continues its own voice when the key is struck
-            // again, as the synth's one voice does.
+            // again, as the synth's one voice does, and from the note
+            // before this one in its line.
             let (singer, _) = self.singers.start_or_reuse(limit, |s| {
-                s.number == number && takes_over(key, id, s.key, s.id, s.is_releasing())
+                let same_line = after.is_some_and(|after| after >= 0 && s.id == after);
+                s.number == number
+                    && (same_line || takes_over(key, id, s.key, s.id, s.is_releasing()))
             });
             singer.number = number;
             singer.set_envelope(attack, release, f64::from(self.pace.rate));
             singer.sing(
                 (key, id, velocity),
+                plan,
                 Seat::new(number, size, spread, width),
                 chance,
-                self.sample_rate as f32,
+                (self.sample_rate as f32, self.pace.rate),
             );
         }
     }
@@ -270,7 +337,7 @@ impl Choir {
     fn note_off(&mut self, key: Option<u8>, id: NoteId) {
         for singer in self.singers.iter_playing_mut() {
             if releases(key, id, singer.key, singer.id) {
-                singer.release();
+                singer.let_go(self.pace.rate);
             }
         }
     }

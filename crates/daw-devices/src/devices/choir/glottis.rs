@@ -1,7 +1,7 @@
 //! The voice box: the folds that let air through in pulses, once for every
 //! cycle of the note, and the breath that slips past them.
 
-use crate::dsp::{next_random, poly_blep};
+use crate::dsp::{OnePole, next_random, one_pole_lowpass_coef, poly_blep};
 
 /// The share of each cycle the folds are open, at no effort and at full
 /// effort. Folds pressed together harder stay shut for longer.
@@ -118,6 +118,45 @@ impl Glottis {
     #[inline]
     fn white(&mut self) -> f32 {
         (next_random(&mut self.noise) >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+    }
+}
+
+/// The band a hiss is made in, in Hz: air that breaks up at a narrow
+/// place has no rumble in it, and little above what a mouth lets out.
+const HISS_BAND: (f64, f64) = (1000.0, 6000.0);
+
+/// The air that hisses through a narrow place of the mouth or rushes
+/// through the open voice box: noise, shaped to [`HISS_BAND`].
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Air {
+    noise: u32,
+    /// What of the noise lies below the band and how much each sample
+    /// adds to it, and the same for the band itself.
+    below: OnePole,
+    within: OnePole,
+    coefs: (f32, f32),
+}
+
+impl Air {
+    /// Starts noise that follows from `seed`, at `rate` samples a second.
+    pub fn start(&mut self, seed: u32, rate: f32) {
+        let (from, to) = HISS_BAND;
+        let rate = f64::from(rate);
+        *self = Self {
+            noise: seed | 1,
+            coefs: (
+                one_pole_lowpass_coef(from, rate),
+                one_pole_lowpass_coef(to, rate),
+            ),
+            ..Self::default()
+        };
+    }
+
+    #[inline]
+    pub fn tick(&mut self) -> f32 {
+        let white = (next_random(&mut self.noise) >> 8) as f32 / (1u32 << 23) as f32 - 1.0;
+        let above = white - self.below.process(white, self.coefs.0);
+        self.within.process(above, self.coefs.1)
     }
 }
 
