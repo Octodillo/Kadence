@@ -308,7 +308,8 @@ impl Clipboard {
     /// (its bundle), so the text names each file by its whole path and
     /// means the same in another project. Without one, paths are written
     /// as they are. `None` if a path is not Unicode, which the text can't
-    /// say (a home folder with such a name holds unsaved projects' takes).
+    /// say (a home folder with such a name holds unsaved projects' takes):
+    /// such a copy stays in the window that made it.
     pub fn to_json(&self, root: Option<&Path>) -> Option<String> {
         let whole = match root {
             Some(root) => self.clone().map_sources(|source| root.join(source)),

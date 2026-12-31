@@ -26,6 +26,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use daw_arrange::PasteRefusal;
 use daw_arrange::clipboard::Cut;
@@ -36,14 +37,14 @@ use crate::message::Message;
 use crate::page::Page;
 use crate::state::{AppState, StoredAudio, open_as_audio};
 
-/// What Copy and Cut took, with the text of it that the system clipboard
-/// was given, if it has one (see [`Clipboard::to_json`]).
+/// What Copy and Cut took, with the text that the system clipboard was
+/// given for it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Held {
     /// Audio files by their whole paths: as the text reads, but for the
     /// files a save of their project has moved since.
     clipboard: Clipboard,
-    text: Option<String>,
+    text: String,
     /// The [`AppState::doc_serial`] of the project it was copied from, if
     /// that was here: the clips play that project's own files.
     home: Option<u64>,
@@ -55,7 +56,7 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    fn new(clipboard: Clipboard, text: Option<String>, home: Option<u64>) -> Self {
+    fn new(clipboard: Clipboard, text: String, home: Option<u64>) -> Self {
         Self {
             clipboard,
             text,
@@ -94,6 +95,17 @@ impl Pasting {
     }
 }
 
+/// Text for the system clipboard that stands for a copy only the window
+/// that made it can paste: no window reads it as a clipboard, and no two
+/// copies have the same. With it on the system clipboard, an older copy's
+/// text does not come back as if it were newer, and a copy made in another
+/// program still empties this one.
+fn text_of_a_copy_kept_here() -> String {
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    let copy = COPIES.fetch_add(1, Ordering::Relaxed);
+    format!("{{\"here\":[{},{copy}]}}", std::process::id())
+}
+
 /// Where a paste goes.
 #[derive(Clone, Copy, Debug)]
 enum Place {
@@ -106,9 +118,8 @@ enum Place {
 
 impl AppState {
     /// Copies the selection of `page`. Returns the text for the system
-    /// clipboard, or `None` when that is left as it is: with nothing
-    /// selected, or with a copy that has no text (it is pasted in this
-    /// window only, until something else is copied in Kadence).
+    /// clipboard, or `None` with nothing selected, when the clipboard is
+    /// left as it is.
     pub fn copy(&mut self, page: Page) -> Option<String> {
         let project = self.doc.project();
         let copied = match page {
@@ -344,13 +355,12 @@ impl AppState {
     /// Kadence's type, if anything. Text that is not a clipboard this
     /// build reads empties ours, like anything else copied elsewhere.
     pub fn system_clipboard_changed(&mut self, text: Option<&str>) {
-        if self.clipboard.as_ref().map(|held| held.text.as_deref()) == Some(text) {
+        if self.clipboard.as_ref().map(|held| held.text.as_str()) == text {
             // Our own copy coming back.
             return;
         }
         let read = text.and_then(|text| Some((Clipboard::from_json(text).ok()?, text)));
-        self.clipboard =
-            read.map(|(clipboard, text)| Held::new(clipboard, Some(text.to_owned()), None));
+        self.clipboard = read.map(|(clipboard, text)| Held::new(clipboard, text.to_owned(), None));
         self.touch();
     }
 
@@ -360,14 +370,17 @@ impl AppState {
         // held is what the text says, as another window would read it.
         let root = self.media_root();
         let text = clipboard.to_json(Some(&root));
-        let read = text
-            .as_deref()
-            .and_then(|text| Clipboard::from_json(text).ok());
-        let clipboard = read.unwrap_or_else(|| clipboard.map_sources(|source| root.join(source)));
+        let read = text.and_then(|text| Some((Clipboard::from_json(&text).ok()?, text)));
+        // A copy whose text can't say it (see `to_json`) is for this
+        // window alone, and the system clipboard still hears of it.
+        let (clipboard, text) = read.unwrap_or_else(|| {
+            let whole = clipboard.map_sources(|source| root.join(source));
+            (whole, text_of_a_copy_kept_here())
+        });
         let home = Some(self.doc_serial);
         self.clipboard = Some(Held::new(clipboard, text.clone(), home));
         self.touch();
-        text
+        Some(text)
     }
 
     fn report_paste(&mut self, refusal: PasteRefusal) {
@@ -619,18 +632,35 @@ mod tests {
         let home = base.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
         let mut s = window(&home);
         let track = take(&mut s);
-        assert_eq!(s.copy(Arrange), None, "no text for the system clipboard");
-        assert!(s.holds_clipboard());
+        // An earlier copy's text is on the system clipboard.
+        let earlier = clip_text(&base.path().join("other.wav"));
+        s.system_clipboard_changed(Some(&earlier));
+
+        // The copy's text stands for it without saying it, and it stays
+        // when that text comes back.
+        let text = s.copy(Arrange).expect("text for the system clipboard");
+        assert!(Clipboard::from_json(&text).is_err());
+        s.system_clipboard_changed(Some(&text));
         s.locate(TickTime(4 * PPQ));
         s.paste(Arrange);
         assert_eq!(sources(&s, track), [TAKE, TAKE].map(PathBuf::from));
         assert_eq!(gone(&s, track), [] as [PathBuf; 0]);
-        // Cut has no text either, and still takes the clips.
+
+        // Cut takes the clips, with a text of its own.
         s.arrange.select_all(s.doc.project());
-        assert_eq!(s.cut(Arrange), None);
+        let cut = s.cut(Arrange).expect("text for the system clipboard");
+        assert_ne!(cut, text);
         assert_eq!(sources(&s, track), [] as [PathBuf; 0]);
         s.paste(Arrange);
         assert_eq!(sources(&s, track).len(), 2);
+
+        // Another window does not read the text, and a copy made in
+        // another program empties this window's as any other.
+        let mut other = window(&base.path().join("other"));
+        other.system_clipboard_changed(Some(&cut));
+        assert!(!other.holds_clipboard());
+        s.system_clipboard_changed(None);
+        assert!(!s.holds_clipboard());
     }
 
     /// #318: the copy named the take by its whole path in the unsaved
