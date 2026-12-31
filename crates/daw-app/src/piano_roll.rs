@@ -18,7 +18,7 @@ use daw_pianoroll::{Accidentals, Menu, PianoRoll as Roll};
 use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
 use crate::clipboard;
-use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
+use crate::paint::{self, DisplayList, TouchView, cursor_shape, pointer, route, to_qcolor};
 use crate::tracks_bridge::row_list;
 use daw_frontend::page::Page;
 use daw_frontend::state::{self, AppState};
@@ -124,12 +124,11 @@ pub mod qobject {
         fn double_click(self: Pin<&mut PianoRoll>, x: f64, y: f64, modifiers: i32);
         #[qinvokable]
         fn cancel_drag(self: Pin<&mut PianoRoll>);
-        /// One finger on the view, from its press to its lift (see
-        /// `daw_arrange::TouchSequence`, which says what each of these
-        /// means for the view): it came down,
-        /// where `drag_distance` is how far the toolkit lets a held
-        /// finger slide, in pixels, on a screen with this many pixels to
-        /// the millimetre,
+        /// A finger came down at (x, y). What a finger means from here
+        /// to its lift is `daw_arrange::TouchSequence`'s to say.
+        /// `drag_distance` is how far the toolkit lets a held finger
+        /// slide, in pixels, on a screen with this many pixels to the
+        /// millimetre.
         #[qinvokable]
         fn touch_press(
             self: Pin<&mut PianoRoll>,
@@ -140,8 +139,8 @@ pub mod qobject {
             drag_distance: f64,
             pixels_per_millimetre: f64,
         );
-        /// slid to (x, y), while the finger the touch began with is at
-        /// (finger_x, finger_y) if it is `tracked`,
+        /// The finger slid to (x, y). The finger the touch began with is
+        /// at (finger_x, finger_y) while it is `tracked`.
         #[qinvokable]
         fn touch_move(
             self: Pin<&mut PianoRoll>,
@@ -152,17 +151,18 @@ pub mod qobject {
             finger_x: f64,
             finger_y: f64,
         );
-        /// lifted,
+        /// The finger lifted at (x, y).
         #[qinvokable]
         fn touch_release(self: Pin<&mut PianoRoll>, x: f64, y: f64, modifiers: i32);
-        /// stayed put for a long press (while `touchHolding`),
+        /// The finger stayed put for a long press (the timer that runs
+        /// while `touchHolding`).
         #[qinvokable]
         fn touch_held(self: Pin<&mut PianoRoll>);
-        /// made the second press of a double tap,
+        /// The press was the second of a double tap.
         #[qinvokable]
         fn touch_double_tap(self: Pin<&mut PianoRoll>);
-        /// or was taken away, as by a second finger. This also calls off
-        /// a mouse's drag.
+        /// The pointer was taken away, as a finger is by a second one: a
+        /// finger's touch or a mouse's drag is called off.
         #[qinvokable]
         fn touch_cancel(self: Pin<&mut PianoRoll>);
         #[qinvokable]
@@ -436,6 +436,26 @@ impl cxx_qt::Constructor<()> for qobject::PianoRoll {
     }
 }
 
+impl TouchView for qobject::PianoRoll {
+    type Surface = Roll;
+
+    fn touch_sequence(self: Pin<&mut Self>) -> &mut TouchSequence {
+        &mut self.rust_mut().get_mut().touch
+    }
+
+    fn pressed_at(mut self: Pin<&mut Self>, x: f64, y: f64) {
+        self.as_mut().rust_mut().last_press = (x, y);
+    }
+
+    fn take_input(self: Pin<&mut Self>, input: Input) {
+        self.input(input);
+    }
+
+    fn set_holding(self: Pin<&mut Self>, on: bool) {
+        self.set_touch_holding(on);
+    }
+}
+
 impl qobject::PianoRoll {
     /// # Safety
     /// Called by Qt with a valid painter for the duration of the call.
@@ -597,24 +617,8 @@ impl qobject::PianoRoll {
         self.input(Input::Cancel);
     }
 
-    /// Lets the touch under way answer what the toolkit saw, hands the
-    /// view the inputs it gives, and tells QML whether the long-press
-    /// timer runs.
-    fn touch(mut self: Pin<&mut Self>, f: impl FnOnce(&mut TouchSequence) -> Vec<Input>) {
-        let inputs = f(&mut self.as_mut().rust_mut().touch);
-        for input in inputs {
-            if let Input::Press(p) = input {
-                // A menu it asks for opens there.
-                self.as_mut().rust_mut().last_press = (p.x, p.y);
-            }
-            self.as_mut().input(input);
-        }
-        let holding = self.rust().touch.awaits_hold();
-        self.set_touch_holding(holding);
-    }
-
     fn touch_press(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         x: f64,
         y: f64,
         button: i32,
@@ -622,12 +626,8 @@ impl qobject::PianoRoll {
         drag_distance: f64,
         pixels_per_millimetre: f64,
     ) {
-        // A new press waits its own time, whatever became of the last.
-        self.as_mut().set_touch_holding(false);
         let p = pointer(x, y, button, modifiers);
-        self.touch(|touch| {
-            paint::touch_press::<Roll>(touch, p, drag_distance, pixels_per_millimetre)
-        });
+        self.finger_down(p, drag_distance, pixels_per_millimetre);
     }
 
     fn touch_move(
@@ -639,28 +639,24 @@ impl qobject::PianoRoll {
         finger_x: f64,
         finger_y: f64,
     ) {
-        let p = pointer(x, y, 1, modifiers);
         let finger = tracked.then_some((finger_x, finger_y));
-        self.touch(|touch| touch.slide(p, finger));
+        self.finger_slid(pointer(x, y, 1, modifiers), finger);
     }
 
     fn touch_release(self: Pin<&mut Self>, x: f64, y: f64, modifiers: i32) {
-        self.touch(|touch| touch.lift(pointer(x, y, 1, modifiers)));
+        self.finger_up(pointer(x, y, 1, modifiers));
     }
 
     fn touch_held(self: Pin<&mut Self>) {
-        self.touch(TouchSequence::held);
+        self.finger_held();
     }
 
     fn touch_double_tap(self: Pin<&mut Self>) {
-        self.touch(|touch| {
-            touch.double_tap();
-            vec![]
-        });
+        self.second_tap();
     }
 
     fn touch_cancel(self: Pin<&mut Self>) {
-        self.touch(TouchSequence::cancel);
+        self.pointer_gone();
     }
 
     fn hover(mut self: Pin<&mut Self>, x: f64, y: f64) {

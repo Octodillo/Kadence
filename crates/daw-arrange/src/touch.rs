@@ -343,8 +343,100 @@ mod tests {
         );
     }
 
+    /// A pointer with Ctrl and Shift held.
+    fn modified(x: f64, y: f64) -> Pointer {
+        Pointer {
+            ctrl: true,
+            shift: true,
+            ..at(x, y)
+        }
+    }
+
+    #[test]
+    fn a_scroll_and_a_tap_take_no_modifiers() {
+        // The view would zoom for Ctrl with a wheel, and add to the
+        // selection for Shift with a click: a finger means neither.
+        let mut touch = TouchSequence::default();
+        touch.press(modified(100.0, 100.0), true, false, SLACK);
+        assert_eq!(
+            touch.slide(modified(105.0, 100.0), Some((105.0, 100.0))),
+            [Input::Wheel {
+                at: at(105.0, 100.0),
+                dx: 5.0,
+                dy: 0.0
+            }]
+        );
+        assert_eq!(
+            touch.lift(modified(105.0, 100.0)),
+            [
+                Input::Press(at(100.0, 100.0)),
+                Input::Release(at(100.0, 100.0))
+            ]
+        );
+        // An edit keeps them, as a mouse's does.
+        let p = modified(5.0, 5.0);
+        assert_eq!(touch.press(p, false, false, SLACK), [Input::Press(p)]);
+        assert_eq!(touch.slide(p, None), [Input::Motion(p)]);
+        assert_eq!(touch.lift(p), [Input::Release(p)]);
+    }
+
+    #[test]
+    fn a_slide_is_measured_from_where_the_finger_came_down() {
+        // Up to the slack and no further, along either axis or both.
+        for (dx, dy) in [(10.0, 0.0), (0.0, 10.0), (6.0, 8.0)] {
+            let mut touch = TouchSequence::default();
+            touch.press(at(100.0, 100.0), false, true, SLACK);
+            touch.slide(at(100.0 + dx, 100.0 + dy), None);
+            assert!(touch.awaits_hold(), "{dx}, {dy}");
+            touch.slide(at(100.0 + 1.1 * dx, 100.0 + 1.1 * dy), None);
+            assert!(!touch.awaits_hold(), "{dx}, {dy}");
+        }
+        for (dx, dy) in [(25.0, 0.0), (0.0, 25.0), (15.0, 20.0)] {
+            let mut touch = TouchSequence::default();
+            let tap = [
+                Input::Press(at(100.0, 100.0)),
+                Input::Release(at(100.0, 100.0)),
+            ];
+            let to = at(100.0 + dx, 100.0 + dy);
+            touch.press(at(100.0, 100.0), true, false, SLACK);
+            touch.slide(to, None);
+            assert_eq!(touch.lift(to), tap, "{dx}, {dy}");
+            let to = at(100.0 + 1.1 * dx, 100.0 + 1.1 * dy);
+            touch.press(at(100.0, 100.0), true, false, SLACK);
+            touch.slide(to, None);
+            assert_eq!(touch.lift(to), [], "{dx}, {dy}");
+        }
+
+        // A slow scroll adds up: each step is short, the way is long.
+        let mut touch = TouchSequence::default();
+        touch.press(at(100.0, 100.0), true, true, SLACK);
+        for step in 1..=6 {
+            let x = 100.0 + 5.0 * f64::from(step);
+            touch.slide(at(x, 100.0), Some((x, 100.0)));
+            assert_eq!(touch.awaits_hold(), step <= 2, "step {step}");
+        }
+        assert_eq!(touch.lift(at(130.0, 100.0)), []);
+
+        // The way is the event's, whatever finger the scroll follows.
+        touch.press(at(100.0, 100.0), true, true, SLACK);
+        touch.slide(at(100.0, 100.0), Some((500.0, 500.0)));
+        assert!(touch.awaits_hold());
+        assert!(matches!(
+            touch.lift(at(100.0, 100.0))[..],
+            [Input::Press(_), Input::Release(_)]
+        ));
+        touch.press(at(100.0, 100.0), true, true, SLACK);
+        touch.slide(at(500.0, 500.0), Some((100.0, 100.0)));
+        assert!(!touch.awaits_hold());
+        assert_eq!(touch.lift(at(100.0, 100.0)), []);
+    }
+
     #[test]
     fn a_finger_taken_away_calls_off_what_it_began() {
+        // With no finger down too: a front end has one call for a pointer
+        // that was taken away, and a mouse's drag ends by it as well.
+        assert_eq!(TouchSequence::default().cancel(), [Input::Cancel]);
+
         let mut touch = TouchSequence::default();
         touch.press(at(5.0, 5.0), false, true, SLACK);
         assert_eq!(touch.cancel(), [Input::Cancel]);

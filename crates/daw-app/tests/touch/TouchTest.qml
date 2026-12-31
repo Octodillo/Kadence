@@ -25,6 +25,8 @@ ScriptedTest {
     property real noteWidth
     property real rows
     property real scrolled
+    // When the finger that slid before staying put had slid.
+    property real slidAt
     // Where the pinch's fingers meet.
     property point pinchAt
     // The same in words, for a failure's message.
@@ -221,6 +223,62 @@ ScriptedTest {
                 roll = window.pageStack.currentItem.roll ?? null;
                 roll?.refresh();
                 return roll !== null && findNote();
+            }
+        },
+        {
+            // A finger that stays on a note: the pointer's timer runs while
+            // the view says the touch may still become a long press.
+            act: () => {
+                events.touchEvent(roll).press(0, roll, note.x, note.y).commit();
+                check(roll.touchHolding, "a finger that came down is waited on");
+            }
+        },
+        {
+            what: "a finger held on a note opens the notes' menu",
+            expect: () => window.pageStack.currentItem.noteMenu.visible && !roll.touchHolding
+        },
+        {
+            act: () => {
+                events.touchEvent(roll).release(0, roll, note.x, note.y).commit();
+                window.pageStack.currentItem.noteMenu.close();
+            }
+        },
+        {
+            // A closing menu still takes the touches.
+            what: "the notes' menu closes",
+            expect: () => !window.pageStack.currentItem.noteMenu.visible
+        },
+        {
+            // A finger that slides first is not a long press, however long
+            // it then stays: from the empty space after the note, further
+            // than a held finger may slide.
+            act: () => {
+                const x = noteEnd + 30;
+                const slid = Qt.styleHints.startDragDistance + 2;
+                events.touchEvent(roll).press(0, roll, x, note.y).commit();
+                check(roll.touchHolding, "a finger on empty space is waited on too");
+                events.touchEvent(roll).move(0, roll, x, note.y + slid).commit();
+                slidAt = Date.now();
+            }
+        },
+        {
+            // The window hands a finger's move on with its next frame.
+            what: "a finger that has slid is no longer waited on",
+            expect: () => !roll.touchHolding
+        },
+        {
+            what: "wait longer than a long press takes",
+            expect: () => Date.now() - slidAt > Qt.styleHints.mousePressAndHoldInterval + 300
+        },
+        {
+            act: () => {
+                check(!window.pageStack.currentItem.noteMenu.visible, "a finger that slid opens no menu by staying");
+                const x = noteEnd + 30;
+                const slid = Qt.styleHints.startDragDistance + 2;
+                events.touchEvent(roll).release(0, roll, x, note.y + slid).commit();
+                // The slide scrolled the rows a little.
+                roll.refresh();
+                check(findNote(), "find the note after the long presses");
             }
         },
         {

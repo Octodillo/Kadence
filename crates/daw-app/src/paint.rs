@@ -254,29 +254,94 @@ pub fn touch_pans<S: Surface + View>(x: f64, y: f64) -> bool {
     })
 }
 
-/// A finger came down at `p` on the state's surface `S`: starts `touch`
-/// with what the surface says of that place, and gives the inputs the
-/// surface gets for it. The slack is the toolkit's `drag_distance` for a
-/// held finger and a tap's on a screen with `pixels_per_millimetre`.
-pub fn touch_press<S: Surface + View>(
-    touch: &mut TouchSequence,
-    p: Pointer,
-    drag_distance: f64,
-    pixels_per_millimetre: f64,
-) -> Vec<Input> {
-    let (pans, menu) = state::with(|s| {
-        let project = s.doc.project();
-        let surface = S::of(&mut s.arrange, &mut s.piano);
-        (
-            surface.touch_pans(project, p.x, p.y),
-            surface.has_menu_at(p.x, p.y),
-        )
-    });
-    let slack = Slack {
-        hold: drag_distance,
-        tap: Reach::tap_slide(pixels_per_millimetre),
-    };
-    touch.press(p, pans, menu, slack)
+/// A painted view of the state's surface that one finger can be on: QML
+/// tells the view what the finger did, the view's [`TouchSequence`] says
+/// what that means, and the view takes the inputs it answers. The views
+/// say where they keep things; the rest is the same for each.
+pub trait TouchView: Sized {
+    /// The state's surface the view shows.
+    type Surface: Surface + View;
+
+    /// The finger that is down, if one is.
+    fn touch_sequence(self: Pin<&mut Self>) -> &mut TouchSequence;
+    /// A press goes to the surface at (`x`, `y`): a menu it asks for
+    /// opens there.
+    fn pressed_at(self: Pin<&mut Self>, x: f64, y: f64);
+    /// Hands the surface `input` and shows what came of it.
+    fn take_input(self: Pin<&mut Self>, input: Input);
+    /// Tells QML whether its long-press timer runs.
+    fn set_holding(self: Pin<&mut Self>, on: bool);
+
+    /// Lets the touch under way answer what the toolkit saw, and hands
+    /// the view the inputs it gives.
+    fn touch(mut self: Pin<&mut Self>, f: impl FnOnce(&mut TouchSequence) -> Vec<Input>) {
+        let inputs = f(self.as_mut().touch_sequence());
+        for input in inputs {
+            if let Input::Press(p) = input {
+                self.as_mut().pressed_at(p.x, p.y);
+            }
+            self.as_mut().take_input(input);
+        }
+        let holding = self.as_mut().touch_sequence().awaits_hold();
+        self.set_holding(holding);
+    }
+
+    /// A finger came down at `p`: the sequence starts with what the
+    /// surface says of that place. The slack is the toolkit's
+    /// `drag_distance` for a held finger and a tap's on a screen with
+    /// `pixels_per_millimetre`.
+    fn finger_down(
+        mut self: Pin<&mut Self>,
+        p: Pointer,
+        drag_distance: f64,
+        pixels_per_millimetre: f64,
+    ) {
+        // A new press waits its own time, whatever became of the last.
+        self.as_mut().set_holding(false);
+        let (pans, menu) = state::with(|s| {
+            let project = s.doc.project();
+            let surface = Self::Surface::of(&mut s.arrange, &mut s.piano);
+            (
+                surface.touch_pans(project, p.x, p.y),
+                surface.has_menu_at(p.x, p.y),
+            )
+        });
+        let slack = Slack {
+            hold: drag_distance,
+            tap: Reach::tap_slide(pixels_per_millimetre),
+        };
+        self.touch(|touch| touch.press(p, pans, menu, slack));
+    }
+
+    /// It slid to `p`, the finger the touch began with being at `finger`
+    /// while the toolkit follows it.
+    fn finger_slid(self: Pin<&mut Self>, p: Pointer, finger: Option<(f64, f64)>) {
+        self.touch(|touch| touch.slide(p, finger));
+    }
+
+    /// It lifted at `p`.
+    fn finger_up(self: Pin<&mut Self>, p: Pointer) {
+        self.touch(|touch| touch.lift(p));
+    }
+
+    /// It stayed put for a long press.
+    fn finger_held(self: Pin<&mut Self>) {
+        self.touch(TouchSequence::held);
+    }
+
+    /// Its press was the second of a double tap.
+    fn second_tap(self: Pin<&mut Self>) {
+        self.touch(|touch| {
+            touch.double_tap();
+            vec![]
+        });
+    }
+
+    /// The pointer was taken away: a finger's touch or a mouse's drag is
+    /// called off.
+    fn pointer_gone(self: Pin<&mut Self>) {
+        self.touch(TouchSequence::cancel);
+    }
 }
 
 /// Says whether a finger or a mouse is pointing at the state's surface `S`:

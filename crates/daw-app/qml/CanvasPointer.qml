@@ -14,7 +14,8 @@ import QtQuick
 // began and whether Ctrl is held.
 //
 // The canvas provides press, motion, release, hover, cancelDrag, the
-// touch calls and touchHolding, fingerReach, mouseReach and cursorShape (an
+// touch calls and touchHolding, fingerReach, mouseReach, cursorShape and,
+// with `middleDrags`, dragView (an
 // ArrangeView or a PianoRoll; QML has no type for the pair). Users add what
 // differs: the wheel, double clicks and their own keys.
 MouseArea {
@@ -36,6 +37,7 @@ MouseArea {
     property int ignored: Qt.NoButton
     // Whether the canvas was last told that a finger is pointing.
     property bool finger: false
+    // Where the middle button's drag of the view began and was last.
     property point last
     property point start
 
