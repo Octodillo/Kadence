@@ -251,7 +251,9 @@ take too; **Save** in a saved project lets it run on.
   track. Escape takes the copies back.
 - Right-click a clip for **Split at Playhead** (Ctrl+E), **Duplicate**
   (Ctrl+D), **Delete**, the fade shape, **Remove Fades** and **Reset Clip
-  Gain**.
+  Gain**. A right-click beside the clips deselects them and opens the
+  timeline's menu instead: **Paste**, **Delete** and the other commands
+  for a selected stretch of time, adding a track and importing audio.
 - Drag the small handles at an audio clip's top corners to fade it in and
   out, and the one at the top centre up or down to change its gain.
 - Click in the ruler to move the playhead. Shift-drag in the ruler to set

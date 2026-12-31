@@ -52,12 +52,12 @@ ListView {
 
         required property int index
         required property string name
-        required property int kind
         required property color color
         required property bool muted
         required property bool soloed
         required property bool armed
         required property bool canRecord
+        required property bool takesNotes
 
         readonly property PianoRoll roll: strip.roll
         readonly property int revision: strip.revision
@@ -72,11 +72,12 @@ ListView {
         readonly property alias soloButton: soloButton
 
         // Tracks without notes have no place here.
-        visible: kind === Tracks.InstrumentTrack
+        visible: takesNotes
         width: ListView.view.width
         height: visible ? buttons.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
         Accessible.role: Accessible.ListItem
         Accessible.name: name
+        Accessible.ignored: !takesNotes
 
         Rectangle {
             anchors.fill: parent

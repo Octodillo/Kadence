@@ -8,7 +8,7 @@ use daw_model::commands::{AddLane, AddTrack};
 use daw_model::{
     AutomationLane, AutomationPoint, AutomationTarget, Document, LaneId, Project, Track, TrackKind,
 };
-use daw_pianoroll::{Area, PianoRoll};
+use daw_pianoroll::{Area, Menu, PianoRoll};
 
 const Q: i64 = PPQ;
 
@@ -252,8 +252,19 @@ fn double_click_deletes_a_point_and_the_menu_sets_shapes() {
     right.button = Button::Right;
     r.press(right);
     r.input(Input::Release(right));
-    assert_eq!(r.pr.take_lane_menu_request(), Some(true));
-    assert_eq!(r.pr.take_lane_menu_request(), None);
+    // On a point, which it selects, the menu is about the selected
+    // points; the Menu key asks for the same.
+    let on_point = Menu::Points(Some(PointShape::Linear));
+    assert_eq!(r.pr.take_menu_request(), Some(on_point));
+    assert_eq!(r.pr.take_menu_request(), None);
+    assert_eq!(r.pr.selection_menu(r.doc.project()), on_point);
+    // Beside the points it is about the lane.
+    let (x3, y3) = r.at(2 * Q, 0.1);
+    let mut beside = Pointer::left(x3, y3);
+    beside.button = Button::Right;
+    r.press(beside);
+    r.input(Input::Release(beside));
+    assert_eq!(r.pr.take_menu_request(), Some(Menu::Points(None)));
     r.pr.set_point_shape(&mut r.doc, PointShape::Step);
     assert!(r.points()[0].step);
     assert_eq!(r.pr.point_shape(r.doc.project()), Some(PointShape::Step));
@@ -396,7 +407,7 @@ fn lanes_of_an_undescribed_parameter_are_read_only() {
     };
     assert_eq!(r.input(Input::Press(right)).error, refused);
     r.input(Input::Release(right));
-    assert_eq!(r.pr.take_lane_menu_request(), None, "no point menu");
+    assert_eq!(r.pr.take_menu_request(), None, "no point menu");
     r.press(Pointer::left(x, y));
     r.input(Input::Motion(Pointer::left(x + 40.0, y - 20.0)));
     r.input(Input::Release(Pointer::left(x + 40.0, y - 20.0)));

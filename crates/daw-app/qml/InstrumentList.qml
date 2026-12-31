@@ -187,7 +187,7 @@ QQC2.Pane {
                     readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : PianoRoll.NotesShown
 
                     // Tracks without notes have no row here.
-                    visible: kind === Tracks.InstrumentTrack
+                    visible: takesNotes
                     width: ListView.view.width
                     height: visible ? implicitHeight : 0
                     listTrackHeight: list.trackHeight
@@ -202,6 +202,7 @@ QQC2.Pane {
                     onFocusRequested: list.toggleFocus(index)
                     onCycleRequested: list.cycleView(index)
                     onPicked: list.picked()
+                    Accessible.ignored: !takesNotes
                     Accessible.name: current
                         ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewText(showing, focused))
                         : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewText(showing, focused))

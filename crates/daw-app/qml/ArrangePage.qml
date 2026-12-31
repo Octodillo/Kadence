@@ -23,6 +23,9 @@ Kirigami.Page {
     readonly property alias view: view
     readonly property alias transportBar: transportBar
     readonly property alias trackHeaders: headers
+    readonly property alias clipMenu: clipMenu
+    readonly property alias timelineMenu: timelineMenu
+    readonly property alias pointMenu: pointMenu
 
     // The automation lanes' height, dragged at a lane header's lower edge.
     readonly property LayoutSize laneSize: LayoutSize {
@@ -488,11 +491,10 @@ Kirigami.Page {
                         refresh();
                     }
 
-                    onContextMenuRequested: (x, y, onClip) => {
-                        (onClip ? clipMenu : laneMenu).popup(view, x, y);
-                    }
-                    onAutomationMenuRequested: (x, y, onPoint) => {
-                        pointMenu.shape = onPoint ? Automation.pointShape() : -1;
+                    onClipMenuRequested: (x, y) => clipMenu.popup(view, x, y)
+                    onTimelineMenuRequested: (x, y) => timelineMenu.popup(view, x, y)
+                    onPointMenuRequested: (x, y, shape) => {
+                        pointMenu.shape = shape;
                         pointMenu.popup(view, x, y);
                     }
                     onLaneHeightChanged: refresh()
@@ -520,16 +522,7 @@ Kirigami.Page {
                     }
                     // What a right click would open, for the selection: no
                     // place on the timeline is the keyboard's.
-                    onMenuKeyPressed: {
-                        const at = Qt.point(Kirigami.Units.gridUnit, view.rulerHeight + Kirigami.Units.gridUnit);
-                        const shape = Automation.pointShape();
-                        if (shape >= 0) {
-                            pointMenu.shape = shape;
-                            pointMenu.popup(view, at.x, at.y);
-                        } else {
-                            (Arrangement.hasSelection ? clipMenu : laneMenu).popup(view, at.x, at.y);
-                        }
-                    }
+                    onMenuKeyPressed: view.menuKey(Kirigami.Units.gridUnit, view.rulerHeight + Kirigami.Units.gridUnit)
 
                     Keys.onLeftPressed: Arrangement.nudge(-1)
                     Keys.onRightPressed: Arrangement.nudge(1)
@@ -725,15 +718,12 @@ Kirigami.Page {
         onDeleteChosen: Automation.deletePoints()
     }
 
+    // Beside the clips. Nothing is selected when it opens there, so its
+    // Delete is for the time range.
     QQC2.Menu {
-        id: laneMenu
+        id: timelineMenu
         QQC2.MenuItem { action: page.clipboard.paste }
-        QQC2.MenuItem {
-            action: page.editActions[2]
-            // Here it is for the time range under the pointer, not for
-            // clips selected somewhere else.
-            enabled: page.visible && Arrangement.hasTimeRange
-        }
+        QQC2.MenuItem { action: page.editActions[2] }
         QQC2.MenuItem { action: page.timeActions[0] }
         QQC2.MenuItem { action: page.timeActions[1] }
         QQC2.MenuSeparator {}

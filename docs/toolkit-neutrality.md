@@ -220,6 +220,29 @@ come back with new features. Those moved so far:
     beat), where `Tracks`, `Transport` and `Arrangement` say `edited` and
     the clock shows it (#326).*
 
+14. **Which context menu opens** (`ArrangePage.qml`, `EditPage.qml`). The
+    views told QML where a right click landed and QML picked the menu;
+    for the Menu key QML picked again from the selection, and looked up
+    the selected points' shape for the point menu. The Arrange page also
+    switched its timeline menu's Delete off for clips selected elsewhere.
+    *Done: `daw_arrange::Menu` and `daw_pianoroll::Menu` name the menu,
+    with the points' shape; a press asks for one in its outcome, the Menu
+    key through `selection_menu`, and the views pass it on as one signal
+    per menu. A right click beside the clips now deselects them, so the
+    shared Delete is right there without a second rule.*
+
+15. **Which tracks the note editor lists** (`InstrumentList.qml`,
+    `InstrumentStrip.qml`, `EditPage.qml`). The list, its strip and a
+    function of the page each compared the track's kind with the
+    instrument kind. *Done: the `takesNotes` role of `Tracks`, from
+    `TrackKind::takes_notes`, is the one answer; the list and the strip
+    show the rows that have it, the track header shows its MIDI input by
+    it, and the page's function, which only the self test called, is the
+    self test's. The rows of other tracks are still made and kept out of
+    sight, and of assistive tools by `Accessible.ignored` (their contents
+    are still there, as invisible): both views take a track's row in
+    `Tracks` as their own.*
+
 ## Leaks in the other direction
 
 No Qt type appears in an engine API. A few names were shaped for Qt and are

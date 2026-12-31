@@ -11,7 +11,7 @@ use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::commands::{AddNotes, AddTrack};
 use daw_model::{Document, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind};
-use daw_pianoroll::PianoRoll;
+use daw_pianoroll::{Menu, PianoRoll};
 
 const Q: i64 = PPQ;
 const BAR: i64 = 4 * Q;
@@ -210,7 +210,7 @@ fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
     let mut right = Pointer::left(x, y);
     right.button = Button::Right;
     r.press(right);
-    assert!(r.pr.take_menu_request());
+    assert_eq!(r.pr.take_menu_request(), Some(Menu::Notes));
     assert!(r.pr.selection.is_empty());
 
     assert_eq!(r.drawn(), (0, 2));

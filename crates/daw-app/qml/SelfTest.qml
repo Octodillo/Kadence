@@ -113,6 +113,18 @@ Item {
         check(!now.expanded, "rows closed again");
     }
 
+    // The rows in Tracks of the tracks that hold notes: the ones the
+    // Edit page lists.
+    function noteRows(): list<int> {
+        const found = [];
+        for (let row = 0; row < Tracks.count; row++) {
+            if (Tracks.get(row).takesNotes) {
+                found.push(row);
+            }
+        }
+        return found;
+    }
+
     function addTrackInFront(name: string): void {
         Tracks.add(Tracks.InstrumentTrack, name);
         for (let i = 0; i < Tracks.count; i++) {
@@ -226,7 +238,7 @@ Item {
             check(Tracks.count === 4, "demo has three tracks and a bus");
             // Show an armed instrument track listening to one channel.
             for (let i = 0; i < Tracks.count; i++) {
-                if (Tracks.get(i).kind === Tracks.InstrumentTrack) {
+                if (Tracks.get(i).takesNotes) {
                     Tracks.setArmed(i, true);
                     Tracks.setMidiInput(i, "", 0);
                     break;
@@ -278,6 +290,22 @@ Item {
             Project.tick();
             check(Project.undoText === "Edit Automation", "click adds an automation point");
             check(Project.undoText in editNames.names, "automation edit has a translation");
+            // The Menu key opens the menu of what is selected, here the
+            // new point; a right click beside the clips opens the
+            // timeline's, and nothing stays selected for its Delete.
+            const page = window.pageStack.currentItem;
+            v.menuKey(Kirigami.Units.gridUnit, y);
+            check(page.pointMenu.visible && page.pointMenu.shape === Automation.LinearShape, "the Menu key opens the selected point's menu");
+            page.pointMenu.close();
+            v.press(v.width * 0.45, v.rulerHeight / 2, Qt.RightButton, 0);
+            v.release(v.width * 0.45, v.rulerHeight / 2, 0);
+            check(page.timelineMenu.visible && !page.clipMenu.visible, "a right click beside the clips opens the timeline's menu");
+            Project.tick();
+            check(!Arrangement.hasSelection && !page.editActions[2].enabled, "and nothing stays selected for its Delete");
+            page.timelineMenu.close();
+            v.menuKey(Kirigami.Units.gridUnit, y);
+            check(page.timelineMenu.visible, "the Menu key opens the timeline's menu with nothing selected");
+            page.timelineMenu.close();
             // A click beside a control without a lane starts automating it.
             v.press(v.width * 0.45, y + v.laneHeight, 1, 0);
             v.release(v.width * 0.45, y + v.laneHeight, 0);
@@ -1033,12 +1061,17 @@ Item {
             // one; the list beside the notes makes the demo's current again.
             roll.refresh();
             check(roll.trackIndex === 0 && roll.instrumentName === "Strip Test", "a new instrument is the current one");
-            const instruments = edit.instrumentRows();
+            const instruments = test.noteRows();
             check(instruments.length === 2 && instruments[1] === test.stripRow + 1,
-                  "the Edit page lists the instruments");
+                  "Tracks says which tracks hold notes");
             // Its notes fade and come back, and are shown again when it
             // becomes the current instrument.
             const list = edit.instrumentList;
+            const without = [...Array(Tracks.count).keys()].find(row => !instruments.includes(row));
+            const listed = list.header(instruments[1]);
+            const unlisted = list.header(without);
+            check(listed !== null && listed.visible && listed.height > 0, "the Edit page lists an instrument");
+            check(unlisted !== null && !unlisted.visible && unlisted.height === 0, "and no track without notes");
             list.setView(instruments[1], PianoRoll.NotesFaded);
             check(roll.noteView(instruments[1]) === PianoRoll.NotesFaded, "fade an instrument's notes");
             // A number that names no view changes nothing.
@@ -1091,7 +1124,7 @@ Item {
             const edit = window.pageStack.currentItem;
             const roll = edit.roll;
             const list = edit.instrumentList;
-            const instruments = edit.instrumentRows();
+            const instruments = test.noteRows();
             // No frame is drawn between two steps, so the layout is asked.
             list.contentItem.ensurePolished();
             const strip = list.strip;
@@ -1183,6 +1216,9 @@ Item {
             check(AppSettings.flatNoteNames === flats && roll.flatNoteNames === flats, "toggle note names back");
             roll.selectAll();
             check(roll.hasSelection, "select all");
+            roll.menuKey(roll.keyboardWidth + Kirigami.Units.gridUnit, roll.rulerHeight + Kirigami.Units.gridUnit);
+            check(edit.noteMenu.visible && edit.noteMenu.fadedRow === -1 && !edit.pointMenu.visible, "the Menu key opens the notes' menu");
+            edit.noteMenu.close();
             // Copy, paste at the playhead, cut: each one undo step.
             check(edit.clipboard.copy.enabled && edit.clipboard.cut.enabled, "selected notes can be copied");
             edit.clipboard.copy.trigger();

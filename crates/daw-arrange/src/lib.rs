@@ -181,6 +181,19 @@ pub enum Hit {
     Empty(TickTime),
 }
 
+/// A context menu of the timeline.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Menu {
+    /// For the selected clips.
+    Clips,
+    /// For the timeline beside them: pasting, the time range, adding
+    /// tracks.
+    Timeline,
+    /// For an automation lane, with the shape of its selected points when
+    /// the menu is about them rather than about the lane.
+    Points(Option<PointShape>),
+}
+
 /// The pointer cursor a front end should show.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Cursor {
@@ -243,8 +256,8 @@ pub struct Outcome {
     /// The user asked to edit this instrument's notes, starting at this
     /// bar (double click on its row).
     pub open_notes: Option<(TrackId, TickTime)>,
-    /// The user asked for a context menu here.
-    pub context_menu: Option<Hit>,
+    /// The user asked for this context menu, where the pointer is.
+    pub context_menu: Option<Menu>,
     /// A command was refused. The front end words it for the status bar.
     pub error: Option<Refusal>,
 }
@@ -1051,15 +1064,26 @@ impl Arrange {
             self.lanes.clear_selection();
         }
         if p.button == Button::Right {
-            if let Hit::Clip { clip, .. } = hit
-                && !self.selection.contains(&clip)
-            {
-                self.selection = BTreeSet::from([clip]);
-                self.range = None;
-            }
+            // The menu is about what is under the pointer: a clip, with
+            // the others selected, or the timeline beside the clips,
+            // whose Delete is not about clips selected elsewhere.
+            let menu = match hit {
+                Hit::Clip { clip, .. } => {
+                    if !self.selection.contains(&clip) {
+                        self.selection = BTreeSet::from([clip]);
+                        self.range = None;
+                    }
+                    Menu::Clips
+                }
+                _ => {
+                    self.selection.clear();
+                    self.lanes.clear_selection();
+                    Menu::Timeline
+                }
+            };
             return Outcome {
                 view: true,
-                context_menu: Some(hit),
+                context_menu: Some(menu),
                 ..Default::default()
             };
         }
@@ -1741,6 +1765,18 @@ impl Arrange {
     /// an automation point.
     pub fn has_selection(&self, project: &Project) -> bool {
         self.clips_selected(project) || self.lanes.points_selected(project)
+    }
+
+    /// The menu a right click on the selection would open, for the Menu
+    /// key: no place on the timeline is the keyboard's.
+    pub fn selection_menu(&self, project: &Project) -> Menu {
+        if self.lanes.points_selected(project) {
+            Menu::Points(self.point_shape(project))
+        } else if self.clips_selected(project) {
+            Menu::Clips
+        } else {
+            Menu::Timeline
+        }
     }
 
     /// Whether any clip is selected. [`selection`](Self::selection) can

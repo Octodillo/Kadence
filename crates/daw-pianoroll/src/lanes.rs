@@ -19,7 +19,7 @@ use daw_arrange::{
 };
 use daw_model::{AutomationLane, Document, LaneId, Project, Track};
 
-use crate::{PianoRoll, outcome_view};
+use crate::{Menu, PianoRoll, outcome_view};
 
 /// The most of the height under the ruler the lane rows take.
 pub const MAX_LANES_SHARE: f64 = 0.5;
@@ -193,10 +193,13 @@ impl PianoRoll {
         };
         let grid = self.lane_grid(project);
         // A lane that can't be edited has no point menu: the press says why.
-        if p.button == Button::Right && frame.editable() {
-            self.lane_menu_requested = Some(point.is_some());
+        let menu = p.button == Button::Right && frame.editable();
+        let out = self.lanes.press(doc, &frame, &grid, p, lane, point);
+        if menu {
+            let shape = self.lanes.menu_shape(doc.project(), &frame, point);
+            self.menu_requested = Some(Menu::Points(shape));
         }
-        self.lanes.press(doc, &frame, &grid, p, lane, point)
+        out
     }
 
     /// Moves a lane drag, if one is in progress.
@@ -217,13 +220,6 @@ impl PianoRoll {
         }
     }
 
-    /// Whether the last press asked for the point menu, and whether it was
-    /// on a point (the menu's shapes apply) rather than between points.
-    /// Asking clears the request.
-    pub fn take_lane_menu_request(&mut self) -> Option<bool> {
-        self.lane_menu_requested.take()
-    }
-
     // -----------------------------------------------------------------------
     // Commands on points
 
@@ -234,7 +230,8 @@ impl PianoRoll {
         self.lanes.set_point_shape(doc, frame.as_ref(), shape)
     }
 
-    /// The selected points' shape, if they share one.
+    /// The shape of the first selected point (see
+    /// [`LaneEditor::selected_shape`]).
     pub fn point_shape(&self, project: &Project) -> Option<PointShape> {
         let frame = self.selected_frame(project);
         self.lanes.selected_shape(project, frame.as_ref())

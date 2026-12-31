@@ -35,6 +35,7 @@ Column {
     required property bool soloed
     required property bool armed
     required property bool canRecord
+    required property bool takesNotes
     required property int input
     required property bool inputStereo
     required property bool monitorAuto
@@ -305,7 +306,7 @@ Column {
                 MidiInputButton {
                     id: midiInputButton
                     Layout.alignment: Qt.AlignVCenter
-                    visible: row.kind === Tracks.InstrumentTrack
+                    visible: row.takesNotes
                     device: row.midiDevice
                     channel: row.midiChannel
                     onChosen: (device, channel) => Tracks.setMidiInput(header.index, device, channel)

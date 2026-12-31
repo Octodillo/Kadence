@@ -56,8 +56,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use daw_arrange::{
-    Env, Input, LaneEditor, Outcome, Palette, ParamCatalog, Reach, Scene, Snap, Surface,
-    TimelineView,
+    Env, Input, LaneEditor, Outcome, Palette, ParamCatalog, PointShape, Reach, Scene, Snap,
+    Surface, TimelineView,
 };
 use daw_core::time::TickTime;
 use daw_midi::grid::{Grid, Meter};
@@ -80,6 +80,16 @@ pub const MIN_KEY_HEIGHT: f64 = 6.0;
 pub const MAX_KEY_HEIGHT: f64 = 48.0;
 /// Row height the roll opens at when the notes fit.
 pub const DEFAULT_KEY_HEIGHT: f64 = 14.0;
+
+/// A context menu of the piano roll.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Menu {
+    /// For the selected notes, or for pasting where there are none.
+    Notes,
+    /// For an automation lane, with the shape of its selected points when
+    /// the menu is about them rather than about the lane.
+    Points(Option<PointShape>),
+}
 
 /// Which part of the item a point is in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -165,12 +175,11 @@ pub struct PianoRoll {
     pub lanes: LaneEditor,
     /// Lanes on the current instrument, as of the last [`sync`](Self::sync).
     lane_count: usize,
-    /// A right press on a lane asked for the point menu; `true` on a point.
-    lane_menu_requested: Option<bool>,
     gesture: Option<Gesture>,
     /// The note the pointer is sounding, if any.
     audition: Option<Audition>,
-    menu_requested: bool,
+    /// The context menu the last press asked for.
+    menu_requested: Option<Menu>,
     /// Fit the view to the notes once the item has a size, with this song
     /// position at the left.
     fit_pending: Option<TickTime>,
@@ -238,14 +247,13 @@ impl PianoRoll {
             params: None,
             lanes: LaneEditor::default(),
             lane_count: 0,
-            lane_menu_requested: None,
             gesture: None,
             audition: None,
             fit_pending: None,
             sized: false,
             live: Vec::new(),
             reach: Reach::MOUSE,
-            menu_requested: false,
+            menu_requested: None,
         }
     }
 
