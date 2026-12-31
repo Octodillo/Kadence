@@ -307,8 +307,9 @@ impl Clipboard {
     /// `root` is the folder the project's relative audio paths start from
     /// (its bundle), so the text names each file by its whole path and
     /// means the same in another project. Without one, paths are written
-    /// as they are.
-    pub fn to_json(&self, root: Option<&Path>) -> String {
+    /// as they are. `None` if a path is not Unicode, which the text can't
+    /// say (a home folder with such a name holds unsaved projects' takes).
+    pub fn to_json(&self, root: Option<&Path>) -> Option<String> {
         let whole = match root {
             Some(root) => self.clone().map_sources(|source| root.join(source)),
             None => self.clone(),
@@ -318,7 +319,7 @@ impl Clipboard {
             version: VERSION,
             content: &whole.0,
         };
-        serde_json::to_string(&envelope).expect("clipboard content always serializes")
+        serde_json::to_string(&envelope).ok()
     }
 
     /// Reads [`to_json`](Self::to_json) text. Anything may be on the system
@@ -431,7 +432,7 @@ mod tests {
     }
 
     fn round_trip(c: &Clipboard) -> Clipboard {
-        Clipboard::from_json(&c.to_json(None)).expect("reads its own JSON")
+        Clipboard::from_json(&c.to_json(None).unwrap()).expect("reads its own JSON")
     }
 
     #[test]
@@ -534,7 +535,7 @@ mod tests {
 
     /// The JSON of `c` with its first `from` replaced by `to`.
     fn tampered(c: &Clipboard, from: &str, to: &str) -> String {
-        let json = c.to_json(None);
+        let json = c.to_json(None).unwrap();
         assert!(json.contains(from), "{json} has no {from}");
         json.replacen(from, to, 1)
     }
@@ -591,9 +592,19 @@ mod tests {
         assert_eq!(round_trip(&most).len(), MAX_ITEMS);
         let more = keys((0..=MAX_ITEMS).map(note)).unwrap();
         assert!(matches!(
-            Clipboard::from_json(&more.to_json(None)),
+            Clipboard::from_json(&more.to_json(None).unwrap()),
             Err(ClipboardError::Invalid(_))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_unicode_has_no_text() {
+        use std::os::unix::ffi::OsStrExt;
+        let c = Clipboard::clips([(0, audio_clip(0))]).unwrap();
+        let root = Path::new(std::ffi::OsStr::from_bytes(b"/home/caf\xe9"));
+        assert_eq!(c.to_json(Some(root)), None);
+        assert!(c.to_json(None).is_some());
     }
 
     #[test]
@@ -601,7 +612,7 @@ mod tests {
         let outside = clip(0, PPQ, "/samples/kick.wav");
         let c = Clipboard::clips([(0, audio_clip(0)), (1, outside)]).unwrap();
         let root = Path::new("/music/song.kadence");
-        let read = Clipboard::from_json(&c.to_json(Some(root))).unwrap();
+        let read = Clipboard::from_json(&c.to_json(Some(root)).unwrap()).unwrap();
         assert_eq!(
             read.sources().collect::<Vec<_>>(),
             [
@@ -683,7 +694,7 @@ mod tests {
         // An instrument has its notes once.
         let id = |track: TrackId| serde_json::to_string(&track).unwrap();
         invalid(tampered(&c, &id(bass), &id(keys)));
-        let long = format!("{}{}", c.to_json(None), " ".repeat(MAX_TEXT_BYTES));
+        let long = format!("{}{}", c.to_json(None).unwrap(), " ".repeat(MAX_TEXT_BYTES));
         assert!(matches!(
             Clipboard::from_json(&long),
             Err(ClipboardError::Malformed(_))

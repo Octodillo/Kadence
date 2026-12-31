@@ -37,13 +37,13 @@ use crate::page::Page;
 use crate::state::{AppState, StoredAudio, open_as_audio};
 
 /// What Copy and Cut took, with the text of it that the system clipboard
-/// was given.
+/// was given, if it has one (see [`Clipboard::to_json`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Held {
     /// Audio files by their whole paths: as the text reads, but for the
     /// files a save of their project has moved since.
     clipboard: Clipboard,
-    text: String,
+    text: Option<String>,
     /// The [`AppState::doc_serial`] of the project it was copied from, if
     /// that was here: the clips play that project's own files.
     home: Option<u64>,
@@ -55,7 +55,7 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    fn new(clipboard: Clipboard, text: String, home: Option<u64>) -> Self {
+    fn new(clipboard: Clipboard, text: Option<String>, home: Option<u64>) -> Self {
         Self {
             clipboard,
             text,
@@ -106,8 +106,9 @@ enum Place {
 
 impl AppState {
     /// Copies the selection of `page`. Returns the text for the system
-    /// clipboard, or `None` with nothing selected, when the clipboard is
-    /// left as it is.
+    /// clipboard, or `None` when that is left as it is: with nothing
+    /// selected, or with a copy that has no text (it is pasted in this
+    /// window only, until something else is copied in Kadence).
     pub fn copy(&mut self, page: Page) -> Option<String> {
         let project = self.doc.project();
         let copied = match page {
@@ -343,12 +344,13 @@ impl AppState {
     /// Kadence's type, if anything. Text that is not a clipboard this
     /// build reads empties ours, like anything else copied elsewhere.
     pub fn system_clipboard_changed(&mut self, text: Option<&str>) {
-        if self.clipboard.as_ref().map(|held| held.text.as_str()) == text {
+        if self.clipboard.as_ref().map(|held| held.text.as_deref()) == Some(text) {
             // Our own copy coming back.
             return;
         }
         let read = text.and_then(|text| Some((Clipboard::from_json(text).ok()?, text)));
-        self.clipboard = read.map(|(clipboard, text)| Held::new(clipboard, text.to_owned(), None));
+        self.clipboard =
+            read.map(|(clipboard, text)| Held::new(clipboard, Some(text.to_owned()), None));
         self.touch();
     }
 
@@ -358,11 +360,14 @@ impl AppState {
         // held is what the text says, as another window would read it.
         let root = self.media_root();
         let text = clipboard.to_json(Some(&root));
-        let clipboard = Clipboard::from_json(&text).unwrap_or(clipboard);
+        let read = text
+            .as_deref()
+            .and_then(|text| Clipboard::from_json(text).ok());
+        let clipboard = read.unwrap_or_else(|| clipboard.map_sources(|source| root.join(source)));
         let home = Some(self.doc_serial);
         self.clipboard = Some(Held::new(clipboard, text.clone(), home));
         self.touch();
-        Some(text)
+        text
     }
 
     fn report_paste(&mut self, refusal: PasteRefusal) {
@@ -600,7 +605,32 @@ mod tests {
     /// The text of a copied clip that plays `file`.
     fn clip_text(file: &Path) -> String {
         let clip = Clip::new("take", TickTime(0), TickTime(PPQ), file, SampleTime(0));
-        Clipboard::clips([(0, clip)]).unwrap().to_json(None)
+        let text = Clipboard::clips([(0, clip)]).unwrap().to_json(None);
+        text.expect("a path in Unicode")
+    }
+
+    /// A home folder whose name is not Unicode holds the takes of unsaved
+    /// projects, and the clipboard's text can't name them.
+    #[cfg(unix)]
+    #[test]
+    fn a_clip_whose_path_has_no_text_is_copied_and_pasted_here() {
+        use std::os::unix::ffi::OsStrExt;
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        let mut s = window(&home);
+        let track = take(&mut s);
+        assert_eq!(s.copy(Arrange), None, "no text for the system clipboard");
+        assert!(s.holds_clipboard());
+        s.locate(TickTime(4 * PPQ));
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track), [TAKE, TAKE].map(PathBuf::from));
+        assert_eq!(gone(&s, track), [] as [PathBuf; 0]);
+        // Cut has no text either, and still takes the clips.
+        s.arrange.select_all(s.doc.project());
+        assert_eq!(s.cut(Arrange), None);
+        assert_eq!(sources(&s, track), [] as [PathBuf; 0]);
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track).len(), 2);
     }
 
     /// #318: the copy named the take by its whole path in the unsaved

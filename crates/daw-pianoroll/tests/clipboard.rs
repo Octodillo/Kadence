@@ -158,7 +158,7 @@ fn notes_paste_onto_another_instrument_and_through_the_system_clipboard() {
     let mut r = Rig::new(&two_notes(), &[]);
     r.select_all();
     let copied = r.pr.copy(r.doc.project()).unwrap();
-    let clipboard = Clipboard::from_json(&copied.to_json(None)).unwrap();
+    let clipboard = Clipboard::from_json(&copied.to_json(None).unwrap()).unwrap();
     assert_eq!(clipboard, copied);
 
     r.pr.show(r.doc.project(), r.next);
@@ -449,7 +449,7 @@ fn instruments_of_one_name_each_take_a_track_of_their_own() {
     r.pr.sync(r.doc.project(), None);
     let copied = r.pr.copy(r.doc.project()).unwrap();
     // As another project reads it: two new instruments of that name.
-    let clipboard = Clipboard::from_json(&copied.to_json(None)).unwrap();
+    let clipboard = Clipboard::from_json(&copied.to_json(None).unwrap()).unwrap();
     let mut pads = Vec::new();
     for at in [2, 3] {
         let pad = Track::new(TrackKind::Instrument, "pad");

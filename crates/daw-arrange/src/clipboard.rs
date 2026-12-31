@@ -220,6 +220,8 @@ impl LaneEditor {
 
     /// Replaces `lane`'s points from `at` on with `copied` as the edit
     /// `label`. Returns what that did and where the last of them went.
+    /// Every value is held to the lane's scale: the clipboard's text can
+    /// come from anywhere.
     fn put_points(
         &mut self,
         doc: &mut Document,
@@ -236,11 +238,11 @@ impl LaneEditor {
             .iter()
             .map(|p| AutomationPoint {
                 tick: TickTime(at.0.saturating_add(p.point.tick.0)),
-                value: if as_they_are {
+                value: frame.scale.clamp(if as_they_are {
                     p.point.value
                 } else {
-                    frame.scale.snap(frame.scale.from_norm(p.height))
-                },
+                    frame.scale.from_norm(p.height)
+                }),
                 ..p.point.clone()
             })
             .collect();
