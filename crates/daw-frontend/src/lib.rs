@@ -29,7 +29,7 @@ pub mod midi_sources;
 pub mod mixer;
 mod note_views;
 pub mod page;
-mod paths;
+pub mod paths;
 pub mod plugin_browser;
 pub mod plugin_editors;
 mod recording;

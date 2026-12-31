@@ -2,7 +2,7 @@
 //! Flatpak points these at the app's own folders.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `kadence` in the user's data directory (`$XDG_DATA_HOME`, else
 /// `~/.local/share`): unsaved projects' recovery copies and recordings.
@@ -14,6 +14,14 @@ pub fn data_dir() -> Option<PathBuf> {
 /// `~/.cache`): what can be made again, like plugin scan results.
 pub fn cache_dir() -> Option<PathBuf> {
     xdg_dir("XDG_CACHE_HOME", ".cache")
+}
+
+/// What to call the file or folder at `path` where there is room for a
+/// name only: its last part, whether or not the path ends in a slash, or
+/// the whole path where it has none (`/`).
+pub fn file_name(path: &Path) -> String {
+    let name = path.file_name().map_or(path.as_os_str(), |name| name);
+    name.to_string_lossy().into_owned()
 }
 
 fn xdg_dir(var: &str, home_default: &str) -> Option<PathBuf> {
@@ -62,6 +70,20 @@ mod tests {
                 base_dir(value, os("/home/u"), ".cache"),
                 Some("/home/u/.cache".into())
             );
+        }
+    }
+
+    #[test]
+    fn a_path_is_called_by_its_last_part() {
+        for (path, name) in [
+            ("/home/u/Songs/First.kadence", "First.kadence"),
+            ("/home/u/Songs/First.kadence/", "First.kadence"),
+            ("audio/snare.wav", "snare.wav"),
+            ("snare.wav", "snare.wav"),
+            ("/", "/"),
+            ("", ""),
+        ] {
+            assert_eq!(file_name(Path::new(path)), name, "{path:?}");
         }
     }
 

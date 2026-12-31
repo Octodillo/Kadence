@@ -208,6 +208,10 @@ pub mod qobject {
         #[qinvokable]
         fn forget_recent(self: Pin<&mut Project>, index: i32);
 
+        /// What to call the file or folder at `path` where only a name
+        /// fits, as in the lists of recent projects and missing files.
+        #[qinvokable]
+        fn file_name(self: &Project, path: &QString) -> QString;
         /// How many clips play missing file `index`.
         #[qinvokable]
         fn missing_clip_count(self: &Project, index: i32) -> i32;
@@ -689,6 +693,11 @@ impl qobject::Project {
         usize::try_from(index)
             .ok()
             .and_then(|i| self.missing.get(i))
+    }
+
+    fn file_name(&self, path: &QString) -> QString {
+        let path = path.to_string();
+        QString::from(&daw_frontend::paths::file_name(std::path::Path::new(&path)))
     }
 
     fn missing_clip_count(&self, index: i32) -> i32 {

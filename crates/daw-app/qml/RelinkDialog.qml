@@ -81,7 +81,7 @@ Kirigami.Dialog {
                     QQC2.Label {
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
-                        text: row.file.split("/").pop()
+                        text: Project.fileName(row.file)
                     }
                     QQC2.Label {
                         Layout.fillWidth: true
