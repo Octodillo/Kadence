@@ -960,6 +960,13 @@ impl AppState {
             return;
         };
         let report = session.tick();
+        if report.plugins_loaded {
+            // Their parameters are known now, for the lanes and the device
+            // panel to list, and the plugin no longer shows as loading.
+            self.refresh_lane_params();
+            self.arrange.relayout(self.doc.project());
+            self.touch();
+        }
         self.record_plugin_changes(report.state_changed);
         if let Some(w) = report.warnings.into_iter().next() {
             self.report(Message::Warning(w));
