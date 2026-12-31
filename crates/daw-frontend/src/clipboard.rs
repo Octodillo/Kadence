@@ -25,7 +25,10 @@
 //! moves the files, so there the paste may find them gone, and says so.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use daw_arrange::PasteRefusal;
 use daw_arrange::clipboard::Cut;
@@ -36,8 +39,8 @@ use crate::message::Message;
 use crate::page::Page;
 use crate::state::{AppState, StoredAudio, open_as_audio};
 
-/// What Copy and Cut took, with the text of it that the system clipboard
-/// was given.
+/// What Copy and Cut took, with the text that the system clipboard was
+/// given for it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Held {
     /// Audio files by their whole paths: as the text reads, but for the
@@ -92,6 +95,21 @@ impl Pasting {
     fn take_back(&self) {
         self.copies.iter().for_each(StoredAudio::remove_copy);
     }
+}
+
+/// Text for the system clipboard that stands for a copy only the window
+/// that made it can paste: no window reads it as a clipboard, and two
+/// copies have the same only by a chance of one in 2^64 (each process has
+/// a random number of its own; process IDs repeat between sandboxes).
+/// With it on the system clipboard, an older copy's
+/// text does not come back as if it were newer, and a copy made in another
+/// program still empties this one.
+fn text_of_a_copy_kept_here() -> String {
+    static PROCESS: OnceLock<u64> = OnceLock::new();
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    let process = PROCESS.get_or_init(|| RandomState::new().hash_one(std::process::id()));
+    let copy = COPIES.fetch_add(1, Ordering::Relaxed);
+    format!("{{\"here\":[{process},{copy}]}}")
 }
 
 /// Where a paste goes.
@@ -358,7 +376,13 @@ impl AppState {
         // held is what the text says, as another window would read it.
         let root = self.media_root();
         let text = clipboard.to_json(Some(&root));
-        let clipboard = Clipboard::from_json(&text).unwrap_or(clipboard);
+        let read = text.and_then(|text| Some((Clipboard::from_json(&text).ok()?, text)));
+        // A copy whose text can't say it (see `to_json`) is for this
+        // window alone, and the system clipboard still hears of it.
+        let (clipboard, text) = read.unwrap_or_else(|| {
+            let whole = clipboard.map_sources(|source| root.join(source));
+            (whole, text_of_a_copy_kept_here())
+        });
         let home = Some(self.doc_serial);
         self.clipboard = Some(Held::new(clipboard, text.clone(), home));
         self.touch();
@@ -600,7 +624,60 @@ mod tests {
     /// The text of a copied clip that plays `file`.
     fn clip_text(file: &Path) -> String {
         let clip = Clip::new("take", TickTime(0), TickTime(PPQ), file, SampleTime(0));
-        Clipboard::clips([(0, clip)]).unwrap().to_json(None)
+        let text = Clipboard::clips([(0, clip)]).unwrap().to_json(None);
+        text.expect("a path in Unicode")
+    }
+
+    /// A home folder whose name is not Unicode holds the takes of unsaved
+    /// projects, and the clipboard's text can't name them.
+    #[cfg(unix)]
+    #[test]
+    fn a_clip_whose_path_has_no_text_is_copied_and_pasted_here() {
+        use std::os::unix::ffi::OsStrExt;
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        let mut s = window(&home);
+        let track = take(&mut s);
+        // An earlier copy's text is on the system clipboard.
+        let earlier = clip_text(&base.path().join("other.wav"));
+        s.system_clipboard_changed(Some(&earlier));
+
+        // The copy's text stands for it without saying it, and it stays
+        // when that text comes back.
+        let text = s.copy(Arrange).expect("text for the system clipboard");
+        assert!(Clipboard::from_json(&text).is_err());
+        s.system_clipboard_changed(Some(&text));
+        s.locate(TickTime(4 * PPQ));
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track), [TAKE, TAKE].map(PathBuf::from));
+        assert_eq!(gone(&s, track), [] as [PathBuf; 0]);
+
+        // Cut takes the clips, with a text of its own.
+        s.arrange.select_all(s.doc.project());
+        let cut = s.cut(Arrange).expect("text for the system clipboard");
+        assert_ne!(cut, text);
+        assert_eq!(sources(&s, track), [] as [PathBuf; 0]);
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track).len(), 2);
+
+        // Another window does not read the text, and a copy made in
+        // another program empties this window's as any other.
+        let mut other = window(&base.path().join("other"));
+        other.system_clipboard_changed(Some(&cut));
+        assert!(!other.holds_clipboard());
+        s.system_clipboard_changed(None);
+        assert!(!s.holds_clipboard());
+
+        // And an older copy's text, should it come back, is another copy.
+        s.arrange.select_all(s.doc.project());
+        s.copy(Arrange).expect("text for the system clipboard");
+        s.system_clipboard_changed(Some(&earlier));
+        s.locate(TickTime(16 * PPQ));
+        s.paste(Arrange);
+        assert_eq!(
+            sources(&s, track).last(),
+            Some(&base.path().join("other.wav"))
+        );
     }
 
     /// #318: the copy named the take by its whole path in the unsaved

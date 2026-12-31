@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use daw_arrange::{Arrange, Button, Input, LaneScale, Outcome, PasteRefusal, Pointer, Snap};
 use daw_arrange::{Env, Surface};
+use daw_core::level::{FADER_MAX_DB, SILENCE_DB};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::clipboard::{Clipboard, Content, CopiedNotes};
 use daw_model::commands::{AddClip, AddTrack, LaneField, SetLane};
@@ -392,7 +393,7 @@ fn a_clipboard_survives_the_system_clipboard() {
     let m = r.audio(1, BAR, BAR);
     r.select(&[a, m], 0);
     let copied = r.arrange.copy(r.doc.project()).unwrap();
-    let read = Clipboard::from_json(&copied.to_json(None)).unwrap();
+    let read = Clipboard::from_json(&copied.to_json(None).unwrap()).unwrap();
     assert_eq!(read, copied);
     paste(&mut r, &read, 4 * BAR).unwrap();
     assert_eq!(r.layout().len(), 4);
@@ -464,6 +465,25 @@ fn copied_points_paste_on_the_lane_last_clicked_and_replace_what_they_cover() {
         r.points(to),
         [(0, 0.0), (2 * BAR + BEAT, 0.5), (3 * BAR, -0.5)]
     );
+}
+
+/// Any program can put text under Kadence's type on the clipboard, with
+/// values no fader reaches.
+#[test]
+fn pasted_points_are_held_to_the_range_of_their_lane() {
+    let mut r = Rig::new();
+    let lane = r.lane(0, AutomationTarget::Volume, &[(0, -6.0), (BAR, -3.0)]);
+    r.click_point(lane, 0, false);
+    r.click_point(lane, 1, true);
+    let copied = r.arrange.copy(r.doc.project()).unwrap();
+    let text = copied.to_json(None).unwrap();
+    let text = text.replace("\"value\":-6.0", "\"value\":1e300");
+    let text = text.replace("\"value\":-3.0", "\"value\":-1e300");
+    let hostile = Clipboard::from_json(&text).expect("the text is read");
+    paste(&mut r, &hostile, 2 * BAR).expect("pastes");
+    let top = (2 * BAR, FADER_MAX_DB);
+    let bottom = (3 * BAR, SILENCE_DB);
+    assert_eq!(r.points(lane)[2..], [top, bottom]);
 }
 
 #[test]
@@ -674,11 +694,13 @@ fn pasting_again_where_the_playhead_went_repeats_the_shape() {
 }
 
 #[test]
-fn values_are_kept_as_they_are_on_a_lane_for_the_same_thing() {
+fn values_on_the_scale_are_kept_as_they_are_on_a_lane_for_the_same_thing() {
     let mut r = Rig::new();
     // Levels no drawn point has: between hundredths of a dB, under the
-    // fader's floor, and over its top.
+    // fader's floor, and over its top. The first is on the scale and is
+    // kept to the last digit; the others go to its ends.
     let odd = [(0, -6.123456), (BEAT, -70.0), (2 * BEAT, 30.0)];
+    let kept = [-6.123456, SILENCE_DB, FADER_MAX_DB];
     let lane = r.lane(0, AutomationTarget::Volume, &odd);
     let other = r.lane(1, AutomationTarget::Volume, &[]);
     for i in 0..3 {
@@ -689,22 +711,18 @@ fn values_are_kept_as_they_are_on_a_lane_for_the_same_thing() {
     r.arrange.duplicate_selection(&mut r.doc);
     let doubled = r.points(lane);
     assert_eq!(doubled.len(), 6);
-    for (copy, original) in doubled[3..].iter().zip(&odd) {
-        assert_eq!(copy.1, original.1);
-    }
+    let values: Vec<f64> = doubled[3..].iter().map(|p| p.1).collect();
+    assert_eq!(values, kept);
 
     // Another track's volume lane means the same by them, also after a
     // trip over the system clipboard.
-    let read = Clipboard::from_json(&clipboard.to_json(None)).unwrap();
+    let read = Clipboard::from_json(&clipboard.to_json(None).unwrap()).unwrap();
     r.arrange.lanes.focus(other);
     paste(&mut r, &read, BAR).unwrap();
+    let ticks = [BAR, BAR + BEAT, BAR + 2 * BEAT];
     assert_eq!(
         r.points(other),
-        [
-            (BAR, -6.123456),
-            (BAR + BEAT, -70.0),
-            (BAR + 2 * BEAT, 30.0)
-        ]
+        ticks.into_iter().zip(kept).collect::<Vec<_>>()
     );
 }
 
@@ -769,7 +787,7 @@ fn a_pasted_audio_clip_names_its_file_as_the_project_does() {
     let a = r.audio(0, 0, BAR);
     r.select(&[a], 0);
     let copied = r.arrange.copy(r.doc.project()).unwrap();
-    let json = copied.to_json(Some(&root));
+    let json = copied.to_json(Some(&root)).unwrap();
 
     // Back in the same project the whole path is inside the bundle again.
     let read = Clipboard::from_json(&json).unwrap();
