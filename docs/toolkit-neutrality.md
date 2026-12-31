@@ -239,7 +239,7 @@ come back with new features. Those moved so far:
     show the rows that have it, the track header shows its MIDI input by
     it, and the page's function, which only the self test called, is the
     self test's. The rows of other tracks are still made and kept out of
-    sight, and of assistive tools by `Accessible.ignored` (their buttons
+    sight, and of assistive tools by `Accessible.ignored` (their contents
     are still there, as invisible): both views take a track's row in
     `Tracks` as their own.*
 
