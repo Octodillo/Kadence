@@ -6,6 +6,9 @@
 //! take the row. `sync` re-reads the rows after a change made elsewhere
 //! (undo, the mixer, a new project) and signals only the rows that differ,
 //! so a header is left alone unless its track changed.
+//!
+//! The master is not a row: it is the `master` property, over a
+//! [`MasterRow`](daw_frontend::tracks::MasterRow), re-read with the rows.
 
 use std::pin::Pin;
 
@@ -24,7 +27,7 @@ use crate::qt_lists::{ModelRole, list, role_map, row, string_list};
 use daw_frontend::sampler::Slot;
 use daw_frontend::state::{self, AppState};
 use daw_frontend::tracks::status_name;
-use daw_frontend::tracks::{HeaderRow, TrackKind, TrackRow, TrackSwitch};
+use daw_frontend::tracks::{HeaderRow, MasterRow, TrackKind, TrackRow, TrackSwitch};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -68,6 +71,10 @@ pub mod qobject {
         #[qproperty(i32, input_count)]
         /// How many tracks the list holds, for code that is not a view.
         #[qproperty(i32, count)]
+        /// The master, which is not in the list but has rows like a
+        /// track's: its `trackId`, `strip`, `expanded` and `rows`, as the
+        /// roles of those names.
+        #[qproperty(QMap_QString_QVariant, master)]
         type Tracks = super::TracksRust;
 
         /// Re-reads the tracks if anything about them changed elsewhere.
@@ -268,6 +275,20 @@ pub struct TracksRust {
     input_count: i32,
     count: i32,
     rows: Vec<TrackRow>,
+    master: QMap<QMapPair_QString_QVariant>,
+    /// What `master` was made from.
+    master_row: Option<MasterRow>,
+}
+
+/// The master as its property holds it (see `master`).
+fn master_map(m: &MasterRow) -> QMap<QMapPair_QString_QVariant> {
+    let mut map = QMap::<QMapPair_QString_QVariant>::default();
+    let mut put = |key: &str, value: QVariant| map.insert(QString::from(key), value);
+    put("trackId", text(&m.id.to_string()));
+    put("strip", QVariant::from(&index_or_none(m.strip)));
+    put("expanded", QVariant::from(&m.expanded));
+    put("rows", QVariant::from(&row_list(&m.rows)));
+    map
 }
 
 fn qml_kind(kind: TrackKind) -> QmlKind {
@@ -422,13 +443,18 @@ impl qobject::Tracks {
         self.reload();
     }
 
-    /// Re-reads the tracks. Rows are tracks by position, as the timeline
+    /// Re-reads the tracks and the master. Rows are tracks by position, as the timeline
     /// lays them out: tracks that came or went change the row count at the
     /// end, and every row whose track is now different, or differently
     /// set, is signalled.
     fn reload(mut self: Pin<&mut Self>) {
-        let (rows, inputs) = state::with(|s| (s.track_rows(), i32::from(s.input_count())));
+        let (rows, inputs, master) =
+            state::with(|s| (s.track_rows(), i32::from(s.input_count()), s.master_row()));
         self.as_mut().set_input_count(inputs);
+        if self.master_row.as_ref() != Some(&master) {
+            self.as_mut().set_master(master_map(&master));
+            self.as_mut().rust_mut().master_row = Some(master);
+        }
         if rows == self.rows {
             return;
         }

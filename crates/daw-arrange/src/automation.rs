@@ -563,10 +563,10 @@ impl Arrange {
         }
     }
 
-    /// Shows or hides a track's rows.
+    /// Shows or hides a track's rows; the master's too, where a view lists
+    /// it. Nothing for a track the project does not have.
     pub fn set_expanded(&mut self, project: &Project, track: TrackId, on: bool) -> Outcome {
-        // Only a track with a row in the timeline has rows under it.
-        if project.track_index(track).is_none() {
+        if project.track(track).is_none() {
             return Outcome::default();
         }
         let changed = if on {

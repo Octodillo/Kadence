@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-31 12:55+0000\n"
+"POT-Creation-Date: 2026-12-31 13:41+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -340,7 +340,8 @@ msgid "%1 ms"
 msgstr ""
 
 #: crates/daw-app/qml/ChannelStrip.qml crates/daw-app/qml/DevicePanelDrawer.qml
-#: crates/daw-app/qml/Main.qml crates/daw-app/qml/TrackHeader.qml
+#: crates/daw-app/qml/Main.qml crates/daw-app/qml/MasterHeader.qml
+#: crates/daw-app/qml/TrackHeader.qml
 msgctxt "@title name of the master bus"
 msgid "Master"
 msgstr ""
@@ -2522,6 +2523,16 @@ msgctxt "@title:window"
 msgid "Configure — Kadence"
 msgstr ""
 
+#: crates/daw-app/qml/MasterHeader.qml crates/daw-app/qml/TrackHeader.qml
+msgctxt "@action:button"
+msgid "Hide Controls"
+msgstr ""
+
+#: crates/daw-app/qml/MasterHeader.qml crates/daw-app/qml/TrackHeader.qml
+msgctxt "@action:button"
+msgid "Show Controls"
+msgstr ""
+
 #: crates/daw-app/qml/MetronomeLevel.qml
 msgctxt "@info:accessible"
 msgid "Metronome level"
@@ -3798,16 +3809,6 @@ msgstr ""
 #: crates/daw-app/qml/TrackHeader.qml
 msgctxt "@item one audio input, %1 is its number"
 msgid "Input %1"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@action:button"
-msgid "Hide Controls"
-msgstr ""
-
-#: crates/daw-app/qml/TrackHeader.qml
-msgctxt "@action:button"
-msgid "Show Controls"
 msgstr ""
 
 #: crates/daw-app/qml/TrackHeader.qml

@@ -63,6 +63,14 @@ QQC2.Pane {
         rows.forceLayout();
         return rows.itemAtIndex(row) as TrackHeader;
     }
+    // The heights of a header and of a row under it: there is no timeline
+    // here to set them.
+    readonly property real trackHeight: Math.round(Kirigami.Units.gridUnit * 2.4)
+    readonly property real laneHeight: Math.round(Kirigami.Units.gridUnit * 2)
+
+    // The master's header below the instruments.
+    readonly property MasterHeader master: masterHeader
+
     // What a screen reader says of how the instrument in a row shows.
     function viewText(view: int, focused: bool): string {
         return focused
@@ -116,6 +124,8 @@ QQC2.Pane {
                 visible: kind === Tracks.InstrumentTrack
                 width: ListView.view.width
                 height: visible ? implicitHeight : 0
+                listTrackHeight: list.trackHeight
+                listLaneHeight: list.laneHeight
                 current: index === list.roll.trackIndex
                 noteView: visible ? showing : -1
                 noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
@@ -138,6 +148,19 @@ QQC2.Pane {
             }
         }
 
+        Kirigami.Separator {
+            Layout.fillWidth: true
+        }
+        MasterHeader {
+            id: masterHeader
+            Layout.fillWidth: true
+            headerHeight: list.trackHeight
+            rowHeight: list.laneHeight
+            // Its rows take no more than half of the pane; past that they
+            // scroll.
+            maximumRowsHeight: list.height / 2
+            onUsed: list.used()
+        }
         Kirigami.Separator {
             Layout.fillWidth: true
         }
