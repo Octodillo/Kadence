@@ -112,7 +112,7 @@ pub fn encode(kind: &EventKind) -> Option<([u8; 3], usize)> {
             out[..len].copy_from_slice(&raw[..len]);
             Some((out, len))
         }
-        EventKind::ParamValue { .. } => None,
+        EventKind::ParamValue { .. } | EventKind::NoteAhead { .. } => None,
     }
 }
 
@@ -266,12 +266,22 @@ mod tests {
     }
 
     #[test]
-    fn encode_has_nothing_for_parameters_and_malformed_bytes() {
+    fn encode_has_nothing_for_parameters_notes_to_come_and_malformed_bytes() {
         let param = EventKind::ParamValue {
             param: 1,
             value: 0.5,
         };
         assert_eq!(encode(&param), None);
+        let ahead = EventKind::NoteAhead {
+            channel: 0,
+            key: 60,
+            velocity: 1.0,
+            note_id: 1,
+            starts_in: 100,
+            length: 1000,
+            uid: 7,
+        };
+        assert_eq!(encode(&ahead), None);
         for raw in [
             [0x40, 0, 0],
             [0xF0, 1, 2],

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 23aca49c9bef2559621b608fc3224544794d93dd992335907ce49650b19d17d1 # shrinks to first = [SeqNote { start: SampleTime(5156), end: SampleTime(5157), key: 56, channel: 0, velocity: 0.8, uid: 0 }], second = [], blocks = [(614, 3), (592, 3), (547, 3), (660, 3), (381, 3), (572, 3), (365, 3), (587, 2), (436, 2), (253, 2), (150, 2)], window = 1426, looped = false

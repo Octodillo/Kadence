@@ -31,6 +31,28 @@ pub enum EventKind {
     Midi([u8; 3]),
     /// Plain (not normalised) value.
     ParamValue { param: ParamId, value: f64 },
+    /// A written note that has not started yet: its note on, with this `note_id`, follows
+    /// `starts_in` frames after this event. Sent only to a node that asked to hear of notes
+    /// early ([`Node::look_ahead`](crate::node::Node::look_ahead)), so a singer can breathe in
+    /// and say a consonant before the beat. A note played live is never announced, and one
+    /// that starts sooner than the node asked for (right after a jump) comes with less
+    /// notice or none. An announced note that will not start after all (it was edited away,
+    /// or playback stopped or jumped) gets a note off with its `note_id` instead of a note on.
+    ///
+    /// Plugin formats have no such event: it is not passed on to them.
+    NoteAhead {
+        channel: u8,
+        key: u8,
+        velocity: f32,
+        note_id: NoteId,
+        /// Frames from this event to the note on: at least 1.
+        starts_in: u32,
+        /// Frames the note is written to last, from its note on.
+        length: u32,
+        /// The sender's lasting name for the note, the same each time it is played: what
+        /// data kept per note (a lyric) is filed under.
+        uid: u64,
+    },
 }
 
 /// MIDI all notes off (CC 123) on `channel`: the MIDI form of a wildcard

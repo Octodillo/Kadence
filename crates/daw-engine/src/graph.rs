@@ -96,6 +96,7 @@ pub(crate) struct LiveNode {
     pub name: String,
     pub ports: PortLayout,
     pub latency: u32,
+    pub look_ahead: u32,
     pub meter: Option<Arc<NodeMeter>>,
 }
 
@@ -194,8 +195,8 @@ impl GraphDesc {
     /// is not routed to master on its own). Neither are automation lanes:
     /// attach them again with [`automate`](Self::automate).
     ///
-    /// The node's latency is the value it reported when it was first
-    /// compiled, and it is not prepared again. Don't reuse plugins: add a
+    /// The node's latency and look-ahead are the values it reported when it
+    /// was first compiled, and it is not prepared again. Don't reuse plugins: add a
     /// fresh [`PluginHandle::node`](crate::PluginHandle::node) to each graph,
     /// so compensation follows their latency changes.
     ///
@@ -213,6 +214,7 @@ impl GraphDesc {
             Box::new(Reused {
                 ports: live.ports,
                 latency: live.latency,
+                look_ahead: live.look_ahead,
             }),
         );
         let entry = &mut self.nodes[id.0 as usize];
@@ -393,6 +395,7 @@ impl GraphDesc {
 struct Reused {
     ports: PortLayout,
     latency: u32,
+    look_ahead: u32,
 }
 
 impl Node for Reused {
@@ -406,6 +409,10 @@ impl Node for Reused {
 
     fn latency(&self) -> u32 {
         self.latency
+    }
+
+    fn look_ahead(&self) -> u32 {
+        self.look_ahead
     }
 }
 

@@ -546,6 +546,8 @@ impl Audio {
                     });
                     set_param(&rt.in_params, frame, param, normalized);
                 }
+                // VST3 has no event for a note that is still to come.
+                EventKind::NoteAhead { .. } => {}
             }
         }
 

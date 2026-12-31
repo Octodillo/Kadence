@@ -64,7 +64,7 @@ pub(crate) fn note(kind: &EventKind) -> Option<Note> {
             },
             decoded => note(&decoded),
         },
-        EventKind::ParamValue { .. } => None,
+        EventKind::ParamValue { .. } | EventKind::NoteAhead { .. } => None,
     }
 }
 

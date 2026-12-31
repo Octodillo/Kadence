@@ -55,6 +55,8 @@ pub(crate) fn push_clap(out: &mut EventBuffer, e: &Event, frame: u32, notes_as_m
                 out.push(&ParamValueEvent::new(frame, id, Pckn::match_all(), value));
             }
         }
+        // CLAP has no event for a note that is still to come.
+        EventKind::NoteAhead { .. } => {}
     }
 }
 

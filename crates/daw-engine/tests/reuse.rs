@@ -11,7 +11,9 @@ use daw_engine::{
     AutomationLane, AutomationPoint, CompileError, Curve, EngineConfig, EngineController,
     EngineProcessor, GraphDesc, NodeKey, NodeMeter, RenderOptions, render,
 };
-use support::{Counter, Dc, Delay};
+use std::sync::atomic::Ordering::Relaxed;
+
+use support::{Counter, Dc, Delay, Listener, Teller};
 
 const SYNTH: NodeKey = NodeKey(0x01_0000);
 const TRACK: NodeKey = NodeKey(42);
@@ -460,4 +462,66 @@ fn a_lane_too_dense_to_fit_cannot_starve_the_others() {
     assert_eq!(ctl.dropped_params(), 63 - 13);
     // The next block starts both parameters at their true values again.
     assert_eq!(run(&mut proc, 64)[0], 2.0);
+}
+
+#[test]
+fn a_note_source_is_told_the_longest_look_ahead_among_its_listeners() {
+    let (mut ctl, _proc) = engine();
+    let mut g = ctl.graph(0, 1);
+    let (teller, told) = Teller::new();
+    let (unheard, untold) = Teller::new();
+    let teller = g.add_device("notes", Box::new(teller));
+    g.add_device("notes nobody hears", Box::new(unheard));
+    for frames in [100, 480, 0] {
+        let listener = g.add_device("listener", Box::new(Listener(frames)));
+        g.connect_events(teller, listener);
+    }
+    ctl.set_graph(g).unwrap();
+    assert_eq!(told.load(Relaxed), 480);
+    assert_eq!(untold.load(Relaxed), 0);
+}
+
+#[test]
+fn look_ahead_follows_nodes_that_are_reused() {
+    const NOTES: NodeKey = NodeKey(7);
+    const LISTENER: NodeKey = NodeKey(8);
+    let (mut ctl, mut proc) = engine();
+    let mut g = ctl.graph(0, 1);
+    let (teller, told) = Teller::new();
+    let teller = g.add_device("notes", Box::new(teller));
+    g.set_key(teller, NOTES);
+    let listener = g.add_device("listener", Box::new(Listener(100)));
+    g.connect_events(teller, listener);
+    ctl.set_graph(g).unwrap();
+    run(&mut proc, 4);
+    assert_eq!(told.load(Relaxed), 100);
+
+    // The running source gets a new listener: it hears of it when it moves
+    // into the new graph.
+    let mut g = ctl.graph(0, 1);
+    let teller = g.reuse(NOTES).unwrap();
+    let listener = g.add_device("listener", Box::new(Listener(300)));
+    g.set_key(listener, LISTENER);
+    g.connect_events(teller, listener);
+    ctl.set_graph(g).unwrap();
+    run(&mut proc, 4);
+    assert_eq!(told.load(Relaxed), 300);
+
+    // The running listener gets a new source, which is told what the
+    // listener asked for when it was first compiled.
+    let mut g = ctl.graph(0, 1);
+    let (teller, told) = Teller::new();
+    let teller = g.add_device("other notes", Box::new(teller));
+    let listener = g.reuse(LISTENER).unwrap();
+    g.connect_events(teller, listener);
+    ctl.set_graph(g).unwrap();
+    assert_eq!(told.load(Relaxed), 300);
+
+    // Nobody listens any more.
+    let mut g = ctl.graph(0, 1);
+    let (teller, told) = Teller::new();
+    g.add_device("other notes", Box::new(teller));
+    ctl.set_graph(g).unwrap();
+    assert_eq!(told.load(Relaxed), 0);
+    ctl.collect_garbage();
 }

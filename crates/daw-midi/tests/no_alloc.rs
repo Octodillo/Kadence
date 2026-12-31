@@ -1,6 +1,7 @@
 //! `MidiPlayer::process` must not allocate or free, including when it picks
-//! up a new sequence, chases notes, retriggers, passes live notes on and
-//! captures input. Neither must `ReleaseNotes::process`.
+//! up a new sequence, chases notes, retriggers, passes live notes on,
+//! captures input and announces notes ahead. Neither must
+//! `ReleaseNotes::process`.
 
 mod support;
 
@@ -40,6 +41,8 @@ fn process_never_allocates() {
 fn violations_playing(capacity: usize, seq: &impl Fn(i64) -> Sequence) -> (u32, u64) {
     let mut rig = Rig::new();
     rig.limit_output(capacity);
+    // Notes are announced ahead, and called off by the edits and jumps.
+    rig.listen(1500);
     rig.handle.set_sequence(seq(0)).unwrap();
     rig.handle.set_armed(true);
     let live = |frame, kind| Event { frame, kind };

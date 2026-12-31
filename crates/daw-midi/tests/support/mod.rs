@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use daw_core::event::{Event, EventKind, EventList};
-use daw_core::node::{Node, ProcessContext, TransportState};
+use daw_core::node::{Node, ProcessContext, TransportLoop, TransportState};
 use daw_core::time::{SampleTime, Timeline};
 use daw_midi::player::{MidiPlayer, PlayerHandle, midi_player};
 use daw_midi::sequence::{SeqNote, Sequence};
@@ -14,6 +14,8 @@ pub struct Rig {
     events_in: EventList,
     events_out: EventList,
     timeline: Timeline,
+    /// The loop playback wraps at, as its start and end.
+    pub looping: Option<(i64, i64)>,
 }
 
 impl Rig {
@@ -26,6 +28,7 @@ impl Rig {
             events_in: EventList::with_capacity(1024),
             events_out: EventList::with_capacity(1024),
             timeline: Timeline::default(),
+            looping: None,
         }
     }
 
@@ -57,7 +60,14 @@ impl Rig {
             let _ = self.events_in.push(*e);
         }
         self.events_out.clear();
-        let transport = TransportState::at(&self.timeline, playing, SampleTime(pos), 48_000.0);
+        let mut transport = TransportState::at(&self.timeline, playing, SampleTime(pos), 48_000.0);
+        // Like the engine: only while the position is before the loop's end.
+        transport.looping = self
+            .looping
+            .filter(|&(_, end)| pos < end)
+            .map(|(start, end)| {
+                TransportLoop::at(&self.timeline, SampleTime(start), SampleTime(end), 48_000.0)
+            });
         let mut audio_out: [&mut [f32]; 0] = [];
         self.player.process(&mut ProcessContext {
             frames,
@@ -67,6 +77,29 @@ impl Rig {
             events_in: &self.events_in,
             events_out: &mut self.events_out,
         });
+    }
+
+    /// Has the player announce notes `frames` ahead, as the engine does
+    /// for an instrument that asks.
+    pub fn listen(&mut self, frames: u32) {
+        self.player.announce_ahead(frames);
+    }
+
+    /// Plays a loop from `from` for `blocks` blocks of `size` frames,
+    /// wrapping at the loop's end as the engine does. Times are absolute.
+    pub fn play_loop(&mut self, from: i64, blocks: usize, size: u32) -> Vec<(i64, EventKind)> {
+        let (start, end) = self.looping.expect("a loop is set");
+        let mut out = Vec::new();
+        let mut pos = from;
+        for _ in 0..blocks {
+            let n = i64::from(size).min(end - pos);
+            out.extend(self.block(pos, n as u32, true, &[]));
+            pos += n;
+            if pos == end {
+                pos = start;
+            }
+        }
+        out
     }
 
     /// Shrinks the output event list to `capacity` events, to test what a
