@@ -12,6 +12,7 @@ use super::mouthing::{pose_at, still_until};
 use super::phrase::{MAX_LEAD, MAX_TAIL, Plan, Sung};
 use super::tube::{Glide, TUBE_RATE, Tube};
 use super::vowels::{Mouth, Voices};
+use super::waver::Waver;
 use crate::dsp::{Adsr, OnePole, key_to_hz, one_pole_coef, one_pole_lowpass_coef};
 use crate::voices::Stealable;
 
@@ -43,6 +44,21 @@ const DRIFT_CENTS: f32 = 4.0;
 /// Vibrato comes in once a note has settled: none before the first time,
 /// all of it from the second, in seconds.
 const VIBRATO_ONSET_S: (f32, f32) = (0.15, 0.6);
+
+/// How far a singer's pitch usually wanders by itself, in cents, and the
+/// strength of the voice, as a share: the folds press harder and softer,
+/// and the overtones come and go with them. Singers who were recorded
+/// holding a note "straight" moved further.
+const WAVER_CENTS: f32 = 9.0;
+const WAVER_STRENGTH: f32 = 0.2;
+
+/// A voice blooms: the strength of the folds, and with it the overtones,
+/// comes this many seconds after the note itself, and until it has, the
+/// note is this much darker (as a share of where its overtones start to
+/// fall away) and softer.
+const BLOOM_S: f32 = 0.2;
+const BLOOM_DARKER: f32 = 0.45;
+const BLOOM_SOFTER: f32 = 0.6;
 
 /// The darkest and the brightest voice: where the pulse's overtones start
 /// to fall away faster, in Hz, at no effort and at full effort.
@@ -99,8 +115,8 @@ impl Pace {
 
 /// What makes one singer of the choir differ from the others. It follows
 /// from the singer's number alone, so the same singer sounds the same on
-/// every note: the first one is exactly in tune, on time and in the middle,
-/// which makes a choir of one a plain solo voice.
+/// every note: the first one is tuned to the note, on time and in the
+/// middle, which makes a choir of one a plain solo voice.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Seat {
     detune_cents: f32,
@@ -178,9 +194,16 @@ pub(crate) struct Singer {
     ring: Ring,
     /// The length of mouth and the rate the ring is tuned for.
     ring_for: (f32, f32),
+    /// The tilt of the voice at its usual strength, and as it wanders.
     tilt_coef: f32,
+    tilt_now: f32,
     /// The brightness and effort the tilt was worked out for.
     tilt_for: (f32, f32),
+    waver: Waver,
+    /// 0 to 1: how far the voice has bloomed ([`BLOOM_S`]).
+    bloom: f32,
+    /// How much nearer the bloom comes to the note with every update.
+    blooms: f32,
     /// Evens out the note's pitch and scales its effort.
     level: f32,
     /// The mouth that was last asked of the tube, and whether the tube is
@@ -279,6 +302,9 @@ impl Singer {
             self.wobble = [part(0), part(8), part(16)];
             self.glottis.start(part(24), chance);
             self.air.start(chance.rotate_left(16), rate);
+            let controls = rate / f32::from(CONTROL_SAMPLES);
+            self.waver.start(chance.rotate_left(7), controls);
+            (self.bloom, self.blooms) = (0.0, 1.0 - (-1.0 / (BLOOM_S * controls)).exp());
             (self.voice, self.hiss, self.puff) = (1.0, 0.0, 0.0);
             self.tube.silence();
             self.tilt.reset();
@@ -375,7 +401,7 @@ impl Singer {
         self.age = self.age.saturating_add(1);
 
         let source = self.glottis.tick(self.step, self.voicing, direction.breath);
-        let voiced = self.ring.tick(self.tilt.process(source, self.tilt_coef)) * self.voice;
+        let voiced = self.ring.tick(self.tilt.process(source, self.tilt_now)) * self.voice;
         let air = if self.hiss > 0.0 || self.puff > 0.0 {
             self.air.tick()
         } else {
@@ -405,6 +431,9 @@ impl Singer {
             + seat.drift_cents
                 * (cycle(self.wobble[1], seat.drift_hz[0])
                     + cycle(self.wobble[2], seat.drift_hz[1]));
+        let [wander, strength] = self.waver.step();
+        let cents = cents + WAVER_CENTS * wander;
+        let strength = 1.0 + WAVER_STRENGTH * strength;
         if self.slide != 0.0 {
             let per_control = SLIDE_MS / f64::from(CONTROL_SAMPLES);
             self.slide *= 1.0 - one_pole_coef(per_control, f64::from(rate));
@@ -415,10 +444,23 @@ impl Singer {
         let hz = key_to_hz(f32::from(self.key) + self.slide + d.bend + cents / 100.0);
         self.step = (hz / rate).min(0.45);
 
-        let (low, high) = EVENING_RANGE;
-        self.level =
-            (LEVEL_HZ / hz).sqrt().clamp(low, high) * (0.25 + 0.75 * self.effort) * seat.share;
+        // The bloom follows the note up and never lags behind it down.
+        let sounds = self.envelope.level();
+        self.bloom = if sounds > self.bloom {
+            self.bloom + self.blooms * (sounds - self.bloom)
+        } else {
+            sounds
+        };
 
+        let unbloomed = 1.0 - self.bloom;
+
+        let (low, high) = EVENING_RANGE;
+        // Half as far in loudness as in what the folds do.
+        self.level = (LEVEL_HZ / hz).sqrt().clamp(low, high)
+            * (0.25 + 0.75 * self.effort)
+            * seat.share
+            * (0.5 + 0.5 * strength)
+            * (1.0 - BLOOM_SOFTER * unbloomed);
         if self.tilt_for != (d.brightness, self.effort) || !self.placed {
             self.tilt_for = (d.brightness, self.effort);
             let effort = d.brightness * (0.3 + 0.7 * self.effort);
@@ -426,9 +468,11 @@ impl Singer {
             self.tilt_coef = one_pole_lowpass_coef(f64::from(tilt_hz), f64::from(rate));
             self.press = effort;
         }
+        self.tilt_now =
+            (self.tilt_coef * strength * strength * (1.0 - BLOOM_DARKER * unbloomed)).min(1.0);
         // A note eases in and out: the folds meet gently before they are
         // pressed together.
-        self.voicing = Voicing::at(self.press * self.envelope.level());
+        self.voicing = Voicing::at((self.press * self.bloom * strength).min(1.0));
 
         // The mouth goes by the note that is meant, not by where vibrato
         // and the singer's wandering take it: it holds still on a held
@@ -652,8 +696,10 @@ mod singing_tests {
         for _ in 0..12000 {
             singer.tick(&d);
         }
+        // As near as two wanderings at their furthest leave it.
+        let wandered = 2f32.powf(2.0 * WAVER_CENTS * Waver::FURTHEST / 1200.0);
         assert!(
-            (singer.step / step - 2.0).abs() < 1e-3,
+            (2.0 / wandered..2.0 * wandered).contains(&(singer.step / step)),
             "the octave is reached"
         );
         assert_eq!(singer.slide, 0.0);
@@ -900,5 +946,70 @@ mod singing_tests {
         assert_ne!(low.widths(), fresh.widths(), "another mouth");
         assert_eq!(again.widths(), fresh.widths());
         assert!(!gliding);
+    }
+
+    /// The strength of the folds follows a note in over [`BLOOM_S`], at
+    /// any rate, and goes with it as it dies away.
+    #[test]
+    fn a_voice_blooms_after_its_note_and_never_outlasts_it() {
+        for rate in [44100.0f32, 48000.0, 96000.0] {
+            let d = Direction {
+                pace: Pace::at(f64::from(rate)),
+                ..direction(0.0)
+            };
+            let mut singer = Singer::default();
+            singer.set_envelope(1.0, 300.0, f64::from(rate));
+            singer.sing(
+                (60, 1, 0.8),
+                None,
+                Seat::new(0, 1, 0.0, 0.0),
+                7,
+                (rate, rate),
+            );
+            let sing_for = |singer: &mut Singer, seconds: f32| {
+                for _ in 0..(seconds * rate) as usize {
+                    singer.tick(&d);
+                }
+            };
+            // It begins dark, before the singer has wandered at all.
+            singer.tick(&d);
+            let dark = singer.tilt_now / singer.tilt_coef;
+            assert!(
+                (dark / (1.0 - BLOOM_DARKER) - 1.0).abs() < 0.02,
+                "{rate}: {dark}"
+            );
+            sing_for(&mut singer, BLOOM_S);
+            // All but 1/e of the way after its time.
+            assert!(
+                (0.58..0.68).contains(&singer.bloom),
+                "{rate}: {}",
+                singer.bloom
+            );
+            assert!(singer.voicing != Voicing::at(singer.press), "{rate}");
+            sing_for(&mut singer, 5.0 * BLOOM_S);
+            assert!(singer.bloom > 0.99, "{rate}: {}", singer.bloom);
+
+            singer.release();
+            sing_for(&mut singer, 0.1);
+            let dying = singer.envelope.level();
+            assert!(dying > 0.0 && dying < 0.9, "{rate}: {dying}");
+            // As it was at the last update, a moment ago.
+            let bloom = singer.bloom;
+            assert!(bloom <= dying * 1.01, "{rate}: {bloom} of {dying}");
+        }
+    }
+
+    /// A singer who sings on from another note is in full voice already.
+    #[test]
+    fn a_note_sung_on_from_another_does_not_bloom_again() {
+        let d = direction(0.0);
+        let seat = Seat::new(0, 1, 0.0, 0.0);
+        let mut singer = Singer::default();
+        sung(&mut singer, 60, seat);
+        let bloomed = singer.bloom;
+        assert!(bloomed > 0.99);
+        singer.sing((62, 1, 0.8), None, seat, 9, (48000.0, 48000.0));
+        singer.tick(&d);
+        assert!(singer.bloom >= bloomed);
     }
 }

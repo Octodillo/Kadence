@@ -25,6 +25,7 @@ mod score;
 mod singer;
 mod tube;
 mod vowels;
+mod waver;
 
 use std::sync::Arc;
 
