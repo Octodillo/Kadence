@@ -390,7 +390,7 @@ impl Arrange {
                 .lane_rows(row)
                 .get(index)?
                 .target()
-                .filter(|_| starts)?;
+                .filter(|&t| starts && self.takes_lane(doc.project(), track, t))?;
             self.new_lane(doc, track, target).ok()
         });
         let Some(lane) = lane else {
@@ -448,27 +448,29 @@ impl Arrange {
         self.lane_frame(project, self.lanes.selected_lane()?)
     }
 
+    /// Whether `target` on `track` may have a lane: not a parameter its
+    /// plugin does not let a host automate, which has a control only.
+    fn takes_lane(&self, project: &Project, track: TrackId, target: AutomationTarget) -> bool {
+        let AutomationTarget::DeviceParam { device, param } = target else {
+            return true;
+        };
+        let (Some(catalog), Some(t)) = (&self.params, project.track(track)) else {
+            return true;
+        };
+        t.devices
+            .iter()
+            .find(|d| d.id == device)
+            .is_none_or(|d| catalog.can_automate(d, param))
+    }
+
     /// Adds an empty lane for `target` on `track`, as its own undo step.
+    /// The callers ask `takes_lane` first.
     fn new_lane(
         &mut self,
         doc: &mut Document,
         track: TrackId,
         target: AutomationTarget,
     ) -> Result<LaneId, daw_model::ModelError> {
-        // A parameter the plugin does not let a host automate has a
-        // control, but no lane.
-        if let AutomationTarget::DeviceParam { device, param } = target
-            && let Some(catalog) = &self.params
-            && let Some(d) = doc
-                .project()
-                .track(track)
-                .and_then(|t| t.devices.iter().find(|d| d.id == device))
-            && !catalog.can_automate(d, param)
-        {
-            return Err(daw_model::ModelError::Invalid(
-                "this parameter cannot be automated".into(),
-            ));
-        }
         let lane = AutomationLane::new(target);
         let id = lane.id;
         doc.seal();
@@ -488,6 +490,9 @@ impl Arrange {
         target: AutomationTarget,
     ) -> Outcome {
         self.end_drag(doc);
+        if !self.takes_lane(doc.project(), track, target) {
+            return Outcome::default();
+        }
         self.expanded.insert(track);
         Outcome::from_result(self.new_lane(doc, track, target).map(|_| ()))
     }

@@ -479,12 +479,25 @@ page does:
 - The **+** on **Effects** adds an effect (a built-in one, or a plugin from
   the browser) at the end of the chain; the **+** on **Sends** adds a send
   to a bus.
-- An effect's heading has buttons to show its settings and to remove it.
-  The **Instrument** heading has the instrument button, which picks
-  another instrument, and shows the instrument's settings.
-- A parameter that is one of a list of options has a combo box on its row;
-  choosing an option is one undo step. While the row's automation plays,
-  the automation decides and the box only shows it.
+- The **Instrument** heading and each effect's heading have a switch that
+  bypasses the device and, for a plugin with a window of its own, a button
+  that shows the window. An icon appears while the plugin is not playing or
+  may drop out: hover it to see why, and click it for what can be done
+  (**Reload Plugin** after a crash). A plugin that is still loading shows a
+  spinner. An effect's heading also removes the effect; the **Instrument**
+  heading has the instrument button, which picks another instrument.
+  Right-click a heading for the device's settings.
+- The **Effects** heading says how many of its effects are on, and
+  **Sends** how many sends there are.
+- A device's rows list every parameter it has. One that the plugin does
+  not let a host automate has its control, but no automation.
+- A parameter that is one of a list of options has a combo box on its row,
+  an on/off parameter a switch, and one that takes whole numbers a box to
+  type or step them. Each change is one undo step. While the row's
+  automation plays, the automation decides and the control only shows it.
+- A control that has no automation and is not at its default has a button
+  at the end of its row that puts it back (**Reset to Default**); on a row
+  with automation the same place removes the automation.
 - Right-click a send's row to remove it or to take it **Pre-Fader**.
 - Right-click the track header and choose **Output** to send the track to
   the master or to a bus.

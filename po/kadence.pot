@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-31 07:45+0000\n"
+"POT-Creation-Date: 2026-12-31 08:11+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1158,43 +1158,6 @@ msgid "Show Plugin Interface"
 msgstr ""
 
 #: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "The plugin stopped working and is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "The plugin isn't installed on this computer, so it is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info %1 is the plugin's own error message"
-msgid "The plugin couldn't be loaded, so it is bypassed: %1"
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "The plugin couldn't be loaded, so it is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid ""
-"Kadence is still looking for the installed plugins. This one is bypassed "
-"until it is found."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml
-msgctxt "@info"
-msgid "The plugin is loading. It is bypassed until it is ready."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid "Plugins can't be loaded right now, so this one is bypassed."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
 msgctxt "@action:button restart a crashed plugin"
 msgid "Reload Plugin"
 msgstr ""
@@ -1208,15 +1171,6 @@ msgstr ""
 #: crates/daw-app/qml/DevicePanelDrawer.qml
 msgctxt "@info"
 msgid "No sample loaded. The sampler is silent until you load one."
-msgstr ""
-
-#: crates/daw-app/qml/DevicePanelDrawer.qml crates/daw-app/qml/RowHeader.qml
-msgctxt "@info"
-msgid ""
-"This plugin got no real-time priority, so its sound may drop out while the "
-"computer is busy. RealtimeKit (rtkit) grants it to a limited number of "
-"programs; allowing your user real-time priority, often by joining the "
-"realtime or audio group, lifts the limit."
 msgstr ""
 
 #: crates/daw-app/qml/DevicePanelDrawer.qml
@@ -2877,6 +2831,52 @@ msgstr ""
 #: crates/daw-app/qml/PluginSettings.qml
 msgctxt "@title:window"
 msgid "Add Plugin Folder"
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info"
+msgid "The plugin stopped working and is bypassed."
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info"
+msgid "The plugin isn't installed on this computer, so it is bypassed."
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info %1 is the plugin's own error message"
+msgid "The plugin couldn't be loaded, so it is bypassed: %1"
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info"
+msgid "The plugin couldn't be loaded, so it is bypassed."
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info"
+msgid ""
+"Kadence is still looking for the installed plugins. This one is bypassed "
+"until it is found."
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info"
+msgid "The plugin is loading. It is bypassed until it is ready."
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info"
+msgid "Plugins can't be loaded right now, so this one is bypassed."
+msgstr ""
+
+#: crates/daw-app/qml/PluginStatusText.qml
+msgctxt "@info"
+msgid ""
+"This plugin got no real-time priority, so its sound may drop out while the "
+"computer is busy. RealtimeKit (rtkit) grants it to a limited number of "
+"programs; allowing your user real-time priority, often by joining the "
+"realtime or audio group, lifts the limit."
 msgstr ""
 
 #: crates/daw-app/qml/PointMenu.qml

@@ -205,28 +205,16 @@ Kirigami.OverlayDrawer {
             Layout.margins: Kirigami.Units.smallSpacing
             readonly property string status: DevicePanel.pluginStatus
             visible: status !== "" && status !== "running"
-            type: status === "crashed" || status === "failed" ? Kirigami.MessageType.Error
-                  : status === "waiting" || status === "loading" ? Kirigami.MessageType.Information
-                                         : Kirigami.MessageType.Warning
-            text: {
-                switch (status) {
-                case "crashed":
-                    return i18nc("@info", "The plugin stopped working and is bypassed.");
-                case "missing":
-                    return i18nc("@info", "The plugin isn't installed on this computer, so it is bypassed.");
-                case "failed":
-                    return DevicePanel.pluginError
-                           ? i18nc("@info %1 is the plugin's own error message", "The plugin couldn't be loaded, so it is bypassed: %1", DevicePanel.pluginError)
-                           : i18nc("@info", "The plugin couldn't be loaded, so it is bypassed.");
-                case "waiting":
-                    return i18nc("@info", "Kadence is still looking for the installed plugins. This one is bypassed until it is found.");
-                case "loading":
-                    return i18nc("@info", "The plugin is loading. It is bypassed until it is ready.");
-                case "unavailable":
-                    return i18nc("@info", "Plugins can't be loaded right now, so this one is bypassed.");
+            type: {
+                switch (PluginStatusText.severity(status)) {
+                case "error":
+                    return Kirigami.MessageType.Error;
+                case "information":
+                    return Kirigami.MessageType.Information;
                 }
-                return "";
+                return Kirigami.MessageType.Warning;
             }
+            text: PluginStatusText.text(status, DevicePanel.pluginError)
             actions: [
                 Kirigami.Action {
                     icon.name: "view-refresh"
@@ -260,7 +248,7 @@ Kirigami.OverlayDrawer {
             Layout.margins: Kirigami.Units.smallSpacing
             visible: DevicePanel.pluginStatus === "running" && DevicePanel.pluginNotRealtime
             type: Kirigami.MessageType.Warning
-            text: i18nc("@info", "This plugin got no real-time priority, so its sound may drop out while the computer is busy. RealtimeKit (rtkit) grants it to a limited number of programs; allowing your user real-time priority, often by joining the realtime or audio group, lifts the limit.")
+            text: PluginStatusText.notRealtime()
         }
 
         QQC2.ScrollView {

@@ -92,27 +92,9 @@ Rectangle {
     // Why the device's plugin doesn't play, or may drop out; empty when
     // all is well. Loading has its own spinner.
     readonly property string status: info ? info.status : ""
-    readonly property string trouble: {
-        switch (status) {
-        case "crashed":
-            return i18nc("@info", "The plugin stopped working and is bypassed.");
-        case "missing":
-            return i18nc("@info", "The plugin isn't installed on this computer, so it is bypassed.");
-        case "failed":
-            return info.error
-                ? i18nc("@info %1 is the plugin's own error message", "The plugin couldn't be loaded, so it is bypassed: %1", info.error)
-                : i18nc("@info", "The plugin couldn't be loaded, so it is bypassed.");
-        case "waiting":
-            return i18nc("@info", "Kadence is still looking for the installed plugins. This one is bypassed until it is found.");
-        case "unavailable":
-            return i18nc("@info", "Plugins can't be loaded right now, so this one is bypassed.");
-        case "running":
-            return info.notRealtime
-                ? i18nc("@info", "This plugin got no real-time priority, so its sound may drop out while the computer is busy. RealtimeKit (rtkit) grants it to a limited number of programs; allowing your user real-time priority, often by joining the realtime or audio group, lifts the limit.")
-                : "";
-        }
-        return "";
-    }
+    readonly property string trouble: status === "running"
+        ? (info.notRealtime ? PluginStatusText.notRealtime() : "")
+        : status === "loading" ? "" : PluginStatusText.text(status, info ? info.error : "")
     readonly property Kirigami.Action windowAction: Kirigami.Action {
         visible: rowHeader.device !== "" && PluginEditors.revision >= 0 && PluginEditors.hasEditor(rowHeader.device)
         checkable: true
@@ -178,19 +160,19 @@ Rectangle {
     // False for a parameter nothing describes (its plugin is not loaded):
     // there is no scale to move it along.
     property bool editable: true
+    // The header may move the control now: no lane that plays decides it.
+    property bool movable: true
     // How a device parameter's value is worded (see ValueText.param).
     readonly property string paramControl: info ? info.control : ""
     readonly property string paramUnit: info ? info.unit : ""
     readonly property var paramChoices: info ? info.choices : []
     // An option parameter is chosen from a list, not slid along.
-    // Whether a lane may automate the control (a plugin may refuse), and
-    // what it is set to by default.
+    // Whether a lane may automate the control (a plugin may refuse).
     readonly property bool automatable: info ? info.automatable : true
-    readonly property real paramDefault: info ? info.default : 0
-    // A control with no lane can be put back to its default.
-    readonly property bool canReset: isControl && lane < 0
-        && (kind === Automation.DeviceParamLane || kind === Automation.VolumeLane || kind === Automation.PanLane)
-        && editable && Math.abs(value - paramDefault) > 1e-6
+    // The control can be put back to its default, and what that is (see
+    // `Automation.rowControl`).
+    property bool canReset: false
+    property real paramDefault: 0
     // A toggle parameter is a switch.
     readonly property bool isToggle: isControl && paramControl === "toggle"
     // A whole-number parameter is a spin box, and a stepped one's slider
@@ -214,6 +196,9 @@ Rectangle {
         following = control.following;
         writes = control.writes;
         editable = control.editable;
+        movable = control.movable;
+        canReset = control.resets;
+        paramDefault = control.default;
         if (!slider.pressed) {
             slider.value = control.position;
         }
@@ -249,15 +234,17 @@ Rectangle {
     }
 
     // The value with its unit, for the tooltip and screen readers.
-    readonly property string valueText: {
+    readonly property string valueText: wording(value)
+    // A value of the row's control in words.
+    function wording(v: real): string {
         switch (kind) {
         case Automation.VolumeLane:
         case Automation.SendLane:
-            return ValueText.level(value);
+            return ValueText.level(v);
         case Automation.PanLane:
-            return ValueText.pan(value);
+            return ValueText.pan(v);
         case Automation.DeviceParamLane:
-            return ValueText.param(value, paramControl, paramUnit, paramChoices);
+            return ValueText.param(v, paramControl, paramUnit, paramChoices);
         }
         return "";
     }
@@ -369,8 +356,7 @@ Rectangle {
             id: troubleButton
             visible: rowHeader.isGroup && rowHeader.trouble !== ""
             Layout.alignment: Qt.AlignVCenter
-            icon.name: rowHeader.status === "crashed" || rowHeader.status === "failed" ? "dialog-error"
-                : rowHeader.status === "waiting" ? "dialog-information" : "dialog-warning"
+            icon.name: "dialog-" + PluginStatusText.severity(rowHeader.status)
             display: QQC2.AbstractButton.IconOnly
             text: rowHeader.trouble
             onClicked: troubleMenu.popup(troubleButton, 0, troubleButton.height)
@@ -468,7 +454,7 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             from: 0
             to: 1
-            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            enabled: rowHeader.movable
             // A press and its release are one gesture, and one undo step;
             // a key press is a gesture of its own.
             function move(): void {
@@ -515,7 +501,7 @@ Rectangle {
         // A whole-number parameter, each change one undo step.
         QQC2.SpinBox {
             visible: rowHeader.isInteger
-            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            enabled: rowHeader.movable
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
             font: Kirigami.Theme.smallFont
@@ -524,11 +510,7 @@ Rectangle {
             value: Math.round(rowHeader.value)
             editable: true
             onValueModified: {
-                const span = rowHeader.maximum - rowHeader.minimum;
-                Automation.beginRowControl(rowHeader.track, rowHeader.index);
-                Automation.setRowPosition(rowHeader.track, rowHeader.index,
-                                          span > 0 ? (value - rowHeader.minimum) / span : 0);
-                Automation.endRowControl(rowHeader.track, rowHeader.index);
+                Automation.setRowValue(rowHeader.track, rowHeader.index, value);
                 rowHeader.readValue();
                 // Keep following the control, as it may refuse the change.
                 value = Qt.binding(() => Math.round(rowHeader.value));
@@ -540,16 +522,14 @@ Rectangle {
         QQC2.Switch {
             id: toggleSwitch
             visible: rowHeader.isToggle
-            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            enabled: rowHeader.movable
             Layout.alignment: Qt.AlignVCenter
             Layout.fillWidth: true
             checked: rowHeader.value >= 0.5
             text: rowHeader.valueText
             font: Kirigami.Theme.smallFont
             onToggled: {
-                Automation.beginRowControl(rowHeader.track, rowHeader.index);
-                Automation.setRowPosition(rowHeader.track, rowHeader.index, checked ? 1 : 0);
-                Automation.endRowControl(rowHeader.track, rowHeader.index);
+                Automation.setRowValue(rowHeader.track, rowHeader.index, checked ? 1 : 0);
                 rowHeader.readValue();
                 // Keep following the control, as it may refuse the change.
                 checked = Qt.binding(() => rowHeader.value >= 0.5);
@@ -562,7 +542,7 @@ Rectangle {
         QQC2.ComboBox {
             id: choiceBox
             visible: rowHeader.isChoice
-            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            enabled: rowHeader.movable
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
             font: Kirigami.Theme.smallFont
@@ -620,10 +600,8 @@ Rectangle {
             onClicked: removes ? Automation.removeLane(rowHeader.track, rowHeader.lane)
                                : Automation.resetRow(rowHeader.track, rowHeader.index)
             Accessible.ignored: !enabled
-            QQC2.ToolTip.text: removes ? text : i18nc("@info:tooltip %1 is a value", "Reset to %1",
-                rowHeader.kind === Automation.VolumeLane ? ValueText.level(0)
-                : rowHeader.kind === Automation.PanLane ? ValueText.pan(0)
-                : ValueText.param(rowHeader.paramDefault, rowHeader.paramControl, rowHeader.paramUnit, rowHeader.paramChoices))
+            QQC2.ToolTip.text: removes ? text
+                : i18nc("@info:tooltip %1 is a value", "Reset to %1", rowHeader.wording(rowHeader.paramDefault))
             QQC2.ToolTip.visible: hovered
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }

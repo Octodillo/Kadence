@@ -1251,3 +1251,93 @@ fn a_tap_on_a_point_that_slides_a_little_does_not_move_it() {
     r.drag(from, (from.0, from.1 + 6.0), |_| {});
     assert_eq!(r.points(lane), before);
 }
+
+/// A device with three parameters, of which a host may automate two.
+struct Guarded;
+
+impl ParamCatalog for Guarded {
+    fn automatable(&self, _: &Device) -> Vec<ParamId> {
+        vec![0, 1]
+    }
+    fn listed(&self, _: &Device) -> Vec<ParamId> {
+        vec![0, 1, 2]
+    }
+    fn can_automate(&self, _: &Device, param: ParamId) -> bool {
+        param < 2
+    }
+    fn scale(&self, _: &Device, param: ParamId) -> Option<LaneScale> {
+        (param < 3).then_some(LaneScale::Range {
+            min: 0.0,
+            max: 1.0,
+            log: false,
+            steps: None,
+        })
+    }
+    fn default_value(&self, _: &Device, _: ParamId) -> Option<f64> {
+        Some(0.5)
+    }
+    fn is_instrument(&self, _: &Device) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_parameter_that_cannot_be_automated_has_a_row_and_takes_no_lane() {
+    let mut r = Rig::new();
+    let track = r.tracks[0];
+    let dev = Device::new(
+        "EQ",
+        DeviceSource::Builtin {
+            kind: "daw.eq".into(),
+        },
+    );
+    let param = |param| AutomationTarget::DeviceParam {
+        device: dev.id,
+        param,
+    };
+    r.doc
+        .execute(AddDevice {
+            track,
+            index: 0,
+            device: dev.clone(),
+        })
+        .unwrap();
+    r.arrange.params = Some(Arc::new(Guarded));
+    r.arrange.expanded.insert(track);
+    r.arrange.open.insert((track, Group::Effects));
+    r.arrange.open.insert((track, Group::Device(dev.id)));
+    r.arrange.relayout(r.doc.project());
+
+    // All three have a row under the device's heading.
+    let rows: Vec<_> = r
+        .arrange
+        .lane_rows(0)
+        .iter()
+        .filter_map(|row| row.target())
+        .filter(|t| matches!(t, AutomationTarget::DeviceParam { .. }))
+        .collect();
+    assert_eq!(rows, [param(0), param(1), param(2)]);
+    let row_of = |r: &Rig, target| {
+        let rows = r.arrange.lane_rows(0);
+        rows.iter()
+            .position(|row| row.target() == Some(target))
+            .unwrap()
+    };
+
+    // Neither a click beside it nor the header's way gives the guarded
+    // one a lane, and neither is an error.
+    let revision = r.doc.revision();
+    let rect = r.arrange.lane_rect(0, row_of(&r, param(2)));
+    r.click(r.x(BAR), rect.y + rect.h / 2.0);
+    let o = r.arrange.add_lane(&mut r.doc, track, param(2));
+    assert!(o.error.is_none(), "{o:?}");
+    assert!(!o.document);
+    assert_eq!(r.doc.revision(), revision);
+    assert!(r.doc.project().track(track).unwrap().automation.is_empty());
+
+    // Its neighbour takes one as ever.
+    let rect = r.arrange.lane_rect(0, row_of(&r, param(1)));
+    r.click(r.x(BAR), rect.y + rect.h / 2.0);
+    let t = r.doc.project().track(track).unwrap();
+    assert!(t.lane_for(param(1)).is_some());
+}

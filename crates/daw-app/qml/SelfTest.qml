@@ -306,6 +306,23 @@ Item {
             Project.undo();
             keys.rowHeader(option).readValue();
             check(Automation.rowControl(2, option).choice === was && box.currentIndex === was, "choosing an option is one undo step");
+            // A whole-number parameter is set by its value, one undo step
+            // a change, and a row whose control left its default offers to
+            // put it back.
+            const whole = rows(2).findIndex(r => r.kind === Automation.DeviceParamLane && r.control === "integer");
+            const start = Automation.rowControl(2, whole);
+            const up = start.value < rows(2)[whole].maximum ? start.value + 1 : start.value - 1;
+            Automation.setRowValue(2, whole, up);
+            const set = Automation.rowControl(2, whole);
+            check(whole > instrument && start.movable && set.value === up && (set.resets || up === set.default),
+                  "a whole-number parameter is set by its value (row " + whole + ")");
+            Automation.resetRow(2, whole);
+            const reset = Automation.rowControl(2, whole);
+            check(reset.value === reset.default && !reset.resets, "a row's reset puts its control back to the default");
+            Project.undo();
+            check(Automation.rowControl(2, whole).value === up, "the reset is one undo step");
+            Project.undo();
+            check(Automation.rowControl(2, whole).value === start.value, "and so is the change");
             // Mute and Solo are separate buttons; neither changes the other.
             keys.soloButton.click();
             check(Tracks.get(2).soloed && !Tracks.get(2).muted && keys.soloButton.checked && !keys.muteButton.checked, "the Solo button solos");
@@ -339,6 +356,16 @@ Item {
             const inserts = Mixer.get(strip).inserts.length;
             const effect = rows().findIndex(r => r.kind === Automation.DeviceGroup && r.item === inserts - 1);
             check(effect >= 0 && rows()[effect].depth === 1, "the new effect is a heading under Effects");
+            // The Effects heading counts its effects and those switched
+            // on; an effect's heading switches it.
+            const heading = rows().findIndex(r => r.kind === Automation.EffectsGroup);
+            const device = rows()[effect].device;
+            check(rows()[heading].count === inserts && rows()[heading].on === inserts && device !== "" && rows()[effect].enabled,
+                  "the Effects heading counts its effects");
+            Tracks.setDeviceEnabled(device, false);
+            check(!rows()[effect].enabled && rows()[heading].on === inserts - 1, "switching an effect off shows on its heading and in the count");
+            Project.undo();
+            check(rows()[effect].enabled && rows()[heading].on === inserts, "and undo switches it on again");
             const send = rows().findIndex(r => r.kind === Automation.SendLane && r.item >= 0);
             check(send >= 0 && rows()[send].depth === 1 && rows()[send].lane === -1, "the new send's level is a row under Sends");
             // What the rows' Remove actions do.
