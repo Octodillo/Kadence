@@ -241,7 +241,11 @@ come back with new features. Those moved so far:
     self test's. The rows of other tracks are still made and kept out of
     sight, and of assistive tools by `Accessible.ignored` (their contents
     are still there, as invisible): both views take a track's row in
-    `Tracks` as their own.*
+    `Tracks` as their own. Since the audio clips show behind the notes,
+    the list has the audio tracks too: which rows it shows is the
+    `besideNotes` role, from `daw_frontend::page::beside_notes`, and
+    `takesNotes` stays the answer to what an instrument's row has (the
+    eye, the MIDI input).*
 
 16. **What a finger means** (`CanvasPointer.qml`). Whether a finger
     scrolls or edits, when its slide stops being a tap, when holding it

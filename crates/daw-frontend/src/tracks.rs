@@ -413,6 +413,8 @@ impl AppState {
             Some(d) if d.id == id => &[Group::Instrument],
             _ => &[Group::Effects, Group::Device(id)],
         };
+        // An audio track is listed beside the notes too, but its
+        // automation is drawn in the arrangement only.
         let page = match t.kind {
             ModelKind::Instrument | ModelKind::Master => Page::Notes,
             _ => Page::Arrange,
@@ -905,7 +907,9 @@ mod tests {
         let mut s = state();
         s.add_track(TrackKind::Instrument, "Keys".into());
         s.add_track(TrackKind::Audio, "Voice".into());
+        s.add_track(TrackKind::Bus, "Room".into());
         let (keys, voice, master) = (s.listed(0), s.listed(1), s.doc.project().master.id);
+        let room = s.listed(2);
         let add = |s: &mut AppState, track, index| {
             let source = daw_model::DeviceSource::Builtin {
                 kind: "daw.eq".into(),
@@ -923,6 +927,7 @@ mod tests {
         let synth = s.doc.project().tracks[0].devices[0].id;
         let on_keys = add(&mut s, keys, 1);
         let on_voice = add(&mut s, voice, 0);
+        let on_room = add(&mut s, room, 0);
         let on_master = add(&mut s, master, 0);
         s.doc.seal();
         s.sync();
@@ -949,11 +954,20 @@ mod tests {
         assert_eq!(
             (at.row, at.page),
             (Some(1), Page::Arrange),
-            "an audio track's rows are in the arrangement"
+            "an audio track's rows are in the arrangement, where its automation is drawn"
         );
         assert!(opened(&s, voice, on_voice));
         assert_eq!(at.heading, heading(&s, voice, on_voice));
         assert_eq!(s.arrange.selected_track, Some(voice));
+
+        let at = s.reveal_device(on_room).unwrap();
+        assert_eq!(
+            (at.row, at.page),
+            (Some(2), Page::Arrange),
+            "a bus's rows are in the arrangement"
+        );
+        assert!(opened(&s, room, on_room));
+        assert_eq!(s.arrange.selected_track, Some(room));
 
         let at = s.reveal_device(on_keys).unwrap();
         assert_eq!(

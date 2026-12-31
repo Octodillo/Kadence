@@ -7,15 +7,16 @@ import org.kde.kirigami as Kirigami
 
 import io.github.octodillo.daw
 
-// The instruments beside the note editor: the Arrange page's track header
-// (see TrackHeader) for each instrument track of Tracks, with a button for
-// how its notes show in the editor. Clicking a row makes its instrument
-// the current one, the one that takes new notes (it is the selected
-// track). The view button fades an instrument's notes into the background
-// and brings them back; the row's menu also hides them, or fades every
-// other instrument. Collapsed, the list is a narrow strip of each
-// instrument's switches (see InstrumentStrip), which leaves the notes the
-// room.
+// The tracks beside the note editor: the Arrange page's track header
+// (see TrackHeader) for each track of Tracks whose content shows there, an
+// instrument's notes or an audio track's clips. An instrument has a button
+// for how its notes show in the editor, and clicking its row makes it the
+// current one, the one that takes new notes (it is the selected track).
+// The view button fades an instrument's notes into the background and
+// brings them back; the row's menu also hides them, or fades every other
+// instrument. Clicking an audio track selects it; the current instrument
+// stays. Collapsed, the list is a narrow strip of each track's switches
+// (see InstrumentStrip), which leaves the notes the room.
 QQC2.Pane {
     id: list
 
@@ -42,14 +43,16 @@ QQC2.Pane {
     // The strip (an InstrumentStrip), while there is one.
     readonly property Item strip: stripLoader.item
 
-    // An instrument was made the current one. The roll learns which before
+    // A track was clicked, which may have made an instrument the current
+    // one. The roll learns which before
     // the rows ask it how each one shows.
     function picked(): void {
         list.roll.refresh();
         list.revision++;
         list.used();
     }
-    // Makes the instrument in `row` the current one.
+    // Makes the instrument in `row` the current one; an audio track is
+    // selected, and the current instrument stays.
     function pick(row: int): void {
         Arrangement.selectTrack(row);
         list.picked();
@@ -106,7 +109,7 @@ QQC2.Pane {
     readonly property real trackHeight: Math.round(Kirigami.Units.gridUnit * 2.4)
     readonly property real laneHeight: Math.round(Kirigami.Units.gridUnit * 2)
 
-    // The master's header below the instruments.
+    // The master's header below the tracks.
     readonly property MasterHeader master: masterHeader
 
     // What a screen reader says of how the instrument in a row shows.
@@ -141,7 +144,7 @@ QQC2.Pane {
                 Layout.margins: Kirigami.Units.smallSpacing
                 Layout.leftMargin: Kirigami.Units.largeSpacing
                 visible: !list.collapsed
-                text: i18nc("@title:group the list of instrument tracks", "Instruments")
+                text: i18nc("@title:group the list of tracks beside the notes", "Tracks")
                 color: Kirigami.Theme.disabledTextColor
                 elide: Text.ElideRight
             }
@@ -151,8 +154,8 @@ QQC2.Pane {
                 Layout.fillWidth: list.collapsed
                 icon.name: list.collapsed ? "sidebar-expand-left" : "sidebar-collapse-left"
                 display: QQC2.AbstractButton.IconOnly
-                text: list.collapsed ? i18nc("@action:button", "Expand Instruments")
-                                     : i18nc("@action:button", "Collapse Instruments")
+                text: list.collapsed ? i18nc("@action:button show the list of tracks in full", "Expand Track List")
+                                     : i18nc("@action:button narrow the list of tracks to a strip", "Collapse Track List")
                 onClicked: {
                     list.collapseRequested(!list.collapsed);
                     list.used();
@@ -178,7 +181,7 @@ QQC2.Pane {
                 model: Tracks
                 boundsBehavior: Flickable.StopAtBounds
                 Accessible.role: Accessible.List
-                Accessible.name: i18nc("@info:accessible", "Instruments")
+                Accessible.name: i18nc("@info:accessible the list of tracks beside the notes", "Tracks")
                 QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
 
                 delegate: TrackHeader {
@@ -186,24 +189,28 @@ QQC2.Pane {
 
                     readonly property int showing: list.revision >= 0 ? list.roll.noteView(index) : PianoRoll.NotesShown
 
-                    // Tracks without notes have no row here.
-                    visible: takesNotes
+                    required property bool besideNotes
+
+                    // A bus has no row here. An audio track has no
+                    // notes, so no switch for how they show.
+                    visible: besideNotes
                     width: ListView.view.width
                     height: visible ? implicitHeight : 0
                     listTrackHeight: list.trackHeight
                     listLaneHeight: list.laneHeight
                     current: index === list.roll.trackIndex
-                    noteView: visible ? showing : -1
-                    noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : PianoRoll.NotesShown
-                    focused: visible && list.revision >= 0 && list.roll.isFocused(index)
+                    noteView: takesNotes ? showing : -1
+                    eyePlaceKept: !takesNotes && list.roll.hasInstrument
+                    noteSetting: takesNotes && list.revision >= 0 ? list.roll.noteSetting(index) : PianoRoll.NotesShown
+                    focused: takesNotes && list.revision >= 0 && list.roll.isFocused(index)
                     trackActions: list.trackActions
                     trackSwitchActions: list.trackSwitchActions
                     onViewRequested: (view) => list.setView(index, view)
                     onFocusRequested: list.toggleFocus(index)
                     onCycleRequested: list.cycleView(index)
                     onPicked: list.picked()
-                    Accessible.ignored: !takesNotes
-                    Accessible.name: current
+                    Accessible.ignored: !besideNotes
+                    Accessible.name: !takesNotes ? name : current
                         ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewText(showing, focused))
                         : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewText(showing, focused))
                 }
@@ -225,7 +232,7 @@ QQC2.Pane {
         }
 
         // The master is with the list, not with the strip: its rows need
-        // the width, as the instruments' do.
+        // the width, as the tracks' do.
         Kirigami.Separator {
             Layout.fillWidth: true
             visible: masterHeader.visible

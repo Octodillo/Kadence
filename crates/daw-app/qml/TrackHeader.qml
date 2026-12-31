@@ -17,10 +17,10 @@ import io.github.octodillo.daw
 // row. Dragging the handle reorders tracks; the list view shows where the
 // track will land (`dragFrom`, `dragTo`).
 //
-// The note editor lists its instruments with the same header, without a
+// The note editor lists its tracks with the same header, without a
 // timeline: rows have their own heights, nothing is dragged or resized, a
-// button says how the instrument's notes show (`noteView`), and the menu's
-// actions are the header's own.
+// button says how an instrument's notes show (`noteView`; an audio track
+// has none), and the menu's actions are the header's own.
 Column {
     id: row
 
@@ -68,6 +68,10 @@ Column {
     property bool focused: false
     // Whether this is the instrument that takes new notes.
     property bool current: false
+    // In the note editor's list, a track without notes among instruments:
+    // the eye's place stays empty, so that the buttons after it line up
+    // down the list.
+    property bool eyePlaceKept: false
     signal viewRequested(int view)
     signal focusRequested()
     signal cycleRequested()
@@ -285,6 +289,10 @@ Column {
                 setting: row.noteSetting
                 inFocus: row.focused
                 onClicked: row.cycleRequested()
+            }
+            Item {
+                visible: row.eyePlaceKept
+                implicitWidth: eyeButton.implicitWidth
             }
 
             // Record, with the arrow beside it that opens what it records:
