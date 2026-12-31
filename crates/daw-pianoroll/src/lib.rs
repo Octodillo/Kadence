@@ -561,6 +561,10 @@ impl Surface for PianoRoll {
         PianoRoll::touch_pans(self, project, x, y)
     }
 
+    fn has_menu_at(&self, x: f64, y: f64) -> bool {
+        PianoRoll::has_menu_at(self, x, y)
+    }
+
     fn set_reach(&mut self, reach: Reach) {
         self.reach = reach;
     }

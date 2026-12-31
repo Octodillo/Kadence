@@ -2,7 +2,10 @@
 
 use std::time::Instant;
 
-use daw_arrange::{Arrange, Button, Env, Hit, Menu, Pointer, Prim, Reach, Snap, Zone};
+use daw_arrange::{
+    Arrange, Button, Env, Hit, Input, Menu, Pointer, Prim, Reach, Slack, Snap, Surface,
+    TouchSequence, Zone,
+};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::commands::{AddClip, AddTrack};
 use daw_model::{Clip, ClipId, Document, Note, Project, Track, TrackId, TrackKind};
@@ -875,4 +878,121 @@ fn a_clip_is_framed_in_its_tracks_colour_grey_when_muted_and_outlined_when_selec
     // A pixel of frame, the inset, and the room of the fade handle.
     let handle = r.arrange.handle_px + 2.0;
     assert_eq!(name_x, Some(r.x(0) + 1.0 + 4.0 + handle));
+}
+
+/// A finger on the timeline, as a front end drives it: each thing the
+/// toolkit sees goes to the [`TouchSequence`], and what that answers to
+/// the view.
+struct Finger {
+    touch: TouchSequence,
+    /// The menus the view asked for.
+    menus: Vec<Menu>,
+}
+
+impl Finger {
+    const SLACK: Slack = Slack {
+        hold: 10.0,
+        tap: 25.0,
+    };
+
+    fn new() -> Self {
+        Self {
+            touch: TouchSequence::default(),
+            menus: Vec::new(),
+        }
+    }
+
+    fn route(&mut self, r: &mut Rig, inputs: Vec<Input>) {
+        let tempo = r.tempo.clone();
+        let env = Env {
+            tempo: &tempo,
+            sample_rate: 48_000.0,
+            root: None,
+            playhead: TickTime(0),
+            loop_range: None,
+        };
+        for input in inputs {
+            let out = r.arrange.input(&mut r.doc, &env, input);
+            self.menus.extend(out.context_menu);
+        }
+    }
+
+    fn down(&mut self, r: &mut Rig, x: f64, y: f64) {
+        let pans = r.arrange.touch_pans(r.doc.project(), x, y);
+        let menu = Surface::has_menu_at(&r.arrange, x, y);
+        let inputs = self
+            .touch
+            .press(Pointer::left(x, y), pans, menu, Self::SLACK);
+        self.route(r, inputs);
+    }
+
+    fn slide(&mut self, r: &mut Rig, x: f64, y: f64) {
+        let inputs = self.touch.slide(Pointer::left(x, y), Some((x, y)));
+        self.route(r, inputs);
+    }
+
+    fn up(&mut self, r: &mut Rig, x: f64, y: f64) {
+        let inputs = self.touch.lift(Pointer::left(x, y));
+        self.route(r, inputs);
+    }
+
+    fn held(&mut self, r: &mut Rig) {
+        let inputs = self.touch.held();
+        self.route(r, inputs);
+    }
+}
+
+#[test]
+fn a_finger_scrolls_taps_drags_and_holds_on_the_timeline() {
+    let mut r = Rig::new();
+    let id = r.audio(0, 0, BAR, 0);
+    let mut finger = Finger::new();
+    let (clip, empty) = ((r.x(BAR / 2), r.y(0)), (r.x(BAR * 3), r.y(1)));
+
+    // A tap on the clip selects it, as a click does.
+    finger.down(&mut r, clip.0, clip.1);
+    finger.up(&mut r, clip.0, clip.1);
+    assert!(r.arrange.selection.contains(&id));
+
+    // A slide over empty space scrolls the view and leaves the selection.
+    let before = r.arrange.view.scroll_x;
+    finger.down(&mut r, empty.0, empty.1);
+    finger.slide(&mut r, empty.0 - 60.0, empty.1);
+    finger.up(&mut r, empty.0 - 60.0, empty.1);
+    assert_eq!(r.arrange.view.scroll_x, before + 60.0);
+    assert!(r.arrange.selection.contains(&id));
+    finger.down(&mut r, empty.0, empty.1);
+    finger.slide(&mut r, empty.0 + 60.0, empty.1);
+    finger.up(&mut r, empty.0 + 60.0, empty.1);
+    assert_eq!(r.arrange.view.scroll_x, before);
+
+    // A tap there deselects, as a click does.
+    finger.down(&mut r, empty.0, empty.1);
+    finger.slide(&mut r, empty.0 + 12.0, empty.1);
+    finger.up(&mut r, empty.0 + 12.0, empty.1);
+    assert!(r.arrange.selection.is_empty());
+
+    // A slide from the clip drags it.
+    finger.down(&mut r, clip.0, clip.1);
+    let bar = r.x(BAR) - r.x(0);
+    finger.slide(&mut r, clip.0 + bar, clip.1);
+    finger.up(&mut r, clip.0 + bar, clip.1);
+    assert_eq!(r.clip(id).1.start, TickTime(BAR));
+    assert!(finger.menus.is_empty());
+
+    // A held finger opens the menu of what is under it, and the lift
+    // that follows leaves the clip where it is.
+    let on = (r.x(BAR + BAR / 2), r.y(0));
+    finger.down(&mut r, on.0, on.1);
+    assert!(finger.touch.awaits_hold());
+    finger.held(&mut r);
+    finger.up(&mut r, on.0, on.1);
+    assert_eq!(finger.menus, [Menu::Clips]);
+    assert_eq!(r.clip(id).1.start, TickTime(BAR));
+    // Held over empty space: the timeline's, and nothing stays selected.
+    finger.down(&mut r, empty.0, empty.1);
+    finger.held(&mut r);
+    finger.up(&mut r, empty.0, empty.1);
+    assert_eq!(finger.menus, [Menu::Clips, Menu::Timeline]);
+    assert!(r.arrange.selection.is_empty());
 }

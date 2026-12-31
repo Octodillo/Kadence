@@ -434,7 +434,6 @@ Kirigami.Page {
             id: pointer
             anchors.fill: roll
             canvas: roll
-            holds: (x, y) => roll.hasMenuAt(x, y)
             middleDrags: true
             enabled: page.visible && roll.hasInstrument
 
