@@ -228,8 +228,8 @@ pub enum Nucleus {
     /// One sound: a vowel, or a consonant that can be held ("m", "z").
     Held(Sound),
     /// A diphthong. The first vowel is held and the mouth moves to the
-    /// second as the note ends ("aɪ"), or it moves at once and holds the
-    /// second when that one is written long ("aɪː").
+    /// second as the note ends ("aɪ"), or the first is brief and the
+    /// second is held when that one is written long ("aɪː").
     Moving {
         from: Sound,
         to: Sound,

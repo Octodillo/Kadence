@@ -14,7 +14,7 @@ pub(crate) struct Mouth {
     pub throat: f32,
     /// The width in front of it.
     pub front: f32,
-    /// The opening of the lips.
+    /// The opening of the lips for the vowel.
     pub lips: f32,
     /// From the voice box to the lips, in cm.
     pub length: f32,
@@ -26,6 +26,9 @@ pub(crate) struct Mouth {
     /// How far the way to the nose is open: 0 for every sound but m, n
     /// and ŋ.
     pub nose: f32,
+    /// How far a consonant closes the lips, of what the vowel leaves
+    /// open: 0 for a vowel, 1 for m, p and b.
+    pub lips_shut: f32,
 }
 
 impl Default for Mouth {
@@ -48,25 +51,8 @@ impl Mouth {
             touch: mix(self.touch, to.touch),
             shut: mix(self.shut, to.shut),
             nose: mix(self.nose, to.nose),
+            lips_shut: mix(self.lips_shut, to.lips_shut),
         }
-    }
-
-    /// Whether this position is `to` as near as makes no difference to
-    /// the ear: where a glide toward it may stop.
-    pub fn reached(&self, to: &Self) -> bool {
-        let near = |a: f32, b: f32| (a - b).abs() <= REACHED * b.abs();
-        // These two come to rest at nothing, which nothing is near in
-        // proportion.
-        let at = |a: f32, b: f32| (a - b).abs() <= REACHED;
-        near(self.tongue, to.tongue)
-            && near(self.gap, to.gap)
-            && near(self.throat, to.throat)
-            && near(self.front, to.front)
-            && near(self.lips, to.lips)
-            && near(self.length, to.length)
-            && near(self.touch, to.touch)
-            && at(self.shut, to.shut)
-            && at(self.nose, to.nose)
     }
 
     /// The same position in the mouth of another singer, who is `build`
@@ -91,10 +77,6 @@ impl Mouth {
 /// Where the tongue would touch the roof of the mouth while a vowel is
 /// sung, which it does not.
 pub(crate) const TOUCH_AT_REST: f32 = 0.9;
-
-/// How near its goal a gliding mouth is taken to have reached it, as a
-/// share of each of its measures.
-const REACHED: f32 = 1e-3;
 
 /// How unlike the first singer's a mouth can be: its widths as a ratio,
 /// and the place of its tongue as a share of its length.
@@ -138,6 +120,7 @@ impl Sung {
             touch: TOUCH_AT_REST,
             shut: 0.0,
             nose: 0.0,
+            lips_shut: 0.0,
         };
         Self {
             ipa,
@@ -715,19 +698,5 @@ mod tests {
             assert_eq!(Voices::from_index(i), voices);
         }
         assert_eq!(all.len(), Voices::LABELS.len());
-    }
-
-    #[test]
-    fn a_mouth_that_opens_again_after_a_consonant_comes_to_rest() {
-        let vowel = Mouth::default();
-        for shut in [Mouth { shut: 1.0, ..vowel }, Mouth { nose: 1.0, ..vowel }] {
-            let mut mouth = shut;
-            let mut steps = 0;
-            while !mouth.reached(&vowel) {
-                mouth = mouth.toward(&vowel, 0.1);
-                steps += 1;
-                assert!(steps < 100, "{mouth:?}");
-            }
-        }
     }
 }

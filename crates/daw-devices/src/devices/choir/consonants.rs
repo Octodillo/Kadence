@@ -118,30 +118,28 @@ pub(crate) fn held(sound: Sound, around: &Around) -> Pose {
         shut,
         ..vowel
     };
-    let lips = |lips: f32| Mouth { lips, ..vowel };
+    let lips = |lips_shut: f32| Mouth { lips_shut, ..vowel };
     let mouth = match sound {
-        J => Mouth {
-            gap: around.glide.gap * 0.5,
-            ..around.glide
-        },
+        // The vowel that it is on the way from, passed through.
+        J => around.glide,
         W => Mouth {
-            lips: around.glide.lips * 0.4,
+            lips_shut: 0.6,
             ..around.glide
         },
         L => touching(RIDGE, L_SHUT),
         R => Mouth {
-            lips: vowel.lips * 0.5,
+            lips_shut: 0.5,
             ..touching(PALATE - 0.04, R_SHUT)
         },
-        M | P | B => lips(0.0),
+        M | P | B => lips(1.0),
         N | T | D => touching(RIDGE, 1.0),
         Ng | K | G => touching(SOFT_PALATE, 1.0),
         Ch | Dj => touching(PALATE, 1.0),
-        F | V => lips(LIP_GAP),
+        F | V => lips((1.0 - LIP_GAP / vowel.lips).max(0.0)),
         Th | Dh => touching(TEETH, HISSING),
         S | Z => touching(RIDGE, HISSING),
         Sh | Zh => Mouth {
-            lips: vowel.lips * 0.7,
+            lips_shut: 0.3,
             ..touching(PALATE, HISSING)
         },
         X => touching(SOFT_PALATE, HISSING),
@@ -254,7 +252,7 @@ pub(crate) mod tests {
             let around = around(Sound::M, vowel);
             let m = held(Sound::M, &around).mouth;
             assert_eq!((m.tongue, m.gap), (around.vowel.tongue, around.vowel.gap));
-            assert_eq!((m.lips, m.nose), (0.0, 1.0));
+            assert_eq!((m.lips_shut, m.nose), (1.0, 1.0));
         }
     }
 
@@ -288,7 +286,7 @@ pub(crate) mod tests {
         let around = |sound| around(sound, Sound::Ah);
         let shut = |sound| {
             let mouth = held(sound, &around(sound)).mouth;
-            (mouth.lips == 0.0, mouth.shut == 1.0, mouth.touch)
+            (mouth.lips_shut == 1.0, mouth.shut == 1.0, mouth.touch)
         };
         for sound in consonants() {
             let (lips, tongue, _) = shut(sound);

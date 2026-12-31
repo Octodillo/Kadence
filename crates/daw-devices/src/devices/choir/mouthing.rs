@@ -3,9 +3,14 @@
 //! ([`super::consonants`]) to what the singer does at each moment.
 //!
 //! Every sound has a pose it is held in. The mouth moves on to the next
-//! one over the last moments of each span, so a sound is fully formed
-//! where its span begins: the vowel at the start of the note. A stop is
-//! let go the same way, with the burst of the air it held.
+//! one over the last moments of each span, so the pose of a sound is
+//! complete where its span begins: the vowel's at the start of the note.
+//! A stop is let go the same way, with the burst of the air it held.
+//!
+//! A pose is what is asked of the singer's tube, which follows as a
+//! mouth can ([`super::tube::Tube::glide`]): a consonant narrows it on
+//! time, but it takes a moment to open again, and longer to get from the
+//! shape of one vowel to that of another.
 
 use super::consonants::{Around, BURST_OVER, Pose, burst, glides_from, held, let_go};
 use super::lyrics::{Manner, Sound};
@@ -54,14 +59,13 @@ fn is_still(sung: Sung) -> bool {
     match sung {
         Sung::Unwritten => true,
         Sung::Sound(sound) => sound.manner() != Manner::Affricate,
-        Sung::Moving { .. } => false,
     }
 }
 
 /// Whether `sung` is what a syllable holds, not a consonant around it.
 fn is_held(sung: &Sung) -> bool {
     match *sung {
-        Sung::Unwritten | Sung::Moving { .. } => true,
+        Sung::Unwritten => true,
         Sung::Sound(sound) => sound.is_vowel(),
     }
 }
@@ -105,14 +109,13 @@ pub(crate) fn same_until(a: &Plan, b: &Plan) -> Option<f64> {
 /// The vowel a consonant in span `at` is made in the mouth of: the one
 /// that follows it, or else the one before it.
 fn vowel_beside(spans: &[Span], at: usize, unwritten: Sound) -> Sound {
-    let vowel = |span: &Span, leaving: bool| match span.sung {
+    let vowel = |span: &Span| match span.sung {
         Sung::Unwritten => Some(unwritten),
         Sung::Sound(sound) => sound.is_vowel().then_some(sound),
-        Sung::Moving { from, to } => Some(if leaving { to } else { from }),
     };
-    let after = spans[at..].iter().find_map(|span| vowel(span, false));
+    let after = spans[at..].iter().find_map(vowel);
     after
-        .or_else(|| spans[..at].iter().rev().find_map(|span| vowel(span, true)))
+        .or_else(|| spans[..at].iter().rev().find_map(vowel))
         .unwrap_or(unwritten)
 }
 
@@ -145,9 +148,6 @@ pub(crate) fn pose_at(
         let through = (t - span.start) / (span.end - span.start);
         match span.sung {
             Sung::Unwritten => Pose::sung(mouth_of(unwritten)),
-            Sung::Moving { from, to } => {
-                Pose::sung(mouth_of(from).toward(&mouth_of(to), eased(through)))
-            }
             Sung::Sound(sound) if sound.is_vowel() => Pose::sung(mouth_of(sound)),
             Sung::Sound(sound) => {
                 let around = around(i, sound);
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(at(&plan, 0.1), Pose::sung(mouth_of(Sound::Ah)));
         let hummed = sung("m", 0.5);
         let m = at(&hummed, hummed.start() + 0.01);
-        assert_eq!((m.mouth.lips, m.mouth.nose), (0.0, 1.0));
+        assert_eq!((m.mouth.lips_shut, m.mouth.nose), (1.0, 1.0));
         assert_eq!(m.mouth.tongue, mouth_of(Sound::Ah).tongue);
     }
 
@@ -412,7 +412,7 @@ mod tests {
         // Any other sound is held to the end, and fades with the note.
         let hummed = sung("am", 0.5);
         let after = at(&hummed, hummed.end() + 0.05);
-        assert_eq!((after.mouth.lips, after.voice), (0.0, 1.0));
+        assert_eq!((after.mouth.lips_shut, after.voice), (1.0, 1.0));
     }
 
     #[test]
@@ -482,15 +482,14 @@ mod tests {
     }
 
     #[test]
-    fn two_vowels_are_passed_through_evenly() {
-        let plan = sung("aɪ", 0.6);
-        let moving = plan
-            .spans()
-            .iter()
-            .find(|span| matches!(span.sung, Sung::Moving { .. }))
-            .unwrap();
-        let middle = at(&plan, (moving.start + moving.end) / 2.0).mouth;
-        let half = mouth_of(Sound::A).toward(&mouth_of(Sound::Ih), 0.5);
-        assert!((middle.tongue - half.tongue).abs() < 1e-3);
+    fn a_diphthong_is_its_two_vowels_one_after_the_other() {
+        // The way from one to the other is the tube's, which glides.
+        for (ipa, second_from) in [("aɪ", 0.6 - 0.12), ("aɪː", 0.12)] {
+            let plan = sung(ipa, 0.6);
+            assert_eq!(at(&plan, 0.0).mouth, mouth_of(Sound::A), "{ipa}");
+            assert_eq!(at(&plan, second_from - 0.03).mouth, mouth_of(Sound::A));
+            assert_eq!(at(&plan, second_from + 0.01).mouth, mouth_of(Sound::Ih));
+            assert_eq!(at(&plan, 0.59).mouth, mouth_of(Sound::Ih), "{ipa}");
+        }
     }
 }

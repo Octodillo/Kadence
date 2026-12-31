@@ -19,15 +19,10 @@ use crate::events::Ahead;
 /// How long before a note the choir wants to hear of it, in seconds: by
 /// then the note before it has not sung anything that the new note
 /// changes. From where the new note's consonants begin back, that is the
-/// closing consonants of the note before, the move of a diphthong and the
-/// mouth's move on from what it holds; a second [`MAX_LEAD`] is for a
-/// diphthong that moves at once (`aɪː`) on a short note, whose move the
-/// cut makes another from early in the note.
-///
-/// For one kind of note this is too short: such a diphthong on a note so
-/// full of closing consonants that the move has far less than its time.
-/// Like a note told of late, it then keeps its end and the next note's
-/// consonants are late ([`Written::cut_end`]).
+/// closing consonants of the note before, the second vowel of a
+/// diphthong and the mouth's move on from what it holds; a second
+/// [`MAX_LEAD`] is for a diphthong that holds its second vowel (`aɪː`)
+/// on a short note, whose brief first vowel the cut makes shorter.
 pub const NOTICE: f64 = 2.0 * MAX_LEAD + MAX_CLUSTER as f64 * LONGEST + MOVE;
 /// The most notes kept: those to come and those just over. One told of
 /// past this is sung without its lyric.
@@ -526,21 +521,16 @@ mod tests {
     }
 
     #[test]
-    fn a_diphthong_that_cannot_give_way_any_more_keeps_its_end() {
-        // Its move, at the start of the note, would be another, and the
-        // note was begun before the next one was told of.
-        let mut kept = 0;
+    fn a_diphthong_that_holds_its_second_vowel_gives_way_like_any_other() {
+        // The note was begun before the next one was told of, and its
+        // first vowel is over soon. That is the same vowel for as long
+        // as it lasts in a shorter note too: the way to the second is no
+        // planned line that a shorter note would bend.
         for length in (1..=400).map(|i| f64::from(i) * 0.005) {
-            let (room, ends, _, _) = met("aɪːtʃtʃtʃtʃ", length, 0.0, "stɹɑ").unwrap();
+            let (room, ..) = met("aɪːtʃtʃtʃtʃ", length, 0.0, "stɹɑ").unwrap();
             let given = given_up(length, lead(&Syllable::parse("stɹɑ")));
-            if room == 0.0 {
-                kept += 1;
-                assert!((ends - (1.0 + length)).abs() < 1e-9, "{length}");
-            } else {
-                assert!((room - given).abs() < 1e-9, "{length}: {room}");
-            }
+            assert!((room - given).abs() < 1e-9, "{length}: {room}");
         }
-        assert!(kept > 0);
     }
 
     #[test]
