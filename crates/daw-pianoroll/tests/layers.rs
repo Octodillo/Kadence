@@ -721,8 +721,8 @@ fn a_note_that_goes_during_a_rubber_band_leaves_the_selection() {
     assert_eq!(r.pr.selection.iter().collect::<Vec<_>>(), [&id]);
 
     // A band that adds to the selection, over nothing, and an undo while
-    // the button is held: the band puts back what was selected at the
-    // press, and the note is no longer there.
+    // the button is held: the band puts back what was selected when it
+    // began, and the note is no longer there.
     let shift = |x, y| Pointer {
         shift: true,
         ..Pointer::left(x, y)
@@ -735,8 +735,22 @@ fn a_note_that_goes_during_a_rubber_band_leaves_the_selection() {
     r.pr.sync(r.doc.project(), None);
     let to = shift(r.x(6 * Q + Q / 2), r.y(69));
     r.pr.motion(&mut r.doc, to);
-    assert_eq!(r.pr.selection.len(), 1, "the band put the selection back");
     r.pr.release(&mut r.doc, to);
+    r.pr.sync(r.doc.project(), None);
+    assert!(r.pr.selection.is_empty());
+
+    // The same for a stretch of time dragged out in the ruler and taken
+    // back with Escape.
+    r.doc.redo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    r.click(r.x(4 * Q + Q / 2), r.y(67));
+    assert_eq!(r.pr.selection.iter().collect::<Vec<_>>(), [&id]);
+    r.press(Pointer::left(r.x(Q), 5.0));
+    let on = Pointer::left(r.x(2 * Q), 5.0);
+    r.pr.motion(&mut r.doc, on);
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    r.pr.cancel(&mut r.doc);
     r.pr.sync(r.doc.project(), None);
     assert!(r.pr.selection.is_empty());
 }

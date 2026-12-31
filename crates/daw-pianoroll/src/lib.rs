@@ -127,9 +127,6 @@ pub struct PianoRoll {
     /// The instruments whose notes the selection was last checked against
     /// (see [`check_selection`](Self::check_selection)).
     selectable: Vec<TrackId>,
-    /// The selection was put back as it was before a gesture, and notes
-    /// may have gone since: the next [`sync`](Self::sync) checks it.
-    selection_restored: bool,
     /// The selected stretch of time (see `range.rs`).
     range: Option<(TickTime, TickTime)>,
     pub view: TimelineView,
@@ -217,7 +214,6 @@ impl PianoRoll {
             settings: ViewSettings::default(),
             longest: Longest::default(),
             selectable: Vec::new(),
-            selection_restored: false,
             range: None,
             pointer: None,
             view: TimelineView {
@@ -459,32 +455,37 @@ impl PianoRoll {
         self.clamp_scroll();
     }
 
-    /// Drops from the selection the notes that are gone or no longer shown.
+    /// Drops from the selection the notes that are gone or no longer
+    /// shown, and from the selection a gesture under way has kept to put
+    /// back (an undo or a take can change notes while the button is held).
     /// That takes a look at every shown note, so it is done only when
     /// notes changed (`notes_changed`) or other instruments are shown, and
     /// not on every call of [`sync`](Self::sync), which comes once a frame.
     fn check_selection(&mut self, project: &Project, notes_changed: bool) {
         let layers = self.layers(project);
         let shown = layers.iter().map(|l| l.track);
-        let same_shown = shown.clone().eq(self.selectable.iter().copied());
-        if !notes_changed && same_shown && !self.selection_restored {
+        if !notes_changed && shown.clone().eq(self.selectable.iter().copied()) {
             return;
         }
         self.selectable = shown.collect();
-        self.selection_restored = false;
-        if !self.selection.is_empty() {
-            // The selection is the smaller set to look things up in.
-            let notes = layers.iter().flat_map(|l| l.notes);
-            let found = notes.filter(|n| self.selection.contains(&n.id));
-            self.selection = found.map(|n| n.id).collect();
+        let check = |selected: &mut BTreeSet<NoteUid>| {
+            if !selected.is_empty() {
+                // The selection is the smaller set to look things up in.
+                let notes = layers.iter().flat_map(|l| l.notes);
+                let found = notes.filter(|n| selected.contains(&n.id));
+                *selected = found.map(|n| n.id).collect();
+            }
+        };
+        check(&mut self.selection);
+        if let Some(
+            Gesture::Band { base: kept, .. }
+            | Gesture::Range {
+                before: (kept, _), ..
+            },
+        ) = &mut self.gesture
+        {
+            check(kept);
         }
-    }
-
-    /// Selects what was selected when a gesture began. An undo or a take
-    /// may have removed some of those notes while the button was held.
-    pub(crate) fn restore_selection(&mut self, before: BTreeSet<NoteUid>) {
-        self.selection_restored |= !before.is_empty();
-        self.selection = before;
     }
 
     /// The selected notes of every layer, placed in the song.

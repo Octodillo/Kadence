@@ -516,7 +516,7 @@ impl PianoRoll {
                 let band = Rect::spanning(ax, ay, bx, by);
                 let v = self.grid_view();
                 let (from, to) = (v.time.x_to_tick(band.x), v.time.x_to_tick(band.right()));
-                self.restore_selection(base.clone());
+                self.selection = base.clone();
                 for l in &self.layers(doc.project()) {
                     let l = l.cut(from, TickTime(to.0 + 1));
                     let touched = v.notes_in_rect(l.song_notes(), &band);
@@ -672,7 +672,7 @@ impl PianoRoll {
             // came back to where it began is a click after all.
             Some(Gesture::Range { from, before }) => {
                 if self.range.is_none() {
-                    self.restore_selection(before.0);
+                    self.selection = before.0;
                 }
                 Outcome {
                     locate: Some(self.range.map_or(from, |(from, _)| from)),
