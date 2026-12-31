@@ -138,7 +138,7 @@ Kirigami.FormLayout {
                 spacing: 0
                 QQC2.Label {
                     // The file name; the full path is in the tooltip.
-                    text: failure.modelData.substring(failure.modelData.lastIndexOf("/") + 1)
+                    text: Project.fileName(failure.modelData)
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 16
                     elide: Text.ElideMiddle
                     QQC2.ToolTip.text: failure.modelData

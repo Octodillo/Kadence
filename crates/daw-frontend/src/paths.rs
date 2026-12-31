@@ -1,5 +1,6 @@
 //! Where Kadence keeps files of its own: under the XDG base directories.
-//! Flatpak points these at the app's own folders.
+//! Flatpak points these at the app's own folders. And what a path is
+//! called where only a name fits.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ pub fn cache_dir() -> Option<PathBuf> {
 
 /// What to call the file or folder at `path` where there is room for a
 /// name only: its last part, whether or not the path ends in a slash, or
-/// the whole path where it has none (`/`).
+/// the whole path where it has none (`/`, or one that ends in `..`).
 pub fn file_name(path: &Path) -> String {
     let name = path.file_name().map_or(path.as_os_str(), |name| name);
     name.to_string_lossy().into_owned()
@@ -80,8 +81,13 @@ mod tests {
             ("/home/u/Songs/First.kadence/", "First.kadence"),
             ("audio/snare.wav", "snare.wav"),
             ("snare.wav", "snare.wav"),
+            ("Songs/First.kadence/.", "First.kadence"),
+            ("/home/u/Mes chansons/Été.kadence", "Été.kadence"),
             ("/", "/"),
             ("", ""),
+            (".", "."),
+            ("..", ".."),
+            ("Songs/..", "Songs/.."),
         ] {
             assert_eq!(file_name(Path::new(path)), name, "{path:?}");
         }

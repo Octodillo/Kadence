@@ -212,6 +212,7 @@ pub mod qobject {
         /// fits, as in the lists of recent projects and missing files.
         #[qinvokable]
         fn file_name(self: &Project, path: &QString) -> QString;
+
         /// How many clips play missing file `index`.
         #[qinvokable]
         fn missing_clip_count(self: &Project, index: i32) -> i32;
@@ -403,12 +404,10 @@ pub fn message_map(f: &Fields) -> QMap<QMapPair_QString_QVariant> {
         .path
         .as_deref()
         .map_or_else(String::new, |p| p.display().to_string());
-    let file_name = f.file.as_deref().map_or_else(String::new, |p| {
-        p.file_name().map_or_else(
-            || p.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        )
-    });
+    let file_name = f
+        .file
+        .as_deref()
+        .map_or_else(String::new, daw_frontend::paths::file_name);
     let mut map = QMap::default();
     map.insert(QString::from("context"), QVariant::from(&context.repr));
     map.insert(QString::from("reason"), QVariant::from(&reason.repr));
