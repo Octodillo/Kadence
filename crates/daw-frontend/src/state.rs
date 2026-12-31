@@ -18,7 +18,7 @@ use daw_devices::SampleBuffer;
 use daw_media::{AudioFileInfo, Decoder};
 use daw_midi::player::Preview;
 use daw_model::bundle::Target;
-use daw_model::{Bundle, Document, FormatError, Project, TrackId};
+use daw_model::{Bundle, DeviceId, Document, FormatError, Project, TrackId};
 use daw_pianoroll::PianoRoll;
 use daw_plugins::Scanner;
 use daw_session::BuiltinStateFiles;
@@ -1543,16 +1543,26 @@ impl AppState {
         Ok(())
     }
 
-    /// Gives the sampler open in `panel` the audio file `file` to play,
-    /// brought into the project as [`import_audio`](Self::import_audio)
-    /// brings in a clip's file.
+    /// Gives the sampler `device` the audio file `file` to play, in place
+    /// of its current sample or as another one on its list (`slot`), as
+    /// one undo step. The file is brought into the project as
+    /// [`import_audio`](Self::import_audio) brings in a clip's file.
+    /// Nothing happens for a device that is no sampler.
     pub fn load_sample(
         &mut self,
-        panel: &crate::device_panel::DevicePanel,
+        device: DeviceId,
         file: &Path,
+        slot: crate::sampler::Slot,
     ) -> Result<(), Message> {
-        if !panel.plays_samples(self.doc.project()) {
+        let Some(d) = self.doc.project().device(device) else {
             return Ok(());
+        };
+        if !daw_session::is_sampler(d) {
+            return Ok(());
+        }
+        // Before the file is copied in: a full list takes no other.
+        if slot == crate::sampler::Slot::New && !crate::sampler::has_room(d) {
+            return Err(Message::SampleListFull(file.to_path_buf()));
         }
         // Decoded whole, as the sampler holds it: a header that opens says
         // nothing true of the rest of the file, nor of how long it is.
@@ -1561,7 +1571,7 @@ impl AppState {
             .map_err(|e| Message::ImportDecode(file.to_path_buf(), e))?;
         let stored = self.store_audio(file)?;
         let r = match stored.source.to_str() {
-            Some(_) => panel.load_sample(&mut self.doc, &stored.source),
+            Some(_) => crate::sampler::load(&mut self.doc, device, &stored.source, slot),
             // Saved state names the file as text.
             None => Err(Message::ImportName(file.to_path_buf())),
         };
@@ -1574,6 +1584,15 @@ impl AppState {
         }
         self.sync();
         r
+    }
+
+    /// Takes the sample the sampler `device` plays off its list (see
+    /// [`sampler::remove`](crate::sampler::remove)).
+    pub fn remove_sample(&mut self, device: DeviceId) {
+        if let Err(e) = crate::sampler::remove(&mut self.doc, device) {
+            self.report(e);
+        }
+        self.sync();
     }
 
     /// Brings an audio file the user picked into the project: a copy in the

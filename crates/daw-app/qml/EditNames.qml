@@ -72,6 +72,8 @@ QtObject {
         "Insert Time": i18nc("@item:inmenu name of an edit", "Insert Time"),
         "Legato": i18nc("@item:inmenu name of an edit", "Legato"),
         "Load Sample": i18nc("@item:inmenu name of an edit", "Load Sample"),
+        "Add Sample": i18nc("@item:inmenu name of an edit", "Add Sample"),
+        "Remove Sample": i18nc("@item:inmenu name of an edit", "Remove Sample"),
         "Move Clip": i18nc("@item:inmenu name of an edit", "Move Clip"),
         "Move Clips": i18nc("@item:inmenu name of an edit", "Move Clips"),
         "Move Device": i18nc("@item:inmenu name of an edit", "Move Device"),

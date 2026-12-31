@@ -644,3 +644,104 @@ fn snapped_gain_does_not_glide() {
         r.channels[0][0]
     );
 }
+
+fn paths(of: &[&str]) -> Vec<std::path::PathBuf> {
+    of.iter().map(std::path::PathBuf::from).collect()
+}
+
+#[test]
+fn a_list_of_samples_is_saved_and_read_back_in_its_order() {
+    let first = Sampler::state_with_sample("audio/a.wav");
+    assert_eq!(
+        Sampler::saved_choices(&first).unwrap(),
+        paths(&["audio/a.wav"]),
+        "one sample is a list of one"
+    );
+    let list = paths(&["audio/a.wav", "audio/b.wav"]);
+    let both = Sampler::state_with_choices(Some(&first), &list).unwrap();
+    assert_eq!(Sampler::saved_choices(&both).unwrap(), list);
+    assert_eq!(
+        Sampler::saved_samples(&both).unwrap(),
+        list,
+        "so collecting and relinking see them all"
+    );
+
+    // Back to one, the state is the plain one-sample state again, which
+    // an older Kadence reads too.
+    let one = Sampler::state_with_choices(Some(&both), &list[1..]).unwrap();
+    assert_eq!(one, Sampler::state_with_sample("audio/b.wav"));
+    // No sample at all.
+    let none = Sampler::state_with_choices(Some(&both), &[]).unwrap();
+    assert!(Sampler::saved_choices(&none).unwrap().is_empty());
+    assert!(Sampler::saved_samples(&none).unwrap().is_empty());
+    // Never more than the list holds.
+    let many: Vec<std::path::PathBuf> = (0..MAX_CHOICES + 3)
+        .map(|i| format!("audio/{i}.wav").into())
+        .collect();
+    let full = Sampler::state_with_choices(None, &many).unwrap();
+    assert_eq!(Sampler::saved_choices(&full).unwrap(), many[..MAX_CHOICES]);
+
+    let moved = Sampler::relinked_state(&both, |p| {
+        (p == std::path::Path::new("audio/b.wav")).then(|| "audio/z.wav".into())
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        Sampler::saved_choices(&moved).unwrap(),
+        paths(&["audio/a.wav", "audio/z.wav"])
+    );
+}
+
+/// The parameters (how the sample is played) stay when the list changes.
+#[test]
+fn changing_the_list_keeps_the_parameters() {
+    let mut sampler = Sampler::new();
+    sampler.set_param(TUNE, 7.0);
+    let state = sampler.save_state();
+    let listed = Sampler::state_with_choices(Some(&state), &paths(&["a", "b"])).unwrap();
+    let mut back = Sampler::new();
+    back.load_state_with(&listed, |_| None).unwrap();
+    assert_eq!(back.param_value(TUNE), 7.0);
+}
+
+#[test]
+fn the_sample_parameter_picks_what_new_notes_play() {
+    let s = Setup::default();
+    let first = Sampler::state_with_sample("a");
+    let both = Sampler::state_with_choices(Some(&first), &paths(&["a", "b"])).unwrap();
+    let load = |state: &[u8]| {
+        let mut sampler = Sampler::new();
+        sampler
+            .load_state_with(state, |p| {
+                let level = if p.as_os_str() == "a" { 0.25 } else { 0.5 };
+                Some(Arc::new(SampleBuffer::mono(
+                    vec![level; 4800],
+                    s.sample_rate,
+                )))
+            })
+            .unwrap();
+        sampler
+    };
+    let play = |sampler: &mut Sampler| {
+        render(sampler, 1000, &[], &[(0, note_on(60, 1.0))], s).channels[0][500]
+    };
+    let quiet = play(&mut load(&both));
+    let mut sampler = load(&both);
+    sampler.set_param(SAMPLE, 1.0);
+    let loud = play(&mut sampler);
+    assert!((loud - 2.0 * quiet).abs() < 1e-4, "{quiet} {loud}");
+
+    // A sounding note keeps its sample; past the list, the last one plays.
+    let mut sampler = load(&both);
+    let out = render(
+        &mut sampler,
+        2000,
+        &[],
+        &[(0, note_on(60, 1.0)), (500, param(SAMPLE, 1.0))],
+        s,
+    );
+    assert!((out.channels[0][1000] - quiet).abs() < 1e-4);
+    let mut sampler = load(&both);
+    sampler.set_param(SAMPLE, 40.0);
+    assert!((play(&mut sampler) - loud).abs() < 1e-4);
+}

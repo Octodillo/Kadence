@@ -120,6 +120,12 @@ impl Project {
             .find_map(|t| t.devices.iter().position(|d| d.id == id).map(|i| (t.id, i)))
     }
 
+    /// The device `id`, on whichever track has it.
+    pub fn device(&self, id: DeviceId) -> Option<&Device> {
+        self.all_tracks()
+            .find_map(|t| t.devices.iter().find(|d| d.id == id))
+    }
+
     pub fn device_mut(&mut self, id: DeviceId) -> Result<&mut Device, ModelError> {
         let (track, index) = self
             .device_location(id)

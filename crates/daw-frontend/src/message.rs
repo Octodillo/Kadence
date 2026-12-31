@@ -66,6 +66,8 @@ pub enum Reason {
     UnknownLength,
     /// The audio file's name or folder is not text a project can save.
     NameNotText,
+    /// The sampler lists as many samples as it can; `number` of them.
+    SampleListFull,
     /// The model refused an edit (a bug); `detail` is English.
     EditRefused,
     /// An automation lane was to be edited, but its parameter's range is
@@ -288,6 +290,8 @@ pub enum Message {
     /// Adding `file` failed: its path is not Unicode text, which a project
     /// that has no folder of its own yet would have to save.
     ImportName(PathBuf),
+    /// Adding `file` to a sampler's samples failed: its list is full.
+    SampleListFull(PathBuf),
     /// Adding `file` failed while copying it into the project.
     ImportCopy(PathBuf, FormatError),
     /// Adding `file` failed in the model.
@@ -435,6 +439,10 @@ impl Message {
             Self::ImportDecode(file, e) => decode_fields(C::Import, file, e),
             Self::ImportLength(file) => Fields::new(C::Import, R::UnknownLength).file(file),
             Self::ImportName(file) => Fields::new(C::Import, R::NameNotText).file(file),
+            Self::SampleListFull(file) => Fields {
+                number: daw_devices::devices::sampler::MAX_CHOICES as u64,
+                ..Fields::new(C::Import, R::SampleListFull).file(file)
+            },
             Self::ImportCopy(file, e) => file_fields(C::Import, e).file(file),
             Self::ImportEdit(file, e) => {
                 Fields::new(C::Import, R::EditRefused).file(file).detail(e)

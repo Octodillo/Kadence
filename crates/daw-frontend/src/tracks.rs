@@ -91,6 +91,19 @@ pub struct HeaderRow {
     pub count: Option<usize>,
     /// How many of an Effects heading's are switched on.
     pub on: Option<usize>,
+    /// The sampler behind its Sample row, which also takes files; `None`
+    /// for other rows.
+    pub sample: Option<SampleRow>,
+}
+
+/// The sampler behind its Sample row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SampleRow {
+    pub device: daw_model::DeviceId,
+    /// The sample it plays is not where the project says, so it is silent.
+    pub missing: bool,
+    /// It lists a sample that the row can take off its list.
+    pub removable: bool,
 }
 
 /// What a device's heading shows and switches.
@@ -238,6 +251,7 @@ impl AppState {
                     },
                     on: matches!(g, Group::Effects)
                         .then(|| effects(t).filter(|d| d.enabled).count()),
+                    sample: None,
                 },
                 RowKind::Control(target) => {
                     // Under its device's heading (or the fold of the rest
@@ -300,7 +314,27 @@ impl AppState {
             device: None,
             count: None,
             on: None,
+            sample: self.sample_row(t, target),
         }
+    }
+
+    /// What the row of `target` on track `t` shows of its sampler, when
+    /// it is a sampler's Sample parameter.
+    fn sample_row(&self, t: &Track, target: AutomationTarget) -> Option<SampleRow> {
+        let AutomationTarget::DeviceParam { device, param } = target else {
+            return None;
+        };
+        if param != daw_devices::devices::sampler::SAMPLE {
+            return None;
+        }
+        let d = t.devices.iter().find(|d| d.id == device)?;
+        let mut view = crate::device_panel::SamplerView::of(d)?;
+        view.look_for_sample(self.doc.bundle());
+        Some(SampleRow {
+            device,
+            missing: view.missing,
+            removable: view.count > 0,
+        })
     }
 
     /// Switches a device on, or off (bypassed), as an undo step.

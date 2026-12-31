@@ -1003,6 +1003,60 @@ Item {
             window.openExport().close();
         },
         () => {
+            // A sampler's Sample row lists the samples the sampler was
+            // given, and takes files: in place of the one that plays, or
+            // as another to switch to. The exported song is the file.
+            Tracks.add(Tracks.InstrumentTrack, "Hits");
+            let row = -1;
+            for (let i = 0; i < Tracks.count; i++) {
+                if (Tracks.get(i).name === "Hits") {
+                    row = i;
+                }
+            }
+            Automation.setExpanded(row, true);
+            const rows = () => Tracks.get(row).rows;
+            const sampleRow = () => rows().findIndex(r => r.sampler !== "");
+            // The sampler is one of the instruments; which, the rows say.
+            Instruments.refresh();
+            for (let i = 0; i < Instruments.count && sampleRow() < 0; i++) {
+                Tracks.setInstrument(row, i, Instruments.revision);
+                Automation.setRowOpen(row, rows().findIndex(r => r.kind === Automation.InstrumentGroup), true);
+            }
+            const at = sampleRow();
+            const instrument = rows().findIndex(r => r.kind === Automation.InstrumentGroup);
+            check(at === instrument + 1 && rows()[at].choices.length === 0 && !rows()[at].sampleRemovable,
+                  "a sampler's Sample row comes first, without a sample (row " + at + ")");
+            const sampler = rows()[at].sampler;
+            const file = exportUrl + ".wav";
+            Tracks.loadSample(sampler, file, false);
+            check(rows()[at].choices.length === 1 && rows()[at].choices[0] === "demo-export" && rows()[at].sampleRemovable
+                  && !rows()[at].sampleMissing && !rows()[at].automatable,
+                  "a loaded sample is the row's one option: " + rows()[at].choices);
+            Tracks.loadSample(sampler, file, false);
+            check(rows()[at].choices.length === 1 && rows()[at].choices[0].startsWith("demo-export"),
+                  "loading in its place does not lengthen the list");
+            Tracks.loadSample(sampler, "file://" + TestHelper.makeFilesTest() + "/found/snare.wav", true);
+            check(rows()[at].choices.length === 2 && rows()[at].choices[1] === "snare" && rows()[at].automatable
+                  && Automation.rowControl(row, at).choice === 1,
+                  "an added sample goes last and plays: " + rows()[at].choices);
+            // The box: the samples, then the two entries that take a file.
+            const arrange = window.pageStack.currentItem;
+            arrange.trackHeaders?.forceLayout();
+            const sampleHeader = arrange.trackHeaders?.itemAtIndex(row)?.rowHeader(at) ?? null;
+            sampleHeader?.readValue();
+            const box = sampleHeader?.choiceBox ?? null;
+            check(box !== null && box.visible && box.count === 4 && box.currentIndex === 1 && box.displayText === "snare",
+                  "the Sample row's box lists the samples and offers a file ("
+                  + [box?.visible, box?.count, box?.currentIndex, box?.displayText] + ")");
+            box?.activated(0);
+            sampleHeader?.readValue();
+            check(Automation.rowControl(row, at).choice === 0 && box.currentIndex === 0, "choosing a sample in the box switches to it");
+            Tracks.removeSample(sampler);
+            check(rows()[at].choices.length === 1 && rows()[at].choices[0] === "snare", "removing takes the one that plays off the list");
+            Project.undo();
+            check(rows()[at].choices.length === 2 && Automation.rowControl(row, at).choice === 0, "as one undo step");
+        },
+        () => {
             // A project with a file outside it and a missing one.
             filesDir = TestHelper.makeFilesTest();
             check(filesDir !== "", "make the files test project");

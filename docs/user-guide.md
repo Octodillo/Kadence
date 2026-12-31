@@ -183,7 +183,10 @@ text field never starts playback or mutes a track.
   apart they are in pitch and timing. It has no recorded voices in it, so
   it sounds like a choir heard through a synthesizer. The sampler
   is silent until it has a sample: choose **Show Instrument Settings** from
-  the instrument button and click **Load Sample…** in its device panel.
+  the instrument button and click **Load Sample…** in its device panel, or
+  use the **Sample** row under its track (see
+  [Controls and automation](#controls-and-automation-in-the-arrange-page)),
+  which can also hold several samples to switch between.
   It plays the file (WAV, FLAC, Ogg Vorbis, MP3 or AIFF) over every key,
   at its recorded pitch on middle C. The file is copied into the project
   like imported audio, and **Undo** brings back the sample before. Files
@@ -500,6 +503,14 @@ page does:
   type or step them; a slider whose parameter has only a few values stops
   at each of them. Each change is one undo step. While the row's
   automation plays, the automation decides and the control only shows it.
+- A sampler's first row is **Sample**. Its box lists the samples the
+  sampler has, by file name, and the one chosen is the one new notes play.
+  **Replace…** loads a file in place of that one; **Add Another…** adds a
+  file to the list (a sampler lists up to 64). With more than one sample,
+  the choice can be automated like any option, so a track can switch
+  samples as it plays; a note that sounds keeps its sample. Right-click the
+  row and choose **Remove Sample** to take the chosen one off the list:
+  automation keeps choosing the samples it chose.
 - A control that has no automation and is not at its default has a button
   at the end of its row that puts it back (**Reset to Default**); on a row
   with automation the same place removes the automation.

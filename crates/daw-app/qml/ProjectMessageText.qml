@@ -43,6 +43,9 @@ QtObject {
             return i18nc("@info", "The file does not say how long it is.");
         case Project.NameNotText:
             return i18nc("@info", "Its name or folder has characters that cannot be saved. Save the project first, or rename the file.");
+        case Project.SampleListFull:
+            return i18ncp("@info %1 is a number", "The sampler already lists %1 sample, which is as many as it can. Remove one first.",
+                          "The sampler already lists %1 samples, which is as many as it can. Remove one first.", m.number);
         case Project.EditRefused:
             return i18nc("@info %1 is a technical message which may be in English",
                          "This is a bug in Kadence; please report it (%1).", m.detail);
