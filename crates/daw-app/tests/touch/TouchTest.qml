@@ -29,6 +29,43 @@ ScriptedTest {
     property point pinchAt
     // The same in words, for a failure's message.
     property string pinched
+    // For the effect drag: the first track's strip, how many effects it
+    // had, the names of the two added, and their headings.
+    property int effectStrip
+    property int effectsBefore
+    property var effectNames
+    property var effectRows: []
+    // What undo would take back before the drags, and where the headers'
+    // list was.
+    property string effectUndo
+    property real listAt
+
+    // The names of the two effects the test added, as the strip has them.
+    function addedEffects(): var {
+        Mixer.sync();
+        return Mixer.get(effectStrip).inserts.slice(effectsBefore);
+    }
+
+    // Whether the two are in the order they were added, or swapped.
+    function sameOrder(swapped: bool): bool {
+        const now = addedEffects();
+        return now[0] === effectNames[swapped ? 1 : 0] && now[1] === effectNames[swapped ? 0 : 1];
+    }
+
+    // The headings of the two added effects, once they are laid out.
+    function findEffectRows(): bool {
+        const at = place => find(arrange.trackHeaders, i => i.isEffect === true && i.item === place && i.visible)[0] ?? null;
+        const rows = [at(effectsBefore), at(effectsBefore + 1)];
+        effectRows = rows.every(r => r !== null && r.dragHandle.width > 0) ? rows : [];
+        return effectRows.length === 2;
+    }
+
+    // A finger drags the effect of `row` by its handle `dy` down the list.
+    function dragEffect(row: Item, dy: real): void {
+        const handle = row.dragHandle;
+        const middle = Qt.point(handle.width / 2, handle.height / 2);
+        slide(handle, middle, Qt.point(middle.x, middle.y + dy));
+    }
 
     TestEvent {
         id: events
@@ -274,6 +311,76 @@ ScriptedTest {
             what: "a level pinch leaves the key rows as tall",
             more: () => rows + " to " + roll.contentHeight,
             expect: () => Math.abs(roll.contentHeight - rows) < 0.5
+        },
+        // An effect dragged by its handle onto another takes its place,
+        // down or up the chain: the headers' list must not scroll with the
+        // finger instead. Let go off the effects it moves nothing. (A drag
+        // that is taken away is not tried: the test can lift a finger but
+        // has no way to take its grab.)
+        {
+            act: () => {
+                window.pageActions[0].trigger();
+                const track = Tracks.get(0);
+                effectStrip = track.strip;
+                Mixer.sync();
+                effectsBefore = Mixer.get(effectStrip).inserts.length;
+                check(Mixer.addInsert(effectStrip, 0) && Mixer.addInsert(effectStrip, 1), "two effects on the first track");
+                effectNames = addedEffects();
+                check(effectNames.length === 2 && effectNames[0] !== effectNames[1], "which differ");
+                Automation.setExpanded(track.trackId, true);
+                Tracks.sync();
+                const group = Tracks.get(0).rows.findIndex(r => r.kind === Automation.EffectsGroup);
+                Automation.setRowOpen(track.trackId, group, true);
+                Tracks.sync();
+            }
+        },
+        {
+            what: "find the two added effects' headings",
+            expect: () => findEffectRows()
+        },
+        {
+            act: () => {
+                effectUndo = Project.undoText;
+                check(effectUndo !== "" && effectUndo !== "Move Device", "nothing has moved yet");
+                listAt = arrange.trackHeaders.contentY;
+                // Past the last effect: on no effect.
+                dragEffect(effectRows[0], 3 * effectRows[0].height);
+            }
+        },
+        {
+            what: "an effect let go off the effects stays where it was",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => sameOrder(false) && Project.undoText === effectUndo && !effectRows.some(r => r.dropHere)
+        },
+        {
+            act: () => dragEffect(effectRows[0], effectRows[0].height)
+        },
+        {
+            what: "a finger drags an effect onto the next one's place, in one undo step",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => sameOrder(true) && Project.undoText === "Move Device"
+                && arrange.trackHeaders.contentY === listAt && !effectRows.some(r => r.dropHere)
+        },
+        {
+            // The dragged effect is the second row's now.
+            act: () => dragEffect(effectRows[1], -effectRows[1].height)
+        },
+        {
+            what: "and back up onto the one before",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => sameOrder(false) && Project.undoText === "Move Device"
+        },
+        {
+            act: () => {
+                Project.undo();
+                check(sameOrder(true), "undo takes the second drag back");
+                Project.undo();
+            }
+        },
+        {
+            what: "each drag was one undo step",
+            more: () => effectUndo + " and " + Project.undoText,
+            expect: () => sameOrder(false) && Project.undoText === effectUndo
         },
     ]
 }

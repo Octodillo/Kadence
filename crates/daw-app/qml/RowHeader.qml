@@ -147,6 +147,49 @@ Rectangle {
         }
     }
 
+    // An effect moves among its track's effects: by these in its menu, or
+    // dragged by its handle onto another effect, whose place it takes.
+    // Where it can go is the row's to say (`earlier`, `later`), and the
+    // move is `Tracks`'.
+    readonly property Kirigami.Action moveUpAction: Kirigami.Action {
+        visible: rowHeader.isEffect
+        enabled: rowHeader.info ? rowHeader.info.earlier : false
+        icon.name: "go-up"
+        text: i18nc("@action:inmenu move an effect one place earlier in its chain", "Move Effect Up")
+        onTriggered: {
+            Tracks.moveEffect(rowHeader.device, -1);
+            rowHeader.edited();
+        }
+    }
+    readonly property Kirigami.Action moveDownAction: Kirigami.Action {
+        visible: rowHeader.isEffect
+        enabled: rowHeader.info ? rowHeader.info.later : false
+        icon.name: "go-down"
+        text: i18nc("@action:inmenu move an effect one place later in its chain", "Move Effect Down")
+        onTriggered: {
+            Tracks.moveEffect(rowHeader.device, 1);
+            rowHeader.edited();
+        }
+    }
+    // An effect being dragged would land here (set by the one dragged).
+    property bool dropHere: false
+    // The effect heading among this row's neighbours that the point (x, y)
+    // of their parent is on; null anywhere else, which is where a drag is
+    // dropped to move nothing.
+    function effectAt(x: real, y: real): Item {
+        if (x < 0 || x >= parent.width) {
+            return null;
+        }
+        for (const row of parent.children) {
+            if (row.isEffect === true && row.visible && y >= row.y && y < row.y + row.height) {
+                return row;
+            }
+        }
+        return null;
+    }
+    readonly property alias dragHandle: dragHandle
+    readonly property alias effectDrag: effectDrag
+
     // After an edit through the Mixer: the rows show it at once, not on
     // the next beat, as after an edit in the track header.
     function edited(): void {
@@ -303,6 +346,73 @@ Rectangle {
         anchors.leftMargin: Kirigami.Units.gridUnit * (1 + rowHeader.depth)
         anchors.rightMargin: Kirigami.Units.smallSpacing
         spacing: Kirigami.Units.smallSpacing
+
+        // An effect's handle, like a track's: dragged onto another effect
+        // of the track, the effect takes that one's place. Nothing moves
+        // until the finger or button lets go there; let go anywhere else,
+        // or taken away by something else, the drag moves nothing.
+        Kirigami.Icon {
+            id: dragHandle
+            visible: rowHeader.isEffect
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            Layout.alignment: Qt.AlignVCenter
+            source: "handle-sort"
+            isMask: true
+            color: Kirigami.Theme.textColor
+            opacity: handleHover.hovered || effectDrag.active ? 1 : 0.5
+            Accessible.name: i18nc("@info:accessible", "Drag to move the effect")
+
+            HoverHandler {
+                id: handleHover
+                cursorShape: effectDrag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            }
+            DragHandler {
+                id: effectDrag
+
+                // The other effect's heading the drag is over.
+                property Item over: null
+                function mark(header: Item): void {
+                    if (over) {
+                        over.dropHere = false;
+                    }
+                    over = header === rowHeader ? null : header;
+                    if (over) {
+                        over.dropHere = true;
+                    }
+                }
+
+                target: null
+                xAxis.enabled: false
+                // Keep the drag from the list's touch scrolling, which
+                // would otherwise take it over once the finger moves.
+                grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApprovesTakeOverByNone
+                onCentroidChanged: {
+                    if (active) {
+                        const at = dragHandle.mapToItem(rowHeader.parent, centroid.position);
+                        mark(rowHeader.effectAt(at.x, at.y));
+                    }
+                }
+                // The drop is the grab given back by the finger or button
+                // that held it. A grab that is taken away says so here
+                // too, and only here in time: `active` is already false
+                // when `canceled` comes.
+                onGrabChanged: (transition, point) => {
+                    const onto = over;
+                    if (transition === PointerDevice.UngrabExclusive || transition === PointerDevice.CancelGrabExclusive) {
+                        mark(null);
+                    }
+                    // The rows may have been remade under the drag: the
+                    // devices are named by what the two rows are now, and
+                    // `Tracks` moves nothing unless both are effects of
+                    // one track.
+                    if (transition === PointerDevice.UngrabExclusive && onto && onto.isEffect === true) {
+                        Tracks.moveEffectOnto(rowHeader.device, onto.device);
+                        rowHeader.edited();
+                    }
+                }
+            }
+        }
 
         // A group's heading: opens and closes it. A plain button, drawn
         // here like a list item (arrow and name from the left); a
@@ -762,7 +872,8 @@ Rectangle {
             }
             Repeater {
                 model: [rowHeader.addSampleAction, rowHeader.replaceSampleAction, rowHeader.removeSampleAction,
-                        rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
+                        rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction,
+                        rowHeader.moveUpAction, rowHeader.moveDownAction, rowHeader.removeAction]
                 delegate: QQC2.MenuItem {
                     required property Kirigami.Action modelData
                     action: modelData
@@ -788,6 +899,16 @@ Rectangle {
                 onTriggered: Automation.setExpanded(rowHeader.trackId, false)
             }
         }
+    }
+
+    // Where a dragged effect would land: over the row's controls.
+    Rectangle {
+        anchors.fill: parent
+        z: 1
+        visible: rowHeader.dropHere
+        color: "transparent"
+        border.color: Kirigami.Theme.highlightColor
+        border.width: 2
     }
 
     TapHandler {

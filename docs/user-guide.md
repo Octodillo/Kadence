@@ -516,6 +516,11 @@ page does:
   spinner. An effect's heading also removes the effect; the **Instrument**
   heading has the instrument button, which picks another instrument.
   Right-click a heading for the device's settings.
+- Drag an effect by the handle at the start of its heading onto another
+  effect's heading to take that one's place in the chain; a frame shows
+  where it would land. Let go anywhere else and nothing moves. **Move
+  Effect Up** and **Move Effect Down** in the heading's menu (right-click,
+  or hold a finger on it) do the same one place at a time.
 - The **Effects** heading says how many of its effects are on, and
   **Sends** how many sends there are.
 - A device's rows list every parameter it has. One that the plugin does

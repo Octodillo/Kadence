@@ -199,6 +199,37 @@ pub fn effect_index(track: &Track, device: DeviceId) -> Option<usize> {
     at.checked_sub(effects_start(track))
 }
 
+/// Where an effect moves among its track's effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectMove {
+    /// One place earlier in the chain.
+    Earlier,
+    /// One place later.
+    Later,
+    /// To the place of another effect of the same track.
+    Onto(DeviceId),
+}
+
+/// The place in the track's chain that `to` takes its effect `device` to.
+/// `None` where there is no such move: `device` is not an effect of the
+/// track, it is there already, it is the first or the last, or the other
+/// device is not an effect of this track. The instrument is no effect, so
+/// it stays first.
+pub fn effect_target(track: &Track, device: DeviceId, to: EffectMove) -> Option<usize> {
+    let start = effects_start(track);
+    let place = |id: DeviceId| {
+        let at = track.devices.iter().position(|d| d.id == id)?;
+        (at >= start).then_some(at)
+    };
+    let at = place(device)?;
+    let target = match to {
+        EffectMove::Earlier => at.checked_sub(1).filter(|&to| to >= start)?,
+        EffectMove::Later => at + 1,
+        EffectMove::Onto(other) => place(other)?,
+    };
+    (target != at && target < track.devices.len()).then_some(target)
+}
+
 /// Adds `track` at `at`. An instrument track gets `instrument` as its first
 /// device in the same undo step.
 pub fn add_track(
@@ -446,6 +477,55 @@ mod tests {
         let kinds: Vec<_> = t.devices.iter().map(|d| d.source.clone()).collect();
         assert_eq!(kinds, [builtin("daw.synth"), builtin("daw.compressor")]);
         assert_eq!(effects_start(t), 1);
+    }
+
+    /// A track with `effects` after `instrument`, and the ids of its devices.
+    fn chain(kind: TrackKind, instrument: bool, effects: usize) -> (Track, Vec<DeviceId>) {
+        let mut t = Track::new(kind, "Keys");
+        if instrument {
+            t.devices.push(Device::new("Synth", builtin("daw.synth")));
+        }
+        for _ in 0..effects {
+            t.devices.push(Device::new("EQ", builtin("daw.eq")));
+        }
+        let ids = t.devices.iter().map(|d| d.id).collect();
+        (t, ids)
+    }
+
+    #[test]
+    fn an_effect_moves_among_the_effects_only() {
+        use EffectMove::{Earlier, Later, Onto};
+        let (t, d) = chain(TrackKind::Instrument, true, 3);
+        // Places are those of the chain, the instrument at 0.
+        assert_eq!(effect_target(&t, d[2], Earlier), Some(1));
+        assert_eq!(effect_target(&t, d[2], Later), Some(3));
+        assert_eq!(effect_target(&t, d[1], Onto(d[3])), Some(3));
+        assert_eq!(effect_target(&t, d[3], Onto(d[1])), Some(1));
+
+        // Not in front of the instrument, not past the end, not onto itself.
+        assert_eq!(effect_target(&t, d[1], Earlier), None);
+        assert_eq!(effect_target(&t, d[3], Later), None);
+        assert_eq!(effect_target(&t, d[2], Onto(d[2])), None);
+        // The instrument neither moves nor gives up its place.
+        assert_eq!(effect_target(&t, d[0], Later), None);
+        assert_eq!(effect_target(&t, d[2], Onto(d[0])), None);
+        // A device of another track is no place on this one.
+        let (other, o) = chain(TrackKind::Audio, false, 1);
+        assert_eq!(effect_target(&t, d[2], Onto(o[0])), None);
+        assert_eq!(effect_target(&other, d[2], Later), None);
+    }
+
+    #[test]
+    fn every_device_is_an_effect_where_there_is_no_instrument() {
+        use EffectMove::{Earlier, Onto};
+        // An audio track, and an instrument track whose first device is an
+        // effect (from older projects): the first place is an effect's.
+        for kind in [TrackKind::Audio, TrackKind::Instrument] {
+            let (t, d) = chain(kind, false, 2);
+            assert_eq!(effect_target(&t, d[1], Earlier), Some(0));
+            assert_eq!(effect_target(&t, d[0], Onto(d[1])), Some(1));
+            assert_eq!(effect_target(&t, d[0], Earlier), None);
+        }
     }
 
     #[test]
