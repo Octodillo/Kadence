@@ -7,7 +7,7 @@
 Walks `cargo metadata` from the daw-app crate along normal (not dev or
 build) dependencies for the host platform, skips proc-macros (they run in
 the compiler, not in kadence) and workspace crates (they are Kadence's own
-GPL code), and writes each remaining crate's name, version, SPDX license
+code), and writes each remaining crate's name, version, SPDX license
 and license, copyright and notice files to OUTPUT. Cargo goes offline when
 the build is (CARGO_NET_OFFLINE, vendored sources), and only needs the
 host's crates. Standard library only.
