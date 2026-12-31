@@ -134,11 +134,21 @@ impl TempFolder {
         Self(std::env::temp_dir().join(name))
     }
 
-    /// Whether `path` is inside such a folder, this process's or another's.
+    /// Whether `path` is inside such a folder, this process's or another's
+    /// that has the same temporary folder (one in a sandbox has its own,
+    /// and its stand-in folder is not seen from outside).
     fn holds(path: &Path) -> bool {
-        let inside = path.strip_prefix(std::env::temp_dir()).ok();
-        let folder = inside.and_then(|rest| rest.iter().next()?.to_str());
-        folder.is_some_and(|name| name.starts_with(Self::PREFIX))
+        let temp = std::env::temp_dir();
+        let real = temp.canonicalize().ok();
+        let inside = [Some(temp), real].into_iter().flatten();
+        let mut folder = inside.filter_map(|temp| {
+            let name = path.strip_prefix(temp).ok()?.iter().next()?.to_str()?;
+            name.strip_prefix(Self::PREFIX)?.split_once('-')
+        });
+        folder.any(|(process, id)| {
+            let digits = !process.is_empty() && process.bytes().all(|b| b.is_ascii_digit());
+            digits && id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())
+        })
     }
 
     pub fn dir(&self) -> &Path {
@@ -392,6 +402,29 @@ mod tests {
 
     fn project() -> Project {
         Project::new("Song")
+    }
+
+    #[test]
+    fn only_kadences_own_folders_count_as_an_unsaved_projects() {
+        let base = Path::new("/data/kadence/recovery");
+        let temp = std::env::temp_dir();
+        let stand_in = TempFolder::new();
+        for (file, unsaved) in [
+            (base.join("1-abc/audio/take.wav"), true),
+            (stand_in.dir().join("audio/take.wav"), true),
+            (temp.join("kadence-77-0123abcd/audio/take.wav"), true),
+            // Not a name Kadence gives its folder.
+            (temp.join("kadence-exports/mix.wav"), false),
+            (temp.join("kadence-77-0123abcdef/mix.wav"), false),
+            (temp.join("kadence-x-0123abcd/mix.wav"), false),
+            // Out of the folder again.
+            (base.join("1-abc/../../song/audio/take.wav"), false),
+            (PathBuf::from("/data/kadence/song/audio/take.wav"), false),
+            (PathBuf::from("audio/take.wav"), false),
+        ] {
+            assert_eq!(in_unsaved_folder(Some(base), &file), unsaved, "{file:?}");
+        }
+        assert!(!in_unsaved_folder(None, &base.join("1-abc/audio/take.wav")));
     }
 
     #[test]

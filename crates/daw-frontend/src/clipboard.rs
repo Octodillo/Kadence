@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 
 use daw_arrange::PasteRefusal;
 use daw_arrange::clipboard::Cut;
-use daw_model::FormatError;
 use daw_model::clipboard::Clipboard;
+use daw_model::{FormatError, bundle};
 
 use crate::message::Message;
 use crate::page::Page;
@@ -44,8 +44,9 @@ pub(crate) struct Held {
     /// files a save of their project has moved since.
     clipboard: Clipboard,
     text: String,
-    /// The project whose own files the clips play, if it was open here.
-    home: Option<Home>,
+    /// The [`AppState::doc_serial`] of the project it was copied from, if
+    /// that was here: the clips play that project's own files.
+    home: Option<u64>,
     /// The copies a paste made of files that do not last.
     brought: Option<Brought>,
     /// A file of it that went with the unsaved project it was in. Nothing
@@ -54,7 +55,7 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    fn new(clipboard: Clipboard, text: String, home: Option<Home>) -> Self {
+    fn new(clipboard: Clipboard, text: String, home: Option<u64>) -> Self {
         Self {
             clipboard,
             text,
@@ -63,16 +64,6 @@ impl Held {
             lost: None,
         }
     }
-}
-
-/// The project a clipboard's audio files belong to.
-#[derive(Clone, Debug, PartialEq)]
-struct Home {
-    /// Its [`AppState::doc_serial`].
-    doc: u64,
-    /// Its folder (see [`AppState::media_root`]), which the files' whole
-    /// paths start with if they are inside it.
-    root: PathBuf,
 }
 
 /// Files copied into a project for a paste, so that pasting there again
@@ -236,13 +227,13 @@ impl AppState {
             copies: Vec::new(),
             brought: HashMap::new(),
         };
-        if let Some(home) = held.home.as_ref().filter(|home| home.doc == here) {
-            let own = |file: &Path| file.strip_prefix(&home.root).unwrap_or(file).to_path_buf();
+        let root = self.media_root();
+        if held.home == Some(here) {
+            let own = |file: &Path| file.strip_prefix(&root).unwrap_or(file).to_path_buf();
             pasting.clipboard = pasting.clipboard.map_sources(own);
             return Ok(pasting);
         }
         let brought = held.brought.as_ref().filter(|b| b.doc == here);
-        let root = self.media_root();
         let mut names: HashMap<&Path, PathBuf> = HashMap::new();
         for file in held.clipboard.sources() {
             if names.contains_key(file) {
@@ -287,6 +278,11 @@ impl AppState {
     /// copied, as with a file the user picks to import.
     fn bring_audio_in(&self, file: &Path) -> Result<StoredAudio, Message> {
         regular_file(file)?;
+        // Nor a file that a link on the way to it puts elsewhere.
+        let real = file.canonicalize().map_err(not_found(file))?;
+        if !self.is_unsaved_audio(&real) {
+            return Err(not_found(file)(std::io::ErrorKind::InvalidInput.into()));
+        }
         open_as_audio(file).map_err(|e| Message::PasteDecode(file.to_path_buf(), e))?;
         self.copy_audio_in(file).map_err(Message::PasteAudio)
     }
@@ -305,37 +301,41 @@ impl AppState {
         }
     }
 
-    /// The open project's folder changed, with its audio under the same
-    /// names (a save, or the session starting): if the clipboard was copied
-    /// from it, its files are named in the new folder. One that did not
-    /// come along stays where it was.
-    pub(crate) fn rehome_clipboard(&mut self) {
+    /// The open project's folder was `old` until now, and its audio folder
+    /// came along under the same names (a save, or the session starting):
+    /// what the clipboard names there is named in the new folder. That is
+    /// what was copied from this project, and anything in the folder it
+    /// had before it was ever saved, which was no one else's. A file that
+    /// did not come along stays where it was.
+    pub(crate) fn rehome_clipboard(&mut self, old: &Path) {
         let root = self.media_root();
+        let ours = self.is_unsaved_audio(old);
         let here = self.doc_serial;
-        let Some(held) = &mut self.clipboard else {
+        let Some(held) = self.clipboard.as_mut() else {
             return;
         };
-        let Some(home) = held.home.as_mut().filter(|home| home.doc == here) else {
+        if !ours && held.home != Some(here) {
             return;
-        };
+        }
         let moved = |file: &Path| {
-            let own = file.strip_prefix(&home.root).ok();
-            let moved = own.map(|own| root.join(own)).filter(|file| file.is_file());
+            let own = file.strip_prefix(old).ok();
+            let audio = own.filter(|own| own.starts_with(bundle::AUDIO_DIR));
+            let moved = audio
+                .map(|own| root.join(own))
+                .filter(|file| file.is_file());
             moved.unwrap_or(file.to_path_buf())
         };
         held.clipboard = held.clipboard.clone().map_sources(moved);
-        home.root = root;
     }
 
     /// Everything in `folder`, an unsaved project's audio, is about to be
     /// deleted: a clipboard that names a file there has lost it.
     pub(crate) fn clipboard_loses(&mut self, folder: &Path) {
-        if let Some(held) = &mut self.clipboard {
-            let mut lost = held
-                .clipboard
-                .sources()
-                .find(|file| file.starts_with(folder));
-            held.lost = held.lost.take().or(lost.take().map(Path::to_path_buf));
+        if let Some(held) = self.clipboard.as_mut().filter(|held| held.lost.is_none()) {
+            let mut files = held.clipboard.sources();
+            held.lost = files
+                .find(|file| file.starts_with(folder))
+                .map(Path::to_path_buf);
         }
     }
 
@@ -359,11 +359,8 @@ impl AppState {
         let root = self.media_root();
         let text = clipboard.to_json(Some(&root));
         let clipboard = Clipboard::from_json(&text).unwrap_or(clipboard);
-        let home = Home {
-            doc: self.doc_serial,
-            root,
-        };
-        self.clipboard = Some(Held::new(clipboard, text.clone(), Some(home)));
+        let home = Some(self.doc_serial);
+        self.clipboard = Some(Held::new(clipboard, text.clone(), home));
         self.touch();
         Some(text)
     }
@@ -385,7 +382,13 @@ fn regular_file(file: &Path) -> Result<(), Message> {
         true => Ok(()),
         false => Err(std::io::ErrorKind::InvalidInput.into()),
     });
-    found.map_err(|e| Message::PasteAudio(FormatError::io(file)(e)))
+    found.map_err(not_found(file))
+}
+
+/// The message that a paste did not find `file` as it should be.
+fn not_found(file: &Path) -> impl FnOnce(std::io::Error) -> Message {
+    let file = file.to_path_buf();
+    |e| Message::PasteAudio(FormatError::io(file)(e))
 }
 
 #[cfg(test)]
@@ -777,15 +780,15 @@ mod tests {
         let audio = crate::recovery::audio_dir(&s.media_root());
         let copied = || std::fs::read_dir(&audio).map_or(0, Iterator::count);
 
-        // A path that climbs out of the scratch folders: left as it is.
-        let secret = dir.path().join("secret.wav");
-        std::fs::write(&secret, b"SECRET").unwrap();
-        let climbing = base
-            .path()
-            .join("x/../..")
-            .join(dir.path().file_name().unwrap());
-        let climbing = climbing.join("secret.wav");
-        assert!(climbing.starts_with(base.path()));
+        // A path that climbs out of the scratch folders to a file that
+        // is there, and is audio: left as it is.
+        let private = dir.path().join("private.wav");
+        record(&private, 0.5);
+        let other = base.path().join("other/audio");
+        std::fs::create_dir_all(&other).unwrap();
+        let climbing = other.join("../../..").join(dir.path().file_name().unwrap());
+        let climbing = climbing.join("private.wav");
+        assert!(climbing.starts_with(base.path()) && climbing.is_file());
         s.system_clipboard_changed(Some(&clip_text(&climbing)));
         s.paste(Arrange);
         assert_eq!(sources(&s, track), [climbing]);
@@ -793,18 +796,35 @@ mod tests {
         s.doc.undo().unwrap();
 
         // In a scratch folder, and no audio.
-        let other = base.path().join("other/audio");
-        std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("notes.wav"), b"SECRET").unwrap();
-        s.system_clipboard_changed(Some(&clip_text(&other.join("notes.wav"))));
-        s.paste(Arrange);
-        assert_eq!(refused(&mut s, track), Reason::CannotDecode);
-        // A link to a file elsewhere.
-        std::os::unix::fs::symlink(&secret, other.join("link.wav")).unwrap();
-        s.system_clipboard_changed(Some(&clip_text(&other.join("link.wav"))));
-        s.paste(Arrange);
-        assert_eq!(refused(&mut s, track), Reason::FileAccess);
+        // Audio elsewhere, behind a link to the file or to its folder.
+        std::os::unix::fs::symlink(&private, other.join("link.wav")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), other.join("linked")).unwrap();
+        for file in ["notes.wav", "link.wav", "linked/private.wav"] {
+            s.system_clipboard_changed(Some(&clip_text(&other.join(file))));
+            s.paste(Arrange);
+            assert_eq!(refused(&mut s, track), Reason::FileAccess, "{file}");
+        }
         assert_eq!(copied(), 0);
+    }
+
+    /// Text that came back from the system clipboard (picked from its
+    /// history) names the open project's take like the copy it was.
+    #[test]
+    fn text_naming_the_unsaved_projects_own_take_follows_it_into_the_bundle() {
+        let base = tempfile::tempdir().unwrap();
+        let mut s = window(base.path());
+        let track = take(&mut s);
+        let text = s.copy(Arrange).unwrap();
+        s.system_clipboard_changed(None);
+        s.system_clipboard_changed(Some(&text));
+        s.paste(Arrange);
+
+        let dir = tempfile::tempdir().unwrap();
+        s.save_as(&dir.path().join("song")).unwrap();
+        s.paste(Arrange);
+        assert_eq!(sources(&s, track), [TAKE, TAKE, TAKE].map(PathBuf::from));
+        assert_eq!(gone(&s, track), [] as [PathBuf; 0]);
     }
 
     /// A saved project's files stay where they are, and a clip names its

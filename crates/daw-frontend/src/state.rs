@@ -735,7 +735,7 @@ impl AppState {
         // An unsaved project's audio is looked for in the scratch folder
         // now: what was recorded before there was one comes along.
         if self.scratch.is_some() && recovery::bring_audio(&stand_in, self.unsaved_root()).is_ok() {
-            self.rehome_clipboard();
+            self.rehome_clipboard(&stand_in);
             let _ = std::fs::remove_dir_all(recovery::audio_dir(&stand_in));
         }
         self.resync();
@@ -847,7 +847,12 @@ impl AppState {
     /// this Kadence's or another's: it is gone once that project is saved
     /// or dropped, so nothing that is to last may name it there.
     pub(crate) fn is_unsaved_audio(&self, file: &Path) -> bool {
-        recovery::in_unsaved_folder(self.scratch_base.as_deref(), file)
+        // By the folder's real place too: links on the way to it (a home
+        // folder kept elsewhere) are resolved in a path that was.
+        let base = self.scratch_base.as_deref();
+        let real = base.and_then(|base| base.canonicalize().ok());
+        recovery::in_unsaved_folder(base, file)
+            || recovery::in_unsaved_folder(real.as_deref(), file)
     }
 
     /// Deletes the audio recorded into a project that had no bundle, once
@@ -1327,6 +1332,7 @@ impl AppState {
         self.stop_recording();
         self.store_plugin_states();
         let was_untitled = self.doc.bundle().is_none();
+        let old_root = self.media_root();
         // A bundle's audio is copied by the document; an unsaved project's
         // is brought in from the folder it lived in. A project file that is
         // already there is left for the document to refuse.
@@ -1350,7 +1356,7 @@ impl AppState {
         self.save_note_views();
         // Relative audio paths are inside the new bundle now.
         self.resync();
-        self.rehome_clipboard();
+        self.rehome_clipboard(&old_root);
         if was_untitled {
             self.remove_unsaved_audio();
             if let Some(s) = &self.scratch {

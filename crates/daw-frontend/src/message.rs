@@ -445,7 +445,12 @@ impl Message {
                 Fields::new(C::Edit, R::RegionAcrossEdge).name(name)
             }
             Self::PasteAudio(e) => file_fields(C::Paste, e),
-            Self::PasteDecode(file, e) => decode_fields(C::Paste, file, e),
+            // The Paste headline names no file, so the reason does.
+            Self::PasteDecode(file, e) => Fields {
+                reason: R::FileAccess,
+                path: Some(file.clone()),
+                ..decode_fields(C::Paste, file, e)
+            },
             Self::Paste { refusal, track } => {
                 use PasteRefusal as P;
                 let because = |reason| Fields::new(C::Paste, reason);
