@@ -6,18 +6,27 @@ import org.kde.kirigami as Kirigami
 
 import io.github.octodillo.daw
 
-// Mutes the track in row `track` of Tracks.
+// Mutes the track in row `track` of Tracks. Its own button and SoloButton
+// show both states: a soloed track plays even while muted, and is muted
+// again when the solo ends.
 QQC2.ToolButton {
+    id: button
+
     required property int track
     required property bool muted
 
-    icon.name: "audio-volume-muted"
-    checkable: true
-    checked: muted
+    icon.name: muted ? "audio-volume-muted" : "audio-volume-high"
     display: QQC2.AbstractButton.IconOnly
     text: i18nc("@action:button", "Mute")
-    onToggled: Tracks.setMuted(track, checked)
-    QQC2.ToolTip.text: text
+    checkable: true
+    checked: muted
+    Accessible.checkable: true
+    Accessible.checked: muted
+    onToggled: {
+        Tracks.setMuted(track, checked);
+        checked = Qt.binding(() => button.muted);
+    }
+    QQC2.ToolTip.text: i18nc("@info:tooltip", "Mute. A soloed track plays all the same.")
     QQC2.ToolTip.visible: hovered
     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 }

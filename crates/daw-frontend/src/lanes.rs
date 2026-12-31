@@ -341,6 +341,9 @@ pub struct LaneControl {
     /// The control can be moved from the header: not a parameter nothing
     /// describes (see [`LaneParams`]).
     pub editable: bool,
+    /// Which of its choices an option parameter is at, counted from 0;
+    /// `None` for every other control.
+    pub choice: Option<usize>,
 }
 
 /// The lane modes and parameter names the app keeps beside the document.
@@ -503,7 +506,25 @@ impl AppState {
             writes: self.mixer.write()
                 || lane.is_some_and(|l| l.enabled && self.lanes.write.contains(&l.id)),
             editable: self.mixer_control(track, target).is_some(),
+            choice: self
+                .target_param(track, target)
+                .and_then(|p| p.choice_at(value)),
         })
+    }
+
+    /// Sets the option parameter behind `target` to its choice `choice`,
+    /// counted from 0, as one undo step. Nothing happens for another kind
+    /// of control or a choice it does not have.
+    pub fn choose_option(&mut self, track: i32, target: AutomationTarget, choice: usize) {
+        let Some(norm) = self
+            .target_param(track, target)
+            .and_then(|p| p.choice_position(choice))
+        else {
+            return;
+        };
+        self.begin_control(track, target);
+        self.set_control(track, target, norm);
+        self.end_control(track, target);
     }
 
     /// The mixer control behind `target`: its strip and control, and for a
@@ -1017,6 +1038,77 @@ mod tests {
         let revision = s.doc.revision();
         s.set_control(0, gone, 0.5);
         assert_eq!(s.doc.revision(), revision);
+    }
+
+    /// An option parameter is set by choice, in one undo step, and says
+    /// which choice it is at.
+    #[test]
+    fn an_option_parameter_is_set_by_its_choice() {
+        use crate::engine::StubEngine;
+        let mut s = AppState::with_engine(Box::new(StubEngine::default()));
+        let mut t = Track::new(TrackKind::Audio, "A");
+        let d = Device::new(
+            "Delay",
+            DeviceSource::Builtin {
+                kind: "daw.delay".into(),
+            },
+        );
+        let (param, choices) = BuiltinParams
+            .automatable(&d)
+            .into_iter()
+            .find_map(|p| {
+                let n = BuiltinParams.param(&d, p)?.choices().len();
+                (n > 2).then_some((p, n))
+            })
+            .expect("the delay's division");
+        let division = AutomationTarget::DeviceParam {
+            device: d.id,
+            param,
+        };
+        t.devices.push(d);
+        s.doc
+            .execute(daw_model::commands::AddTrack::new(0, t))
+            .unwrap();
+        let chosen = |s: &AppState| s.target_control(0, division).unwrap().choice;
+        let first = chosen(&s).expect("an option");
+        let other = (first + 1) % choices;
+        let revision = s.doc.revision();
+        s.choose_option(0, division, other);
+        assert_eq!(chosen(&s), Some(other));
+        s.doc.undo().unwrap();
+        s.sync();
+        assert_eq!(chosen(&s), Some(first), "one undo step");
+        // A choice it does not have, and a control that is no option.
+        let revision_after = s.doc.revision();
+        s.choose_option(0, division, choices);
+        s.choose_option(0, AutomationTarget::Volume, 1);
+        assert_eq!(s.doc.revision(), revision_after);
+        assert_eq!(
+            s.target_control(0, AutomationTarget::Volume)
+                .unwrap()
+                .choice,
+            None
+        );
+        assert!(revision_after > revision);
+
+        // A lane that plays the option decides it, as it does a slider.
+        let mut lane = daw_model::AutomationLane::new(division);
+        lane.points = vec![daw_model::AutomationPoint::new(
+            daw_core::time::TickTime(0),
+            s.target_param(0, division).unwrap().default,
+        )];
+        s.doc
+            .execute(daw_model::commands::AddLane {
+                track: s.doc.project().tracks[0].id,
+                lane,
+            })
+            .unwrap();
+        s.sync();
+        let control = s.target_control(0, division).unwrap();
+        assert!(control.following && !control.writes);
+        let revision = s.doc.revision();
+        s.choose_option(0, division, other);
+        assert_eq!(s.doc.revision(), revision, "the lane has it");
     }
 
     /// The headers' view of the rows: names, folds, and a mode that makes

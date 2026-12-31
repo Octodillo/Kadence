@@ -172,8 +172,9 @@ text field never starts playback or mutes a track.
 
 - **Audio Track** (Ctrl+T) for recorded or imported audio.
 - **Instrument Track** (Ctrl+Shift+T) for MIDI. It starts with Kadence's
-  synth; click the instrument button on the track header or the channel
-  strip to choose the choir, the sampler or a plugin instrument instead.
+  synth; click the instrument button on the track's **Instrument** row
+  (the arrow on its header opens the rows) or on its channel strip to
+  choose the choir, the sampler or a plugin instrument instead.
   The choir sings every note with several voices on a vowel: **Section**
   chooses sopranos, altos, tenors or basses (**Auto** goes by the pitch of
   each note), **Singers** how many sing each note, and **Spread** how far
@@ -202,13 +203,19 @@ A soloed track plays even while it is muted, and is muted again when its
 solo ends. That goes for the track's own mute only: through a muted bus it
 stays silent.
 
+A track header has a **mute** button and a **solo** button. While any
+track is soloed, the tracks that are not are silent, and none of their own
+mute buttons change. Solo overrides mute: a muted track plays while it is
+soloed, and is muted again when the solo ends.
+
 ## Recording
 
 1. **Arm** the track (the record button on its header, or Shift+R for the
    selected track).
-2. Choose what it records: the audio input button on an audio track, or the
-   MIDI input button on an instrument track (*all inputs*, one device, or
-   one channel of a device). An armed instrument track plays what you play,
+2. Choose what it records with the small arrow beside the record button:
+   the audio input on an audio track, or the MIDI input on an instrument
+   track (*all inputs*, one device, or one channel of a device). The arrow
+   is highlighted while something other than the default is chosen. An armed instrument track plays what you play,
    even while stopped.
 3. Turn on the **Metronome** if you want a click. Its settings set the
    count-in and the volume.
@@ -335,28 +342,34 @@ The **Edit** page shows the notes of every instrument along the whole
 song, one over the other, each in its track's colour. Edit and Arrange stay
 at the same place in the song, each with its own zoom.
 
-The **Instruments** list at the left has a row for each instrument track,
-with its instrument, mute, solo and record arm. **Instruments** in the
+The **Instruments** list at the left has a header for each instrument track,
+the same one as on the Arrange page: the arrow that shows the track's
+rows (volume, pan, instrument, effects and sends), the eye, record arm with
+its MIDI input, mute and solo. **Instruments** in the
 toolbar puts the list away and brings it back, for more room on a small
 screen:
 
 - Click a row to make its instrument the **current** one: it takes the
   notes you add and the takes you record, its notes are drawn on top, and
-  its mixer strip and automation show. It is the selected track, so
+  its automation shows. It is the selected track, so
   selecting a track on the Arrange page, or double-clicking its row there
   to go straight to that bar, does the same.
 - The eye button **fades** an instrument's notes: they stay in sight,
   faint and behind the others, but clicks, selections and commands pass
-  them by. Click it again to show them. Right-click a faded note and choose
+  them by. Each click on the eye goes on to
+  the next of shown, faded and **in focus** (below). Right-click a faded note and choose
   **Show Notes of …** to bring its instrument back.
 - Right-click a row (or hold a finger on it) for **Hide Notes**, which
-  takes the notes out of the picture, and **Show Only This**, which fades
-  every other instrument; Alt+click on a row or its eye button does the
-  same. Choosing it again brings the others back.
-- The current instrument shows for as long as it is the current one,
-  then goes back to faded or hidden if you had set it so. Fading and
+  takes the notes out of the picture, and **Focus**. While any instruments are in focus, the others
+  show faded, without changing how they are set, and they come back as
+  they were when the focus ends. The eye button shows the instrument's own
+  state (open: shown, closed: faded, crossed: hidden) and a target while it
+  is in focus; another instrument's focus never changes it.
+- The current instrument is drawn in full for as long as it is the current
+  one. Its eye button still works: the icon changes at once, and the notes
+  fade when you move to another instrument. Fading and
   hiding change what you see and edit, never what plays: that is what mute
-  and solo are for.
+  is for.
 - With the pointer on a note, the line under the list names its instrument.
 
 How the instruments show is remembered with the project. It is not an
@@ -467,8 +480,11 @@ page does:
   the browser) at the end of the chain; the **+** on **Sends** adds a send
   to a bus.
 - An effect's heading has buttons to show its settings and to remove it.
-  The **Instrument** heading shows the instrument's settings; pick another
-  instrument with the instrument button in the track header.
+  The **Instrument** heading has the instrument button, which picks
+  another instrument, and shows the instrument's settings.
+- A parameter that is one of a list of options has a combo box on its row;
+  choosing an option is one undo step. While the row's automation plays,
+  the automation decides and the box only shows it.
 - Right-click a send's row to remove it or to take it **Pre-Fader**.
 - Right-click the track header and choose **Output** to send the track to
   the master or to a bus.

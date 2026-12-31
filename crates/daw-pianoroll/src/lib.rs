@@ -121,9 +121,6 @@ pub struct PianoRoll {
     /// and moves it to another when it is gone. The front end saves these
     /// with the project (see [`ViewSettings`]).
     settings: ViewSettings,
-    /// The views that "show only this" faded the others from, to bring
-    /// back, and the instrument it was asked for.
-    only: Option<(TrackId, ViewSettings)>,
     /// The longest note of each instrument, as of the last
     /// [`sync`](Self::sync).
     longest: Longest,
@@ -212,7 +209,6 @@ impl PianoRoll {
     pub fn new() -> Self {
         Self {
             settings: ViewSettings::default(),
-            only: None,
             longest: Longest::default(),
             range: None,
             pointer: None,
@@ -309,7 +305,6 @@ impl PianoRoll {
     /// Takes over saved view settings, of a project just opened.
     pub fn set_view_settings(&mut self, project: &Project, settings: ViewSettings) {
         self.settings = settings;
-        self.only = None;
         self.selection.clear();
         self.range = None;
         self.sync(project, None);
@@ -321,41 +316,39 @@ impl PianoRoll {
     }
 
     /// Draws the notes of `track` as `view`. Notes that can no longer be
-    /// picked leave the selection. The current instrument stays shown.
+    /// picked leave the selection. The current instrument is drawn in full
+    /// all the same, until another takes over.
     pub fn set_note_view(&mut self, project: &Project, track: TrackId, view: NoteView) -> Outcome {
-        if self.settings.set_view(track, view) {
-            self.only = None;
-            self.clear_time_range();
-            self.sync(project, None);
-        }
+        self.settings.set_view(track, view);
+        self.clear_time_range();
+        self.sync(project, None);
         outcome_view()
     }
 
-    /// Fades every instrument but `track`, which becomes the current one;
-    /// asked again for the same instrument with nothing changed since, it
-    /// brings the earlier views back.
-    pub fn show_only(&mut self, project: &Project, track: TrackId) -> Outcome {
-        match self.only.take() {
-            Some((only, before)) if only == track => {
-                let current = self.settings.current;
-                self.settings = before;
-                if let Some(current) = current {
-                    self.settings.set_current(current);
-                }
-            }
-            only => {
-                // From one instrument alone to another: what comes back
-                // later is still how things were before the first.
-                let before = only.map_or_else(|| self.settings.clone(), |(_, before)| before);
-                self.show(project, track);
-                for other in project.tracks.iter().filter(|t| t.kind.takes_notes()) {
-                    if self.settings.view(other.id) == NoteView::Shown {
-                        self.settings.set_view(other.id, NoteView::Faded);
-                    }
-                }
-                self.only = Some((track, before));
-            }
-        }
+    /// A click on the eye of the instrument `track` (see
+    /// `ViewSettings::cycle_view`).
+    pub fn cycle_note_view(&mut self, project: &Project, track: TrackId) -> Outcome {
+        self.settings.cycle_view(track);
+        self.clear_time_range();
+        self.sync(project, None);
+        outcome_view()
+    }
+
+    /// Puts the instrument `track` in focus, or takes it out: while any
+    /// are in focus, the others are drawn faded. Notes that can no longer
+    /// be picked leave the selection.
+    pub fn toggle_focus(&mut self, project: &Project, track: TrackId) -> Outcome {
+        self.settings.toggle_focus(track);
+        self.clear_time_range();
+        self.sync(project, None);
+        outcome_view()
+    }
+
+    /// Has the notes of the instrument `track` drawn in full again: a
+    /// fade or hiding ends, and it joins the focus when there is one (see
+    /// `ViewSettings::show_fully`).
+    pub fn show_notes_of(&mut self, project: &Project, track: TrackId) -> Outcome {
+        self.settings.show_fully(track);
         self.clear_time_range();
         self.sync(project, None);
         outcome_view()
@@ -391,8 +384,6 @@ impl PianoRoll {
             self.clear_time_range();
         }
         self.settings.set_current(track);
-        // What "show only" would bring back stays: it is asked for
-        // through here, and choosing another instrument does not undo it.
         self.lanes.clear_selection();
         self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
         self.gesture = None;

@@ -10,12 +10,17 @@ import io.github.octodillo.daw
 
 // One row of the track list beside the timeline: colour, drag handle,
 // name, instrument (on instrument tracks), MIDI input, record arm, audio
-// input, mute, solo, and the button that shows the track's controls: the
+// input, mute, and the button that shows the track's controls: the
 // rows under it (volume, pan and the groups the rest fold into), whose
 // headers follow under this one. It is a delegate of the Tracks
 // model: what it shows are the model's roles, and its edits go to Tracks by
 // row. Dragging the handle reorders tracks; the list view shows where the
 // track will land (`dragFrom`, `dragTo`).
+//
+// The note editor lists its instruments with the same header, without a
+// timeline: rows have their own heights, nothing is dragged or resized, a
+// button says how the instrument's notes show (`noteView`), and the menu's
+// actions are the header's own.
 Column {
     id: row
 
@@ -42,14 +47,38 @@ Column {
     // The rows under the track while it is expanded (see Tracks).
     required property var rows
 
-    // The timeline, for row geometry.
-    required property ArrangeView arrange
+    // The timeline, for row geometry; null beside the note editor.
+    property ArrangeView arrange: null
     // The automation lanes' height (see ArrangePage).
-    required property LayoutSize laneSize
-    // The page's actions on the selected track, for the header's menu:
-    // rename, move up, move down, delete.
+    property LayoutSize laneSize: null
+    readonly property real trackHeight: arrange ? arrange.trackHeight : Math.round(Kirigami.Units.gridUnit * 2.4)
+    readonly property real laneHeight: arrange ? arrange.laneHeight : Math.round(Kirigami.Units.gridUnit * 2)
+
+    // In the note editor, how the instrument's notes show (an
+    // InstrumentList.NoteView); -1 elsewhere.
+    property int noteView: -1
+    // How it is set to show, whatever is in focus; and whether it is in
+    // focus, which fades the instruments that are not.
+    property int noteSetting: InstrumentList.Shown
+    property bool focused: false
+    // Whether this is the instrument that takes new notes.
+    property bool current: false
+    signal viewRequested(int view)
+    signal focusRequested()
+    signal cycleRequested()
+    signal picked()
+    // The header's buttons, for the self test.
+    readonly property alias eyeButton: eyeButton
+    readonly property alias armButton: armButton
+    readonly property alias midiInputButton: midiInputButton
+    readonly property alias audioInputButton: inputButton
+    readonly property alias muteButton: muteButton
+    readonly property alias soloButton: soloButton
+
+    // The page's actions on the selected track, for the header's menu
+    // (see TrackActions): rename, move up, move down, delete; and its
+    // switches: mute, solo, arm.
     required property list<Kirigami.Action> trackActions
-    // And its switches, with their keys: mute, solo, arm.
     required property list<Kirigami.Action> trackSwitchActions
 
     // How much each of `r` sizes in this row (the track, or the lanes down
@@ -71,12 +100,12 @@ Column {
 
     // The view's height below the ruler, which rows scroll in.
     function visibleHeight(): real {
-        return arrange.height - arrange.rulerHeight;
+        return arrange ? arrange.height - arrange.rulerHeight : 0;
     }
 
     // How many lane rows lie above this row, as laid out now.
     function lanesAbove(): int {
-        return arrange.laneHeight > 0 ? Math.round((y - index * arrange.trackHeight) / arrange.laneHeight) : 0;
+        return arrange && arrange.laneHeight > 0 ? Math.round((y - index * arrange.trackHeight) / arrange.laneHeight) : 0;
     }
 
     // A header is a row, and its track can change under it: the list reuses
@@ -108,7 +137,6 @@ Column {
         nameField.visible = false;
         menu.dismiss();
         inputMenu.dismiss();
-        instrumentButton.dismiss();
         midiInputButton.dismiss();
         for (let i = 0; i < rowHeaders.count; ++i) {
             rowHeaders.itemAt(i).dismiss();
@@ -120,18 +148,21 @@ Column {
 
         readonly property int index: row.index
         width: row.width
-        height: row.arrange.trackHeight
+        height: row.trackHeight
 
         // Inputs are counted from 1 for people.
         readonly property string inputText: row.inputStereo
             ? i18nc("@item a pair of audio inputs, %1 and %2 are input numbers", "Inputs %1–%2", row.input + 1, row.input + 2)
             : i18nc("@item one audio input, %1 is its number", "Input %1", row.input + 1)
 
-        highlighted: row.selected
+        highlighted: row.noteView >= 0 ? row.current : row.selected
         opacity: row.ListView.view && row.ListView.view.dragFrom === index ? 0.5 : 1
         padding: 0
         leftPadding: 0
-        onClicked: Arrangement.selectTrack(index)
+        onClicked: {
+            Arrangement.selectTrack(index);
+            row.picked();
+        }
 
         Accessible.name: row.name
 
@@ -159,6 +190,7 @@ Column {
             // Drag to reorder.
             Kirigami.Icon {
                 id: handle
+                visible: row.arrange !== null
                 Layout.preferredWidth: Kirigami.Units.iconSizes.small
                 Layout.preferredHeight: Kirigami.Units.iconSizes.small
                 Layout.alignment: Qt.AlignVCenter
@@ -183,7 +215,7 @@ Column {
                     // The row the dragged track's middle is over.
                     readonly property int to: {
                         const mid = row.y + header.height / 2 + activeTranslation.y;
-                        return row.arrange.rowAtContent(mid);
+                        return row.arrange ? row.arrange.rowAtContent(mid) : -1;
                     }
                     onActiveChanged: {
                         const list = row.ListView.view;
@@ -240,105 +272,135 @@ Column {
                 Keys.onEscapePressed: visible = false
             }
 
-            InstrumentButton {
-                id: instrumentButton
-                Layout.alignment: Qt.AlignVCenter
-                Layout.maximumWidth: Kirigami.Units.gridUnit * 5
-                visible: row.kind === Tracks.InstrumentTrack
-                instrument: row.instrument
-                currentChoice: row.instrumentChoice
-                onChosen: (choice, revision) => Tracks.setInstrument(header.index, choice, revision)
-                onBrowseRequested: applicationWindow().browseInstrumentPlugins(Mixer.get(row.strip).stripId)
-                onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(header.index))
-            }
-
-            MidiInputButton {
-                id: midiInputButton
-                Layout.alignment: Qt.AlignVCenter
-                visible: row.kind === Tracks.InstrumentTrack
-                device: row.midiDevice
-                channel: row.midiChannel
-                onChosen: (device, channel) => Tracks.setMidiInput(header.index, device, channel)
-            }
-
-            // Audio and instrument tracks record.
-            ArmButton {
-                Layout.alignment: Qt.AlignVCenter
-                visible: row.canRecord
-                track: header.index
-                armed: row.armed
-            }
-
-            // The audio input: which inputs to record and whether to monitor.
+            // How the notes show in the editor, and each click the next
+            // of: shown, faded, in focus (which fades the instruments that
+            // are not). The icon is this instrument's own state, so
+            // another's focus never changes it: an open eye, a closed one,
+            // a target, or a crossed eye when hidden from the menu. The
+            // current instrument is drawn in full while it is that.
             QQC2.ToolButton {
-                id: inputButton
+                id: eyeButton
                 Layout.alignment: Qt.AlignVCenter
-                visible: row.kind === Tracks.AudioTrack
-                icon.name: "audio-input-microphone"
+                visible: row.noteView >= 0
+                icon.name: row.focused ? "zoom-select"
+                    : row.noteSetting === InstrumentList.Hidden ? "view-visible-off"
+                    : row.noteSetting === InstrumentList.Faded ? "view-hidden" : "view-visible"
                 display: QQC2.AbstractButton.IconOnly
-                text: i18nc("@action:button %1 is the chosen input, like Input 1", "Audio input: %1", header.inputText)
-                down: inputMenu.opened
-                onClicked: inputMenu.popup(inputButton, 0, inputButton.height)
+                text: row.focused ? i18nc("@action:button", "End Focus")
+                    : row.noteSetting === InstrumentList.Shown
+                    ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
+                    : row.noteSetting === InstrumentList.Faded
+                    ? i18nc("@action:button fade the notes of every other instrument", "Focus")
+                    : i18nc("@action:button show an instrument's notes again", "Show Notes")
+                onClicked: row.cycleRequested()
                 QQC2.ToolTip.text: text
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
 
-                LazyMenu {
-                    id: inputMenu
-                    menu: QQC2.Menu {
-                        id: inputPopup
+            // Record, with the arrow beside it that opens what it records:
+            // an instrument track's MIDI input, an audio track's audio
+            // input. Arming is the round part's click; the arrow only
+            // chooses.
+            RowLayout {
+                Layout.alignment: Qt.AlignVCenter
+                visible: row.canRecord
+                spacing: 0
 
-                        // Each input on its own, then the pairs 1–2, 3–4 and so on,
-                        // in one model so they stay in order above the separator.
-                        Instantiator {
-                            model: {
-                                const choices = [];
-                                for (let i = 0; i < Tracks.inputCount; ++i) {
-                                    choices.push({ first: i, stereo: false });
+                ArmButton {
+                    id: armButton
+                    Layout.alignment: Qt.AlignVCenter
+                    track: header.index
+                    armed: row.armed
+                }
+
+                MidiInputButton {
+                    id: midiInputButton
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: row.kind === Tracks.InstrumentTrack
+                    device: row.midiDevice
+                    channel: row.midiChannel
+                    onChosen: (device, channel) => Tracks.setMidiInput(header.index, device, channel)
+                }
+
+                // The audio input: which inputs to record and whether to monitor.
+                // The arrow beside the record button, highlighted while the
+                // input is not the first one, mono.
+                QQC2.ToolButton {
+                    id: inputButton
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: row.kind === Tracks.AudioTrack
+                    icon.name: "arrow-down"
+                    icon.color: row.input !== 0 || row.inputStereo ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                    implicitWidth: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
+                    leftPadding: 0
+                    rightPadding: 0
+                    display: QQC2.AbstractButton.IconOnly
+                    text: i18nc("@action:button %1 is the chosen input, like Input 1", "Audio input: %1", header.inputText)
+                    down: inputMenu.opened
+                    onClicked: inputMenu.popup(inputButton, 0, inputButton.height)
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                    LazyMenu {
+                        id: inputMenu
+                        menu: QQC2.Menu {
+                            id: inputPopup
+
+                            // Each input on its own, then the pairs 1–2, 3–4 and so on,
+                            // in one model so they stay in order above the separator.
+                            Instantiator {
+                                model: {
+                                    const choices = [];
+                                    for (let i = 0; i < Tracks.inputCount; ++i) {
+                                        choices.push({ first: i, stereo: false });
+                                    }
+                                    for (let i = 0; i + 1 < Tracks.inputCount; i += 2) {
+                                        choices.push({ first: i, stereo: true });
+                                    }
+                                    return choices;
                                 }
-                                for (let i = 0; i + 1 < Tracks.inputCount; i += 2) {
-                                    choices.push({ first: i, stereo: true });
+                                delegate: QQC2.MenuItem {
+                                    required property var modelData
+                                    text: modelData.stereo
+                                        ? i18nc("@item:inmenu a pair of audio inputs recorded as stereo, %1 and %2 are input numbers",
+                                                "Inputs %1–%2 (Stereo)", modelData.first + 1, modelData.first + 2)
+                                        : i18nc("@item:inmenu one audio input, %1 is its number", "Input %1", modelData.first + 1)
+                                    checkable: true
+                                    checked: row.inputStereo === modelData.stereo && row.input === modelData.first
+                                    // Re-picking the current choice keeps it checked.
+                                    onTriggered: {
+                                        Tracks.setInput(header.index, modelData.first, modelData.stereo);
+                                        checked = Qt.binding(() => row.inputStereo === modelData.stereo
+                                                                   && row.input === modelData.first);
+                                    }
                                 }
-                                return choices;
+                                onObjectAdded: (i, item) => inputPopup.insertItem(i, item)
+                                onObjectRemoved: (i, item) => inputPopup.removeItem(item)
                             }
-                            delegate: QQC2.MenuItem {
-                                required property var modelData
-                                text: modelData.stereo
-                                    ? i18nc("@item:inmenu a pair of audio inputs recorded as stereo, %1 and %2 are input numbers",
-                                            "Inputs %1–%2 (Stereo)", modelData.first + 1, modelData.first + 2)
-                                    : i18nc("@item:inmenu one audio input, %1 is its number", "Input %1", modelData.first + 1)
+
+                            QQC2.MenuSeparator {}
+
+                            QQC2.MenuItem {
+                                text: i18nc("@option:check", "Monitor Input While Armed")
                                 checkable: true
-                                checked: row.inputStereo === modelData.stereo && row.input === modelData.first
-                                // Re-picking the current choice keeps it checked.
-                                onTriggered: {
-                                    Tracks.setInput(header.index, modelData.first, modelData.stereo);
-                                    checked = Qt.binding(() => row.inputStereo === modelData.stereo
-                                                               && row.input === modelData.first);
-                                }
+                                checked: row.monitorAuto
+                                onTriggered: Tracks.setMonitorAuto(header.index, checked)
                             }
-                            onObjectAdded: (i, item) => inputPopup.insertItem(i, item)
-                            onObjectRemoved: (i, item) => inputPopup.removeItem(item)
-                        }
-
-                        QQC2.MenuSeparator {}
-
-                        QQC2.MenuItem {
-                            text: i18nc("@option:check", "Monitor Input While Armed")
-                            checkable: true
-                            checked: row.monitorAuto
-                            onTriggered: Tracks.setMonitorAuto(header.index, checked)
                         }
                     }
                 }
             }
 
             MuteButton {
+                id: muteButton
                 Layout.alignment: Qt.AlignVCenter
                 track: header.index
                 muted: row.muted
             }
-
             SoloButton {
+                id: soloButton
                 Layout.alignment: Qt.AlignVCenter
                 Layout.rightMargin: Kirigami.Units.smallSpacing
                 track: header.index
@@ -399,6 +461,33 @@ Column {
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem { action: row.trackActions[3] }
+                // How the notes show, in the editor.
+                QQC2.MenuSeparator {
+                    visible: row.noteView >= 0
+                    height: visible ? implicitHeight : 0
+                }
+                Repeater {
+                    model: row.noteView >= 0 ? [
+                        { view: InstrumentList.Shown, text: i18nc("@action:inmenu how an instrument's notes show", "Show Notes") },
+                        { view: InstrumentList.Faded, text: i18nc("@action:inmenu how an instrument's notes show", "Fade Notes") },
+                        { view: InstrumentList.Hidden, text: i18nc("@action:inmenu how an instrument's notes show", "Hide Notes") }
+                    ] : []
+                    delegate: QQC2.MenuItem {
+                        required property var modelData
+                        text: modelData.text
+                        checkable: true
+                        checked: row.noteSetting === modelData.view
+                        onTriggered: row.viewRequested(modelData.view)
+                    }
+                }
+                QQC2.MenuItem {
+                    visible: row.noteView >= 0
+                    height: visible ? implicitHeight : 0
+                    text: i18nc("@action:inmenu fade the notes of every other instrument", "Focus")
+                    checkable: true
+                    checked: row.focused
+                    onTriggered: row.focusRequested()
+                }
             }
         }
 
@@ -432,6 +521,7 @@ Column {
         // timeline has one track height), double-click for the default.
         // This row's top stays put, so the edge follows the pointer.
         SplitHandle {
+            visible: row.arrange !== null
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -461,10 +551,12 @@ Column {
         delegate: RowHeader {
             required index
             width: row.width
-            height: row.arrange.laneHeight
+            height: row.laneHeight
             track: row.index
             strip: row.strip
             hasInstrument: row.instrument !== ""
+            instrument: row.instrument
+            instrumentChoice: row.instrumentChoice
             info: row.rows[index] ?? null
 
             // Drag the lower edge to resize every automation lane,
@@ -472,6 +564,7 @@ Column {
             // the lanes above the edge share the movement (`ratio`), so the
             // edge follows the pointer.
             SplitHandle {
+                visible: row.arrange !== null
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom

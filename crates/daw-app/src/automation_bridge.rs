@@ -108,6 +108,10 @@ pub mod qobject {
         /// The user let go of the row's control.
         #[qinvokable]
         fn end_row_control(self: Pin<&mut Automation>, track: i32, row: i32);
+        /// Sets the row's option parameter to its choice `choice`, counted
+        /// from 0 (`rowControl`'s `choice`), as one undo step.
+        #[qinvokable]
+        fn choose_row_option(self: Pin<&mut Automation>, track: i32, row: i32, choice: i32);
 
         /// The selected points' shape, a `PointShape`; -1 with nothing
         /// selected.
@@ -244,6 +248,11 @@ impl qobject::Automation {
             "editable",
             QVariant::from(&c.as_ref().is_some_and(|c| c.editable)),
         );
+        let choice = c.as_ref().and_then(|c| c.choice);
+        put(
+            "choice",
+            QVariant::from(&choice.and_then(|c| i32::try_from(c).ok()).unwrap_or(-1)),
+        );
         map
     }
 
@@ -270,6 +279,15 @@ impl qobject::Automation {
         state::with(|s| {
             if let Some(target) = s.row_target(track, row) {
                 s.end_control(track, target);
+            }
+        });
+    }
+
+    fn choose_row_option(self: Pin<&mut Self>, track: i32, row: i32, choice: i32) {
+        state::with(|s| {
+            if let (Some(target), Ok(choice)) = (s.row_target(track, row), usize::try_from(choice))
+            {
+                s.choose_option(track, target, choice);
             }
         });
     }

@@ -6,18 +6,26 @@ import org.kde.kirigami as Kirigami
 
 import io.github.octodillo.daw
 
-// Solos the track in row `track` of Tracks.
+// Solos the track in row `track` of Tracks: while any track is soloed, the
+// tracks that are not are silent, and none of their own settings change.
 QQC2.ToolButton {
+    id: button
+
     required property int track
     required property bool soloed
 
     icon.name: "audio-headphones"
-    checkable: true
-    checked: soloed
     display: QQC2.AbstractButton.IconOnly
     text: i18nc("@action:button", "Solo")
-    onToggled: Tracks.setSoloed(track, checked)
-    QQC2.ToolTip.text: text
+    checkable: true
+    checked: soloed
+    Accessible.checkable: true
+    Accessible.checked: soloed
+    onToggled: {
+        Tracks.setSoloed(track, checked);
+        checked = Qt.binding(() => button.soloed);
+    }
+    QQC2.ToolTip.text: i18nc("@info:tooltip", "Solo: silence the tracks that are not soloed")
     QQC2.ToolTip.visible: hovered
     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 }

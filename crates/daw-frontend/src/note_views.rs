@@ -65,15 +65,30 @@ impl AppState {
         self.touch();
     }
 
-    /// Makes `track` the current instrument and fades the others, or
-    /// brings them back (see `PianoRoll::show_only`). The track is selected
-    /// in the app too, as the current instrument always is.
-    pub fn show_only_notes_of(&mut self, track: TrackId) {
+    /// A click on the eye of the instrument `track`.
+    pub fn cycle_note_view(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
-            self.arrange.selected_track = Some(track);
+            self.piano.cycle_note_view(self.doc.project(), track);
+            self.touch();
         }
-        self.piano.show_only(self.doc.project(), track);
-        self.touch();
+    }
+
+    /// Puts the instrument `track` in focus, or takes it out (see
+    /// `PianoRoll::toggle_focus`).
+    pub fn toggle_focus_on(&mut self, track: TrackId) {
+        if self.doc.project().track(track).is_some() {
+            self.piano.toggle_focus(self.doc.project(), track);
+            self.touch();
+        }
+    }
+
+    /// Brings the notes of the instrument `track` back in full, however
+    /// they came to be faded: set so, or by another instrument's focus.
+    pub fn show_notes_of(&mut self, track: TrackId) {
+        if self.doc.project().track(track).is_some() {
+            self.piano.show_notes_of(self.doc.project(), track);
+            self.touch();
+        }
     }
 
     /// Selects the looped stretch of time on `page` (in the note editor
@@ -220,19 +235,86 @@ mod tests {
     }
 
     #[test]
-    fn show_only_selects_the_instrument_so_it_stays_the_current_one() {
+    fn focus_fades_the_other_instruments_and_is_saved_with_the_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song");
+        let mut s = state();
+        let (keys, bass) = two_instruments(&mut s);
+        s.save_as(&path).unwrap();
+        s.arrange.selected_track = Some(keys);
+        s.sync_piano();
+        s.toggle_focus_on(bass);
+        assert_eq!(s.piano.track(s.doc.project()), Some(keys));
+        assert_eq!(s.piano.note_view(keys), NoteView::Shown, "the current one");
+        s.arrange.selected_track = Some(bass);
+        s.sync_piano();
+        assert_eq!(s.piano.note_view(keys), NoteView::Faded, "out of focus");
+        assert!(!s.doc.is_modified(), "focus is no edit of the project");
+
+        // Saved with the project's views, and back when it opens.
+        s.new_document();
+        s.open(&path).unwrap();
+        assert!(s.piano.view_settings().is_focused(bass));
+        assert_eq!(s.piano.note_view(keys), NoteView::Faded);
+
+        // Ending the focus brings the others back as they were set.
+        s.toggle_focus_on(bass);
+        assert_eq!(s.piano.note_view(keys), NoteView::Shown);
+    }
+
+    #[test]
+    fn showing_the_notes_of_a_faded_instrument_works_however_it_faded() {
+        let mut s = state();
+        let (keys, bass) = two_instruments(&mut s);
+        let drums = Track::new(TrackKind::Instrument, "drums");
+        let drums_id = drums.id;
+        s.doc.execute(AddTrack::new(2, drums)).unwrap();
+        s.arrange.selected_track = Some(drums_id);
+        s.sync();
+        s.sync_piano();
+
+        // Set to be faded.
+        s.set_note_view(bass, NoteView::Faded);
+        s.show_notes_of(bass);
+        assert_eq!(s.piano.note_view(bass), NoteView::Shown);
+
+        // Faded by another's focus: it joins the focus.
+        s.toggle_focus_on(keys);
+        assert_eq!(s.piano.note_view(bass), NoteView::Faded);
+        s.show_notes_of(bass);
+        assert_eq!(s.piano.note_view(bass), NoteView::Shown);
+        assert!(s.piano.view_settings().is_focused(bass));
+
+        // Both at once: set to be faded while another is in focus.
+        s.set_note_view(bass, NoteView::Faded);
+        assert!(!s.piano.view_settings().is_focused(bass));
+        s.show_notes_of(bass);
+        assert_eq!(s.piano.note_view(bass), NoteView::Shown);
+        assert!(s.piano.view_settings().is_focused(keys), "the focus stays");
+    }
+
+    #[test]
+    fn the_focus_of_a_deleted_track_ends_and_does_not_come_back_with_undo() {
         let mut s = state();
         let (keys, bass) = two_instruments(&mut s);
         s.arrange.selected_track = Some(keys);
         s.sync_piano();
-        s.show_only_notes_of(bass);
+        s.toggle_focus_on(bass);
+        assert_eq!(s.piano.note_view(keys), NoteView::Shown, "current");
+        s.doc
+            .execute(daw_model::commands::RemoveTrack::new(bass))
+            .unwrap();
+        s.sync();
         s.sync_piano();
-        assert_eq!(s.piano.track(s.doc.project()), Some(bass));
-        assert_eq!(s.piano.note_view(keys), NoteView::Faded);
-        s.show_only_notes_of(bass);
+        assert!(!s.piano.view_settings().is_focused(bass));
+        // The view is no part of the project's history: the track comes
+        // back shown, and nothing fades for it.
+        s.doc.undo().unwrap();
+        s.sync();
         s.sync_piano();
+        assert!(!s.piano.view_settings().is_focused(bass));
+        assert_eq!(s.piano.note_view(bass), NoteView::Shown);
         assert_eq!(s.piano.note_view(keys), NoteView::Shown);
-        assert_eq!(s.piano.track(s.doc.project()), Some(bass));
     }
 
     #[test]

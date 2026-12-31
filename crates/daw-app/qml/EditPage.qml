@@ -31,22 +31,13 @@ Kirigami.Page {
         minimumUnits: 2
         maximumUnits: 20
     }
-    // The instrument's channel strip, at the right; its width and box
-    // height are its own, not the Mix page's.
-    readonly property LayoutSize stripWidth: LayoutSize {
-        key: "EditStripWidth"
-        defaultUnits: 8
-        minimumUnits: 5
-        maximumUnits: 20
-    }
-    readonly property LayoutSize stripBoxHeight: LayoutSize {
-        key: "EditStripSlotsHeight"
-        defaultUnits: 11
-        minimumUnits: 4
-        maximumUnits: 60
-    }
     readonly property bool instrumentsShown: AppSettings.editInstrumentsShown
-    readonly property bool stripShown: AppSettings.editStripShown
+    // What an instrument's header menu does to its track. The keys for
+    // them belong to the Arrange page, which shows the selected track.
+    readonly property TrackActions selected: TrackActions {
+        active: page.visible
+        onRenameRequested: (row) => instrumentList.rename(row)
+    }
     readonly property bool lanesShown: AppSettings.editLanesShown
     readonly property alias roll: roll
     // A focused fader or combo box has the arrow keys before they
@@ -64,7 +55,6 @@ Kirigami.Page {
         return found;
     }
     readonly property alias instrumentList: instrumentList
-    readonly property alias trackStrip: trackStrip
 
     title: roll.hasInstrument ? i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName)
                               : i18nc("@title", "Edit")
@@ -261,19 +251,6 @@ Kirigami.Page {
             }
         },
         Kirigami.Action {
-            text: i18nc("@action:button", "Track Strip")
-            icon.name: "view-media-equalizer"
-            checkable: true
-            checked: page.stripShown
-            enabled: page.visible
-            tooltip: i18nc("@info:tooltip", "Show the mixer strip of the instrument beside the notes")
-            onToggled: {
-                AppSettings.chooseEditStripShown(checked);
-                // Toggling replaced the binding; follow the setting again.
-                checked = Qt.binding(() => page.stripShown);
-            }
-        },
-        Kirigami.Action {
             text: i18nc("@action:button", "Preview Notes")
             icon.name: "audio-volume-high"
             checkable: true
@@ -348,15 +325,13 @@ Kirigami.Page {
         page.editActions[23],
         page.editActions[24],
         page.editActions[25],
-        page.editActions[26],
-        page.editActions[27]
+        page.editActions[26]
     ]
 
-    // The strip's row follows the project, so while the strip is on
-    // screen the Mixer's rows must too, before the roll says which row is
-    // the instrument's. Hidden, the Mixer catches up when shown.
+    // The list's headers read the Mixer (outputs, effects, sends), so its
+    // rows follow the project while the list is on screen.
     function refresh(): void {
-        if (page.visible && page.stripShown) {
+        if (page.visible && page.instrumentsShown) {
             Mixer.sync();
         }
         // The list's rows are the Tracks model's.
@@ -364,7 +339,7 @@ Kirigami.Page {
         roll.refresh();
         instrumentList.revision++;
     }
-    onStripShownChanged: page.refresh()
+    onInstrumentsShownChanged: page.refresh()
     Connections {
         target: UiClock
         function onRevised() { page.refresh(); }
@@ -375,23 +350,6 @@ Kirigami.Page {
         function onFrame() { roll.refresh(); }
     }
     onVisibleChanged: if (visible) page.refresh()
-    MeterClock {
-        running: page.visible && trackStrip.shown
-    }
-
-    TrackStrip {
-        id: trackStrip
-        anchors {
-            top: parent.top
-            right: parent.right
-            bottom: parent.bottom
-        }
-        visible: page.stripShown
-        row: page.stripShown ? roll.stripRow : -1
-        widthSize: page.stripWidth
-        boxSize: page.stripBoxHeight
-    }
-
     InstrumentList {
         id: instrumentList
         anchors {
@@ -399,9 +357,11 @@ Kirigami.Page {
             top: parent.top
             bottom: parent.bottom
         }
-        width: Kirigami.Units.gridUnit * 13
+        width: applicationWindow().trackHeaderWidth
         visible: page.instrumentsShown && roll.hasInstrument
         roll: roll
+        trackActions: page.selected.track
+        trackSwitchActions: page.selected.switches
         onUsed: pointer.forceActiveFocus()
     }
     Kirigami.Separator {
@@ -418,7 +378,7 @@ Kirigami.Page {
         anchors {
             left: listEdge.visible ? listEdge.right : parent.left
             top: parent.top
-            right: trackStrip.left
+            right: parent.right
             bottom: parent.bottom
         }
 
@@ -665,7 +625,7 @@ Kirigami.Page {
                 ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(noteMenu.fadedRow).name)
                 : ""
             icon.name: "view-visible"
-            onTriggered: instrumentList.setView(noteMenu.fadedRow, InstrumentList.Shown)
+            onTriggered: instrumentList.showNotes(noteMenu.fadedRow)
         }
         QQC2.MenuSeparator {
             visible: noteMenu.fadedRow >= 0

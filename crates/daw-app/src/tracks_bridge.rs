@@ -94,6 +94,8 @@ pub mod qobject {
         fn rename(self: Pin<&mut Tracks>, row: i32, name: &QString);
         #[qinvokable]
         fn set_muted(self: Pin<&mut Tracks>, row: i32, muted: bool);
+        /// Solo: while any track is soloed, the tracks that are not are
+        /// silent, whatever their mute buttons say.
         #[qinvokable]
         fn set_soloed(self: Pin<&mut Tracks>, row: i32, soloed: bool);
         /// Arms the track for recording, or disarms it.
