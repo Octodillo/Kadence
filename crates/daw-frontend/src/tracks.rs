@@ -225,7 +225,7 @@ impl AppState {
     pub fn master_row(&self) -> MasterRow {
         let project = self.doc.project();
         let id = project.master.id;
-        let expanded = self.lanes.master_expanded;
+        let expanded = self.arrange.expanded.contains(&id);
         MasterRow {
             id,
             strip: session_mixer::strip_row(project, id),

@@ -51,8 +51,12 @@ Column {
     property ArrangeView arrange: null
     // The automation lanes' height (see ArrangePage).
     property LayoutSize laneSize: null
-    readonly property real trackHeight: arrange ? arrange.trackHeight : Math.round(Kirigami.Units.gridUnit * 2.4)
-    readonly property real laneHeight: arrange ? arrange.laneHeight : Math.round(Kirigami.Units.gridUnit * 2)
+    // The heights where no timeline gives them: the list that shows the
+    // header sets them.
+    property real listTrackHeight: 0
+    property real listLaneHeight: 0
+    readonly property real trackHeight: arrange ? arrange.trackHeight : listTrackHeight
+    readonly property real laneHeight: arrange ? arrange.laneHeight : listLaneHeight
 
     // In the note editor, how the instrument's notes show (an
     // InstrumentList.NoteView); -1 elsewhere.

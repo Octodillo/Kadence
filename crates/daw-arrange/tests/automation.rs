@@ -124,17 +124,33 @@ impl Rig {
     }
 }
 
-/// The master has no row in the timeline, so there is nothing to show
-/// under it: asking changes nothing and reports nothing to draw.
+/// The master has no row in the timeline: its rows show where a view lists
+/// it, so expanding it leaves the timeline as it was. A track the project
+/// does not have cannot be expanded.
 #[test]
-fn only_a_track_of_the_timeline_expands() {
+fn the_master_expands_without_a_row_in_the_timeline() {
     let mut r = Rig::new();
     let project = r.doc.project().clone();
-    for id in [project.master.id, daw_model::TrackId::new()] {
-        let out = r.arrange.set_expanded(&project, id, true);
-        assert_eq!(out, daw_arrange::Outcome::default());
-        assert!(r.arrange.expanded.is_empty());
-    }
+    let height = r.arrange.content_height(&project);
+    let master = project.master.id;
+    let out = r.arrange.set_expanded(&project, master, true);
+    assert!(out.view && !out.document);
+    assert!(r.arrange.expanded.contains(&master));
+    assert_eq!(r.arrange.content_height(&project), height);
+    let rows = r.arrange.rows_of(&project.master);
+    assert!(!rows.is_empty());
+    // Asking again changes nothing, and the rows are the laid out ones.
+    assert_eq!(
+        r.arrange.set_expanded(&project, master, true),
+        daw_arrange::Outcome::default()
+    );
+    assert_eq!(r.arrange.rows_of(&project.master), rows);
+
+    let out = r
+        .arrange
+        .set_expanded(&project, daw_model::TrackId::new(), true);
+    assert_eq!(out, daw_arrange::Outcome::default());
+    assert_eq!(r.arrange.expanded.len(), 1);
 }
 
 #[test]

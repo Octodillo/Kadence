@@ -1420,7 +1420,6 @@ impl AppState {
         self.arrange.lanes.clear_selection();
         self.arrange.expanded.clear();
         self.arrange.open.clear();
-        self.lanes.master_expanded = false;
         self.arrange.relayout(self.doc.project());
         self.arrange.selected_track = None;
         self.arrange.view.scroll_x = 0.0;

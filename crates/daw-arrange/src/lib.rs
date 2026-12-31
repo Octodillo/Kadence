@@ -476,6 +476,8 @@ pub struct Arrange {
     /// one. Set by [`Arrange::hover`].
     pub hovered: Option<ClipId>,
     /// Tracks whose rows (controls and their lanes) are shown under them.
+    /// The master can be one: it has no row in the timeline, so its rows
+    /// show where a view lists it.
     pub expanded: BTreeSet<TrackId>,
     /// The open groups among the rows of expanded tracks (see [`rows`]).
     pub open: OpenGroups,
@@ -500,6 +502,8 @@ pub struct Arrange {
     /// The rows under each track, none for a collapsed one. Laid out with
     /// `tops`.
     rows: Vec<TrackRows>,
+    /// The master's rows while it is expanded, kept like `rows`.
+    master_rows: TrackRows,
 }
 
 /// The rows under one track, and what they were made from: the track as it
@@ -561,6 +565,7 @@ impl Arrange {
             rates: HashMap::new(),
             tops: Vec::new(),
             rows: Vec::new(),
+            master_rows: TrackRows::default(),
         }
     }
 
@@ -572,8 +577,7 @@ impl Arrange {
     /// every input method and [`scene`](Self::scene) call it themselves.
     pub fn relayout(&mut self, project: &Project) {
         self.lanes.check(project);
-        self.expanded
-            .retain(|id| project.tracks.iter().any(|t| t.id == *id));
+        self.expanded.retain(|id| project.track(*id).is_some());
         self.open.retain(|(id, group)| {
             project.track(*id).is_some_and(|t| match group {
                 Group::Device(d) | Group::More(d) => t.devices.iter().any(|x| x.id == *d),
@@ -609,6 +613,23 @@ impl Arrange {
             self.tops.push(y);
             self.rows.push(rows);
         }
+        // The master has no row here, but a view that lists it asks for
+        // its rows as often as for a track's.
+        let master = &project.master;
+        self.master_rows = if self.expanded.contains(&master.id) {
+            let open = self.open_groups(master.id);
+            match std::mem::take(&mut self.master_rows) {
+                r if r.of(master, &open, params) => r,
+                _ => TrackRows {
+                    rows: rows::track_rows(master, self.params.as_deref(), &self.open),
+                    track: Some(Arc::clone(master)),
+                    open,
+                    params,
+                },
+            }
+        } else {
+            TrackRows::default()
+        };
     }
 
     /// The groups of `track` that are open, in order.
@@ -626,7 +647,8 @@ impl Arrange {
     pub fn rows_of(&self, track: &Track) -> Vec<LaneRow> {
         let open = self.open_groups(track.id);
         let params = self.params.as_deref().map_or(0, |p| p.revision());
-        match self.rows.iter().find(|r| r.of(track, &open, params)) {
+        let mut laid = self.rows.iter().chain([&self.master_rows]);
+        match laid.find(|r| r.of(track, &open, params)) {
             Some(r) => r.rows.clone(),
             None => rows::track_rows(track, self.params.as_deref(), &self.open),
         }

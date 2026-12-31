@@ -6,6 +6,9 @@
 //! take the row. `sync` re-reads the rows after a change made elsewhere
 //! (undo, the mixer, a new project) and signals only the rows that differ,
 //! so a header is left alone unless its track changed.
+//!
+//! The master is not a row: it is the `master` property, over a
+//! [`MasterRow`](daw_frontend::tracks::MasterRow), re-read with the rows.
 
 use std::pin::Pin;
 
@@ -440,7 +443,7 @@ impl qobject::Tracks {
         self.reload();
     }
 
-    /// Re-reads the tracks. Rows are tracks by position, as the timeline
+    /// Re-reads the tracks and the master. Rows are tracks by position, as the timeline
     /// lays them out: tracks that came or went change the row count at the
     /// end, and every row whose track is now different, or differently
     /// set, is signalled.

@@ -378,13 +378,17 @@ screen:
   is for.
 - With the pointer on a note, the line under the list names its instrument.
 
-Below the instruments is the **Master**, which every sound goes through.
-Click it to show its rows: its volume and its effects, with the same
-controls as a track's rows. It has no pan and no sends, and its rows scroll
-when they would take more than half of the list.
-
 How the instruments show is remembered with the project. It is not an
 edit: it cannot be undone and does not ask to be saved.
+
+Below the instruments is the **Master**, which every sound goes through.
+Its arrow shows its rows: its volume and its effects, with the same
+controls as a track's rows. It has no pan and no sends, and its rows scroll
+when they would take more than half of the list. A row of the master can
+arm automation for writing and remove it, as a track's can; the master's
+automation plays but is not drawn anywhere yet. The master is listed here
+only (with the list, so in a project with an instrument track); the Mix
+page has its strip in any project.
 
 Everything below acts on the shown instruments, on several at once when
 notes of several are selected:

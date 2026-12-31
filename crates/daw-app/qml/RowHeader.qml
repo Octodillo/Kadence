@@ -236,7 +236,7 @@ Rectangle {
     }
 
     onInfoChanged: readValue()
-    onTrackChanged: readValue()
+    onTrackIdChanged: readValue()
     onIndexChanged: readValue()
     Component.onCompleted: readValue()
 

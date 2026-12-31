@@ -395,10 +395,6 @@ pub struct Lanes {
     /// Lanes in write mode. Not saved with the project: writing is armed
     /// for this session only, like a record button.
     pub write: HashSet<LaneId>,
-    /// Whether the master shows its rows, where a view lists it (see
-    /// [`MasterRow`](crate::tracks::MasterRow)). Like a track's, not
-    /// saved.
-    pub master_expanded: bool,
     pub params: Arc<LaneParams>,
     /// When the plugins' own values were last read for the lanes.
     values_read: Option<Instant>,
@@ -860,13 +856,6 @@ impl AppState {
             return;
         };
         let project = self.doc.project().clone();
-        if id == project.master.id {
-            if self.lanes.master_expanded != on {
-                self.lanes.master_expanded = on;
-                self.touch();
-            }
-            return;
-        }
         let out = self.arrange.set_expanded(&project, id, on);
         self.apply(out);
     }
@@ -1599,8 +1588,7 @@ mod tests {
 
     /// The Mix page can record the master's fader into a lane, so a row
     /// of the master can arm, switch off and remove one as well. The
-    /// timeline has no row for the master: its rows open where a view lists
-    /// it.
+    /// timeline has no row for the master to draw the lane in.
     #[test]
     fn a_row_of_the_master_arms_and_removes_its_lane() {
         let (mut s, master) = state_with_master_eq();
@@ -1617,15 +1605,43 @@ mod tests {
         s.remove_lane(master, 0);
         assert_eq!(lanes(&s), 0);
         assert_eq!(s.lane_mode(master, 0), LaneMode::Read);
+    }
 
-        // Its rows open where a view lists it, not in the timeline.
-        assert!(!s.master_row().expanded && s.master_row().rows.is_empty());
+    /// The master opens like a track, where a view lists it: the timeline
+    /// has no row for it. Opening is no edit, and a new project starts
+    /// with it closed.
+    #[test]
+    fn the_master_opens_where_a_view_lists_it() {
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        s.add_track(crate::tracks::TrackKind::Audio, "A".into());
+        s.add_track(crate::tracks::TrackKind::Bus, "Bus".into());
+        s.add_track(crate::tracks::TrackKind::Instrument, "Keys".into());
+        let master = s.doc.project().master.id;
+        // The last strip, after the tracks and the bus.
+        let closed = s.master_row();
+        assert_eq!((closed.id, closed.strip), (master, Some(3)));
+        assert!(!closed.expanded && closed.rows.is_empty());
+
+        let steps = s.doc.history().undo_len();
+        let dirty = s.doc.is_modified();
+        let height = s.arrange.content_height(s.doc.project());
+        let seen = s.view_revision;
         s.set_lanes_expanded(master, true);
-        assert!(!s.arrange.expanded.contains(&master));
-        let row = s.master_row();
-        assert_eq!((row.id, row.expanded, row.strip), (master, true, Some(0)));
-        assert_eq!(row.rows, s.header_rows(master));
-        s.set_lanes_expanded(master, false);
+        let open = s.master_row();
+        assert!(open.expanded);
+        assert_eq!(open.rows, s.header_rows(master));
+        assert_eq!(open.rows[0].name.kind, LaneKind::Volume);
+        assert_ne!(s.view_revision, seen, "views draw again");
+        assert_eq!(s.arrange.content_height(s.doc.project()), height);
+        assert_eq!(
+            (s.doc.history().undo_len(), s.doc.is_modified()),
+            (steps, dirty)
+        );
+        let seen = s.view_revision;
+        s.set_lanes_expanded(master, true);
+        assert_eq!(s.view_revision, seen, "nothing changed");
+
+        s.replace_document(Document::new(Project::default()));
         assert!(!s.master_row().expanded);
     }
 

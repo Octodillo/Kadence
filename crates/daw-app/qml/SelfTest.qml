@@ -785,25 +785,61 @@ Item {
             // a track's, named by its ID.
             const master = edit.instrumentList.master;
             const masterId = Tracks.master.trackId;
+            const masterStrip = () => {
+                Mixer.sync();
+                return Mixer.get(Tracks.master.strip);
+            };
             check(master.visible && !master.expanded && master.rows.length === 0
-                  && masterId !== "" && Tracks.master.strip === Tracks.count,
-                  "the master is listed below the instruments, closed");
-            master.header.click();
+                  && masterId !== "" && masterStrip().kind === Mixer.MasterStrip,
+                  "the master is listed below the instruments, closed, and knows its strip");
+            check(master.expandButton.height > 0 && master.height === edit.instrumentList.trackHeight,
+                  "its header is as high as a track's");
+            master.expandButton.click();
             check(master.expanded && master.rows.length >= 2
+                  && master.rowHeader(0).height === edit.instrumentList.laneHeight
                   && master.rows[0].kind === Automation.VolumeLane
-                  && master.rows.every(r => r.kind !== Automation.PanLane && r.kind !== Automation.SendsGroup)
-                  && master.rows.some(r => r.kind === Automation.EffectsGroup),
+                  && master.rows.every(r => r.kind !== Automation.PanLane && r.kind !== Automation.SendsGroup),
                   "the master shows its fader and its effects, and no pan or sends");
             const masterFader = master.rowHeader(0);
             const masterLevel = Automation.rowControl(masterId, 0).value;
             Automation.setRowValue(masterId, 0, -3);
             masterFader.readValue();
-            check(Automation.rowControl(masterId, 0).value === -3 && masterFader.clearButton.enabled,
-                  "the master's row moves its fader");
+            check(Automation.rowControl(masterId, 0).value === -3 && masterFader.clearButton.enabled
+                  && masterStrip().volumeDb === -3,
+                  "the master's row moves the master's fader");
             Project.undo();
             masterFader.readValue();
             check(Automation.rowControl(masterId, 0).value === masterLevel, "as one undo step");
-            master.header.click();
+            // Its Effects row adds an effect to the master's strip, and the
+            // effect's heading bypasses and removes it there.
+            const masterRows = () => Tracks.master.rows;
+            const masterEffects = masterRows().findIndex(r => r.kind === Automation.EffectsGroup);
+            const masterInserts = masterStrip().inserts.length;
+            Automation.setRowOpen(masterId, masterEffects, true);
+            check(master.rowHeader(masterEffects).addAction.visible && Mixer.addInsert(Tracks.master.strip, 0),
+                  "the master's Effects row adds an effect");
+            Tracks.sync();
+            const masterEffect = masterRows().findIndex(r => r.kind === Automation.DeviceGroup && r.item === masterInserts);
+            check(masterStrip().inserts.length === masterInserts + 1 && masterEffect > masterEffects
+                  && masterRows()[masterEffects].count === masterInserts + 1,
+                  "which is a heading under it");
+            const masterBypass = master.rowHeader(masterEffect).deviceSwitch;
+            masterBypass.click();
+            check(!masterRows()[masterEffect].enabled && masterRows()[masterEffects].on === masterInserts,
+                  "an effect of the master is bypassed from its heading");
+            Project.undo();
+            master.rowHeader(masterEffect).removeAction.trigger();
+            Tracks.sync();
+            check(masterStrip().inserts.length === masterInserts
+                  && masterRows().filter(r => r.kind === Automation.DeviceGroup).length === masterInserts,
+                  "and removed");
+            // Remove, add: the master is as it was.
+            Project.undo();
+            Project.undo();
+            Tracks.sync();
+            check(masterStrip().inserts.length === masterInserts, "undo takes the effect back off");
+            Automation.setRowOpen(masterId, masterEffects, false);
+            master.expandButton.click();
             check(!master.expanded && master.rows.length === 0, "the master closes again");
             // Under the velocity lane: the instrument's automation lanes,
             // named beside them, toggled from the toolbar.
