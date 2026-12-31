@@ -15,6 +15,7 @@ use daw_midi::player::Preview;
 use daw_model::commands::AddNotes;
 use daw_model::{Command, Document, Note, NoteHome, NoteUid, Project, TrackId};
 
+use crate::Audition;
 use crate::layer::{self, Layer, Placed};
 use crate::view::{Drag, DragKind, NotePart, PianoRollView};
 use crate::{Area, PianoRoll, commands, outcome_view};
@@ -95,7 +96,14 @@ impl PianoRoll {
     /// The note the pointer wants to hear: the key or note pressed, at the
     /// key a note has been dragged to. `None` once the pointer is up.
     pub fn audition(&self) -> Option<Preview> {
-        self.audition
+        self.audition.map(|a| a.preview)
+    }
+
+    /// The track that should sound [`audition`](Self::audition): the one
+    /// whose note was pressed, else the current instrument.
+    pub fn audition_track(&self, project: &Project) -> Option<TrackId> {
+        let from = self.audition.and_then(|a| a.from);
+        from.or_else(|| self.track(project))
     }
 
     fn audition_key(&self, key: u8) -> Preview {
@@ -265,7 +273,7 @@ impl PianoRoll {
                     self.selection.extend(row);
                 }
                 self.clear_time_range();
-                self.audition = Some(self.audition_key(key));
+                self.audition = Some(Audition::own(self.audition_key(key)));
                 self.gesture = Some(Gesture::Keys);
                 outcome_view()
             }
@@ -289,9 +297,12 @@ impl PianoRoll {
                 }
                 self.clear_time_range();
                 if let Some((id, _)) = hit
-                    && let Some((_, n)) = layer::find(&self.layers(project), id)
+                    && let Some((layer, n)) = layer::find(&self.layers(project), id)
                 {
-                    self.audition = Some(Self::audition_note(n));
+                    self.audition = Some(Audition {
+                        preview: Self::audition_note(n),
+                        from: Some(layer.track),
+                    });
                 }
                 self.gesture = Some(Gesture::Pending {
                     press: p,
@@ -477,8 +488,8 @@ impl PianoRoll {
                 }
                 // Sliding along the keys plays each one, glissando.
                 let key = self.grid_view().y_to_key(p.y - self.ruler_height);
-                if self.audition.is_none_or(|a| a.key != key) {
-                    self.audition = Some(self.audition_key(key));
+                if self.audition.is_none_or(|a| a.preview.key != key) {
+                    self.audition = Some(Audition::own(self.audition_key(key)));
                     return outcome_view();
                 }
                 Outcome::default()
@@ -488,10 +499,13 @@ impl PianoRoll {
                 self.sync_own(doc.project());
                 // Follow the grabbed note to its new key; moving in time
                 // alone keeps the note sounding as it is.
-                if let Some((_, n)) = layer::find(&self.layers(doc.project()), drag.grabbed)
-                    && self.audition.is_some_and(|a| a.key != n.key)
+                if let Some((layer, n)) = layer::find(&self.layers(doc.project()), drag.grabbed)
+                    && self.audition.is_some_and(|a| a.preview.key != n.key)
                 {
-                    self.audition = Some(Self::audition_note(n));
+                    self.audition = Some(Audition {
+                        preview: Self::audition_note(n),
+                        from: Some(layer.track),
+                    });
                 }
                 self.gesture = Some(Gesture::Notes { drag, step });
                 out
@@ -809,7 +823,7 @@ impl PianoRoll {
         }
         self.selection = BTreeSet::from([note.id]);
         self.clear_time_range();
-        self.audition = Some(Self::audition_note(&note));
+        self.audition = Some(Audition::own(Self::audition_note(&note)));
         self.gesture = Some(Gesture::Drawn { home, note, step });
         crate::outcome_document()
     }

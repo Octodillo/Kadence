@@ -7,6 +7,25 @@ use daw_model::Project;
 use crate::view::{PianoRollView, VelocityLane};
 use crate::{Area, DEFAULT_KEY_HEIGHT, MAX_KEY_HEIGHT, MIN_KEY_HEIGHT, PianoRoll, outcome_view};
 
+/// `scale` shared between the two axes by the angle of the line between
+/// the fingers: within 25 degrees of level it is all horizontal, within 25
+/// of upright all vertical, at 45 both, blending between. Fingers with no
+/// direction scale both.
+fn scale_by_axis(scale: f64, dx: f64, dy: f64) -> (f64, f64) {
+    if !(dx.is_finite() && dy.is_finite()) || (dx == 0.0 && dy == 0.0) {
+        return (scale, scale);
+    }
+    let angle = dy.abs().atan2(dx.abs()).to_degrees();
+    let share = |from_axis: f64| ((65.0 - from_axis) / 20.0).clamp(0.0, 1.0);
+    (scale.powf(share(angle)), scale.powf(share(90.0 - angle)))
+}
+
+/// The zoom factor for `distance` of wheel or drag: twice for two notches
+/// of a wheel (240), or as many pixels.
+fn wheel_zoom(distance: f64) -> f64 {
+    (distance / 240.0).exp2()
+}
+
 /// Space above the tallest velocity stem.
 const VELOCITY_INSET: f64 = 4.0;
 
@@ -55,8 +74,10 @@ impl PianoRoll {
 
     pub(crate) fn clamp_scroll(&mut self) {
         let max = (self.content_height() - self.notes_rect().h).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, max);
-        self.view.scroll_x = self.view.scroll_x.max(0.0);
+        // Not `clamp` and `max` alone, which keep a NaN for good.
+        let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
+        self.scroll_y = finite(self.scroll_y).clamp(0.0, max);
+        self.view.scroll_x = finite(self.view.scroll_x).max(0.0);
     }
 
     /// Keeps the playhead over the note grid while playing (see
@@ -153,9 +174,9 @@ impl PianoRoll {
     pub fn wheel(&mut self, p: Pointer, dx: f64, dy: f64) -> Outcome {
         let ax = p.x - self.keyboard_width;
         if p.ctrl && p.shift {
-            self.zoom_keys((dy / 240.0).exp2(), p.y);
+            self.zoom_keys(wheel_zoom(dy), p.y);
         } else if p.ctrl {
-            self.view.zoom_at((dy / 240.0).exp2(), ax);
+            self.view.zoom_at(wheel_zoom(dy), ax);
         } else if p.shift {
             self.view.scroll_by(-(dx + dy));
         } else {
@@ -171,12 +192,38 @@ impl PianoRoll {
     /// what is between the fingers stays between them; over the ruler and
     /// the lanes below the notes, which have no keys, only time.
     pub fn pinch(&mut self, scale: f64, x: f64, y: f64) -> Outcome {
-        if !scale.is_finite() || scale <= 0.0 {
+        self.zoom_axes(scale, scale, x, y)
+    }
+
+    /// A pinch by fingers `dx`, `dy` apart: side by side they zoom only
+    /// time, one above the other only the keys, and diagonally both.
+    pub fn pinch_along(&mut self, scale: f64, dx: f64, dy: f64, x: f64, y: f64) -> Outcome {
+        let (time, keys) = scale_by_axis(scale, dx, dy);
+        self.zoom_axes(time, keys, x, y)
+    }
+
+    /// A step of a drag that holds the view itself (the middle button),
+    /// begun at (`x`, `y`) and gone on by (`dx`, `dy`). It pans, so what
+    /// was grabbed stays under the pointer; with `zoom`, right zooms time
+    /// in and up zooms the keys in, both about where the drag began.
+    pub fn drag_view(&mut self, x: f64, y: f64, dx: f64, dy: f64, zoom: bool) -> Outcome {
+        if zoom {
+            return self.zoom_axes(wheel_zoom(dx), wheel_zoom(-dy), x, y);
+        }
+        self.view.scroll_by(-dx);
+        self.scroll_y -= dy;
+        self.clamp_scroll();
+        outcome_view()
+    }
+
+    fn zoom_axes(&mut self, time: f64, keys: f64, x: f64, y: f64) -> Outcome {
+        let usable = |s: f64| s.is_finite() && s > 0.0;
+        if !usable(time) || !usable(keys) {
             return Outcome::default();
         }
-        self.view.zoom_at(scale, x - self.keyboard_width);
+        self.view.zoom_at(time, x - self.keyboard_width);
         if matches!(self.area(x, y), Area::Notes | Area::Keyboard) {
-            self.zoom_keys(scale, y);
+            self.zoom_keys(keys, y);
         }
         self.clamp_scroll();
         outcome_view()

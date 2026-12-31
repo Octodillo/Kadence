@@ -154,7 +154,8 @@ impl AudioControl {
 
     /// Looks at the audio system again: it may have gone away, come back
     /// or changed its sample rate since the last look. Restarts audio where
-    /// that mends it. Returns the view if anything changed. Call it every
+    /// that mends it, and moves the sound to a new default output device.
+    /// Returns the view if anything changed. Call it every
     /// second or so.
     pub fn poll(&mut self, s: &mut AppState) -> Option<AudioView> {
         let status = poll_audio(s);
@@ -308,6 +309,7 @@ fn poll_audio(s: &mut AppState) -> EngineStatus {
     if s.engine.wants_restart() {
         replacing_session(s, |engine| engine.restart_audio());
     }
+    s.engine.follow_default_output();
     s.engine.status()
 }
 
@@ -344,6 +346,28 @@ mod tests {
     use std::rc::Rc;
 
     use crate::settings::MemoryStore;
+
+    #[test]
+    fn the_audio_poll_moves_the_sound_to_a_new_default_output() {
+        use daw_backend::{PortDirection, PortKind};
+        let engine = StubEngine::default();
+        let system = engine.system().clone();
+        let mut s = AppState::with_engine(Box::new(engine));
+        for port in ["headphones:playback_1", "headphones:playback_2"] {
+            system.add_port(port, PortKind::Audio, PortDirection::Input, true);
+        }
+        system.prefer("headphones");
+        let on_headphones = |system: &daw_backend::DummySystem| {
+            let links = system.connections();
+            links
+                .iter()
+                .filter(|(_, to)| to.starts_with("headphones:"))
+                .count()
+        };
+        assert_eq!(on_headphones(&system), 0);
+        poll_audio(&mut s);
+        assert_eq!(on_headphones(&system), 2);
+    }
 
     #[test]
     fn a_lost_audio_server_shows_and_is_mended_by_the_next_poll() {

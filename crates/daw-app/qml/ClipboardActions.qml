@@ -15,6 +15,7 @@ QtObject {
     required property bool active
     // Something is selected that Cut and Copy would take.
     required property bool hasSelection
+    property string pasteTooltip: i18nc("@info:tooltip", "Paste at the playhead")
 
     readonly property Kirigami.Action cut: Kirigami.Action {
         text: i18nc("@action:inmenu", "Cut")
@@ -39,7 +40,7 @@ QtObject {
         // Whatever was copied: where it has no place, Paste says why.
         enabled: clipboard.active && clipboard.target.hasClipboard
         displayHint: Kirigami.DisplayHint.AlwaysHide
-        tooltip: i18nc("@info:tooltip", "Paste at the playhead")
+        tooltip: clipboard.pasteTooltip
         onTriggered: clipboard.target.paste()
     }
 }

@@ -295,13 +295,18 @@ impl PianoRoll {
         edit: Option<Box<dyn Command>>,
         ids: Vec<NoteUid>,
     ) -> Outcome {
-        let Some(cmd) = edit else {
-            return outcome_view();
+        let out = match edit {
+            Some(cmd) => {
+                doc.seal();
+                let out = self.execute(doc, Some(cmd));
+                doc.seal();
+                out
+            }
+            None => outcome_view(),
         };
-        doc.seal();
-        let out = self.execute(doc, Some(cmd));
-        doc.seal();
-        if out.error.is_none() {
+        // With nothing to add there may still be notes to select: those a
+        // paste found in its place already.
+        if out.error.is_none() && !ids.is_empty() {
             self.selection = ids.into_iter().collect();
             self.clear_time_range();
         }

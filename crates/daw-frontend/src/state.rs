@@ -1165,7 +1165,7 @@ impl AppState {
     }
 
     /// Plays the note the piano roll is auditioning, if any, through the
-    /// current instrument (its MIDI player, so the track's instrument and
+    /// instrument that owns it (its MIDI player, so the track's instrument and
     /// effects), ending the one played before. Call after piano roll input.
     pub fn sync_audition(&mut self) {
         let project = self.doc.project();
@@ -1173,7 +1173,7 @@ impl AppState {
             .piano
             .audition()
             .filter(|_| self.preview_notes)
-            .and_then(|a| Some((self.piano.track(project)?, a)));
+            .and_then(|a| Some((self.piano.audition_track(project)?, a)));
         if want == self.auditioning {
             return;
         }

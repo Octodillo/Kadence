@@ -77,6 +77,16 @@ Kirigami.Page {
         target: roll
         active: page.visible
         hasSelection: roll.hasSelection || roll.hasPoints
+        pasteTooltip: i18nc("@info:tooltip", "Paste at the mouse pointer, or else at the playhead")
+    }
+
+    readonly property Kirigami.Action pasteToRow: Kirigami.Action {
+        text: i18nc("@action:inmenu paste notes with their pitches moved to the row under the mouse pointer", "Paste at Pointer Pitch")
+        icon.name: "edit-paste"
+        shortcut: "Ctrl+Shift+V"
+        enabled: page.clipboard.paste.enabled
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: roll.pasteToRow()
     }
 
     readonly property list<Kirigami.Action> editActions: [
@@ -311,6 +321,7 @@ Kirigami.Page {
         page.clipboard.cut,
         page.clipboard.copy,
         page.clipboard.paste,
+        page.pasteToRow,
         page.editActions[0],
         page.editActions[1],
         page.editActions[2],
@@ -445,7 +456,7 @@ Kirigami.Page {
             onHighlightColorChanged: refresh()
             Component.onCompleted: refresh()
 
-            onContextMenuRequested: (x, y) => noteMenu.openAt(x, y, roll.fadedRowAt(x, y))
+            onContextMenuRequested: (x, y) => noteMenu.openAt(x, y, roll.fadedRowAt(x, y), true)
             onLaneMenuRequested: (x, y, onPoint) => {
                 pointMenu.shape = onPoint ? roll.pointShape() : -1;
                 pointMenu.popup(roll, x, y);
@@ -460,6 +471,7 @@ Kirigami.Page {
             anchors.fill: roll
             canvas: roll
             holds: (x, y) => roll.hasMenuAt(x, y)
+            middleDrags: true
             enabled: page.visible && roll.hasInstrument
 
             onDoubleClicked: (m) => {
@@ -480,7 +492,7 @@ Kirigami.Page {
                     pointMenu.shape = roll.pointShape();
                     pointMenu.popup(roll, at.x, at.y);
                 } else {
-                    noteMenu.openAt(at.x, at.y, -1);
+                    noteMenu.openAt(at.x, at.y, -1, false);
                 }
             }
 
@@ -543,14 +555,30 @@ Kirigami.Page {
             id: laneName
         }
 
-        // Two-finger zoom on touch screens.
+        // Where one finger of a pinch is, which the pinch does not say
+        // itself; the other is as far the other side of its centre.
+        // Watching only.
+        PointHandler {
+            id: oneFinger
+            target: null
+            enabled: pinchZoom.enabled
+            acceptedDevices: PointerDevice.TouchScreen
+        }
+
+        // Two-finger zoom on touch screens: each axis by how far the
+        // fingers lie along it.
         PinchHandler {
+            id: pinchZoom
             target: null
             enabled: page.visible && roll.hasInstrument
             property real last: 1
             onActiveChanged: last = 1
             onActiveScaleChanged: {
-                roll.pinch(activeScale / last, centroid.position.x, centroid.position.y);
+                // Without a finger there is no direction: zoom both.
+                const at = oneFinger.point.position;
+                const dx = oneFinger.active ? 2 * (at.x - centroid.position.x) : 0;
+                const dy = oneFinger.active ? 2 * (at.y - centroid.position.y) : 0;
+                roll.pinchAlong(activeScale / last, dx, dy, centroid.position.x, centroid.position.y);
                 last = activeScale;
             }
         }
@@ -620,8 +648,13 @@ Kirigami.Page {
         // the menu says whose it is and offers to show them.
         property int fadedRow: -1
 
-        function openAt(x: real, y: real, fadedRow: int): void {
+        // Where Paste goes: where the menu was opened with the pointer, or
+        // the playhead from the keyboard, as (-1, -1).
+        property point pasteAt: Qt.point(-1, -1)
+
+        function openAt(x: real, y: real, fadedRow: int, byPointer: bool): void {
             noteMenu.fadedRow = fadedRow;
+            noteMenu.pasteAt = byPointer ? Qt.point(x, y) : Qt.point(-1, -1);
             noteMenu.popup(roll, x, y);
         }
 
@@ -640,7 +673,13 @@ Kirigami.Page {
         }
         QQC2.MenuItem { action: page.clipboard.cut }
         QQC2.MenuItem { action: page.clipboard.copy }
-        QQC2.MenuItem { action: page.clipboard.paste }
+        QQC2.MenuItem {
+            // Not the action: the pointer is on the menu by now.
+            text: page.clipboard.paste.text
+            icon.name: page.clipboard.paste.icon.name
+            enabled: page.clipboard.paste.enabled
+            onTriggered: roll.pasteAt(noteMenu.pasteAt.x, noteMenu.pasteAt.y)
+        }
         QQC2.MenuSeparator {}
         QQC2.MenuItem { action: page.editActions[0] }
         QQC2.MenuItem { action: page.editActions[4] }

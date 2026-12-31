@@ -1132,8 +1132,9 @@ pub(crate) fn param_defaults(project: &Project) -> Vec<((NodeKey, u32), f64)> {
     out
 }
 
-/// Tracks that are silent: muted ones, and while anything is soloed, every
-/// track that neither is soloed nor carries a soloed track's signal. Uses
+/// Tracks that are silent: muted ones that are not soloed (solo overrides
+/// mute), and while anything is soloed, every track that neither is soloed
+/// nor carries a soloed track's signal. Uses
 /// the mixer's rule (`daw_engine::mixer::effective_mutes`).
 pub fn effective_mutes(project: &Project) -> HashSet<TrackId> {
     let tracks: Vec<&Arc<Track>> = project.all_tracks().collect();
