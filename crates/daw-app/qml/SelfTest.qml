@@ -32,7 +32,9 @@ Item {
     property var demoStrip: ({})
     // What the export dialog reported last, and where it exported to.
     property var exportMessage: ({})
-    // The clock's turns for showing a change, in the order they came.
+    // The clock's turns for showing a change, in the order they came
+    // (what `Clock` emits; which object UiClock passes each on to is not
+    // seen from here).
     property var turns: []
     Connections {
         target: Clock

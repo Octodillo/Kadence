@@ -506,7 +506,8 @@ impl TempoData {
 
     /// This map with the time signature in effect at `tick` set to
     /// `numerator`/`denominator`. The numerator is clamped to
-    /// [`MIN_NUMERATOR`](Self::MIN_NUMERATOR)..=[`MAX_NUMERATOR`](Self::MAX_NUMERATOR); the denominator is
+    /// [`MIN_NUMERATOR`](Self::MIN_NUMERATOR)..=
+    /// [`MAX_NUMERATOR`](Self::MAX_NUMERATOR); the denominator is
     /// rounded down to a power of two from 1 to
     /// [`MAX_DENOMINATOR`](Self::MAX_DENOMINATOR).
     pub fn with_meter_at(&self, tick: TickTime, numerator: u8, denominator: u8) -> Self {
