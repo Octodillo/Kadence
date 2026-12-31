@@ -1430,7 +1430,7 @@ impl AppState {
         self.arrange.open.clear();
         self.arrange.relayout(self.doc.project());
         self.arrange.selected_track = None;
-        self.arrange.view.scroll_x = 0.0;
+        self.scroll_views_to_start();
         self.arrange.scroll_y = 0.0;
         self.scratch_saved = None;
         self.relock();
