@@ -34,6 +34,12 @@ Paths without a crate are in `crates/daw-app/`.
 - **QML is compiled ahead of time,** which is stricter than at run time:
   no default parameter values in functions, no inline objects in an
   `actions: [...]` list.
+- **An action with a shortcut belongs to an item.** Qt lets an open dialog
+  or menu block the shortcut of an action whose parents lead to an `Item`,
+  and no other: one declared as a property of the window or of a
+  `QtObject` acts on the project behind the dialog. `Main.qml` keeps the
+  window's actions in its `windowActions` item, and
+  `tests/keys/KeysTest.qml` presses keys under dialogs.
 - **`SelfTest.qml` finds toolbar actions by index.** A change that moves,
   adds or removes an action usually means updating it.
 - **Pointer and touch** on the timeline and piano roll go through

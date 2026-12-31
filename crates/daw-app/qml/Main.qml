@@ -36,33 +36,170 @@ Kirigami.ApplicationWindow {
     readonly property real trackHeaderWidth: Math.min(Kirigami.Units.gridUnit * 23, width - Kirigami.Units.gridUnit * 8)
     minimumHeight: Kirigami.Units.gridUnit * 18
 
-    readonly property list<Kirigami.Action> pageActions: [
-        Kirigami.Action {
-            id: arrangeAction
-            text: i18nc("@action:inmenu", "Arrange")
-            icon.name: "view-media-track"
-            shortcut: "Ctrl+1"
-            checkable: true
-            checked: true
-            onTriggered: root.showPage(arrangePage, arrangeAction)
-        },
-        Kirigami.Action {
-            id: mixAction
-            text: i18nc("@action:inmenu", "Mix")
-            icon.name: "view-media-equalizer"
-            shortcut: "Ctrl+2"
-            checkable: true
-            onTriggered: root.showPage(mixPage, mixAction)
-        },
-        Kirigami.Action {
-            id: editAction
-            text: i18nc("@action:inmenu", "Edit")
-            icon.name: "editor"
-            shortcut: "Ctrl+3"
-            checkable: true
-            onTriggered: root.showPage(editPage, editAction)
+    // The window's own actions and their keys. They belong to an item and
+    // not to the window itself: Qt lets an open dialog or menu block the
+    // shortcuts of an item's actions, and no others, so a key pressed in
+    // a dialog does not act on the project behind it.
+    Item {
+        id: windowActions
+
+        readonly property list<Kirigami.Action> pageActions: [
+            Kirigami.Action {
+                id: arrangeAction
+                text: i18nc("@action:inmenu", "Arrange")
+                icon.name: "view-media-track"
+                shortcut: "Ctrl+1"
+                checkable: true
+                checked: true
+                onTriggered: root.showPage(arrangePage, arrangeAction)
+            },
+            Kirigami.Action {
+                id: mixAction
+                text: i18nc("@action:inmenu", "Mix")
+                icon.name: "view-media-equalizer"
+                shortcut: "Ctrl+2"
+                checkable: true
+                onTriggered: root.showPage(mixPage, mixAction)
+            },
+            Kirigami.Action {
+                id: editAction
+                text: i18nc("@action:inmenu", "Edit")
+                icon.name: "editor"
+                shortcut: "Ctrl+3"
+                checkable: true
+                onTriggered: root.showPage(editPage, editAction)
+            }
+        ]
+
+        // Shared by every page: Play and Record on the toolbars, the rest in
+        // the drawer.
+        readonly property TransportActions transport: TransportActions {
+            keys: root.keyFocus
         }
-    ]
+
+        readonly property list<Kirigami.Action> fileActions: [
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "New Project")
+                icon.name: "document-new"
+                shortcut: StandardKey.New
+                onTriggered: root.whenChangesHandled(() => Project.newProject())
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Open Project…")
+                icon.name: "document-open"
+                shortcut: StandardKey.Open
+                onTriggered: openDialog.open()
+            },
+            Kirigami.Action {
+                // A project is a folder. A file dialog can't pick one whose name
+                // ends in .kadence (the filter makes it look like a file), and
+                // without the project file inside it there's nothing to pick,
+                // so offer the folder itself too.
+                text: i18nc("@action:inmenu", "Open Project Folder…")
+                icon.name: "folder-open"
+                onTriggered: openFolderDialog.open()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Save")
+                icon.name: "document-save"
+                shortcut: StandardKey.Save
+                onTriggered: root.save()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Save As…")
+                icon.name: "document-save-as"
+                shortcut: StandardKey.SaveAs
+                onTriggered: saveDialog.open()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Export Song…")
+                icon.name: "document-export"
+                shortcut: "Ctrl+Shift+E"
+                onTriggered: root.openExport()
+            }
+        ]
+
+        // Filled from Project.recentProjects by recentInstantiator.
+        readonly property Kirigami.Action openRecentAction: Kirigami.Action {
+            text: i18nc("@action:inmenu", "Open Recent")
+            icon.name: "document-open-recent"
+            enabled: Project.recentProjects.length > 0
+        }
+
+        readonly property Kirigami.Action collectAction: Kirigami.Action {
+            text: i18nc("@action:inmenu", "Collect Audio Files")
+            icon.name: "folder-download"
+            tooltip: i18nc("@info:tooltip", "Copy the audio files the project uses from elsewhere into its folder, so it can be moved or shared")
+            enabled: Project.savedBefore && Project.externalCount > 0
+            onTriggered: {
+                const n = Project.collectFiles();
+                if (n > 0) {
+                    showPassiveNotification(i18ncp("@info", "Copied %1 audio file into the project.",
+                                                   "Copied %1 audio files into the project.", n));
+                }
+            }
+        }
+
+        readonly property Kirigami.Action findMissingAction: Kirigami.Action {
+            text: i18nc("@action:inmenu", "Find Missing Audio Files…")
+            icon.name: "edit-find"
+            visible: Project.missingCount > 0
+            onTriggered: relinkDialog.open()
+        }
+
+        readonly property list<Kirigami.Action> historyActions: [
+            Kirigami.Action {
+                text: Project.canUndo ? i18nc("@action:inmenu %1 is an edit, like Move Clip", "Undo %1", editNames.name(Project.undoText))
+                                      : i18nc("@action:inmenu", "Undo")
+                icon.name: "edit-undo"
+                shortcut: StandardKey.Undo
+                enabled: Project.canUndo
+                onTriggered: Project.undo()
+            },
+            Kirigami.Action {
+                text: Project.canRedo ? i18nc("@action:inmenu %1 is an edit, like Move Clip", "Redo %1", editNames.name(Project.redoText))
+                                      : i18nc("@action:inmenu", "Redo")
+                icon.name: "edit-redo"
+                shortcut: StandardKey.Redo
+                enabled: Project.canRedo
+                onTriggered: Project.redo()
+            }
+        ]
+
+        readonly property Kirigami.Action settingsAction: Kirigami.Action {
+            text: i18nc("@action:inmenu", "Configure Kadence…")
+            icon.name: "configure"
+            shortcut: StandardKey.Preferences
+            onTriggered: root.openSettings(SettingsPage.Tab.General)
+        }
+
+        // Shown in the drawer like the pages: checked while About is open.
+        readonly property Kirigami.Action aboutAction: Kirigami.Action {
+            text: i18nc("@action:inmenu", "About Kadence")
+            icon.name: "help-about"
+            checkable: true
+            onTriggered: root.openAbout()
+        }
+
+        readonly property Kirigami.Action quitAction: Kirigami.Action {
+            text: i18nc("@action:inmenu", "Quit")
+            icon.name: "application-exit"
+            shortcut: StandardKey.Quit
+            // Through the window, so unsaved changes are asked about.
+            onTriggered: root.close()
+        }
+    }
+
+    readonly property alias pageActions: windowActions.pageActions
+    readonly property alias transport: windowActions.transport
+    readonly property alias fileActions: windowActions.fileActions
+    readonly property alias openRecentAction: windowActions.openRecentAction
+    readonly property alias collectAction: windowActions.collectAction
+    readonly property alias findMissingAction: windowActions.findMissingAction
+    readonly property alias historyActions: windowActions.historyActions
+    readonly property alias settingsAction: windowActions.settingsAction
+    readonly property alias aboutAction: windowActions.aboutAction
+    readonly property alias quitAction: windowActions.quitAction
 
     // Which keys the focused control wants for itself (see KeyFocus).
     readonly property KeyFocus keyFocus: KeyFocus {
@@ -70,62 +207,8 @@ Kirigami.ApplicationWindow {
         list: root.globalDrawer.contentItem
     }
 
-    // Shared by every page: Play and Record on the toolbars, the rest in
-    // the drawer.
-    readonly property TransportActions transport: TransportActions {
-        keys: root.keyFocus
-    }
     readonly property Kirigami.Action playAction: transport.play
     readonly property Kirigami.Action recordAction: transport.record
-
-    readonly property list<Kirigami.Action> fileActions: [
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "New Project")
-            icon.name: "document-new"
-            shortcut: StandardKey.New
-            onTriggered: root.whenChangesHandled(() => Project.newProject())
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Open Project…")
-            icon.name: "document-open"
-            shortcut: StandardKey.Open
-            onTriggered: openDialog.open()
-        },
-        Kirigami.Action {
-            // A project is a folder. A file dialog can't pick one whose name
-            // ends in .kadence (the filter makes it look like a file), and
-            // without the project file inside it there's nothing to pick,
-            // so offer the folder itself too.
-            text: i18nc("@action:inmenu", "Open Project Folder…")
-            icon.name: "folder-open"
-            onTriggered: openFolderDialog.open()
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Save")
-            icon.name: "document-save"
-            shortcut: StandardKey.Save
-            onTriggered: root.save()
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Save As…")
-            icon.name: "document-save-as"
-            shortcut: StandardKey.SaveAs
-            onTriggered: saveDialog.open()
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Export Song…")
-            icon.name: "document-export"
-            shortcut: "Ctrl+Shift+E"
-            onTriggered: root.openExport()
-        }
-    ]
-
-    // Filled from Project.recentProjects by recentInstantiator.
-    readonly property Kirigami.Action openRecentAction: Kirigami.Action {
-        text: i18nc("@action:inmenu", "Open Recent")
-        icon.name: "document-open-recent"
-        enabled: Project.recentProjects.length > 0
-    }
 
     Instantiator {
         id: recentInstantiator
@@ -150,46 +233,6 @@ Kirigami.ApplicationWindow {
             root.openRecentAction.children = list;
         }
     }
-
-    readonly property Kirigami.Action collectAction: Kirigami.Action {
-        text: i18nc("@action:inmenu", "Collect Audio Files")
-        icon.name: "folder-download"
-        tooltip: i18nc("@info:tooltip", "Copy the audio files the project uses from elsewhere into its folder, so it can be moved or shared")
-        enabled: Project.savedBefore && Project.externalCount > 0
-        onTriggered: {
-            const n = Project.collectFiles();
-            if (n > 0) {
-                showPassiveNotification(i18ncp("@info", "Copied %1 audio file into the project.",
-                                               "Copied %1 audio files into the project.", n));
-            }
-        }
-    }
-
-    readonly property Kirigami.Action findMissingAction: Kirigami.Action {
-        text: i18nc("@action:inmenu", "Find Missing Audio Files…")
-        icon.name: "edit-find"
-        visible: Project.missingCount > 0
-        onTriggered: relinkDialog.open()
-    }
-
-    readonly property list<Kirigami.Action> historyActions: [
-        Kirigami.Action {
-            text: Project.canUndo ? i18nc("@action:inmenu %1 is an edit, like Move Clip", "Undo %1", editNames.name(Project.undoText))
-                                  : i18nc("@action:inmenu", "Undo")
-            icon.name: "edit-undo"
-            shortcut: StandardKey.Undo
-            enabled: Project.canUndo
-            onTriggered: Project.undo()
-        },
-        Kirigami.Action {
-            text: Project.canRedo ? i18nc("@action:inmenu %1 is an edit, like Move Clip", "Redo %1", editNames.name(Project.redoText))
-                                  : i18nc("@action:inmenu", "Redo")
-            icon.name: "edit-redo"
-            shortcut: StandardKey.Redo
-            enabled: Project.canRedo
-            onTriggered: Project.redo()
-        }
-    ]
 
     function save(): void {
         if (!Project.savedBefore) {
@@ -388,29 +431,6 @@ Kirigami.ApplicationWindow {
     Kirigami.Action {
         id: separatorAction
         separator: true
-    }
-
-    readonly property Kirigami.Action settingsAction: Kirigami.Action {
-        text: i18nc("@action:inmenu", "Configure Kadence…")
-        icon.name: "configure"
-        shortcut: StandardKey.Preferences
-        onTriggered: root.openSettings(SettingsPage.Tab.General)
-    }
-
-    // Shown in the drawer like the pages: checked while About is open.
-    readonly property Kirigami.Action aboutAction: Kirigami.Action {
-        text: i18nc("@action:inmenu", "About Kadence")
-        icon.name: "help-about"
-        checkable: true
-        onTriggered: root.openAbout()
-    }
-
-    readonly property Kirigami.Action quitAction: Kirigami.Action {
-        text: i18nc("@action:inmenu", "Quit")
-        icon.name: "application-exit"
-        shortcut: StandardKey.Quit
-        // Through the window, so unsaved changes are asked about.
-        onTriggered: root.close()
     }
 
     globalDrawer: Kirigami.GlobalDrawer {
