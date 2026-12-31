@@ -627,6 +627,8 @@ pub fn encode_event(e: &Event, out: &mut [u64]) {
             0,
         ),
         EventKind::ParamValue { param, value } => (4, u64::from(param), value.to_bits(), 0),
+        // Not for plugins: tag 0 is a record the reader skips.
+        EventKind::NoteAhead { .. } => (0, 0, 0, 0),
     };
     out[0] = u64::from(e.frame) | tag << 32;
     out[1] = a;
@@ -793,6 +795,21 @@ mod tests {
             assert_eq!(decode_event(&words), Some(e));
         }
         words[0] = 9 << 32;
+        assert_eq!(decode_event(&words), None);
+        // A note that is still to come is not for plugins: it reads as nothing.
+        let ahead = Event {
+            frame: 5,
+            kind: EventKind::NoteAhead {
+                channel: 0,
+                key: 60,
+                velocity: 1.0,
+                note_id: 3,
+                starts_in: 100,
+                length: 1000,
+                uid: 9,
+            },
+        };
+        encode_event(&ahead, &mut words);
         assert_eq!(decode_event(&words), None);
     }
 

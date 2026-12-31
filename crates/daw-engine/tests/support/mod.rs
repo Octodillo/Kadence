@@ -467,3 +467,52 @@ impl daw_core::plugin::PluginInstance for FakePlugin {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/// Asks to hear of notes this many frames ahead, see `Node::look_ahead`.
+pub struct Listener(pub u32);
+
+impl Node for Listener {
+    fn ports(&self) -> PortLayout {
+        PortLayout {
+            event_in: true,
+            ..Default::default()
+        }
+    }
+
+    fn prepare(&mut self, _sample_rate: f64, _max_frames: u32) {}
+
+    fn process(&mut self, _ctx: &mut ProcessContext) {}
+
+    fn look_ahead(&self) -> u32 {
+        self.0
+    }
+}
+
+/// A note source that keeps how far ahead it was last told to announce its
+/// notes, see `Node::announce_ahead`.
+pub struct Teller(pub std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+impl Teller {
+    /// A teller that was told nothing yet, and what it is told.
+    pub fn new() -> (Self, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        let told = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX));
+        (Self(told.clone()), told)
+    }
+}
+
+impl Node for Teller {
+    fn ports(&self) -> PortLayout {
+        PortLayout {
+            event_out: true,
+            ..Default::default()
+        }
+    }
+
+    fn prepare(&mut self, _sample_rate: f64, _max_frames: u32) {}
+
+    fn process(&mut self, _ctx: &mut ProcessContext) {}
+
+    fn announce_ahead(&mut self, frames: u32) {
+        self.0.store(frames, std::sync::atomic::Ordering::Relaxed);
+    }
+}

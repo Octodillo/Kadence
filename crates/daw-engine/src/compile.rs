@@ -161,6 +161,11 @@ pub(crate) struct Step {
     events_out: EventList,
     params: EventList,
     latency: u32,
+    /// How early the node wants to hear of notes: its [`Node::look_ahead`].
+    look_ahead: u32,
+    /// How early the node is to announce its notes: the largest look-ahead
+    /// among the nodes its events go to.
+    announce: u32,
     /// How late this step's audio input is: the largest latency of its
     /// sources. Automation is read this far back, so it lines up with the
     /// audio it shapes.
@@ -333,6 +338,8 @@ impl CompiledGraph {
                     automation,
                     tail: entry.tail,
                     latency: entry.node.latency(),
+                    look_ahead: entry.node.look_ahead(),
+                    announce: 0,
                     node: entry.node,
                     n_in,
                     n_out,
@@ -407,8 +414,13 @@ impl CompiledGraph {
             });
         }
         for e in &event_edges {
-            let src = index[e.from.0 as usize];
-            steps[index[e.to.0 as usize]].event_sources.push(src);
+            let (src, dst) = (index[e.from.0 as usize], index[e.to.0 as usize]);
+            steps[dst].event_sources.push(src);
+            steps[src].announce = steps[src].announce.max(steps[dst].look_ahead);
+        }
+        // A reused node hears this when it moves in, see `adopt`.
+        for step in &mut steps {
+            step.node.announce_ahead(step.announce);
         }
 
         let master = index[master.0 as usize];
@@ -441,6 +453,8 @@ impl CompiledGraph {
         }
         for &(from, to) in &self.transfers {
             std::mem::swap(&mut self.steps[to].node, &mut old.steps[from].node);
+            let step = &mut self.steps[to];
+            step.node.announce_ahead(step.announce);
             // Parameter changes queued on the old graph since its last block
             // follow the node. Both lists have the same capacity.
             std::mem::swap(&mut self.steps[to].params, &mut old.steps[from].params);
@@ -733,6 +747,7 @@ fn live_nodes(steps: &[Step], delays: HashMap<EdgeKey, usize>, generation: u64) 
                 name: s.name.clone(),
                 ports: s.ports.clone(),
                 latency: s.latency,
+                look_ahead: s.look_ahead,
                 meter: s.meter.clone(),
             };
             Some((s.key?, live))

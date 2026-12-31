@@ -24,6 +24,12 @@
 //! - **Preview.** [`PlayerHandle::preview`] sounds one note for an editor
 //!   (a key clicked in the piano roll, a note being dragged) whether or not
 //!   the transport plays. It bypasses the input gate and is never recorded.
+//! - **Notes ahead.** An instrument that asks to hear of notes early
+//!   ([`Node::look_ahead`]) gets an [`EventKind::NoteAhead`] that long before
+//!   each note of the sequence starts, across a loop's wrap too. An
+//!   announced note that will not start (an edit, a stop, a jump) gets a
+//!   note-off instead of its note-on. Live input and previews have no
+//!   future to announce.
 //!
 //! - **Full output.** An event that does not fit in the output list is
 //!   counted ([`PlayerHandle::take_event_overflows`]) and the player's
@@ -44,6 +50,10 @@ use daw_core::queue::{Consumer, Producer, spsc};
 use daw_core::time::SampleTime;
 
 use crate::sequence::{SeqNote, Sequence};
+
+mod ahead;
+
+use ahead::Ahead;
 
 /// Most notes the player sounds at once. Past this, the note that ends
 /// soonest is stopped early.
@@ -90,7 +100,9 @@ impl InputGate {
     fn passes(&self, kind: &EventKind) -> bool {
         let channel = match *kind {
             EventKind::ParamValue { .. } => return true,
-            EventKind::NoteOn { channel, .. } | EventKind::NoteOff { channel, .. } => Some(channel),
+            EventKind::NoteOn { channel, .. }
+            | EventKind::NoteOff { channel, .. }
+            | EventKind::NoteAhead { channel, .. } => Some(channel),
             EventKind::Midi([status, ..]) if (0x80..0xF0).contains(&status) => Some(status & 0x0F),
             EventKind::Midi(_) => None,
         };
@@ -172,6 +184,7 @@ pub fn midi_player(capture_capacity: usize) -> (MidiPlayer, PlayerHandle) {
         chase_again: false,
         preview_seen: 0,
         previewing: None,
+        ahead: Ahead::new(),
         shared: shared.clone(),
     };
     let handle = PlayerHandle {
@@ -316,6 +329,8 @@ pub struct MidiPlayer {
     preview_seen: u32,
     /// The preview note sounding: channel, key and note id.
     previewing: Option<(u8, u8, NoteId)>,
+    /// The notes announced before their start.
+    ahead: Ahead,
     shared: Arc<Shared>,
 }
 
@@ -661,7 +676,7 @@ impl MidiPlayer {
                 .note_off(out, &self.shared, 0, (channel, key), note_id);
         }
         if let Some(p) = unpack_preview(word) {
-            let Some(note_id) = self.note_on(out, 0, (p.channel, p.key), p.velocity) else {
+            let Some(note_id) = self.note_on(out, 0, (p.channel, p.key), p.velocity, None) else {
                 // No room: the request stays unseen for the next block.
                 return;
             };
@@ -677,15 +692,17 @@ impl MidiPlayer {
         self.active.clear();
     }
 
-    /// Sends a note-on with a fresh note id. `None` when `out` is full.
+    /// Sends a note-on with the note id it was `announced` with, or a fresh
+    /// one. `None` when `out` is full.
     fn note_on(
         &mut self,
         out: &mut EventList,
         frame: u32,
         (channel, key): (u8, u8),
         velocity: f32,
+        announced: Option<NoteId>,
     ) -> Option<NoteId> {
-        let note_id = self.next_note_id;
+        let note_id = announced.unwrap_or(self.next_note_id);
         let kind = EventKind::NoteOn {
             channel,
             key,
@@ -695,7 +712,9 @@ impl MidiPlayer {
         if !push(out, &self.shared, frame, kind) {
             return None;
         }
-        self.next_note_id = next_id(note_id);
+        if announced.is_none() {
+            self.next_note_id = next_id(note_id);
+        }
         Some(note_id)
     }
 
@@ -717,9 +736,12 @@ impl MidiPlayer {
             let a = self.active.swap_remove(i);
             self.note_off(out, frame, a);
         }
-        let Some(note_id) = self.note_on(out, frame, (n.channel, n.key), n.velocity) else {
+        let announced = self.ahead.id_of(n);
+        let on = self.note_on(out, frame, (n.channel, n.key), n.velocity, announced);
+        let Some(note_id) = on else {
             return false;
         };
+        self.ahead.started(n);
         self.active.push(Active {
             start: n.start,
             end: n.end.0,
@@ -758,6 +780,7 @@ impl MidiPlayer {
         let Some(seq) = newest else { return };
         let old = std::mem::replace(&mut self.seq, seq);
         self.retire(old);
+        self.ahead.follow(out, &self.shared, &self.seq);
         let now = self.expected.unwrap_or(i64::MIN);
         let mut i = 0;
         while i < self.active.len() {
@@ -781,6 +804,7 @@ impl MidiPlayer {
                 if self.shared.chase.load(Relaxed) {
                     self.chase(out, pos);
                 }
+                self.ahead.skip_to(out, &self.shared, pos);
                 self.seq.first_at_or_after(pos)
             }
             None => 0,
@@ -849,6 +873,7 @@ impl Node for MidiPlayer {
     fn process(&mut self, ctx: &mut ProcessContext) {
         let out = &mut *ctx.events_out;
         self.owed.settle(out);
+        self.ahead.settle(out, &self.shared);
         self.receive(out);
         let gate = InputGate {
             open: self.shared.input_open.load(Relaxed),
@@ -870,6 +895,7 @@ impl Node for MidiPlayer {
         if !t.playing {
             if let Some(at) = self.expected.take() {
                 self.all_off(out);
+                self.ahead.stop(out, &self.shared);
                 if self.capturing {
                     self.capture(Captured::Stop { at: SampleTime(at) });
                 }
@@ -882,6 +908,7 @@ impl Node for MidiPlayer {
         if self.expected != Some(pos) {
             if let Some(from) = self.expected {
                 self.all_off(out);
+                self.ahead.jump(out, &self.shared, from, pos);
                 if self.capturing {
                     self.capture(Captured::Jump {
                         from: SampleTime(from),
@@ -931,6 +958,7 @@ impl Node for MidiPlayer {
             self.captured = captured;
         }
 
+        self.ahead.follow_loop(out, &self.shared, t.looping);
         let end = pos + ctx.frames as i64;
         let frame_of = |time: i64| (time - pos).clamp(0, ctx.frames as i64 - 1) as u32;
         loop {
@@ -961,11 +989,24 @@ impl Node for MidiPlayer {
                 }
             }
         }
+        self.ahead.announce(
+            out,
+            &self.shared,
+            &self.seq,
+            &mut self.next_note_id,
+            (pos, ctx.frames),
+            t.looping,
+        );
         self.expected = Some(end);
+    }
+
+    fn announce_ahead(&mut self, frames: u32) {
+        self.ahead.set_window(frames);
     }
 
     fn reset(&mut self) {
         self.active.clear();
+        self.ahead.clear();
         self.owed = Owed::new();
         self.chase_again = false;
         // The instrument is reset too; a later request starts afresh.

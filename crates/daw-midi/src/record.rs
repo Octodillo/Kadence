@@ -101,7 +101,7 @@ fn edge(kind: &EventKind) -> Option<Edge> {
             EventKind::Midi(_) => None,
             decoded => edge(&decoded),
         },
-        EventKind::ParamValue { .. } => None,
+        EventKind::ParamValue { .. } | EventKind::NoteAhead { .. } => None,
     }
 }
 
