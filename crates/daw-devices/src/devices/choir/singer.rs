@@ -842,6 +842,44 @@ mod singing_tests {
     }
 
     #[test]
+    fn a_mouth_let_go_by_tongue_or_lips_is_open_for_its_vowel_soon_at_every_rate() {
+        // Quicker than one vowel becomes another (GLIDE_MS), and no
+        // jump: within a tenth of the vowel's widths 40 to 75 ms after
+        // the note's start, where the stop is let go a moment before.
+        let seat = Seat::new(0, 1, 0.0, 0.0);
+        for rate in [44100.0, 48000.0, 96000.0] {
+            let d = Direction {
+                pace: Pace::at(f64::from(rate)),
+                ..direction(0.0)
+            };
+            let mut vowel = Singer::default();
+            vowel.sing((60, 1, 0.8), lyric("ɑ"), seat, 7, (rate, rate));
+            vowel.tick(&d);
+            for ipa in ["tɑ", "kɑ", "pɑ", "mɑ"] {
+                let mut singer = Singer::default();
+                let plan = lyric(ipa);
+                let lead = -plan.unwrap().start();
+                singer.sing((60, 1, 0.8), plan, seat, 7, (rate, rate));
+                let open = |singer: &Singer| {
+                    let widths = singer.tube.widths().iter().zip(vowel.tube.widths());
+                    widths
+                        .clone()
+                        .all(|(now, vowel)| (now / vowel - 1.0).abs() < 0.1)
+                };
+                let ticks_to = |s: f64| ((lead + s) * f64::from(rate)) as usize;
+                for _ in 0..ticks_to(0.04) {
+                    singer.tick(&d);
+                }
+                assert!(!open(&singer), "{ipa} at {rate}: not yet");
+                for _ in ticks_to(0.04)..ticks_to(0.075) {
+                    singer.tick(&d);
+                }
+                assert!(open(&singer), "{ipa} at {rate}: by now");
+            }
+        }
+    }
+
+    #[test]
     fn a_singer_that_sings_again_starts_on_its_first_sound_at_once() {
         // Its tube has the shape of the note before, from which it must
         // not glide: a new note begins on its own vowel.

@@ -14,7 +14,7 @@ pub(crate) struct Mouth {
     pub throat: f32,
     /// The width in front of it.
     pub front: f32,
-    /// The opening of the lips.
+    /// The opening of the lips for the vowel.
     pub lips: f32,
     /// From the voice box to the lips, in cm.
     pub length: f32,
@@ -26,6 +26,9 @@ pub(crate) struct Mouth {
     /// How far the way to the nose is open: 0 for every sound but m, n
     /// and ŋ.
     pub nose: f32,
+    /// How far a consonant closes the lips, of what the vowel leaves
+    /// open: 0 for a vowel, 1 for m, p and b.
+    pub lips_shut: f32,
 }
 
 impl Default for Mouth {
@@ -48,6 +51,7 @@ impl Mouth {
             touch: mix(self.touch, to.touch),
             shut: mix(self.shut, to.shut),
             nose: mix(self.nose, to.nose),
+            lips_shut: mix(self.lips_shut, to.lips_shut),
         }
     }
 
@@ -116,6 +120,7 @@ impl Sung {
             touch: TOUCH_AT_REST,
             shut: 0.0,
             nose: 0.0,
+            lips_shut: 0.0,
         };
         Self {
             ipa,

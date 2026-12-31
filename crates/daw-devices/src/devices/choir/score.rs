@@ -19,15 +19,10 @@ use crate::events::Ahead;
 /// How long before a note the choir wants to hear of it, in seconds: by
 /// then the note before it has not sung anything that the new note
 /// changes. From where the new note's consonants begin back, that is the
-/// closing consonants of the note before, the move of a diphthong and the
-/// mouth's move on from what it holds; a second [`MAX_LEAD`] is for a
-/// diphthong that moves at once (`aɪː`) on a short note, whose move the
-/// cut makes another from early in the note.
-///
-/// For one kind of note this is too short: such a diphthong on a note so
-/// full of closing consonants that the move has far less than its time.
-/// Like a note told of late, it then keeps its end and the next note's
-/// consonants are late ([`Written::cut_end`]).
+/// closing consonants of the note before, the second vowel of a
+/// diphthong and the mouth's move on from what it holds; a second
+/// [`MAX_LEAD`] is for a diphthong that holds its second vowel (`aɪː`)
+/// on a short note, whose brief first vowel the cut makes shorter.
 pub const NOTICE: f64 = 2.0 * MAX_LEAD + MAX_CLUSTER as f64 * LONGEST + MOVE;
 /// The most notes kept: those to come and those just over. One told of
 /// past this is sung without its lyric.

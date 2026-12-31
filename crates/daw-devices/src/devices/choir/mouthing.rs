@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(at(&plan, 0.1), Pose::sung(mouth_of(Sound::Ah)));
         let hummed = sung("m", 0.5);
         let m = at(&hummed, hummed.start() + 0.01);
-        assert_eq!((m.mouth.lips, m.mouth.nose), (0.0, 1.0));
+        assert_eq!((m.mouth.lips_shut, m.mouth.nose), (1.0, 1.0));
         assert_eq!(m.mouth.tongue, mouth_of(Sound::Ah).tongue);
     }
 
@@ -412,7 +412,7 @@ mod tests {
         // Any other sound is held to the end, and fades with the note.
         let hummed = sung("am", 0.5);
         let after = at(&hummed, hummed.end() + 0.05);
-        assert_eq!((after.mouth.lips, after.voice), (0.0, 1.0));
+        assert_eq!((after.mouth.lips_shut, after.voice), (1.0, 1.0));
     }
 
     #[test]

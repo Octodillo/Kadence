@@ -27,8 +27,8 @@ pub const MAX_TAIL: f64 = (MAX_LEAD + MAX_CLUSTER as f64 * LONGEST) * MOST_HURRY
 const LEAST_HELD: f64 = 0.04;
 /// The longest that the vowel of a diphthong that is not held gets: the
 /// second as the note ends, or the first before a second that is held.
-/// The mouth sets off for the second where that begins, and the singer's
-/// tube takes about this long to get there.
+/// The mouth sets off for the second where that begins, and in this
+/// time the singer's tube gets nine tenths of the way there.
 pub(super) const MOVE: f64 = 0.12;
 /// The largest share of what is held that this vowel may take.
 const MOVE_SHARE: f64 = 0.4;

@@ -326,9 +326,8 @@ impl<const N: usize> Pipe<N> {
 /// How near the width it glides to a section counts as there, and the
 /// tube's length likewise: as the logarithm of their ratio.
 const ARRIVED: f32 = 0.004;
-/// The widest that counts as a crack, in cm². Lips that are closer than
-/// this are a consonant's, and a mouth that is let go is this wide at
-/// once ([`Tube::glide`]).
+/// How wide a mouth that is let go is at once, in cm²: a crack
+/// ([`Tube::glide`]).
 const CRACK: f32 = 0.2;
 
 /// How much of the way a tube gets in one [`Tube::glide`], 0 to 1.
@@ -446,14 +445,12 @@ impl Tube {
     /// on the way to "ah" falls far below both.
     ///
     /// That is the shape of the vowel. What a consonant does to it is
-    /// kept apart: a tongue up at the roof of the mouth, and lips closer
-    /// than a [`CRACK`]. They narrow the tube on time, as far as they are
-    /// asked to at once, so that a consonant is what it is for as long
-    /// as it lasts however short. Let go, the tube is a crack wide at
-    /// once, which is the burst of a stop, and opens from there at a
-    /// pace of its own. (A tube that takes its first shape from lips
-    /// that are shut has no vowel's lips to open to, and opens them as a
-    /// vowel moves.)
+    /// kept apart: a tongue up at the roof of the mouth (`shut`) and
+    /// lips that close (`lips_shut`). They narrow the tube on time, as
+    /// far as they are asked to at once, so that a consonant is what it
+    /// is for as long as it lasts however short. Let go, the tube is a
+    /// [`CRACK`] wide at once, which is the burst of a stop, and opens
+    /// from there at a pace of its own.
     pub fn glide(&mut self, mouth: &Mouth, pace: Glide, rate: f32) -> bool {
         let now = usize::from(self.now);
         let at_once = self.length == 0.0 || pace == Glide::AT_ONCE;
@@ -470,11 +467,13 @@ impl Tube {
             self.kept = stretched(&self.kept, had, n);
         }
         let asked = Mouth { length, ..*mouth };
-        let vowel = Mouth {
-            lips: asked.lips.max(CRACK),
+        // What a consonant leaves of the lips, as it does of the width
+        // under the tongue ([`touch_leaves`]).
+        let lips_left = (1.0 - asked.lips_shut).max(SHUT_LEAVES);
+        let closed = Mouth {
+            lips: asked.lips * lips_left,
             ..asked
         };
-        let lips_shut = asked.lips < CRACK;
         let mut widths = [0.0; MAX_SECTIONS];
         for (i, width) in widths[..n].iter_mut().enumerate() {
             let measured = |mouth: &Mouth| {
@@ -482,18 +481,13 @@ impl Tube {
                 let areas = (0..MEASURES).map(|m| area_at(mouth, at(m) / (n * MEASURES) as f32));
                 areas.sum::<f32>() / MEASURES as f32
             };
-            let mut open = measured(&vowel).max(NARROWEST);
-            let mut lips = 1.0;
-            if lips_shut {
-                let shut = measured(&asked);
-                if shut < open && !at_once {
-                    // Lips that are shut say nothing of the vowel's: the
-                    // tube keeps the lips it had under them.
-                    open = self.open[i];
-                }
-                lips = (shut / open).min(1.0);
-            }
-            let kept = (lips * touch_leaves(&asked, i, n)).max(NARROWEST / open);
+            let open = measured(&asked).max(NARROWEST);
+            let lips = if asked.lips_shut > 0.0 {
+                measured(&closed) / open
+            } else {
+                1.0
+            };
+            let kept = lips * touch_leaves(&asked, i, n);
             if at_once {
                 (self.open[i], self.kept[i]) = (open, kept);
             } else {
@@ -672,6 +666,7 @@ pub(crate) mod tests {
             touch: TOUCH_AT_REST,
             shut: 0.0,
             nose: 0.0,
+            lips_shut: 0.0,
         }
     }
 
@@ -1350,7 +1345,7 @@ pub(crate) mod tests {
                 shut,
                 ..vowel
             });
-        let lips = [0.0, 0.1].map(|lips| Mouth { lips, ..vowel });
+        let lips = [0.5, 0.9, 1.0].map(|lips_shut| Mouth { lips_shut, ..vowel });
         tongue.into_iter().chain(lips).collect()
     }
 
@@ -1389,14 +1384,9 @@ pub(crate) mod tests {
                 let asked = shaped(&consonant, rate);
                 for (i, &width) in tube.widths().iter().enumerate() {
                     // Of the width the tube still has, what the consonant
-                    // leaves of the vowel it is asked in; shut lips are
-                    // as shut as asked.
+                    // leaves of the vowel it is asked in.
                     let left = asked.widths()[i] / vowel.widths()[i];
-                    let most = if consonant.lips < CRACK {
-                        asked.widths()[i].max(was.widths()[i] * left)
-                    } else {
-                        (was.widths()[i] * left).max(NARROWEST)
-                    };
+                    let most = (was.widths()[i] * left).max(NARROWEST);
                     assert!(
                         width <= 1.01 * most,
                         "{rate} {consonant:?} section {i}: {width}"
@@ -1421,12 +1411,21 @@ pub(crate) mod tests {
                         shut: 1.0,
                         ..vowel
                     },
-                    Mouth { lips: 0.0, ..vowel },
+                    Mouth {
+                        lips_shut: 1.0,
+                        ..vowel
+                    },
                 ];
-                for shut in shuts {
-                    let open = front(&shaped(&vowel, rate));
+                // Shut from the vowel, or from the first: a tube that
+                // begins shut knows what it opens to all the same.
+                let begun = shuts.map(|shut| (shut, shaped(&shut, rate)));
+                let shut_later = shuts.map(|shut| {
                     let mut tube = shaped(&vowel, rate);
                     tube.glide(&shut, HARDLY, rate);
+                    (shut, tube)
+                });
+                for (_, mut tube) in begun.into_iter().chain(shut_later) {
+                    let open = front(&shaped(&vowel, rate));
                     assert!(front(&tube) <= 1.01 * NARROWEST);
 
                     // As far as a crack in one step, and no further.
@@ -1466,14 +1465,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_stop_that_is_let_go_into_a_hiss_goes_no_wider_than_the_hiss() {
-        let (_, ah) = ee_and_ah();
-        let stop = Mouth {
+        // In "ee" the tongue is up where the mouth is narrow, and a crack
+        // is wider than the hiss.
+        let (ee, ah) = ee_and_ah();
+        let stops = [ee, ah].map(|vowel| Mouth {
             touch: 0.8,
             shut: 1.0,
-            ..ah
-        };
-        let hiss = Mouth { shut: 0.95, ..stop };
-        for rate in RATES {
+            ..vowel
+        });
+        for (rate, stop) in RATES
+            .into_iter()
+            .flat_map(|rate| stops.map(|stop| (rate, stop)))
+        {
+            let hiss = Mouth { shut: 0.95, ..stop };
             let mut tube = shaped(&stop, rate);
             let asked = shaped(&hiss, rate);
             for _ in 0..200 {
