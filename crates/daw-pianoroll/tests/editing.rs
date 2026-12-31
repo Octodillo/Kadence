@@ -8,7 +8,7 @@ use daw_midi::model::{compile_track, new_note};
 use daw_midi::{EditNote, NoteData};
 use daw_model::commands::{AddTrack, RemoveTrack};
 use daw_model::{Document, Note, Project, Track, TrackId, TrackKind};
-use daw_pianoroll::{Accidentals, Area, PianoRoll, note_name};
+use daw_pianoroll::{Accidentals, Area, Menu, PianoRoll, note_name};
 
 const Q: i64 = PPQ;
 
@@ -631,9 +631,11 @@ fn right_click_asks_for_a_menu_and_selects() {
     let mut p = Pointer::left(r.x(Q / 2), r.y(60));
     p.button = Button::Right;
     r.press_with(p);
-    assert!(r.pr.take_menu_request());
-    assert!(!r.pr.take_menu_request());
+    assert_eq!(r.pr.take_menu_request(), Some(Menu::Notes));
+    assert_eq!(r.pr.take_menu_request(), None);
     assert_eq!(r.pr.selection.len(), 1);
+    // The Menu key asks for the menu of what is selected.
+    assert_eq!(r.pr.selection_menu(r.doc.project()), Menu::Notes);
 }
 
 #[test]

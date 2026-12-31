@@ -11,8 +11,9 @@ use std::time::Instant;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QUrl};
-use daw_arrange::{Arrange, Hit, Input, Reach};
+use daw_arrange::{Arrange, Input, Menu, Reach};
 
+use crate::automation_bridge::shape_index;
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
 use daw_frontend::message::{Context, Message};
 use daw_frontend::state;
@@ -147,13 +148,23 @@ pub mod qobject {
         #[qinvokable]
         fn row_at_content(self: &ArrangeView, y: f64) -> i32;
 
-        /// A context menu was asked for; `on_clip` tells which one.
+        /// Asks for the menu a right click on the selection would open,
+        /// at `x`, `y`: the Menu key's, which has no place on the
+        /// timeline.
+        #[qinvokable]
+        fn menu_key(self: Pin<&mut ArrangeView>, x: f64, y: f64);
+
+        /// The menu of the selected clips was asked for.
         #[qsignal]
-        fn context_menu_requested(self: Pin<&mut ArrangeView>, x: f64, y: f64, on_clip: bool);
-        /// A context menu was asked for on an automation lane; `on_point`
-        /// when over a point (it is then selected).
+        fn clip_menu_requested(self: Pin<&mut ArrangeView>, x: f64, y: f64);
+        /// The menu of the timeline beside the clips was asked for.
         #[qsignal]
-        fn automation_menu_requested(self: Pin<&mut ArrangeView>, x: f64, y: f64, on_point: bool);
+        fn timeline_menu_requested(self: Pin<&mut ArrangeView>, x: f64, y: f64);
+        /// The menu of an automation lane was asked for; `shape` is the
+        /// `Automation.PointShape` of the selected points when it is
+        /// about them, or -1.
+        #[qsignal]
+        fn point_menu_requested(self: Pin<&mut ArrangeView>, x: f64, y: f64, shape: i32);
         /// An instrument's row was double-clicked: the piano roll shows
         /// its notes there, so show the roll.
         #[qsignal]
@@ -364,25 +375,24 @@ impl qobject::ArrangeView {
         if open {
             self.as_mut().notes_opened();
         }
-        if let Some(hit) = menu {
-            let (px, py) = self.rust().last_press;
-            match hit {
-                Hit::Automation {
-                    lane: Some(_),
-                    point,
-                    ..
-                } => {
-                    self.automation_menu_requested(px, py, point.is_some());
-                }
-                // A row without a lane (a group, or a control nothing
-                // automates yet): nothing to offer.
-                Hit::Automation { lane: None, .. } => {}
-                _ => {
-                    let on_clip = matches!(hit, Hit::Clip { .. });
-                    self.context_menu_requested(px, py, on_clip);
-                }
-            }
+        if let Some(menu) = menu {
+            let (x, y) = self.rust().last_press;
+            self.open_menu(menu, x, y);
         }
+    }
+
+    /// Has QML open `menu` at `x`, `y`.
+    fn open_menu(self: Pin<&mut Self>, menu: Menu, x: f64, y: f64) {
+        match menu {
+            Menu::Clips => self.clip_menu_requested(x, y),
+            Menu::Timeline => self.timeline_menu_requested(x, y),
+            Menu::Points(shape) => self.point_menu_requested(x, y, shape.map_or(-1, shape_index)),
+        }
+    }
+
+    fn menu_key(self: Pin<&mut Self>, x: f64, y: f64) {
+        let menu = state::with(|s| s.arrange.selection_menu(s.doc.project()));
+        self.open_menu(menu, x, y);
     }
 
     /// Hands pointer input to the arrange view and shows what came of it.

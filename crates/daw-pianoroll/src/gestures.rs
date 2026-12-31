@@ -18,7 +18,7 @@ use daw_model::{Command, Document, Note, NoteHome, NoteUid, Project, TrackId};
 use crate::Audition;
 use crate::layer::{self, Layer, Placed};
 use crate::view::{Drag, DragKind, NotePart, PianoRollView};
-use crate::{Area, PianoRoll, commands, outcome_view};
+use crate::{Area, Menu, PianoRoll, commands, outcome_view};
 
 /// How close to a stem a velocity press must be: a target as wide as a
 /// fingertip, for touch screens too.
@@ -122,9 +122,20 @@ impl PianoRoll {
         }
     }
 
-    /// Whether the last input asked for a context menu (cleared on read).
-    pub fn take_menu_request(&mut self) -> bool {
-        std::mem::take(&mut self.menu_requested)
+    /// The context menu the last press asked for, where the pointer is
+    /// (cleared on read).
+    pub fn take_menu_request(&mut self) -> Option<Menu> {
+        self.menu_requested.take()
+    }
+
+    /// The menu a right click on the selection would open, for the Menu
+    /// key: no place on the grid is the keyboard's.
+    pub fn selection_menu(&self, project: &Project) -> Menu {
+        if self.lanes.points_selected(project) {
+            Menu::Points(self.point_shape(project))
+        } else {
+            Menu::Notes
+        }
     }
 
     /// The topmost note under a point, and which part of it.
@@ -234,7 +245,7 @@ impl PianoRoll {
                     self.selection = BTreeSet::from([id]);
                     self.clear_time_range();
                 }
-                self.menu_requested = true;
+                self.menu_requested = Some(Menu::Notes);
             }
             return outcome_view();
         }

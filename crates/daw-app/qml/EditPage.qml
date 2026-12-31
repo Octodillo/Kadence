@@ -55,6 +55,8 @@ Kirigami.Page {
         return found;
     }
     readonly property alias instrumentList: instrumentList
+    readonly property alias noteMenu: noteMenu
+    readonly property alias pointMenu: pointMenu
 
     title: roll.hasInstrument ? i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName)
                               : i18nc("@title", "Edit")
@@ -418,9 +420,9 @@ Kirigami.Page {
             onHighlightColorChanged: refresh()
             Component.onCompleted: refresh()
 
-            onContextMenuRequested: (x, y) => noteMenu.openAt(x, y, roll.fadedRowAt(x, y), true)
-            onLaneMenuRequested: (x, y, onPoint) => {
-                pointMenu.shape = onPoint ? roll.pointShape() : -1;
+            onNoteMenuRequested: (x, y, byPointer) => noteMenu.openAt(x, y, byPointer ? roll.fadedRowAt(x, y) : -1, byPointer)
+            onPointMenuRequested: (x, y, shape) => {
+                pointMenu.shape = shape;
                 pointMenu.popup(roll, x, y);
             }
 
@@ -448,15 +450,7 @@ Kirigami.Page {
             }
             // What a right click would open, for the selection: no place
             // on the grid is the keyboard's.
-            onMenuKeyPressed: {
-                const at = Qt.point(roll.keyboardWidth + Kirigami.Units.gridUnit, roll.rulerHeight + Kirigami.Units.gridUnit);
-                if (roll.hasPoints) {
-                    pointMenu.shape = roll.pointShape();
-                    pointMenu.popup(roll, at.x, at.y);
-                } else {
-                    noteMenu.openAt(at.x, at.y, -1, false);
-                }
-            }
+            onMenuKeyPressed: roll.menuKey(roll.keyboardWidth + Kirigami.Units.gridUnit, roll.rulerHeight + Kirigami.Units.gridUnit)
 
             Keys.onLeftPressed: (e) => roll.nudge(-1)
             Keys.onRightPressed: (e) => roll.nudge(1)
