@@ -561,6 +561,21 @@ mod tests {
         invalid(tampered(&notes, "\"key\":64", "\"key\":200"));
         invalid(tampered(&notes, "\"length\":100", "\"length\":0"));
         invalid(tampered(&notes, "\"velocity\":0.5", "\"velocity\":7.0"));
+        // Every instrument's notes are looked at, not the first one's.
+        let two = Clipboard::notes([
+            CopiedNotes::new(
+                TrackId::new(),
+                "Keys",
+                vec![Note::new(TickTime(0), TickTime(100), 64, 0.5)],
+            ),
+            CopiedNotes::new(
+                TrackId::new(),
+                "Bass",
+                vec![Note::new(TickTime(0), TickTime(100), 40, 0.5)],
+            ),
+        ])
+        .unwrap();
+        invalid(tampered(&two, "\"key\":40", "\"key\":200"));
         let mut sung = Note::new(TickTime(0), TickTime(100), 64, 0.5);
         sung.lyric = crate::Lyric::new("Glo", "glɔ");
         let sung = keys([sung]).unwrap();
