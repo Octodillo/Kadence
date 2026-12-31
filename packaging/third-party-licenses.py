@@ -27,8 +27,8 @@ HEADER = """\
 Third-party software in Kadence
 ===============================
 
-Kadence is licensed under the MIT License (see LICENSE). The kadence binary also contains the Rust crates
-listed below, each under its own license. Their license, copyright and
+Kadence is licensed under the MIT License (see LICENSE). The kadence
+binary also contains the Rust crates listed below, each under its own license. Their license, copyright and
 notice files follow, as shipped in each crate's source.
 
 Source code for every crate, including those under the Mozilla Public
