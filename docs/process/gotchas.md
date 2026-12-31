@@ -53,7 +53,8 @@ Paths without a crate are in `crates/daw-app/`.
   adds or removes an action usually means updating it.
 - **Pointer and touch** on the timeline and piano roll go through
   `CanvasPointer.qml` and the toolkit-free `daw_arrange::{Surface, Input}`;
-  do not add a second path. Touch needs larger reach than a mouse; see the
+  do not add a second path. What a finger means (scroll, tap, drag, held
+  for the menu) is `daw_arrange::TouchSequence`'s to say, not QML's. Touch needs larger reach than a mouse; see the
   scripted touch test in [docs/testing.md](../testing.md).
 
 ## CXX-Qt bridges

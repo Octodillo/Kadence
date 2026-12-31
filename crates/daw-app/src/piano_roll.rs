@@ -11,14 +11,14 @@ use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QVariant};
-use daw_arrange::{Input, Reach};
+use daw_arrange::{Input, TouchSequence};
 use daw_midi::edit::{Quantize, QuantizeEnds};
 use daw_pianoroll::{Accidentals, Menu, PianoRoll as Roll};
 
 use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
 use crate::clipboard;
-use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
+use crate::paint::{self, DisplayList, TouchView, cursor_shape, pointer, route, to_qcolor};
 use crate::tracks_bridge::row_list;
 use daw_frontend::page::Page;
 use daw_frontend::state::{self, AppState};
@@ -96,6 +96,9 @@ pub mod qobject {
         #[qproperty(bool, has_points)]
         /// A Qt::CursorShape for the pointer's position.
         #[qproperty(i32, cursor_shape)]
+        /// A finger is down and held still where there is a context
+        /// menu: QML's long-press timer runs, and calls `touchHeld`.
+        #[qproperty(bool, touch_holding)]
         type PianoRoll = super::PianoRollRust;
 
         #[cxx_override]
@@ -121,6 +124,47 @@ pub mod qobject {
         fn double_click(self: Pin<&mut PianoRoll>, x: f64, y: f64, modifiers: i32);
         #[qinvokable]
         fn cancel_drag(self: Pin<&mut PianoRoll>);
+        /// A finger came down at (x, y). What a finger means from here
+        /// to its lift is `daw_arrange::TouchSequence`'s to say.
+        /// `drag_distance` is how far the toolkit lets a held finger
+        /// slide, in pixels, on a screen with this many pixels to the
+        /// millimetre.
+        #[qinvokable]
+        fn touch_press(
+            self: Pin<&mut PianoRoll>,
+            x: f64,
+            y: f64,
+            button: i32,
+            modifiers: i32,
+            drag_distance: f64,
+            pixels_per_millimetre: f64,
+        );
+        /// The finger slid to (x, y). The finger the touch began with is
+        /// at (finger_x, finger_y) while it is `tracked`.
+        #[qinvokable]
+        fn touch_move(
+            self: Pin<&mut PianoRoll>,
+            x: f64,
+            y: f64,
+            modifiers: i32,
+            tracked: bool,
+            finger_x: f64,
+            finger_y: f64,
+        );
+        /// The finger lifted at (x, y).
+        #[qinvokable]
+        fn touch_release(self: Pin<&mut PianoRoll>, x: f64, y: f64, modifiers: i32);
+        /// The finger stayed put for a long press (the timer that runs
+        /// while `touchHolding`).
+        #[qinvokable]
+        fn touch_held(self: Pin<&mut PianoRoll>);
+        /// The press was the second of a double tap.
+        #[qinvokable]
+        fn touch_double_tap(self: Pin<&mut PianoRoll>);
+        /// The pointer was taken away, as a finger is by a second one: a
+        /// finger's touch or a mouse's drag is called off.
+        #[qinvokable]
+        fn touch_cancel(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn hover(self: Pin<&mut PianoRoll>, x: f64, y: f64);
         #[qinvokable]
@@ -143,18 +187,11 @@ pub mod qobject {
         /// A mouse is pointing from now on.
         #[qinvokable]
         fn mouse_reach(self: Pin<&mut PianoRoll>);
-        /// How far, in pixels, a fingertip may slide and still be tapping,
-        /// on a screen with this many pixels to the millimetre.
-        #[qinvokable]
-        fn tap_slide(self: &PianoRoll, pixels_per_millimetre: f64) -> f64;
         /// Whether a one-finger touch drag from here should scroll the view
-        /// instead of editing (see `PianoRoll::touch_pans`).
+        /// instead of editing (see `PianoRoll::touch_pans`), for the touch
+        /// test to choose its spots by.
         #[qinvokable]
         fn touch_pans(self: &PianoRoll, x: f64, y: f64) -> bool;
-        /// Whether a right click here opens a context menu, so that a
-        /// held finger should (see `PianoRoll::has_menu_at`).
-        #[qinvokable]
-        fn has_menu_at(self: &PianoRoll, x: f64, y: f64) -> bool;
         #[qinvokable]
         fn scroll_to(self: Pin<&mut PianoRoll>, x: f64, y: f64);
 
@@ -331,6 +368,9 @@ pub struct PianoRollRust {
     cursor_shape: i32,
     scene: DisplayList,
     last_press: (f64, f64),
+    /// The finger that is down, if one is.
+    touch: TouchSequence,
+    touch_holding: bool,
 }
 
 impl Default for PianoRollRust {
@@ -370,6 +410,8 @@ impl Default for PianoRollRust {
             cursor_shape: 0,
             scene: DisplayList::default(),
             last_press: (0.0, 0.0),
+            touch: TouchSequence::default(),
+            touch_holding: false,
         }
     }
 }
@@ -391,6 +433,26 @@ impl cxx_qt::Constructor<()> for qobject::PianoRoll {
         // A hidden item keeps a stale picture (see `update_polish`): draw
         // it afresh when the item shows again.
         self.on_visible_changed(|item| item.polish()).release();
+    }
+}
+
+impl TouchView for qobject::PianoRoll {
+    type Surface = Roll;
+
+    fn touch_sequence(self: Pin<&mut Self>) -> &mut TouchSequence {
+        &mut self.rust_mut().get_mut().touch
+    }
+
+    fn pressed_at(mut self: Pin<&mut Self>, x: f64, y: f64) {
+        self.as_mut().rust_mut().last_press = (x, y);
+    }
+
+    fn take_input(self: Pin<&mut Self>, input: Input) {
+        self.input(input);
+    }
+
+    fn set_holding(self: Pin<&mut Self>, on: bool) {
+        self.set_touch_holding(on);
     }
 }
 
@@ -555,6 +617,48 @@ impl qobject::PianoRoll {
         self.input(Input::Cancel);
     }
 
+    fn touch_press(
+        self: Pin<&mut Self>,
+        x: f64,
+        y: f64,
+        button: i32,
+        modifiers: i32,
+        drag_distance: f64,
+        pixels_per_millimetre: f64,
+    ) {
+        let p = pointer(x, y, button, modifiers);
+        self.finger_down(p, drag_distance, pixels_per_millimetre);
+    }
+
+    fn touch_move(
+        self: Pin<&mut Self>,
+        x: f64,
+        y: f64,
+        modifiers: i32,
+        tracked: bool,
+        finger_x: f64,
+        finger_y: f64,
+    ) {
+        let finger = tracked.then_some((finger_x, finger_y));
+        self.finger_slid(pointer(x, y, 1, modifiers), finger);
+    }
+
+    fn touch_release(self: Pin<&mut Self>, x: f64, y: f64, modifiers: i32) {
+        self.finger_up(pointer(x, y, 1, modifiers));
+    }
+
+    fn touch_held(self: Pin<&mut Self>) {
+        self.finger_held();
+    }
+
+    fn touch_double_tap(self: Pin<&mut Self>) {
+        self.second_tap();
+    }
+
+    fn touch_cancel(self: Pin<&mut Self>) {
+        self.pointer_gone();
+    }
+
     fn hover(mut self: Pin<&mut Self>, x: f64, y: f64) {
         state::with(|s| s.piano.pointer = on_item(x, y));
         let (c, instrument) = state::with(|s| {
@@ -657,10 +761,6 @@ impl qobject::PianoRoll {
         paint::touch_pans::<Roll>(x, y)
     }
 
-    fn has_menu_at(&self, x: f64, y: f64) -> bool {
-        state::with(|s| s.piano.has_menu_at(x, y))
-    }
-
     fn pinch(self: Pin<&mut Self>, scale: f64, x: f64, y: f64) {
         self.input(Input::Pinch { scale, x, y });
     }
@@ -681,10 +781,6 @@ impl qobject::PianoRoll {
 
     fn mouse_reach(self: Pin<&mut Self>) {
         paint::set_reach::<Roll>(None);
-    }
-
-    fn tap_slide(&self, pixels_per_millimetre: f64) -> f64 {
-        Reach::tap_slide(pixels_per_millimetre)
     }
 
     fn scroll_to(self: Pin<&mut Self>, x: f64, y: f64) {

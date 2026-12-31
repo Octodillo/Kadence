@@ -29,6 +29,7 @@ pub mod scene;
 pub mod snap;
 pub mod surface;
 mod timeline;
+pub mod touch;
 pub mod view;
 
 use std::collections::{BTreeSet, HashMap};
@@ -58,6 +59,7 @@ pub use scene::{Palette, Prim, Rect, Rgba, Scene};
 pub use snap::Snap;
 pub use surface::{Input, Surface};
 pub use timeline::TimeGrid;
+pub use touch::{Slack, TouchSequence};
 pub use view::TimelineView;
 
 /// Smallest and largest track height in logical pixels.
