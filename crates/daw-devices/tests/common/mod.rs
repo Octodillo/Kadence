@@ -202,6 +202,104 @@ pub fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
 }
 
+/// How much of a recording sounds at which frequency.
+pub struct Spectrum {
+    /// The power in each step of `step_hz` from 0 Hz up to half the rate.
+    power: Vec<f64>,
+    step_hz: f64,
+}
+
+impl Spectrum {
+    /// Of all of `x`, faded in and out (a Hann window) so that a steady
+    /// tone stays within a few steps of its frequency.
+    pub fn of(x: &[f32], sample_rate: f64) -> Self {
+        let size = x.len().next_power_of_two();
+        let window = |i: usize| {
+            let turn = std::f64::consts::TAU * (i as f64 + 0.5) / x.len() as f64;
+            0.5 - 0.5 * turn.cos()
+        };
+        let mut re: Vec<f64> = (0..size)
+            .map(|i| x.get(i).map_or(0.0, |&s| f64::from(s) * window(i)))
+            .collect();
+        let mut im = vec![0.0; size];
+        fourier(&mut re, &mut im);
+        // So that a tone of amplitude 1 has a power of a quarter in all,
+        // however long the recording is.
+        let windowed: f64 = (0..x.len()).map(|i| window(i).powi(2)).sum();
+        let whole = size as f64 * windowed;
+        Self {
+            power: (0..=size / 2)
+                .map(|k| (re[k] * re[k] + im[k] * im[k]) / whole)
+                .collect(),
+            step_hz: sample_rate / size as f64,
+        }
+    }
+
+    /// The steps from `from` to `to`, in Hz.
+    fn steps(&self, from: f64, to: f64) -> &[f64] {
+        let last = self.power.len() - 1;
+        let first = ((from / self.step_hz).round() as usize).min(last);
+        let end = ((to / self.step_hz).round() as usize).min(last);
+        &self.power[first..=end.max(first)]
+    }
+
+    /// How strongly the recording sounds between two frequencies, as the
+    /// half amplitude of one tone that would sound as strongly.
+    pub fn between(&self, from: f64, to: f64) -> f64 {
+        self.steps(from, to).iter().sum::<f64>().sqrt()
+    }
+
+    /// The frequency in the middle of what sounds between two, by power.
+    pub fn middle(&self, from: f64, to: f64) -> f64 {
+        let steps = self.steps(from, to);
+        let first = (from / self.step_hz).round();
+        let all: f64 = steps.iter().sum();
+        let weighed: f64 = steps
+            .iter()
+            .enumerate()
+            .map(|(i, power)| (first + i as f64) * power)
+            .sum();
+        weighed / all * self.step_hz
+    }
+}
+
+/// The Fourier transform of `re + i im` in place; their length is a power
+/// of two.
+fn fourier(re: &mut [f64], im: &mut [f64]) {
+    let size = re.len();
+    assert!(size.is_power_of_two() && im.len() == size);
+    // Every sample to the place whose number is its own with the bits in
+    // reverse order.
+    let mut j = 0;
+    for i in 1..size {
+        let mut bit = size >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut half = 1;
+    while half < size {
+        let turn = -std::f64::consts::PI / half as f64;
+        for start in (0..size).step_by(2 * half) {
+            for k in 0..half {
+                let (sin, cos) = (turn * k as f64).sin_cos();
+                let (a, b) = (start + k, start + k + half);
+                let (r, i) = (re[b] * cos - im[b] * sin, re[b] * sin + im[b] * cos);
+                (re[b], im[b]) = (re[a] - r, im[a] - i);
+                re[a] += r;
+                im[a] += i;
+            }
+        }
+        half *= 2;
+    }
+}
+
 /// Compare against `tests/golden/<name>.f32`; see [`golden`] for rewriting
 /// the files. A small tolerance absorbs libm differences between platforms;
 /// real DSP changes are far larger.
