@@ -911,6 +911,49 @@ Item {
             list.toggleFocus(instruments[1]);
             list.toggleFocus(0);
             check(!roll.isFocused(0) && roll.noteView(instruments[1]) === InstrumentList.Shown, "and the others again");
+            // Collapsed, the list is a strip of each instrument's
+            // switches, which act as the header's do.
+            const fullWidth = list.width;
+            const notesWidth = roll.width;
+            list.collapseButton.click();
+            check(AppSettings.editInstrumentsCollapsed && list.collapsed && list.strip !== null
+                  && list.width === list.collapsedWidth && list.width < fullWidth && roll.width > notesWidth
+                  && !list.master.visible, "the list collapses to a strip and the notes take the room");
+        },
+        () => {
+            const edit = window.pageStack.currentItem;
+            const roll = edit.roll;
+            const list = edit.instrumentList;
+            const instruments = edit.instrumentRows();
+            // No frame is drawn between two steps, so the layout is asked.
+            list.contentItem.ensurePolished();
+            const slim = list.strip.entry(instruments[1]);
+            check(slim !== null && slim.visible && !slim.current && slim.eyeButton.visible && slim.armButton.visible
+                  && slim.muteButton.visible && slim.soloButton.visible && slim.pickButton.width <= list.width,
+                  "the strip has an instrument's eye, record, mute and solo");
+            slim.eyeButton.click();
+            check(roll.noteSetting(instruments[1]) === InstrumentList.Faded && slim.eyeButton.setting === InstrumentList.Faded,
+                  "the strip's eye fades the notes");
+            slim.eyeButton.click();
+            check(roll.isFocused(instruments[1]) && slim.eyeButton.inFocus, "then puts the instrument in focus");
+            slim.eyeButton.click();
+            check(!roll.isFocused(instruments[1]) && roll.noteView(instruments[1]) === InstrumentList.Shown,
+                  "then shows them as before");
+            slim.muteButton.click();
+            check(Tracks.get(instruments[1]).muted && slim.muteButton.checked, "the strip mutes its instrument");
+            Project.undo();
+            check(!Tracks.get(instruments[1]).muted && !slim.muteButton.checked, "undo unmutes it");
+            slim.pickButton.click();
+            check(roll.trackIndex === instruments[1] && slim.current && !list.strip.entry(0).current,
+                  "the strip's first button makes its instrument the current one");
+            list.strip.entry(0).pickButton.click();
+            check(roll.trackIndex === 0, "and the other one again");
+            // A new name needs the list.
+            list.rename(0);
+            check(!AppSettings.editInstrumentsCollapsed && !list.collapsed && list.width === window.trackHeaderWidth
+                  && list.master.visible && list.header(0).renaming,
+                  "renaming opens the list again");
+            list.header(0).dismiss();
             Arrangement.selectTrack(instruments[1]);
             roll.refresh();
             check(roll.trackIndex === test.stripRow + 1, "choosing an instrument makes it the current one");
