@@ -7,7 +7,7 @@
 //! where its span begins: the vowel at the start of the note. A stop is
 //! let go the same way, with the burst of the air it held.
 
-use super::consonants::{Around, BURST_OVER, Pose, burst, held, let_go};
+use super::consonants::{Around, BURST_OVER, Pose, burst, glides_from, held, let_go};
 use super::lyrics::{Manner, Sound};
 use super::phrase::{Plan, Span, Sung};
 use super::vowels::Mouth;
@@ -31,6 +31,11 @@ fn is_stop(sung: Sung) -> Option<Sound> {
         Sung::Sound(sound) if sound.manner() == Manner::Stop => Some(sound),
         _ => None,
     }
+}
+
+/// The stop of `span` and when it is let go.
+fn let_go_at(span: &Span) -> Option<(Sound, f64)> {
+    is_stop(span.sung).map(|stop| (stop, moves_on_at(span)))
 }
 
 /// When the mouth begins to move on from `span`.
@@ -71,10 +76,13 @@ pub(crate) fn pose_at(
         return Pose::sung(mouth_of(unwritten));
     };
     let at = spans.iter().position(|span| t < span.end).unwrap_or(last);
-    let around = |i: usize| Around {
-        vowel: mouth_of(vowel_beside(spans, i, unwritten)),
-        ee: mouth_of(Sound::I),
-        oo: mouth_of(Sound::U),
+    // The mouths the sound of span `i` is made from, when it is `sound`.
+    let around = |i: usize, sound: Sound| {
+        let vowel = mouth_of(vowel_beside(spans, i, unwritten));
+        Around {
+            vowel,
+            glide: glides_from(sound).map_or(vowel, &mouth_of),
+        }
     };
     // The pose of span `i` at `t`, which matters for the two kinds that
     // change while they last.
@@ -88,7 +96,7 @@ pub(crate) fn pose_at(
             }
             Sung::Sound(sound) if sound.is_vowel() => Pose::sung(mouth_of(sound)),
             Sung::Sound(sound) => {
-                let around = around(i);
+                let around = around(i, sound);
                 let shut = held(sound, &around);
                 match let_go(sound, &around) {
                     Some(hiss) => {
@@ -107,9 +115,9 @@ pub(crate) fn pose_at(
     let here = pose(at, t.min(span.end));
     let mut now = if at < last {
         here.toward(&pose(at + 1, spans[at + 1].start), moved)
-    } else if is_stop(span.sung).is_some() {
+    } else if let Some(stop) = is_stop(span.sung) {
         // The last stop of a syllable is let go into the open mouth.
-        here.toward(&Pose::silent(around(at).vowel), moved)
+        here.toward(&Pose::silent(around(at, stop).vowel), moved)
     } else {
         here
     };
@@ -120,12 +128,8 @@ pub(crate) fn pose_at(
     now.hiss *= 1.0 - spent;
     now.puff *= 1.0 - spent;
 
-    // What the stop that is being let go, or was just before, adds.
-    let let_go_at = |i: usize| is_stop(spans[i].sung).map(|stop| (stop, moves_on_at(&spans[i])));
-    let stop = let_go_at(at)
-        .filter(|&(_, since)| t >= since)
-        .or_else(|| at.checked_sub(1).and_then(let_go_at));
-    if let Some((stop, since)) = stop {
+    // What every stop adds whose letting go still sounds.
+    for (stop, since) in spans[..=at].iter().filter_map(let_go_at) {
         let (hiss, puff, voice) = burst(stop, (t - since) as f32);
         now.hiss += hiss;
         now.puff += puff;
@@ -137,33 +141,25 @@ pub(crate) fn pose_at(
 /// Until when [`pose_at`] gives the pose it gives at `t`: the time the
 /// mouth moves on from a sound that is held still, and `t` itself where
 /// something is moving. A singer that holds a vowel has nothing to work
-/// out until then.
+/// out until then, and none after its lyric is over.
 pub(crate) fn still_until(plan: &Plan, t: f64) -> f64 {
     let spans = plan.spans();
-    let Some(at) = spans.iter().position(|span| t < span.end) else {
+    // No stop that was let go still sounds.
+    let bursts = spans.iter().filter_map(let_go_at);
+    let quiet = bursts
+        .map(|(_, since)| since + f64::from(BURST_OVER))
+        .all(|over| t >= over || t < over - f64::from(BURST_OVER));
+    let Some(span) = spans.iter().find(|span| t < span.end) else {
         // After the lyric, once the air is spent.
-        let over = spans.last().map_or(t, |last| last.end + LETS_GO);
-        let burst = spans
-            .last()
-            .is_some_and(|last| is_stop(last.sung).is_some());
-        return if t >= over && !burst {
-            f64::INFINITY
-        } else {
-            t
-        };
+        let spent = spans.last().is_none_or(|last| t >= last.end + LETS_GO);
+        return if spent && quiet { f64::INFINITY } else { t };
     };
-    let span = &spans[at];
     let steady = match span.sung {
         Sung::Unwritten => true,
         Sung::Sound(sound) => sound.manner() != Manner::Affricate,
         Sung::Moving { .. } => false,
     };
-    // A stop let go just before still sounds.
-    let burst_over = at.checked_sub(1).is_none_or(|before| {
-        is_stop(spans[before].sung).is_none()
-            || t >= moves_on_at(&spans[before]) + f64::from(BURST_OVER)
-    });
-    if steady && burst_over && t >= span.start {
+    if steady && quiet && t >= span.start {
         moves_on_at(span).max(t)
     } else {
         t
@@ -225,28 +221,53 @@ mod tests {
             "ŋkθs",
             "dʒʌdʒd",
             "bɔɪz",
+            "tʃkpe",
+            "vkbltʃ",
+            "ɑkt",
         ] {
-            let plan = sung(ipa, 0.6);
-            let step = 0.0005;
-            let mut before = at(&plan, plan.start() - 0.01);
-            let mut t = plan.start() - 0.01;
-            while t < plan.end() + 0.1 {
-                t += step;
-                let now = at(&plan, t);
-                let (a, b) = (before.mouth, now.mouth);
-                let far = |x: f32, y: f32, most: f32| (x - y).abs() > most;
-                // Half a millisecond is a fiftieth of the fastest move.
-                let jumped = far(a.lips, b.lips, 0.6)
+            for length in [0.6, 0.12] {
+                let plan = sung(ipa, length);
+                let step = 0.0005;
+                let mut before = at(&plan, plan.start() - 0.01);
+                let mut t = plan.start() - 0.01;
+                while t < plan.end() + 0.1 {
+                    t += step;
+                    let now = at(&plan, t);
+                    let (a, b) = (before.mouth, now.mouth);
+                    // Half a millisecond is a fiftieth of the fastest move
+                    // of sounds that have their time; hurried ones may
+                    // move three times as fast.
+                    let hurry = if length < 0.5 { 3.0 } else { 1.0 };
+                    let far = |x: f32, y: f32, most: f32| (x - y).abs() > most * hurry;
+                    let jumped = far(a.lips, b.lips, 0.6)
                     || far(a.shut, b.shut, 0.1)
                     || far(a.nose, b.nose, 0.1)
                     || far(a.tongue, b.tongue, 0.03)
                     || far(a.touch, b.touch, 0.03)
                     || far(a.gap, b.gap, 0.5)
-                    || far(before.voice, now.voice, 0.1);
-                assert!(!jumped, "{ipa} at {t}: {before:?} to {now:?}");
-                before = now;
+                    || far(before.voice, now.voice, 0.1)
+                    // A burst rises in 2 ms, the puff after it in 6.
+                    || far(before.hiss, now.hiss, 0.15)
+                    || far(before.puff, now.puff, 0.1);
+                    assert!(!jumped, "{ipa} at {t}: {before:?} to {now:?}");
+                    before = now;
+                }
             }
         }
+    }
+
+    #[test]
+    fn after_the_lyric_no_air_is_left() {
+        for ipa in ["ɑs", "ɑf", "ɑh", "ɑz", "ɑkt", "ɑp"] {
+            let plan = sung(ipa, 0.5);
+            let after = at(&plan, plan.end() + 0.2);
+            assert_eq!((after.hiss, after.puff), (0.0, 0.0), "{ipa}");
+            assert_eq!(still_until(&plan, plan.end() + 0.2), f64::INFINITY, "{ipa}");
+        }
+        // A hiss that ends a lyric is over 30 ms after it.
+        let plan = sung("ɑs", 0.5);
+        assert!(at(&plan, plan.end() - 0.02).hiss > 0.2);
+        assert_eq!(at(&plan, plan.end() + 0.03).hiss, 0.0);
     }
 
     #[test]
@@ -291,8 +312,12 @@ mod tests {
             "aɪː",
             "ɑs",
             "hju",
+            "kɑ",
+            "tɑ",
+            "ɑkn",
+            "xk",
         ] {
-            for length in [0.1, 0.4, 2.0] {
+            for length in [0.019, 0.03, 0.05, 0.1, 0.4, 2.0] {
                 let plan = sung(ipa, length);
                 let mut still = 0;
                 for step in 0..2000 {

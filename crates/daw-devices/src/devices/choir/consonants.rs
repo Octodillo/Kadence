@@ -53,13 +53,23 @@ impl Pose {
     }
 }
 
-/// The mouths a consonant is made from: the vowel beside it, and the two
-/// that j and w are on the way from.
+/// The mouths a consonant is made from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Around {
+    /// Of the vowel beside it.
     pub vowel: Mouth,
-    pub ee: Mouth,
-    pub oo: Mouth,
+    /// Of the vowel a glide is on the way from ([`glides_from`]). Other
+    /// sounds do not look at it.
+    pub glide: Mouth,
+}
+
+/// The vowel that j and w are on the way from.
+pub(crate) fn glides_from(sound: Sound) -> Option<Sound> {
+    match sound {
+        Sound::J => Some(Sound::I),
+        Sound::W => Some(Sound::U),
+        _ => None,
+    }
 }
 
 /// Where the tongue touches the roof of the mouth, from the voice box (0)
@@ -111,12 +121,12 @@ pub(crate) fn held(sound: Sound, around: &Around) -> Pose {
     let lips = |lips: f32| Mouth { lips, ..vowel };
     let mouth = match sound {
         J => Mouth {
-            gap: around.ee.gap * 0.5,
-            ..around.ee
+            gap: around.glide.gap * 0.5,
+            ..around.glide
         },
         W => Mouth {
-            lips: around.oo.lips * 0.4,
-            ..around.oo
+            lips: around.glide.lips * 0.4,
+            ..around.glide
         },
         L => touching(RIDGE, L_SHUT),
         R => Mouth {
@@ -192,7 +202,7 @@ pub(crate) const BURST_OVER: f32 = 0.15;
 /// for a voiced stop, which never held it back).
 pub(crate) fn burst(sound: Sound, since: f32) -> (f32, f32, f32) {
     let lasts = (0.0..BURST_OVER).contains(&since);
-    if !matches!(sound.manner(), Manner::Stop | Manner::Affricate) || !lasts {
+    if sound.manner() != Manner::Stop || !lasts {
         return (0.0, 0.0, 1.0);
     }
     let swell =
@@ -212,12 +222,12 @@ pub(crate) mod tests {
     use super::*;
     use crate::devices::choir::vowels::Voices;
 
-    pub(crate) fn around(vowel: Sound) -> Around {
+    /// The mouths `sound` is made from beside `vowel`.
+    pub(crate) fn around(sound: Sound, vowel: Sound) -> Around {
         let of = |sound| Voices::Tenors.mouth(sound, 55.0, 196.0);
         Around {
             vowel: of(vowel),
-            ee: of(Sound::I),
-            oo: of(Sound::U),
+            glide: of(glides_from(sound).unwrap_or(vowel)),
         }
     }
 
@@ -227,13 +237,13 @@ pub(crate) mod tests {
 
     #[test]
     fn every_consonant_changes_the_mouth_or_the_sound_of_its_vowel() {
-        let around = around(Sound::Ah);
-        let vowel = Pose::sung(around.vowel);
+        let around = |sound| around(sound, Sound::Ah);
+        let vowel = Pose::sung(around(Sound::Ah).vowel);
         for sound in consonants() {
-            assert_ne!(held(sound, &around), vowel, "{}", sound.ipa());
+            assert_ne!(held(sound, &around(sound)), vowel, "{}", sound.ipa());
         }
         for &sound in Sound::ALL.iter().filter(|sound| sound.is_vowel()) {
-            assert_eq!(held(sound, &around), vowel, "{}", sound.ipa());
+            assert_eq!(held(sound, &around(sound)), vowel, "{}", sound.ipa());
         }
     }
 
@@ -241,7 +251,7 @@ pub(crate) mod tests {
     fn a_consonant_is_made_in_the_mouth_of_its_vowel() {
         // The tongue is where the vowel needs it while the lips make m.
         for vowel in [Sound::I, Sound::Ah, Sound::U] {
-            let around = around(vowel);
+            let around = around(Sound::M, vowel);
             let m = held(Sound::M, &around).mouth;
             assert_eq!((m.tongue, m.gap), (around.vowel.tongue, around.vowel.gap));
             assert_eq!((m.lips, m.nose), (0.0, 1.0));
@@ -250,9 +260,9 @@ pub(crate) mod tests {
 
     #[test]
     fn the_voice_sounds_where_the_sound_is_voiced() {
-        let around = around(Sound::Ah);
+        let around = |sound| around(sound, Sound::Ah);
         for sound in consonants() {
-            let pose = held(sound, &around);
+            let pose = held(sound, &around(sound));
             assert_eq!(pose.voice > 0.0, sound.voiced(), "{}", sound.ipa());
             let airy = pose.hiss > 0.0 || pose.puff > 0.0;
             assert_eq!(airy, sound.manner() == Manner::Fricative, "{}", sound.ipa());
@@ -261,11 +271,11 @@ pub(crate) mod tests {
 
     #[test]
     fn only_m_n_and_ng_open_the_nose() {
-        let around = around(Sound::Ah);
+        let around = |sound| around(sound, Sound::Ah);
         for sound in consonants() {
             let nasal = sound.manner() == Manner::Nasal;
             assert_eq!(
-                held(sound, &around).mouth.nose > 0.0,
+                held(sound, &around(sound)).mouth.nose > 0.0,
                 nasal,
                 "{}",
                 sound.ipa()
@@ -275,9 +285,9 @@ pub(crate) mod tests {
 
     #[test]
     fn stops_shut_the_mouth_and_pairs_shut_it_in_the_same_place() {
-        let around = around(Sound::Ah);
+        let around = |sound| around(sound, Sound::Ah);
         let shut = |sound| {
-            let mouth = held(sound, &around).mouth;
+            let mouth = held(sound, &around(sound)).mouth;
             (mouth.lips == 0.0, mouth.shut == 1.0, mouth.touch)
         };
         for sound in consonants() {
@@ -300,8 +310,8 @@ pub(crate) mod tests {
             (Ch, Dj),
         ] {
             assert_eq!(
-                held(one, &around).mouth,
-                held(other, &around).mouth,
+                held(one, &around(one)).mouth,
+                held(other, &around(other)).mouth,
                 "{} and {}",
                 one.ipa(),
                 other.ipa()
@@ -330,9 +340,15 @@ pub(crate) mod tests {
 
     #[test]
     fn ch_and_dj_are_let_go_into_their_hiss() {
-        let around = around(Sound::Ah);
-        assert_eq!(let_go(Sound::Ch, &around), Some(held(Sound::Sh, &around)));
-        assert_eq!(let_go(Sound::Dj, &around), Some(held(Sound::Zh, &around)));
-        assert_eq!(let_go(Sound::T, &around), None);
+        let around = |sound| around(sound, Sound::Ah);
+        assert_eq!(
+            let_go(Sound::Ch, &around(Sound::Ch)),
+            Some(held(Sound::Sh, &around(Sound::Sh)))
+        );
+        assert_eq!(
+            let_go(Sound::Dj, &around(Sound::Dj)),
+            Some(held(Sound::Zh, &around(Sound::Zh)))
+        );
+        assert_eq!(let_go(Sound::T, &around(Sound::T)), None);
     }
 }

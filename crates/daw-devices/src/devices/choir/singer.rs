@@ -5,11 +5,11 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 
 use daw_core::event::NoteId;
 
-use super::consonants::Pose;
+use super::consonants::{Pose, glides_from};
 use super::glottis::{Air, Glottis, Voicing};
 use super::lyrics::Sound;
 use super::mouthing::{pose_at, still_until};
-use super::phrase::{MAX_LEAD, MAX_TAIL, Plan};
+use super::phrase::{MAX_LEAD, MAX_TAIL, Plan, Sung};
 use super::tube::{TUBE_RATE, Tube};
 use super::vowels::{Mouth, Voices};
 use crate::dsp::{Adsr, OnePole, key_to_hz, one_pole_coef, one_pole_lowpass_coef};
@@ -239,14 +239,16 @@ impl Singer {
         chance: u32,
         (sample_rate, rate): (f32, f32),
     ) {
-        // A singer comes in late by the clock, whatever its own rate.
         let sounding = self.envelope.is_active();
-        self.slide = if sounding {
+        // A singer that is still waiting to come in has sung nothing that
+        // the note could be sung on from.
+        let sung_on = sounding && self.placed;
+        self.slide = if sung_on {
             self.slide + f32::from(self.key) - f32::from(key)
         } else {
             0.0
         };
-        self.leaving = (sounding && plan.is_some()).then_some(Pose {
+        self.leaving = (sung_on && plan.is_some()).then_some(Pose {
             mouth: self.mouth,
             voice: self.voice,
             hiss: self.hiss,
@@ -271,9 +273,9 @@ impl Singer {
             self.tilt.reset();
             self.stepped = [0.0; 2];
             self.stride_left = 0;
+            // A singer comes in late by the clock, whatever its own rate.
             self.late = (seat.late_s * sample_rate) as u32;
             self.age = 0;
-            self.until_control = 0;
             self.placed = false;
         }
         self.envelope.gate_on();
@@ -284,15 +286,22 @@ impl Singer {
             .set(attack_ms, 1.0, 1.0, release_ms, sample_rate);
     }
 
-    /// Ends the note. A singer that had not come in yet never does, and
-    /// one whose lyric is about to end sings it to the end, which ends
-    /// the note by itself: the last consonants are not cut off.
-    pub fn release(&mut self, rate: f32) {
+    /// Ends the note now. A singer that had not come in yet never does.
+    pub fn release(&mut self) {
         if self.late > 0 {
             self.late = 0;
             self.envelope.kill();
-        } else if !self.ends_soon(rate) {
+        } else {
             self.envelope.gate_off();
+        }
+    }
+
+    /// The key of the note is let go. That ends the note, unless its
+    /// lyric is about to end: then it is sung to the end, which ends the
+    /// note by itself, so the last consonants are not cut off.
+    pub fn let_go(&mut self, rate: f32) {
+        if self.late > 0 || !self.ends_soon(rate) {
+            self.release();
         }
     }
 
@@ -414,9 +423,14 @@ impl Singer {
             self.wanted = worked_out(d.vowel);
             self.known = [None; 4];
             self.still_until = f64::NEG_INFINITY;
+            // The vowels of the lyric, and those its j and w are made from.
+            let spans = self.plan.iter().flat_map(Plan::spans);
+            let glides = spans.filter_map(|span| match span.sung {
+                Sung::Sound(sound) => glides_from(sound),
+                _ => None,
+            });
             let named = self.plan.iter().flat_map(Plan::vowels);
-            // j and w are made from the mouths of i and u.
-            for sound in named.chain([Sound::I, Sound::U]) {
+            for sound in named.chain(glides) {
                 let known = |k: &Option<(Sound, Mouth)>| k.is_some_and(|(s, _)| s == sound);
                 if sound != d.vowel
                     && !self.known.iter().any(known)
@@ -576,6 +590,103 @@ mod singing_tests {
 
     /// Shaping the tube is most of what a singer can cost, so the mouth
     /// must not follow vibrato or the singer's wandering pitch.
+    /// The plan of `ipa` on a note of three seconds by itself.
+    fn lyric(ipa: &str) -> Option<Plan> {
+        use crate::devices::choir::lyrics::Syllable;
+        use crate::devices::choir::phrase::{Room, plan};
+        Some(plan(&Syllable::parse(ipa), Room::alone(3.0)))
+    }
+
+    #[test]
+    fn a_note_sung_on_from_another_slides_to_its_pitch_and_moves_on_from_its_mouth() {
+        let d = direction(0.0);
+        let seat = Seat::new(0, 16, 1.0, 1.0);
+        let mut singer = Singer::default();
+        sung(&mut singer, 60, seat);
+        let (was, step) = (singer.mouth, singer.step);
+        // An octave up, on a syllable that begins with the mouth shut.
+        singer.sing((72, 1, 0.8), lyric("tɑ"), seat, 1, (48000.0, 48000.0));
+        singer.tick(&d);
+        assert_eq!(singer.mouth, was, "the mouth starts from where it was");
+        assert!(
+            singer.step > step && singer.step < step * 1.2,
+            "so does the pitch"
+        );
+        for _ in 0..480 {
+            singer.tick(&d);
+        }
+        assert!(singer.step > step * 1.2 && singer.step < step * 1.9);
+        for _ in 0..1200 {
+            singer.tick(&d);
+        }
+        assert!(singer.mouth.shut > 0.9, "the t is shut 35 ms in");
+        for _ in 0..12000 {
+            singer.tick(&d);
+        }
+        assert!(
+            (singer.step / step - 2.0).abs() < 1e-3,
+            "the octave is reached"
+        );
+        assert_eq!(singer.slide, 0.0);
+
+        // A singer that has not come in yet has nothing to sing on from.
+        let late = Seat::new(5, 16, 1.0, 1.0);
+        assert!(late.late_s > 0.0);
+        let mut singer = Singer::default();
+        singer.sing((60, 0, 0.8), None, late, 1, (48000.0, 48000.0));
+        singer.tick(&d);
+        singer.sing((72, 1, 0.8), lyric("tɑ"), late, 1, (48000.0, 48000.0));
+        assert_eq!((singer.slide, singer.leaving), (0.0, None));
+    }
+
+    #[test]
+    fn a_lyric_is_sung_on_its_own_vowels_whatever_the_choir_is_set_to() {
+        let seat = Seat::new(0, 16, 1.0, 1.0);
+        // The choir is set to u; one singer has a lyric on i, the other is
+        // in a choir set to i.
+        let on_u = direction(0.0);
+        let on_i = Direction {
+            vowel: Sound::I,
+            ..direction(0.0)
+        };
+        let start = |plan| {
+            let mut singer = Singer::default();
+            singer.set_envelope(5.0, 50.0, 48000.0);
+            singer.sing((76, 0, 0.8), plan, seat, 1, (48000.0, 48000.0));
+            singer
+        };
+        let (mut with_lyric, mut plain) = (start(lyric("i")), start(None));
+        let mut settle = |with: &Direction, without: &Direction| {
+            for _ in 0..36000 {
+                with_lyric.tick(with);
+                plain.tick(without);
+            }
+            (with_lyric.mouth, plain.mouth)
+        };
+        let (sung, set) = settle(&on_u, &on_i);
+        assert!(set.reached(&sung), "{sung:?} {set:?}");
+        // The mouth follows a bend and another kind of voice.
+        let changed = |d: &Direction| Direction {
+            bend: 3.0,
+            voices: Voices::Altos,
+            ..*d
+        };
+        let (bent, set) = settle(&changed(&on_u), &changed(&on_i));
+        assert!(set.reached(&bent), "{bent:?} {set:?}");
+        assert!(!bent.reached(&sung));
+
+        // A lyric that names no vowel is sung on the choir's, also when
+        // that changes under the note.
+        let mut hummed = start(lyric("m"));
+        let mut hum = |d: &Direction| {
+            for _ in 0..2400 {
+                hummed.tick(d);
+            }
+            hummed.mouth
+        };
+        assert_ne!(hum(&on_u), hum(&on_i));
+    }
+
     #[test]
     fn the_mouth_holds_still_on_a_held_note_whatever_the_vibrato() {
         let d = direction(50.0);

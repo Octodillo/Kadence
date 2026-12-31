@@ -701,6 +701,38 @@ fn a_note_with_a_lyric_ends_by_itself_and_keeps_its_last_consonant() {
 }
 
 #[test]
+fn all_notes_off_ends_a_lyric_at_once_and_a_live_note_has_none() {
+    let syllable = Syllable::parse("lɑt");
+    let plan = plan(&syllable, Room::alone(0.3));
+    let lyric = Lyric { plan, after: None };
+    let mut choir = soloist();
+    choir.set_param(RELEASE, 5.0);
+    choir.set_lyrics(std::sync::Arc::new(Lyrics::new([(7, lyric), (-1, lyric)])));
+    let on = EventKind::NoteOn {
+        channel: 0,
+        key: 52,
+        velocity: 0.8,
+        note_id: 7,
+    };
+    let all_off = EventKind::Midi([0xB0, 123, 0]);
+    let events = [(0, on), (at(0.1), all_off)];
+    let x = render(&mut choir, at(1.0), &[], &events, Setup::default()).channels[0].clone();
+    assert!(rms(&x[at(0.05)..at(0.1)]) > 1e-3);
+    assert_eq!(
+        peak(&x[at(0.2)..]),
+        0.0,
+        "nothing of the lyric is sung after it"
+    );
+    assert_eq!(choir.active_singers(), 0);
+
+    // A note played live has no number, so no lyric is its own: it is
+    // held until its key is let go, whatever was given for "no number".
+    let events = [(0, note_on(52, 0.8)), (at(0.9), note_off(52))];
+    let x = render(&mut choir, at(1.0), &[], &events, Setup::default()).channels[0].clone();
+    assert!(rms(&x[at(0.6)..at(0.9)]) > 1e-3);
+}
+
+#[test]
 fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
     let legato = [
         ("lɑ", 52, 0.5, 0.5),

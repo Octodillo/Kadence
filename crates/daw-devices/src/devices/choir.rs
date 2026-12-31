@@ -188,7 +188,9 @@ pub(crate) static PARAMS: &[ParamSpec] = &[
 /// How one note is sung.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lyric {
-    /// Its syllable laid out in time ([`phrase::plan`]).
+    /// Its syllable laid out in time ([`phrase::plan`]). A plan without
+    /// an end (a note whose length is not known) is sung without the
+    /// consonants that close it, for now.
     pub plan: Plan,
     /// The note before it in a line sung in one breath: the singers of
     /// that note sing this one on from where they are, and the pitch
@@ -204,9 +206,11 @@ pub struct Lyrics {
 }
 
 impl Lyrics {
-    /// Where a note is named more than once, its last lyric counts.
+    /// Where a note is named more than once, its last lyric counts. A
+    /// note without a number of its own (below 0, as played live) cannot
+    /// have a lyric: one given for it is left out.
     pub fn new(notes: impl IntoIterator<Item = (NoteId, Lyric)>) -> Self {
-        let mut notes: Vec<_> = notes.into_iter().collect();
+        let mut notes: Vec<_> = notes.into_iter().filter(|&(note, _)| note >= 0).collect();
         notes.reverse();
         notes.sort_by_key(|&(note, _)| note);
         notes.dedup_by_key(|&mut (note, _)| note);
@@ -333,7 +337,7 @@ impl Choir {
     fn note_off(&mut self, key: Option<u8>, id: NoteId) {
         for singer in self.singers.iter_playing_mut() {
             if releases(key, id, singer.key, singer.id) {
-                singer.release(self.pace.rate);
+                singer.let_go(self.pace.rate);
             }
         }
     }
@@ -352,7 +356,7 @@ impl Segmented for Choir {
             Note::Off { key, id } => self.note_off(key, id),
             Note::AllOff => {
                 for singer in self.singers.iter_playing_mut() {
-                    singer.release(self.pace.rate);
+                    singer.release();
                 }
             }
             Note::SoundOff => {
