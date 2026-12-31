@@ -9,7 +9,7 @@
 //!
 //! The pool owns which slot is free, playing or fading, each voice's age and
 //! the fade; an instrument supplies what a voice is ([`Stealable`]) and renders
-//! it. Nothing here allocates.
+//! it. The slots are made with the pool; nothing here allocates after that.
 
 /// Fade-out time for a stolen voice.
 const STEAL_FADE_MS: f64 = 3.0;
@@ -46,7 +46,10 @@ struct Slot<V> {
 
 /// `N` slots: the most voices that may play at once plus spares for fades.
 pub(crate) struct VoicePool<V, const N: usize> {
-    slots: [Slot<V>; N],
+    /// Kept on the heap, made once with the pool: a pool of large voices
+    /// (the choir's are half a megabyte together) does not fit a stack
+    /// it is passed over by value.
+    slots: Box<[Slot<V>]>,
     clock: u64,
     fade_step: f32,
 }
@@ -54,7 +57,7 @@ pub(crate) struct VoicePool<V, const N: usize> {
 impl<V: Stealable, const N: usize> VoicePool<V, N> {
     pub fn new(sample_rate: f64) -> Self {
         let mut pool = Self {
-            slots: [Slot::default(); N],
+            slots: vec![Slot::default(); N].into_boxed_slice(),
             clock: 0,
             fade_step: 0.0,
         };

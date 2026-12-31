@@ -168,6 +168,11 @@ pub(crate) struct Singer {
     /// Evens out the note's pitch and scales its effort.
     level: f32,
     mouth: Mouth,
+    /// The mouth the note asks for, and the vowel, voices and bend it was
+    /// worked out for: on a held note none of them change, and working
+    /// it out again at every update would cost as much as the voice.
+    wanted: Mouth,
+    wanted_for: Option<(Sound, Voices, f32)>,
     /// Whether the mouth is already somewhere: a new singer starts on the
     /// vowel instead of gliding to it.
     placed: bool,
@@ -206,6 +211,7 @@ impl Singer {
         self.id = id;
         self.seat = seat;
         self.effort = velocity;
+        self.wanted_for = None;
         if !sounding {
             let part = |shift: u32| ((chance >> shift) & 0xff) as f32 / 256.0;
             self.wobble = [part(0), part(8), part(16)];
@@ -276,7 +282,7 @@ impl Singer {
 
         let source = self.glottis.tick(self.step, self.voicing, direction.breath);
         let voiced = self.tilt.process(source, self.tilt_coef);
-        let sample = self.tube.step(voiced);
+        let sample = self.tube.step(voiced, 0.0);
         let envelope = self.envelope.tick();
         if !self.envelope.is_active() {
             return None;
@@ -321,11 +327,16 @@ impl Singer {
         // The mouth goes by the note that is meant, not by where vibrato
         // and the singer's wandering take it: it holds still on a held
         // note, and a tube that keeps its shape costs far less.
-        let meant = key_to_hz(f32::from(self.key) + d.bend);
-        let wanted = d
-            .voices
-            .mouth(d.vowel, f32::from(self.key), meant)
-            .built(seat.build);
+        let asked = Some((d.vowel, d.voices, d.bend));
+        if self.wanted_for != asked {
+            let meant = key_to_hz(f32::from(self.key) + d.bend);
+            self.wanted_for = asked;
+            self.wanted = d
+                .voices
+                .mouth(d.vowel, f32::from(self.key), meant)
+                .built(seat.build);
+        }
+        let wanted = self.wanted;
         let mouth = if self.placed && !self.mouth.reached(&wanted) {
             let per_control = VOWEL_GLIDE_MS / f64::from(CONTROL_SAMPLES);
             self.mouth
@@ -479,5 +490,30 @@ mod singing_tests {
             .mouth(d.vowel, 76.0, key_to_hz(76.0))
             .built(singer.seat.build);
         assert_eq!(singer.mouth, wanted, "and arrives exactly");
+    }
+
+    /// A singer that has sung `key` from `seat` for a second.
+    fn sung(singer: &mut Singer, key: u8, seat: Seat) {
+        singer.set_envelope(5.0, 50.0, 48000.0);
+        singer.sing((key, 0, 0.8), seat, 1, 48000.0);
+        for _ in 0..48000 {
+            singer.tick(&direction(0.0));
+        }
+    }
+
+    #[test]
+    fn a_singer_given_another_key_or_seat_takes_the_mouth_of_that_one() {
+        // The mouth a note asks for is kept between updates, and must
+        // not be kept from one note to the next.
+        let (first, other) = (Seat::new(0, 16, 1.0, 1.0), Seat::new(3, 16, 1.0, 1.0));
+        for (key, seat) in [(76, first), (43, other), (76, other)] {
+            let mut fresh = Singer::default();
+            sung(&mut fresh, key, seat);
+            let mut again = Singer::default();
+            sung(&mut again, 43, first);
+            assert!(!again.mouth.reached(&fresh.mouth), "{key}");
+            sung(&mut again, key, seat);
+            assert!(again.mouth.reached(&fresh.mouth), "{key}");
+        }
     }
 }
