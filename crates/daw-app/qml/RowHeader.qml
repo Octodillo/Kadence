@@ -70,6 +70,8 @@ Rectangle {
     readonly property bool isEffect: kind === Automation.DeviceGroup && item >= 0
     // Whether the strip has a bus left to send to (a Sends heading only).
     property bool canSend: false
+    // How many effects the strip has (an effect's heading only).
+    property int effects: 0
 
     // What a heading or a send does to the track's strip, through the
     // Mixer; the row's buttons and its menu share these.
@@ -147,6 +149,44 @@ Rectangle {
         }
     }
 
+    // An effect moves among its strip's effects: by these in its menu, or
+    // dragged by its handle onto another effect, whose place it takes.
+    readonly property Kirigami.Action moveUpAction: Kirigami.Action {
+        visible: rowHeader.isEffect
+        enabled: rowHeader.item > 0
+        icon.name: "go-up"
+        text: i18nc("@action:inmenu move an effect one place earlier in its chain", "Move Effect Up")
+        onTriggered: rowHeader.moveEffect(rowHeader.item - 1)
+    }
+    readonly property Kirigami.Action moveDownAction: Kirigami.Action {
+        visible: rowHeader.isEffect
+        enabled: rowHeader.item + 1 < rowHeader.effects
+        icon.name: "go-down"
+        text: i18nc("@action:inmenu move an effect one place later in its chain", "Move Effect Down")
+        onTriggered: rowHeader.moveEffect(rowHeader.item + 1)
+    }
+    function moveEffect(to: int): void {
+        Mixer.moveInsert(rowHeader.strip, rowHeader.item, to);
+        rowHeader.edited();
+    }
+    // An effect being dragged would land here (set by the one dragged).
+    property bool dropHere: false
+    // The effect heading among this row's neighbours that a drop at `y`,
+    // in their parent, lands on: the last one that starts above it, or
+    // the first effect for a drop above them all.
+    function effectAt(y: real): RowHeader {
+        let found = null;
+        for (const row of parent.children) {
+            const header = row as RowHeader;
+            if (header && header.visible && header.isEffect && header.trackId === trackId
+                    && (found === null || header.y <= y)) {
+                found = header;
+            }
+        }
+        return found;
+    }
+    readonly property alias dragHandle: dragHandle
+
     // After an edit through the Mixer: the rows show it at once, not on
     // the next beat, as after an edit in the track header.
     function edited(): void {
@@ -154,15 +194,18 @@ Rectangle {
     }
 
     function readStrip(): void {
-        canSend = kind === Automation.SendsGroup && (Mixer.get(strip).sendChoices ?? []).length > 0;
+        const info = kind === Automation.SendsGroup || isEffect ? Mixer.get(strip) : {};
+        canSend = kind === Automation.SendsGroup && (info.sendChoices ?? []).length > 0;
+        effects = isEffect ? (info.inserts ?? []).length : 0;
     }
     onKindChanged: readStrip()
     onStripChanged: readStrip()
+    onIsEffectChanged: readStrip()
     // The Mixer follows the project while the arrange view shows (see
     // ArrangePage), so a bus that comes or goes shows here.
     Connections {
         target: Mixer
-        enabled: rowHeader.kind === Automation.SendsGroup
+        enabled: rowHeader.kind === Automation.SendsGroup || rowHeader.isEffect
         function onModelReset() { rowHeader.readStrip(); }
         function onDataChanged() { rowHeader.readStrip(); }
     }
@@ -292,6 +335,15 @@ Rectangle {
     // Like the timeline's rows under a track: a shade off the background.
     color: Kirigami.ColorUtils.tintWithAlpha(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.04)
 
+    // Where a dragged effect would land.
+    Rectangle {
+        anchors.fill: parent
+        visible: rowHeader.dropHere
+        color: "transparent"
+        border.color: Kirigami.Theme.highlightColor
+        border.width: 2
+    }
+
     RowName {
         id: rowName
     }
@@ -303,6 +355,63 @@ Rectangle {
         anchors.leftMargin: Kirigami.Units.gridUnit * (1 + rowHeader.depth)
         anchors.rightMargin: Kirigami.Units.smallSpacing
         spacing: Kirigami.Units.smallSpacing
+
+        // An effect's handle: dragged onto another effect of the track, it
+        // takes that one's place. Nothing moves until the drop; a drag
+        // that is taken away (Escape, another grab) drops nowhere.
+        Item {
+            id: dragHandle
+            visible: rowHeader.isEffect
+            Layout.fillHeight: true
+            Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+            Accessible.ignored: true
+
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: Kirigami.Units.iconSizes.small
+                height: width
+                source: "handle-sort"
+            }
+            HoverHandler {
+                cursorShape: effectDrag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            }
+            DragHandler {
+                id: effectDrag
+
+                // The effect the drag is over.
+                property RowHeader over: null
+                function mark(header: RowHeader): void {
+                    if (over) {
+                        over.dropHere = false;
+                    }
+                    over = header;
+                    if (over && over !== rowHeader) {
+                        over.dropHere = true;
+                    }
+                }
+
+                target: null
+                // The list would otherwise scroll with the finger.
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
+                onCentroidChanged: {
+                    if (active) {
+                        const at = dragHandle.mapToItem(rowHeader.parent, centroid.position);
+                        mark(rowHeader.effectAt(at.y));
+                    }
+                }
+                onCanceled: mark(null)
+                onActiveChanged: {
+                    if (active) {
+                        return;
+                    }
+                    const to = over && over !== rowHeader ? over.item : -1;
+                    mark(null);
+                    if (to >= 0) {
+                        rowHeader.moveEffect(to);
+                    }
+                }
+            }
+        }
 
         // A group's heading: opens and closes it. A plain button, drawn
         // here like a list item (arrow and name from the left); a
@@ -762,7 +871,8 @@ Rectangle {
             }
             Repeater {
                 model: [rowHeader.addSampleAction, rowHeader.replaceSampleAction, rowHeader.removeSampleAction,
-                        rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
+                        rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction,
+                        rowHeader.moveUpAction, rowHeader.moveDownAction, rowHeader.removeAction]
                 delegate: QQC2.MenuItem {
                     required property Kirigami.Action modelData
                     action: modelData

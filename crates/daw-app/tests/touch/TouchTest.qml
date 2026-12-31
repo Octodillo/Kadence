@@ -29,6 +29,18 @@ ScriptedTest {
     property point pinchAt
     // The same in words, for a failure's message.
     property string pinched
+    // For the effect drag: the first track's strip, how many effects it
+    // had, the names of the two added, and the heading of the first.
+    property int effectStrip
+    property int effectsBefore
+    property var effectNames
+    property Item effectRow
+
+    // The names of the two effects the test added, as the strip has them.
+    function addedEffects(): var {
+        Mixer.sync();
+        return Mixer.get(effectStrip).inserts.slice(effectsBefore);
+    }
 
     TestEvent {
         id: events
@@ -274,6 +286,49 @@ ScriptedTest {
             what: "a level pinch leaves the key rows as tall",
             more: () => rows + " to " + roll.contentHeight,
             expect: () => Math.abs(roll.contentHeight - rows) < 0.5
+        },
+        // An effect dragged by its handle onto the next one takes its
+        // place: the headers' list must not scroll with the finger
+        // instead.
+        {
+            act: () => {
+                window.pageActions[0].trigger();
+                const track = Tracks.get(0);
+                effectStrip = track.strip;
+                Mixer.sync();
+                effectsBefore = Mixer.get(effectStrip).inserts.length;
+                check(Mixer.addInsert(effectStrip, 0) && Mixer.addInsert(effectStrip, 1), "two effects on the first track");
+                effectNames = addedEffects();
+                check(effectNames.length === 2 && effectNames[0] !== effectNames[1], "which differ");
+                Automation.setExpanded(track.trackId, true);
+                Tracks.sync();
+                const group = Tracks.get(0).rows.findIndex(r => r.kind === Automation.EffectsGroup);
+                Automation.setRowOpen(track.trackId, group, true);
+                Tracks.sync();
+            }
+        },
+        {
+            what: "find the first added effect's handle",
+            expect: () => {
+                const rows = find(arrange.trackHeaders, i => i.isEffect === true && i.item === effectsBefore && i.visible);
+                effectRow = rows.length > 0 ? rows[0] : null;
+                return effectRow !== null && effectRow.dragHandle.width > 0 && effectRow.effects === effectsBefore + 2;
+            }
+        },
+        {
+            act: () => {
+                const handle = effectRow.dragHandle;
+                const middle = Qt.point(handle.width / 2, handle.height / 2);
+                slide(handle, middle, Qt.point(middle.x, middle.y + effectRow.height));
+            }
+        },
+        {
+            what: "a finger drags an effect onto the next one's place",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => {
+                const now = addedEffects();
+                return now[0] === effectNames[1] && now[1] === effectNames[0] && Project.undoText === "Move Device";
+            }
         },
     ]
 }
