@@ -33,16 +33,16 @@ ScriptedTest {
     }
 
     // Keys of the window, of the transport and of the page, each of which
-    // would leave a mark: the playhead a bar on (three times, once back
-    // and then at the start), the metronome on, the track muted, soloed
-    // and armed, a take running, the new track undone, the Mix page in
-    // front, another track selected.
+    // would leave a mark: the playhead at the start and from there (or
+    // from where it was) two bars on, the metronome on, the track muted,
+    // soloed and armed, a take running, the new track undone, the Mix
+    // page in front, another track selected.
     function pressUnderDialog(): void {
+        press(Qt.Key_Home, Qt.NoModifier);
         press(Qt.Key_Period, Qt.NoModifier);
         press(Qt.Key_Period, Qt.NoModifier);
         press(Qt.Key_Period, Qt.NoModifier);
         press(Qt.Key_Comma, Qt.NoModifier);
-        press(Qt.Key_Home, Qt.NoModifier);
         press(Qt.Key_C, Qt.NoModifier);
         press(Qt.Key_M, Qt.NoModifier);
         press(Qt.Key_S, Qt.NoModifier);
@@ -105,7 +105,8 @@ ScriptedTest {
         },
         {
             // One press each now: had the keys acted under the dialog, the
-            // playhead would be two bars further and the metronome off
+            // playhead would be at another bar (Home shows under the next
+            // dialog, where it is not at the start) and the metronome off
             // again.
             act: () => {
                 press(Qt.Key_Period, Qt.NoModifier);
@@ -171,6 +172,20 @@ ScriptedTest {
             what: "the keys of the transport work with the metronome's settings open",
             more: marks,
             expect: () => untouched(4, true) && metronomeSettings.checked
+        },
+        {
+            act: () => press(Qt.Key_Space, Qt.NoModifier)
+        },
+        {
+            what: "Space plays with the metronome's settings open",
+            expect: () => Transport.playing
+        },
+        {
+            act: () => press(Qt.Key_Space, Qt.NoModifier)
+        },
+        {
+            what: "Space stops with the metronome's settings open",
+            expect: () => !Transport.playing && metronomeSettings.checked
         },
         {
             act: () => press(Qt.Key_Escape, Qt.NoModifier)

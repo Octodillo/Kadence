@@ -227,7 +227,11 @@ QQC2.ToolBar {
 
                     contentItem: Kirigami.FormLayout {
                         focus: true
-                        Keys.onEscapePressed: clickPopup.close()
+                        Keys.onEscapePressed: {
+                            clickPopup.close();
+                            // Wherever in the popup the focus was.
+                            clickMenuButton.forceActiveFocus();
+                        }
 
                         MetronomeLevel {
                             Kirigami.FormData.label: i18nc("@label:slider", "Level:")

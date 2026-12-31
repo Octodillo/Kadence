@@ -15,8 +15,9 @@ QtObject {
     // A list whose entries the arrow keys walk through: the sidebar.
     property Item list: null
 
-    // The user tabbed to a button (not clicked it), so Space presses it.
-    readonly property bool space: item instanceof QQC2.AbstractButton && item.visualFocus
+    // The user tabbed to a button or a combo box (not clicked it), so
+    // Space presses it or opens its list.
+    readonly property bool space: (item instanceof QQC2.AbstractButton || item instanceof QQC2.ComboBox) && item.visualFocus
     // A control that moves with the arrow keys: a fader, a number box,
     // an entry of `list`, and those that use Home and End as well.
     readonly property bool arrows: item instanceof QQC2.Slider
