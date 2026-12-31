@@ -6,8 +6,13 @@
 //! voice makes it: [`glottis`] is the pulse of air through the vocal
 //! folds, [`tube`] the air in the mouth, and [`vowels`] the shape of the
 //! mouth for each vowel and kind of voice.
+//!
+//! Words are on their way: [`lyrics`] reads a note's lyric into sounds and
+//! [`phrase`] says when each is sung. The singers do not sing them yet.
 
 mod glottis;
+pub mod lyrics;
+pub mod phrase;
 mod singer;
 mod tube;
 mod vowels;
