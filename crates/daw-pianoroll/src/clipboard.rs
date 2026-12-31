@@ -215,10 +215,10 @@ impl PianoRoll {
                     }
                 }
                 // The stretch comes with its notes, so the next paste, a
-                // move or Duplicate carries on from it. As a time range it
-                // takes the notes that were there already too.
+                // move or Duplicate carries on from it. Its notes are the
+                // pasted ones, not those that were there already.
                 if notes.stretch.is_some() {
-                    self.select_time_range(doc.project(), at, next);
+                    self.range = daw_arrange::stretch(at, next);
                 }
                 // Notes and points aren't selected together.
                 self.lanes.clear_selection();

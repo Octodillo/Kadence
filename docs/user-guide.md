@@ -316,8 +316,8 @@ before anything else.
   is gone, nothing is pasted, and Kadence names it.
 - A copied **time range** keeps its length, with the room before its
   first note and after its last. Pasted, it is the selected time range
-  again, so Ctrl+V several times lays the stretch end to end. Like any
-  time range it takes the notes that already started there, too.
+  again, so Ctrl+V several times lays the stretch end to end. The notes
+  that already started there are not part of it.
 - Automation points go to the lane you last clicked or selected a point
   in, and replace what the stretch they cover held. On a control of another
   kind they keep their heights, not their values.
@@ -389,13 +389,13 @@ notes of several are selected:
   every note of the shown instruments that starts in it, whatever its key.
   Drag the range in the ruler to move those notes, **Duplicate** (Ctrl+D)
   to repeat them right after the range, as often as you like, and Delete to
-  empty it. A range that is moved or repeated onto notes leaves them
-  alone: they are not selected and stay when it moves on, and only Delete
-  removes them with the rest. A click in the ruler moves the playhead and ends the range;
-  so do selecting notes another way, showing or hiding an instrument, and
-  Undo. Escape while dragging a new range brings the earlier selection
-  back. **Loop** (Ctrl+L) repeats the range, and **Select Loop Range**
-  (Ctrl+Shift+L) selects the looped stretch.
+  remove them. A range that is moved, repeated or pasted onto notes
+  leaves those alone: they are not selected, stay when it moves on, and
+  no command on the range touches them. A click in the ruler moves the
+  playhead and ends the range; so do selecting notes another way, showing
+  or hiding an instrument, and Undo. Escape while dragging a new range
+  brings the earlier selection back. **Loop** (Ctrl+L) repeats the range,
+  and **Select Loop Range** (Ctrl+Shift+L) selects the looped stretch.
 - Click a note to select it (Shift adds to the selection), drag to move,
   drag an edge to resize. Hold Alt to move without snapping.
 - **Cut**, **Copy** and **Paste** (Ctrl+X, Ctrl+C, Ctrl+V) work on the

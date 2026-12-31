@@ -756,7 +756,7 @@ fn a_note_that_goes_during_a_rubber_band_leaves_the_selection() {
 }
 
 #[test]
-fn a_time_range_moved_onto_notes_stays_and_delete_empties_it() {
+fn a_time_range_moved_onto_notes_stays_and_leaves_them() {
     // Keys' C4 and bass' C3 on beat 2, dragged two beats on: onto keys'
     // E4 on beat 4, which is not taken along.
     let moved = || {
@@ -790,14 +790,12 @@ fn a_time_range_moved_onto_notes_stays_and_delete_empties_it() {
     assert_eq!(r.pr.time_range(), Some((TickTime(Q), TickTime(2 * Q))));
     assert_eq!(r.pr.selection.len(), 2);
 
-    // Delete empties the stretch, of that note too, in one step.
+    // Delete removes the notes that came along, and the stretch stays.
     let mut r = moved();
-    let steps = r.undo_steps();
     r.pr.delete_selection(&mut r.doc);
-    assert_eq!(r.starts(r.keys), [] as [i64; 0]);
+    assert_eq!(r.starts(r.keys), [3 * Q]);
     assert_eq!(r.starts(r.bass), [5 * Q]);
     assert_eq!(r.pr.time_range(), Some((TickTime(3 * Q), TickTime(4 * Q))));
-    assert_eq!(r.undo_steps(), steps + 1);
 }
 
 #[test]

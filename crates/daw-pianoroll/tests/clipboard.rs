@@ -509,10 +509,10 @@ fn a_refused_paste_leaves_the_instruments_as_they_showed() {
     assert_eq!(r.pr.note_view(r.next), NoteView::Shown);
 }
 
-/// A time range is a stretch with every note that starts in it, so a
-/// pasted one takes the notes it lands on too, and stays a range.
+/// A pasted time range is a range again, of the pasted notes: the notes
+/// it lands on are not its own, as for a range that is moved onto notes.
 #[test]
-fn a_range_pasted_over_notes_selects_them_with_its_own() {
+fn a_range_pasted_over_notes_leaves_them_out() {
     let mut r = two_instruments();
     r.pr.select_time_range(r.doc.project(), TickTime(0), TickTime(4 * Q));
     let clipboard = r.pr.copy(r.doc.project()).unwrap();
@@ -520,9 +520,17 @@ fn a_range_pasted_over_notes_selects_them_with_its_own() {
     r.paste(&clipboard, 2 * Q).unwrap();
     let range = Some((TickTime(2 * Q), TickTime(6 * Q)));
     assert_eq!(r.pr.time_range(), range);
-    assert_eq!(r.pr.selection.len(), 5, "three pasted, two that were there");
+    assert_eq!(r.pr.selection.len(), 3, "the three pasted");
     r.pr.transpose(&mut r.doc, 1);
     assert_eq!(r.pr.time_range(), range, "an edit of the range keeps it");
+    // Duplicate repeats the pasted notes alone, however often.
+    let notes = r.notes_of(r.keys).len() + r.notes_of(r.next).len();
+    r.pr.duplicate(&mut r.doc);
+    r.pr.duplicate(&mut r.doc);
+    let now = r.notes_of(r.keys).len() + r.notes_of(r.next).len();
+    assert_eq!(now, notes + 6);
+    r.doc.undo().unwrap();
+    r.doc.undo().unwrap();
 
     // Undo takes the paste back and ends the range.
     r.doc.undo().unwrap();

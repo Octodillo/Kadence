@@ -14,10 +14,10 @@
 //! elsewhere (an undo, a recording): the stretch would be left where its
 //! notes no longer are.
 //!
-//! A stretch that is moved, nudged or duplicated onto notes does not take
-//! them: they would be carried off by the next move, and a pattern
-//! repeated with Duplicate would grow. They are not selected, the stretch
-//! stays, and only Delete, which empties the stretch, removes them too.
+//! A stretch that is moved, nudged, duplicated or pasted onto notes does
+//! not take them: they would be carried off by the next move, and a
+//! pattern repeated with Duplicate would grow. They are not selected, the
+//! stretch stays, and every command, Delete too, acts on its own notes.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -93,14 +93,6 @@ impl PianoRoll {
             let dt = dt.max(-from.0);
             (TickTime(from.0 + dt), TickTime(to.0 + dt))
         });
-    }
-
-    /// Selects every note that starts in the time range, for emptying it:
-    /// after a move the stretch may lie on notes that did not come along.
-    pub(crate) fn select_whole_time_range(&mut self, project: &Project) {
-        if let Some((from, to)) = self.range {
-            self.selection = self.starting_in(project, from, to);
-        }
     }
 
     /// The song position under the pointer on the ruler, on the grid

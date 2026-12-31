@@ -154,7 +154,6 @@ impl PianoRoll {
         if self.layers(doc.project()).is_empty() {
             return Outcome::default();
         }
-        self.select_whole_time_range(doc.project());
         let out = self.per_layer(doc, |l, ids| glue::delete_selection(l.home, ids));
         self.selection.clear();
         out
