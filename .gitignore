@@ -6,3 +6,4 @@ build-ci
 /packaging/flatpak/cargo-sources.json
 /dist
 /third_party/livi/target
+__pycache__/
