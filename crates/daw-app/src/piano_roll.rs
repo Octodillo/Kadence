@@ -122,6 +122,14 @@ pub mod qobject {
         fn wheel(self: Pin<&mut PianoRoll>, x: f64, y: f64, dx: f64, dy: f64, modifiers: i32);
         #[qinvokable]
         fn pinch(self: Pin<&mut PianoRoll>, scale: f64, x: f64, y: f64);
+        /// A step of a middle-button drag begun at (x, y): pans by
+        /// (dx, dy), or zooms about (x, y) with `zoom`.
+        #[qinvokable]
+        fn drag_view(self: Pin<&mut PianoRoll>, x: f64, y: f64, dx: f64, dy: f64, zoom: bool);
+        /// A pinch by fingers `dx`, `dy` apart, which zooms each axis by
+        /// how far the fingers lie along it.
+        #[qinvokable]
+        fn pinch_along(self: Pin<&mut PianoRoll>, scale: f64, dx: f64, dy: f64, x: f64, y: f64);
         /// A finger is pointing from now on, on a screen with this many
         /// pixels to the millimetre: small things are taken from further
         /// away (see `daw_arrange::Reach`).
@@ -185,6 +193,17 @@ pub mod qobject {
         /// could not.
         #[qinvokable]
         fn paste(self: Pin<&mut PianoRoll>);
+
+        /// Pastes at (x, y), where a menu was opened, whatever the pointer
+        /// is over by now; (-1, -1) pastes at the playhead.
+        #[qinvokable]
+        #[cxx_name = "pasteAt"]
+        fn paste_at(self: Pin<&mut PianoRoll>, x: f64, y: f64);
+
+        /// Pastes with the pitches moved to the pointer's row.
+        #[qinvokable]
+        #[cxx_name = "pasteToRow"]
+        fn paste_to_row(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn delete_selection(self: Pin<&mut PianoRoll>);
         #[qinvokable]
@@ -515,6 +534,7 @@ impl qobject::PianoRoll {
     }
 
     fn hover(mut self: Pin<&mut Self>, x: f64, y: f64) {
+        state::with(|s| s.piano.pointer = on_item(x, y));
         let (c, instrument) = state::with(|s| {
             let project = s.doc.project();
             let instrument = s.piano.instrument_at(project, x, y);
@@ -588,6 +608,16 @@ impl qobject::PianoRoll {
 
     fn pinch(self: Pin<&mut Self>, scale: f64, x: f64, y: f64) {
         self.input(Input::Pinch { scale, x, y });
+    }
+
+    fn drag_view(self: Pin<&mut Self>, x: f64, y: f64, dx: f64, dy: f64, zoom: bool) {
+        let out = state::with(|s| s.piano.drag_view(x, y, dx, dy, zoom));
+        self.after(out);
+    }
+
+    fn pinch_along(self: Pin<&mut Self>, scale: f64, dx: f64, dy: f64, x: f64, y: f64) {
+        let out = state::with(|s| s.piano.pinch_along(scale, dx, dy, x, y));
+        self.after(out);
     }
 
     fn finger_reach(self: Pin<&mut Self>, pixels_per_millimetre: f64) {
@@ -679,6 +709,16 @@ impl qobject::PianoRoll {
         self.shown_again();
     }
 
+    fn paste_at(self: Pin<&mut Self>, x: f64, y: f64) {
+        state::with(|s| s.paste_at(Page::Notes, on_item(x, y)));
+        self.shown_again();
+    }
+
+    fn paste_to_row(self: Pin<&mut Self>) {
+        state::with(|s| s.paste_to_row());
+        self.shown_again();
+    }
+
     fn paste(self: Pin<&mut Self>) {
         clipboard::paste(Page::Notes);
         self.shown_again();
@@ -734,4 +774,10 @@ impl qobject::PianoRoll {
             }
         });
     }
+}
+
+/// A point of the item as QML gives it: off the item, `x` or `y` is
+/// negative.
+fn on_item(x: f64, y: f64) -> Option<(f64, f64)> {
+    (x >= 0.0 && y >= 0.0).then_some((x, y))
 }

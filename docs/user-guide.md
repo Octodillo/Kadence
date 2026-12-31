@@ -25,6 +25,10 @@ JACK. If your server listens somewhere else, start Kadence with
 `KADENCE_AUDIO=server` to connect anyway. Kadence then cannot tell when a
 server that went away comes back: apply the audio settings to reconnect.
 
+Kadence plays on your default output device and moves with it when you
+change the default, for example by plugging in headphones. An output you
+have rewired yourself in a patchbay stays where you put it.
+
 ### MIDI
 
 Plug in a MIDI keyboard or controller before or after starting Kadence. The
@@ -184,6 +188,9 @@ Track** for the selected track.
 On the Arrange page, Up and Down select the track above or below, and
 **Mute Track** (M), **Solo Track** (S) and **Arm Track for Recording**
 (Shift+R) switch the selected track; they are in the track's menu too.
+A soloed track plays even while it is muted, and is muted again when its
+solo ends. That goes for the track's own mute only: through a muted bus it
+stays silent.
 
 ## Recording
 
@@ -265,9 +272,18 @@ They take what is selected on the page in front: clips on the Arrange page,
 notes on the Edit page, and on either page the selected automation points
 before anything else.
 
-- Paste puts things at the **playhead**, the earliest of them right on it,
-  and moves the playhead to their end, so pasting again carries on from
-  there. While the song plays, the playhead is left alone.
+- On the Edit page, Paste puts things at the **mouse pointer's** time,
+  snapped to the grid, when the pointer is over the piano roll (not its
+  keyboard). Notes keep their pitches, and the playhead stays. From the
+  right-click menu it is where you clicked.
+- **Paste at Pointer Pitch** (Ctrl+Shift+V) also moves the pitches: the
+  lowest of the earliest notes lands on the pointer's row and the others
+  keep their intervals to it, stopping at the ends of the keyboard.
+- At the pointer, a note already there with the same pitch, start and
+  length is not pasted over, so pasting twice in one place stacks nothing.
+- Otherwise, Paste puts things at the **playhead**, the earliest of them
+  right on it, and moves the playhead to their end, so pasting again
+  carries on from there. While the song plays, the playhead is left alone.
 - Clips go to the selected track and, when they came from several tracks,
   to the tracks below it in the same order. They need audio tracks there.
 - Notes of one instrument go to the current instrument, whichever they
@@ -360,8 +376,12 @@ notes of several are selected:
   octave.
 - **Mute Notes** (M) silences the selected notes without deleting them;
   they are drawn grey. The same key lets them play again.
+- Drag with the middle mouse button to scroll in any direction. With Ctrl,
+  the drag zooms about where it began: right zooms time in, up zooms the
+  keys in.
 - On a touch screen, a finger on the empty grid scrolls and two fingers
-  zoom; a finger on a note moves it, and holding still opens the menu.
+  zoom, along the line between them: side by side zooms time, one above the
+  other the keys, diagonally both; a finger on a note moves it, and holding still opens the menu.
   From the keyboard, Menu or Shift+F10 opens it.
 - **Flats** on the toolbar, also in the General settings, names the black
   keys as flats (B♭) instead of sharps (A♯).

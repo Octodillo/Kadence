@@ -196,6 +196,23 @@ impl DummySystem {
         });
     }
 
+    /// The ports of `client` are listed before all others from now on, as
+    /// PipeWire lists those of the default device first.
+    pub fn prefer(&self, client: &str) {
+        let prefix = format!("{client}:");
+        self.world()
+            .others
+            .sort_by_key(|p| !p.name.starts_with(&prefix));
+    }
+
+    /// A patchbay moves the link from `from` off the port `old` and onto
+    /// `new`, all full names.
+    pub fn rewire(&self, from: &str, old: &str, new: &str) {
+        let mut w = self.world();
+        w.connections.remove(&(from.into(), old.into()));
+        w.connections.insert((from.into(), new.into()));
+    }
+
     /// Another client's port goes away, and its connections with it.
     pub fn remove_port(&self, name: &str) {
         let mut w = self.world();
@@ -621,6 +638,10 @@ impl AudioBackend for DummyBackend {
                 reason: "not connected".into(),
             })
         }
+    }
+
+    fn is_connected(&self, from: &str, to: &str) -> bool {
+        self.world().connections.contains(&(from.into(), to.into()))
     }
 
     fn stats(&self) -> BackendStats {

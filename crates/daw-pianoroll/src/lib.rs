@@ -93,6 +93,25 @@ pub enum Area {
     Corner,
 }
 
+/// A note the pointer is sounding.
+#[derive(Clone, Copy, Debug)]
+struct Audition {
+    preview: Preview,
+    /// The track whose note it is; `None` for the current instrument's (a
+    /// key pressed, a note just drawn).
+    from: Option<TrackId>,
+}
+
+impl Audition {
+    /// One for the current instrument to sound.
+    fn own(preview: Preview) -> Self {
+        Self {
+            preview,
+            from: None,
+        }
+    }
+}
+
 /// The piano roll's state. See the crate docs.
 #[derive(Clone, Debug)]
 pub struct PianoRoll {
@@ -111,6 +130,8 @@ pub struct PianoRoll {
     /// The selected stretch of time (see `range.rs`).
     range: Option<(TickTime, TickTime)>,
     pub view: TimelineView,
+    /// Where the pointer is over the item, if it is: where a paste goes.
+    pub pointer: Option<(f64, f64)>,
     /// Pixels from the top of key 127's row to the top of the note grid.
     pub scroll_y: f64,
     pub key_height: f64,
@@ -148,7 +169,7 @@ pub struct PianoRoll {
     lane_menu_requested: Option<bool>,
     gesture: Option<Gesture>,
     /// The note the pointer is sounding, if any.
-    audition: Option<Preview>,
+    audition: Option<Audition>,
     menu_requested: bool,
     /// Fit the view to the notes once the item has a size, with this song
     /// position at the left.
@@ -194,6 +215,7 @@ impl PianoRoll {
             only: None,
             longest: Longest::default(),
             range: None,
+            pointer: None,
             view: TimelineView {
                 px_per_beat: 96.0,
                 scroll_x: 0.0,

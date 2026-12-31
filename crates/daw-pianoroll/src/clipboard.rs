@@ -13,7 +13,7 @@
 //! not there. With a time range, the stretch is copied with its notes: the
 //! paste is as long as the stretch and the range moves onto it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use daw_arrange::Outcome;
 use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome};
@@ -22,9 +22,9 @@ use daw_midi::model as glue;
 use daw_model::clipboard::{Clipboard, Content, CopiedNoteSet, CopiedNotes};
 use daw_model::{Document, NoteView, Project, Track, TrackId};
 
-use crate::PianoRoll;
 use crate::commands::one_step;
 use crate::layer::{self, Layer};
+use crate::{Area, PianoRoll};
 
 impl PianoRoll {
     /// The selection for the clipboard: the selected automation points, or
@@ -87,6 +87,43 @@ impl PianoRoll {
         check_paste_time(at)
     }
 
+    /// Where a pointer at (`x`, `y`) says `clipboard` belongs: the time of
+    /// the grid cell under it, and how far to transpose. With `to_row` the
+    /// lowest of the earliest notes comes to the pointer's row; otherwise,
+    /// and off the note rows, pitches stay. `None` when the point is not
+    /// over the timeline.
+    pub fn place_at(
+        &self,
+        project: &Project,
+        clipboard: &Clipboard,
+        (x, y): (f64, f64),
+        to_row: bool,
+    ) -> Option<(TickTime, i32)> {
+        let area = self.area(x, y);
+        if matches!(area, Area::Keyboard | Area::Corner) {
+            return None;
+        }
+        let tick = self.view.x_to_tick(x - self.keyboard_width);
+        let at = match self.grid() {
+            Some(grid) => grid.floor(tick, &self.meter(project)),
+            None => tick,
+        };
+        let lowest = match clipboard.content() {
+            Content::Notes(notes) if to_row && area == Area::Notes => notes
+                .instruments
+                .iter()
+                .flat_map(|i| i.notes.iter())
+                .min_by_key(|n| (n.start, n.key))
+                .map(|n| n.key),
+            _ => None,
+        };
+        let semitones = lowest.map_or(0, |key| {
+            let row = self.grid_view().y_to_key(y - self.ruler_height);
+            i32::from(row) - i32::from(key)
+        });
+        Some((at, semitones))
+    }
+
     /// Pastes `clipboard` with its earliest item, or the start of its
     /// stretch, at `at` on the timeline (the playhead) and selects what
     /// was pasted: notes onto their instruments (see the module
@@ -100,6 +137,32 @@ impl PianoRoll {
         clipboard: &Clipboard,
         at: TickTime,
     ) -> Result<Outcome, PasteRefusal> {
+        self.paste_notes_moved(doc, clipboard, at, 0, false)
+    }
+
+    /// [`paste`](Self::paste) where the pointer is, with the notes moved by
+    /// `semitones`, or by as near to it as keeps all of them on the
+    /// keyboard. The pointer may not have moved since the last paste, so a
+    /// note already there, the same in pitch, start and length, is selected
+    /// and not pasted over: the copy would hide under it.
+    pub fn paste_at_pointer(
+        &mut self,
+        doc: &mut Document,
+        clipboard: &Clipboard,
+        at: TickTime,
+        semitones: i32,
+    ) -> Result<Outcome, PasteRefusal> {
+        self.paste_notes_moved(doc, clipboard, at, semitones, true)
+    }
+
+    fn paste_notes_moved(
+        &mut self,
+        doc: &mut Document,
+        clipboard: &Clipboard,
+        at: TickTime,
+        semitones: i32,
+        skip_twins: bool,
+    ) -> Result<Outcome, PasteRefusal> {
         self.end_drag(doc);
         self.can_paste(doc.project(), clipboard, at)?;
         match clipboard.content() {
@@ -108,12 +171,42 @@ impl PianoRoll {
                 let project = doc.project();
                 let next = TickTime(at.0.saturating_add(clipboard.span().0));
                 let places = self.note_places(project, notes)?;
+                let keys = places
+                    .iter()
+                    .flat_map(|(_, c)| c.notes.iter().map(|n| i32::from(n.key)));
+                let (low, high) = (keys.clone().min(), keys.max());
+                let semitones = semitones.clamp(-low.unwrap_or(0), 127 - high.unwrap_or(127));
+                // The notes already there that a pasted one would hide.
+                let mut there: Vec<daw_model::NoteUid> = Vec::new();
                 let pasted = places.iter().filter_map(|(layer, copied)| {
-                    glue::paste_notes(layer.home, &copied.notes, layer.home_time(at))
+                    let mut moved = copied.notes.to_vec();
+                    for note in &mut moved {
+                        note.key = (i32::from(note.key) + semitones) as u8;
+                    }
+                    let start = layer.home_time(at);
+                    if skip_twins {
+                        // Looked up, not searched for each: both can be many.
+                        let place =
+                            |key: u8, from: TickTime, length: TickTime| (key, from.0, length.0);
+                        let twins: HashMap<_, _> = layer
+                            .notes
+                            .iter()
+                            .map(|n| (place(n.key, n.start, n.length), n.id))
+                            .collect();
+                        moved.retain(|note| {
+                            let from = TickTime(note.start.0 + start.0);
+                            let twin = twins.get(&place(note.key, from, note.length));
+                            there.extend(twin.copied());
+                            twin.is_none()
+                        });
+                    }
+                    glue::paste_notes(layer.home, &moved, start)
                 });
                 let (edits, ids): (Vec<_>, Vec<_>) = pasted.unzip();
                 let tracks: Vec<TrackId> = places.iter().map(|(layer, _)| layer.track).collect();
-                let o = self.add_notes(doc, one_step(edits), ids.concat());
+                let mut ids = ids.concat();
+                ids.extend(there);
+                let o = self.add_notes(doc, one_step(edits), ids);
                 let o = paste_outcome(o, next)?;
                 // What was pasted is to be seen.
                 if tracks.iter().any(|t| self.note_view(*t) != NoteView::Shown) {

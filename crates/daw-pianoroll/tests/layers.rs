@@ -689,3 +689,28 @@ fn a_long_song_costs_no_more_to_draw_or_to_point_at_than_what_is_in_view() {
     assert!(per_frame.as_millis() < 3, "{per_frame:?} per frame");
     assert!(per_move.as_micros() < 500, "{per_move:?} per pointer move");
 }
+
+#[test]
+fn a_pressed_note_sounds_on_the_instrument_that_owns_it() {
+    let mut r = Rig::new();
+    let at = |r: &Rig, t, key| Pointer {
+        x: r.x(t) + 8.0,
+        y: r.y(key),
+        button: Button::Left,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    };
+    let heard = |r: &Rig| r.pr.audition_track(r.doc.project());
+    // Another instrument's note, while keys is current.
+    let p = at(&r, Q, 48);
+    r.press(p);
+    assert_eq!(r.pr.audition().map(|a| a.key), Some(48));
+    assert_eq!(heard(&r), Some(r.bass));
+
+    // Then one of the current instrument's own.
+    let mut r = Rig::new();
+    let p = at(&r, 3 * Q, 64);
+    r.press(p);
+    assert_eq!(heard(&r), Some(r.keys));
+}

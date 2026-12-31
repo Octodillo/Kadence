@@ -557,6 +557,21 @@ impl AudioBackend for JackBackend {
         }
     }
 
+    fn is_connected(&self, from: &str, to: &str) -> bool {
+        let (client, waiting) = match &self.state {
+            State::Closed => return false,
+            State::Open(client, _) => (client, true),
+            State::Running(a) => (a.as_client(), false),
+        };
+        let (from, to) = (Self::full_name(client, from), Self::full_name(client, to));
+        if waiting && self.links.contains(&(from.clone(), to.clone())) {
+            return true;
+        }
+        client
+            .port_by_name(&from)
+            .is_some_and(|p| p.is_connected_to(&to).unwrap_or(false))
+    }
+
     fn disconnect(&mut self, from: &str, to: &str) -> Result<(), BackendError> {
         let err = |reason: String| BackendError::Connection {
             from: from.into(),
