@@ -577,6 +577,19 @@ impl Waveform {
     }
 }
 
+/// The next of a row of random numbers that follows from `state` alone
+/// (xorshift), so that what uses them sounds the same every time. The
+/// state must not be 0, which only gives 0 again.
+#[inline]
+pub fn next_random(state: &mut u32) -> u32 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    x
+}
+
 /// Frequency in Hz of a (possibly fractional) MIDI key.
 #[inline]
 pub fn key_to_hz(key: f32) -> f32 {

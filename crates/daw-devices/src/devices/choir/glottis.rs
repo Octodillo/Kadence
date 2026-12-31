@@ -1,7 +1,7 @@
 //! The voice box: the folds that let air through in pulses, once for every
 //! cycle of the note, and the breath that slips past them.
 
-use crate::dsp::poly_blep;
+use crate::dsp::{next_random, poly_blep};
 
 /// The share of each cycle the folds are open, at no effort and at full
 /// effort. Folds pressed together harder stay shut for longer.
@@ -114,15 +114,10 @@ impl Glottis {
         pulse + hiss * breath * BREATH_GAIN
     }
 
-    /// White noise in -1 to 1 (xorshift).
+    /// White noise in -1 to 1.
     #[inline]
     fn white(&mut self) -> f32 {
-        let mut x = self.noise;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.noise = x;
-        (x >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+        (next_random(&mut self.noise) >> 8) as f32 / (1u32 << 23) as f32 - 1.0
     }
 }
 

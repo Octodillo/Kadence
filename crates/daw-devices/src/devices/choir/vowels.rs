@@ -38,6 +38,18 @@ impl Mouth {
         }
     }
 
+    /// Whether this position is `to` as near as makes no difference to
+    /// the ear: where a glide toward it may stop.
+    pub fn reached(&self, to: &Self) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() <= REACHED * b.abs();
+        near(self.tongue, to.tongue)
+            && near(self.gap, to.gap)
+            && near(self.throat, to.throat)
+            && near(self.front, to.front)
+            && near(self.lips, to.lips)
+            && near(self.length, to.length)
+    }
+
     /// The same position in the mouth of another singer, who is `build`
     /// unlike the first one (-1 to 1): no two mouths are the same, and
     /// that is much of what makes a choir sound like many people.
@@ -56,6 +68,10 @@ impl Mouth {
         self
     }
 }
+
+/// How near its goal a gliding mouth is taken to have reached it, as a
+/// share of each of its measures.
+const REACHED: f32 = 1e-3;
 
 /// How unlike the first singer's a mouth can be: its widths as a ratio,
 /// and the place of its tongue as a share of its length.

@@ -117,14 +117,18 @@ impl Default for Tube {
 
 impl Tube {
     /// Gives the tube the shape of `mouth`, at `rate` steps a second. The
-    /// sound in it carries on.
+    /// sound in it carries on, also when the tube gets longer or shorter.
     pub fn shape(&mut self, mouth: &Mouth, rate: f32) {
         let n = sections(mouth.length, rate);
-        if n != self.sections {
-            // Sections that were not part of the tube hold nothing.
-            self.silence();
-            self.sections = n;
+        if n > self.sections {
+            // The sound in the tube carries on; what joins it is empty,
+            // whatever was left there when the tube was last this long.
+            for waves in &mut self.waves {
+                waves.up[self.sections..n].fill(0.0);
+                waves.down[self.sections..n].fill(0.0);
+            }
         }
+        self.sections = n;
         let mut before = 0.0;
         for (i, turn) in self.turn[..n].iter_mut().enumerate() {
             let measured = (0..MEASURES).map(|m| {

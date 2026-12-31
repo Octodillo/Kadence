@@ -99,13 +99,17 @@ pub(crate) struct Seat {
     drift_cents: f32,
     left: f32,
     right: f32,
+    /// How loud this singer is, so that a choir of any size is as loud as
+    /// one singer alone. It stays with the singer: a choir that changes
+    /// size while notes sound does not change their loudness.
+    share: f32,
 }
 
 impl Seat {
-    /// The seat of singer `number` (from 0), in a choir `spread` far apart
-    /// in pitch and time and `width` wide across the stereo field (both 0
-    /// to 1).
-    pub fn new(number: u8, spread: f32, width: f32) -> Self {
+    /// The seat of singer `number` (from 0) in a choir of `size`, `spread`
+    /// far apart in pitch and time and `width` wide across the stereo
+    /// field (both 0 to 1).
+    pub fn new(number: u8, size: usize, spread: f32, width: f32) -> Self {
         let n = u32::from(number);
         // Evenly scattered whatever the size of the choir: each next singer
         // is the golden ratio further along, wrapped.
@@ -124,9 +128,10 @@ impl Seat {
             vibrato_hz: 5.0 + 1.2 * scattered(0.53),
             vibrato_share: 0.7 + 0.5 * scattered(0.89),
             drift_hz: [0.31 + 0.3 * scattered(0.23), 0.83 + 0.4 * scattered(0.61)],
-            drift_cents: DRIFT_CENTS * spread,
+            drift_cents: DRIFT_CENTS * others,
             left: angle.cos(),
             right: angle.sin(),
+            share: 1.0 / (size.max(1) as f32).sqrt(),
         }
     }
 }
@@ -298,7 +303,8 @@ impl Singer {
         self.step = (hz / rate).min(0.45);
 
         let (low, high) = EVENING_RANGE;
-        self.level = (LEVEL_HZ / hz).sqrt().clamp(low, high) * (0.25 + 0.75 * self.effort);
+        self.level =
+            (LEVEL_HZ / hz).sqrt().clamp(low, high) * (0.25 + 0.75 * self.effort) * seat.share;
 
         if self.tilt_for != (d.brightness, self.effort) || !self.placed {
             self.tilt_for = (d.brightness, self.effort);
@@ -311,18 +317,22 @@ impl Singer {
         // pressed together.
         self.voicing = Voicing::at(self.press * self.envelope.level());
 
+        // The mouth goes by the note that is meant, not by where vibrato
+        // and the singer's wandering take it: it holds still on a held
+        // note, and a tube that keeps its shape costs far less.
+        let meant = key_to_hz(f32::from(self.key) + d.bend);
         let wanted = d
             .voices
-            .mouth(d.vowel, f32::from(self.key), hz)
+            .mouth(d.vowel, f32::from(self.key), meant)
             .built(seat.build);
-        let mouth = if self.placed {
+        let mouth = if self.placed && !self.mouth.reached(&wanted) {
             let per_control = VOWEL_GLIDE_MS / f64::from(CONTROL_SAMPLES);
             self.mouth
                 .toward(&wanted, one_pole_coef(per_control, f64::from(rate)))
         } else {
             wanted
         };
-        // A mouth that holds still, as on most notes, costs nothing more.
+        // A mouth that holds still, as on every held note, costs nothing more.
         if mouth != self.mouth || !self.placed {
             self.mouth = mouth;
             self.tube.shape(&mouth, rate);
@@ -338,10 +348,11 @@ mod tests {
 
     #[test]
     fn the_first_singer_is_in_tune_on_time_and_in_the_middle() {
-        let first = Seat::new(0, 1.0, 1.0);
+        let first = Seat::new(0, 16, 1.0, 1.0);
         assert_eq!(first.detune_cents, 0.0);
         assert_eq!(first.late_s, 0.0);
         assert_eq!(first.build, 0.0);
+        assert_eq!(first.drift_cents, 0.0);
         assert!((first.left - first.right).abs() < 1e-6);
     }
 
@@ -349,22 +360,22 @@ mod tests {
     fn the_others_differ_within_the_spread_and_the_width() {
         let mut lefts = 0;
         for number in 1..16 {
-            let seat = Seat::new(number, 1.0, 1.0);
+            let seat = Seat::new(number, 16, 1.0, 1.0);
             assert!(seat.detune_cents.abs() <= DETUNE_CENTS);
             assert!((0.0..=LATE_MS / 1000.0).contains(&seat.late_s));
             assert!(seat.build.abs() <= 1.0);
             assert!((seat.left * seat.left + seat.right * seat.right - 1.0).abs() < 1e-5);
             lefts += usize::from(seat.left > seat.right);
-            assert_ne!(seat, Seat::new(number + 1, 1.0, 1.0));
+            assert_ne!(seat, Seat::new(number + 1, 16, 1.0, 1.0));
         }
         assert!((5..=10).contains(&lefts), "both sides are filled: {lefts}");
     }
 
     #[test]
     fn no_spread_and_no_width_make_every_singer_the_first() {
-        let first = Seat::new(0, 0.0, 0.0);
+        let first = Seat::new(0, 16, 0.0, 0.0);
         for number in 1..16 {
-            let seat = Seat::new(number, 0.0, 0.0);
+            let seat = Seat::new(number, 16, 0.0, 0.0);
             assert_eq!(seat.detune_cents, 0.0);
             assert_eq!(seat.late_s, 0.0);
             assert_eq!(seat.build, 0.0);
@@ -395,5 +406,77 @@ mod pace_tests {
             let pace = Pace::at(rate);
             assert!((TUBE_RATE.0..=TUBE_RATE.1).contains(&pace.rate), "{rate}");
         }
+    }
+}
+
+#[cfg(test)]
+mod singing_tests {
+    use super::*;
+
+    fn direction(vibrato_cents: f32) -> Direction {
+        Direction {
+            pace: Pace::at(48000.0),
+            voices: Voices::Sopranos,
+            vowel: Vowel::Oo,
+            bend: 0.0,
+            vibrato_cents,
+            brightness: 0.5,
+            breath: 0.2,
+        }
+    }
+
+    /// A singer at full spread on a note above the lowest resonance of
+    /// its vowel, where the mouth opens for the pitch.
+    fn high_note() -> Singer {
+        let mut singer = Singer::default();
+        singer.set_envelope(10.0, 100.0, 48000.0);
+        singer.sing((76, 1, 0.8), Seat::new(5, 16, 1.0, 1.0), 12345, 48000.0);
+        singer
+    }
+
+    /// Shaping the tube is most of what a singer can cost, so the mouth
+    /// must not follow vibrato or the singer's wandering pitch.
+    #[test]
+    fn the_mouth_holds_still_on_a_held_note_whatever_the_vibrato() {
+        let d = direction(50.0);
+        let mut singer = high_note();
+        for _ in 0..12000 {
+            singer.tick(&d);
+        }
+        let settled = singer.mouth;
+        let mut steps = Vec::new();
+        for _ in 0..48000 {
+            singer.tick(&d);
+            steps.push(singer.step);
+        }
+        assert_eq!(singer.mouth, settled);
+        let (low, high) = steps
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(l, h), &s| (l.min(s), h.max(s)));
+        assert!(high > low * 1.03, "the pitch does move: {low} to {high}");
+    }
+
+    #[test]
+    fn a_glide_to_another_vowel_ends() {
+        let mut d = direction(0.0);
+        let mut singer = high_note();
+        for _ in 0..4800 {
+            singer.tick(&d);
+        }
+        let before = singer.mouth;
+        d.vowel = Vowel::Ee;
+        for _ in 0..480 {
+            singer.tick(&d);
+        }
+        let under_way = singer.mouth;
+        assert!(under_way != before, "it moves");
+        for _ in 0..48000 {
+            singer.tick(&d);
+        }
+        let wanted = d
+            .voices
+            .mouth(d.vowel, 76.0, key_to_hz(76.0))
+            .built(singer.seat.build);
+        assert_eq!(singer.mouth, wanted, "and arrives exactly");
     }
 }

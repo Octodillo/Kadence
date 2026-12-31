@@ -17,7 +17,7 @@ use daw_core::node::{Node, PortLayout, ProcessContext};
 
 use self::singer::{Direction, Pace, Seat, Singer};
 use self::vowels::{Voices, Vowel};
-use crate::dsp::{DEVICE_FLOOR_DB, Smoother, device_gain};
+use crate::dsp::{DEVICE_FLOOR_DB, Smoother, device_gain, next_random};
 use crate::events::{Note, Segmented, output, process_segmented, releases, takes_over};
 use crate::param::{ParamSpec, ParamStore, ParamUnit};
 use crate::voices::{Stealable, VoicePool};
@@ -50,16 +50,21 @@ pub const MAX_SINGERS: usize = 16;
 pub const MAX_POLYPHONY: usize = 16;
 /// The most singers sounding at once, whatever the two settings above
 /// multiply to: what keeps the cost of a large choir on many notes bounded.
-/// Beyond it the oldest notes are stolen.
+/// Beyond it the oldest notes are stolen. At rates above [`USUAL_RATE`] it
+/// is lowered in proportion.
 pub const MAX_SINGING: usize = 128;
-/// Spare slots, so that every singer of a stolen note can fade out.
-const POOL: usize = MAX_SINGING + MAX_SINGERS;
+/// The highest rate at which [`MAX_SINGING`] singers may sound.
+const USUAL_RATE: f32 = 48000.0;
+/// Spare slots in which stolen singers fade out: enough for four notes of
+/// the largest choir stolen at once. A larger chord that steals more cuts
+/// the rest short.
+const POOL: usize = MAX_SINGING + 4 * MAX_SINGERS;
 
 /// Vibrato depth at the top of the Vibrato setting, in cents.
 const VIBRATO_CENTS: f32 = 50.0;
 /// Brings one full-voiced singer on an open vowel to about a quarter of
-/// full scale; a choir is then scaled by the root of its size, as voices
-/// that are not in step add up.
+/// full scale. Each singer of a larger choir is quieter by the root of its
+/// size ([`Seat`]), as voices that are not in step add up.
 const SINGER_GAIN: f32 = 0.1;
 /// Seeds the choir's random numbers, so it sings the same after a reset.
 const SEED: u32 = 0x9E37_79B9;
@@ -207,10 +212,17 @@ impl Choir {
         self.params.get_index(SINGERS).clamp(1, MAX_SINGERS)
     }
 
-    /// The gain setting, with the choir's size evened out.
+    /// The gain setting, for one singer.
     fn level(&self) -> f32 {
-        let size = self.choir_size() as f64;
-        (device_gain(self.params.get(GAIN)) * f64::from(SINGER_GAIN) / size.sqrt()) as f32
+        (device_gain(self.params.get(GAIN)) * f64::from(SINGER_GAIN)) as f32
+    }
+
+    /// The most singers that may sound at once: [`MAX_SINGING`] at the
+    /// usual rates, and fewer the more steps a second each singer takes,
+    /// so that the largest choir costs about the same at every rate.
+    fn most_singing(&self) -> usize {
+        let share = (USUAL_RATE / self.pace.rate).min(1.0);
+        ((MAX_SINGING as f32 * share) as usize).max(MAX_SINGERS)
     }
 
     fn apply_param(&mut self, id: ParamId) {
@@ -221,29 +233,19 @@ impl Choir {
                     singer.set_envelope(attack, release, f64::from(self.pace.rate));
                 }
             }
-            GAIN | SINGERS => self.gain.set_target(self.level()),
+            GAIN => self.gain.set_target(self.level()),
             _ => {}
         }
-    }
-
-    /// The next of the choir's random numbers (xorshift).
-    fn chance(&mut self) -> u32 {
-        let mut x = self.chance;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.chance = x;
-        x
     }
 
     fn note_on(&mut self, key: u8, velocity: f32, id: NoteId) {
         let size = self.choir_size();
         let notes = self.params.get_index(POLYPHONY).clamp(1, MAX_POLYPHONY);
-        let limit = (notes * size).min(MAX_SINGING);
+        let limit = (notes * size).min(self.most_singing());
         let (spread, width) = (self.params.get_f32(SPREAD), self.params.get_f32(WIDTH));
         let (attack, release) = (self.params.get(ATTACK), self.params.get(RELEASE));
         for number in 0..size as u8 {
-            let chance = self.chance();
+            let chance = next_random(&mut self.chance);
             // Each singer continues its own voice when the key is struck
             // again, as the synth's one voice does.
             let (singer, _) = self.singers.start_or_reuse(limit, |s| {
@@ -253,7 +255,7 @@ impl Choir {
             singer.set_envelope(attack, release, f64::from(self.pace.rate));
             singer.sing(
                 (key, id, velocity),
-                Seat::new(number, spread, width),
+                Seat::new(number, size, spread, width),
                 chance,
                 self.sample_rate as f32,
             );
