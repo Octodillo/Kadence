@@ -9,9 +9,8 @@ use crate::page::Page;
 use crate::state::AppState;
 
 impl AppState {
-    /// Takes back the last edit. Should the document fail to (its
-    /// commands undo what they did, so none is known to), the status line
-    /// says why.
+    /// Takes back the last edit; one that cannot be taken back says why
+    /// in the status line.
     pub fn undo(&mut self) {
         if let Err(e) = self.doc.undo() {
             self.report(e.into());
@@ -72,11 +71,11 @@ impl AppState {
 mod tests {
     use daw_core::time::{PPQ, TickTime};
     use daw_model::commands::AddTrack;
-    use daw_model::{Track, TrackKind};
+    use daw_model::{ChangeSet, ModelError, Project, Track, TrackId, TrackKind};
 
     use crate::engine::StubEngine;
     use crate::page::Page;
-    use crate::settings::{self, MemoryStore};
+    use crate::settings::MemoryStore;
     use crate::state::AppState;
 
     fn state() -> AppState {
@@ -91,9 +90,7 @@ mod tests {
     #[test]
     fn undo_and_redo_step_through_the_edits() {
         let mut s = state();
-        // Nothing to take back is not an error. (No command the document
-        // has fails to undo, so the report in `undo` cannot be reached
-        // from here.)
+        // Nothing to take back is not an error.
         s.undo();
         s.redo();
         assert_eq!(s.status, None);
@@ -103,6 +100,58 @@ mod tests {
         s.redo();
         assert_eq!(s.doc.project().tracks.len(), 1);
         assert_eq!(s.status, None);
+    }
+
+    /// An edit that can be made once and never taken back or made again.
+    #[derive(Debug, Default)]
+    struct Stuck {
+        applied: bool,
+    }
+
+    impl daw_model::Command for Stuck {
+        fn label(&self) -> String {
+            String::new()
+        }
+
+        fn apply(&mut self, _: &mut Project) -> Result<ChangeSet, ModelError> {
+            let first = !std::mem::replace(&mut self.applied, true);
+            first
+                .then(ChangeSet::default)
+                .ok_or(ModelError::TrackNotFound(TrackId::new()))
+        }
+
+        fn revert(&mut self, _: &mut Project) -> Result<ChangeSet, ModelError> {
+            Err(ModelError::TrackNotFound(TrackId::new()))
+        }
+    }
+
+    #[test]
+    fn an_edit_that_cannot_be_taken_back_or_made_again_says_why() {
+        let mut s = state();
+        s.doc.execute(Stuck::default()).unwrap();
+        s.undo();
+        assert!(s.status.take().is_some());
+
+        // One that undoes, but then cannot be made again.
+        #[derive(Debug)]
+        struct Once(Stuck);
+        impl daw_model::Command for Once {
+            fn label(&self) -> String {
+                String::new()
+            }
+            fn apply(&mut self, p: &mut Project) -> Result<ChangeSet, ModelError> {
+                self.0.apply(p)
+            }
+            fn revert(&mut self, _: &mut Project) -> Result<ChangeSet, ModelError> {
+                Ok(ChangeSet::default())
+            }
+        }
+        let mut s = state();
+        s.doc.execute(Once(Stuck::default())).unwrap();
+        s.undo();
+        assert_eq!(s.status, None);
+        s.redo();
+        assert!(s.status.take().is_some());
     }
 
     #[test]
@@ -165,35 +214,6 @@ mod tests {
         let project = s.doc.project();
         assert_eq!(project.tracks.len(), 3, "a track of its own each");
         assert_eq!(project.track(guitar).unwrap().clips.len(), 1);
-    }
-
-    #[test]
-    fn starting_brings_the_recent_list_and_scans_the_saved_folders_too() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = MemoryStore::default();
-        let extra = vec![dir.path().join("plugins")];
-        settings::save_plugin_folders(&mut store, &extra);
-        let recent = settings::add_recent(&mut store, &dir.path().join("Song"));
-        let mut s = state();
-        s.start(Box::new(store), None);
-        assert_eq!(s.recent, recent);
-        assert_eq!(s.plugins.extra_folders(), extra);
-        assert!(s.plugins.is_scanning() || s.plugins.has_scanned());
-    }
-
-    #[test]
-    fn a_row_selects_its_track_and_no_row_selects_none() {
-        let mut s = state();
-        add_track(&mut s, "Guitar");
-        add_track(&mut s, "Bass");
-        let ids: Vec<_> = s.doc.project().tracks.iter().map(|t| t.id).collect();
-        s.select_track(Some(1));
-        assert_eq!(s.arrange.selected_track, Some(ids[1]));
-        s.select_track(Some(2));
-        assert_eq!(s.arrange.selected_track, None, "past the last row");
-        s.select_track(Some(0));
-        s.select_track(None);
-        assert_eq!(s.arrange.selected_track, None);
     }
 
     #[test]

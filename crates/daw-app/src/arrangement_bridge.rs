@@ -207,7 +207,8 @@ impl qobject::Arrangement {
                 return;
             };
             let path = std::path::PathBuf::from(path.to_string());
-            ok = s.import_picked_audio(&path, usize::try_from(index).unwrap_or(0));
+            // No position is the first's: a number QML cannot send.
+            ok = s.import_picked_audio(&path, usize::try_from(index).unwrap_or(usize::MAX));
         });
         ok
     }
