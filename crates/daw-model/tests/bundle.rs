@@ -1071,6 +1071,12 @@ fn a_version_4_autosave_stays_while_it_cannot_be_kept() {
     let autosave = std::fs::read_to_string(bundle.autosave_file()).unwrap();
     assert_eq!(autosave, newer);
 
+    // Nor does undoing back to the saved state clear it away.
+    rename(&mut doc, "v1");
+    doc.undo().unwrap();
+    assert!(doc.autosave().is_err());
+    assert!(bundle.autosave_file().exists());
+
     // Once the name is free it is kept.
     std::fs::remove_dir(&kept).unwrap();
     rename(&mut doc, "v1");

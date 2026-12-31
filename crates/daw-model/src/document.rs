@@ -310,7 +310,7 @@ impl Document {
             // Undone back to the saved state: an older autosave would offer
             // to "recover" edits the user took back.
             if self.autosaved_revision != self.revision {
-                bundle.discard_autosave()?;
+                bundle.retire_autosave()?;
                 self.autosaved_revision = self.revision;
             }
             return Ok(false);

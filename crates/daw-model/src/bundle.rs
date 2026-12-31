@@ -522,6 +522,10 @@ impl Bundle {
     /// it cannot hold everything it does, and no other file has that work.
     /// Only a plain file is looked at: a link or anything else at the
     /// autosave's name is not Kadence's autosave.
+    ///
+    /// Fails while something that is no file has the copy's name. The old
+    /// autosave then stays, and goes before new ones: nothing is autosaved
+    /// until the name is free.
     fn keep_unmigrated_autosave(&self) -> Result<(), FormatError> {
         let autosave = self.autosave_file();
         let plain = |file: &Path| fs::symlink_metadata(file).is_ok_and(|m| m.is_file());
@@ -564,7 +568,8 @@ impl Bundle {
     }
 
     /// Where a recovered autosave from before the migration to schema
-    /// [`LOSSY_SINCE`] is kept, once the recovered project is saved.
+    /// [`LOSSY_SINCE`] is kept, once an autosave or save of the recovered
+    /// project has replaced it.
     pub fn recovered_unmigrated_file(&self) -> PathBuf {
         // Ends unlike `unmigrated_file`, which another project file in
         // the bundle names after itself.
