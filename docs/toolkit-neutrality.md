@@ -9,7 +9,8 @@ moves. It was written from `main` at `cd02d50` (2026-11-19).
 is the crate `daw-frontend`, which builds and is tested without Qt, and
 `daw-app` holds only the Qt binding. CI refuses a dependency on a known
 toolkit binding in any other crate (`ci/check-toolkit-free.py`, which
-goes by a list of crate names). Of the logic that sat in Qt-bound
+goes by a list of crate names), and a build script or a `#[link]`
+attribute there that links a toolkit's library. Of the logic that sat in Qt-bound
 code, all nine items of the audit have moved, and of what a later
 review found (issue #325) the items after them. The sections below are the audit
 as written, with notes where something has been done.
@@ -302,7 +303,15 @@ Each step is its own pull request, and each leaves the app working.
    *Done: `ci/check-toolkit-free.py`, which follows dependencies through
    other crates too and also names GTK's bindings, so the line holds when
    a second front end arrives (it is then added to the script's
-   `FRONT_ENDS`).*
+   `FRONT_ENDS`). Since #325 it also knows the other C++ binders, KDE
+   Frameworks' crates, what GTK stands on (glib, gio, pango, cairo), the
+   window makers and more Rust toolkits by name, and it fails when a build
+   script that is run for a crate below the front ends links Qt, KDE
+   Frameworks, GTK or libadwaita, or when such a crate's source names one
+   of those libraries in a `#[link]` attribute. It cannot see a library
+   that is named only in linker arguments, nor logic left in a bridge or
+   in QML: that half of the rule is a reviewer's.
+   `ci/test-check-toolkit-free.py` tests its rules.*
 
 After that a GNOME front end is a new crate beside `daw-app` that depends on
 `daw-frontend`, implements `SettingsStore`, paints `Scene`, runs the beat,

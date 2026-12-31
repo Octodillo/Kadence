@@ -54,7 +54,9 @@ jobs:
       - name: Only the Plasma front end depends on Qt
         # So that everything below it, daw-frontend included, is built and
         # tested by this job without a toolkit.
-        run: ci/check-toolkit-free.py
+        run: |
+          ci/test-check-toolkit-free.py
+          ci/check-toolkit-free.py
       - name: clippy
         run: cargo clippy --workspace --exclude daw-app --all-targets -- -D warnings
       - name: clippy (release)

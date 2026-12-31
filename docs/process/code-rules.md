@@ -39,7 +39,7 @@ picture.
   `daw-frontend`; it does not decide anything. QML lays out and words
   things; it does not hold rules either.
 - `ci/check-toolkit-free.py` fails CI when any crate other than a front
-  end reaches a toolkit binding. Do not add a crate to its `FRONT_ENDS`
+  end reaches a toolkit binding or links a toolkit's library. Do not add a crate to its `FRONT_ENDS`
   to get past it.
 
 Real-time code (anything the audio callback runs) must not allocate, lock
