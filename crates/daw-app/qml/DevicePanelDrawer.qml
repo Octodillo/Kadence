@@ -400,7 +400,7 @@ Kirigami.OverlayDrawer {
             visible: row.control === "choice"
             // The lane overrides an edit here, so don't offer one.
             enabled: !row.automated
-            model: row.choices.map(c => DeviceNames.name(c))
+            model: ValueText.labels(row.control, row.choices)
             currentIndex: Math.round(row.value)
             onActivated: index => DevicePanel.setValue(row.index, index, false)
             Accessible.name: row.label

@@ -33,6 +33,7 @@ pub mod plugin_browser;
 pub mod plugin_editors;
 mod recording;
 pub mod recovery;
+pub mod sampler;
 pub mod session_mixer;
 pub mod settings;
 pub mod state;

@@ -18,7 +18,7 @@ use daw_devices::SampleBuffer;
 use daw_media::{AudioFileInfo, Decoder};
 use daw_midi::player::Preview;
 use daw_model::bundle::Target;
-use daw_model::{Bundle, Document, FormatError, Project, TrackId};
+use daw_model::{Bundle, DeviceId, Document, FormatError, Project, TrackId};
 use daw_pianoroll::PianoRoll;
 use daw_plugins::Scanner;
 use daw_session::BuiltinStateFiles;
@@ -1543,15 +1543,20 @@ impl AppState {
         Ok(())
     }
 
-    /// Gives the sampler open in `panel` the audio file `file` to play,
-    /// brought into the project as [`import_audio`](Self::import_audio)
-    /// brings in a clip's file.
+    /// Gives the sampler `device` the audio file `file`, in place of one
+    /// of its samples or as another one on its list (`slot`), as one undo
+    /// step. The file is brought into the project as
+    /// [`import_audio`](Self::import_audio) brings in a clip's file.
+    /// Nothing happens when nothing takes the file (see
+    /// [`sampler::takes`](crate::sampler::takes)).
     pub fn load_sample(
         &mut self,
-        panel: &crate::device_panel::DevicePanel,
+        device: DeviceId,
         file: &Path,
+        slot: crate::sampler::Slot,
     ) -> Result<(), Message> {
-        if !panel.plays_samples(self.doc.project()) {
+        // Before the file is decoded and copied in.
+        if !crate::sampler::takes(self.doc.project(), device, slot, file)? {
             return Ok(());
         }
         // Decoded whole, as the sampler holds it: a header that opens says
@@ -1561,7 +1566,7 @@ impl AppState {
             .map_err(|e| Message::ImportDecode(file.to_path_buf(), e))?;
         let stored = self.store_audio(file)?;
         let r = match stored.source.to_str() {
-            Some(_) => panel.load_sample(&mut self.doc, &stored.source),
+            Some(_) => crate::sampler::load(&mut self.doc, device, &stored.source, slot),
             // Saved state names the file as text.
             None => Err(Message::ImportName(file.to_path_buf())),
         };
@@ -1574,6 +1579,15 @@ impl AppState {
         }
         self.sync();
         r
+    }
+
+    /// Takes the sample at place `at` off the list of the sampler
+    /// `device` (see [`sampler::remove`](crate::sampler::remove)).
+    pub fn remove_sample(&mut self, device: DeviceId, at: usize) {
+        if let Err(e) = crate::sampler::remove(&mut self.doc, device, at) {
+            self.report(e);
+        }
+        self.sync();
     }
 
     /// Brings an audio file the user picked into the project: a copy in the

@@ -36,16 +36,24 @@ QtObject {
                      : i18nc("@label pan right, percent", "R%1", pct);
     }
 
+    // The labels of an option parameter as they show: a "choice" has
+    // words of its device, to translate; a "named" one has names the user
+    // gave things (a sampler's files), which stay as they are.
+    function labels(control: string, choices: var): var {
+        return control === "choice" ? choices.map(c => DeviceNames.name(c)) : choices;
+    }
+
     // A device parameter's value. `control` and `unit` are the names
     // ParamDesc::control_name and unit_name give; `choices` the labels of
-    // a choice parameter.
+    // a choice or named parameter.
     function param(value: real, control: string, unit: string, choices: var): string {
         switch (control) {
         case "toggle":
             return value >= 0.5 ? i18nc("@label parameter switched on", "On")
                                 : i18nc("@label parameter switched off", "Off");
         case "choice":
-            return DeviceNames.name(choices[Math.round(value)] ?? "");
+        case "named":
+            return labels(control, choices)[Math.round(value)] ?? "";
         case "integer":
             return number(Math.round(value), 0);
         }

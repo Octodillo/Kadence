@@ -881,8 +881,15 @@ fn make_save_reload_and_render_a_song() {
     let pluck_source = doc.project().track(pluck_track).unwrap().clips[0]
         .source
         .clone();
-    panel.open(doc.project().track(keys).unwrap().devices[0].id);
-    panel.load_sample(&mut doc, &pluck_source).unwrap();
+    let sampler = doc.project().track(keys).unwrap().devices[0].id;
+    panel.open(sampler);
+    daw_frontend::sampler::load(
+        &mut doc,
+        sampler,
+        &pluck_source,
+        daw_frontend::sampler::Slot::New,
+    )
+    .unwrap();
     let sampled = render(&mut doc);
     let sampled_keys = rms(&sampled, 4.5, 15.5);
     assert!(

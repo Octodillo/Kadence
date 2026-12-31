@@ -100,6 +100,33 @@ Rectangle {
     readonly property Kirigami.Action windowAction: PluginWindowAction {
         device: rowHeader.device
     }
+    // What a sampler's Sample row does with files. Replace and Remove
+    // are about the sample the row shows (`choice`), which while its
+    // automation plays is the one the automation chose.
+    readonly property bool hasSample: sampler !== "" && choice >= 0 && choice < paramChoices.length
+    readonly property Kirigami.Action addSampleAction: Kirigami.Action {
+        visible: rowHeader.sampler !== ""
+        icon.name: "list-add"
+        text: i18nc("@action:inmenu pick a file as another sample of the sampler", "Add Sample…")
+        onTriggered: applicationWindow().pickSample(rowHeader.sampler, -1)
+    }
+    readonly property Kirigami.Action replaceSampleAction: Kirigami.Action {
+        visible: rowHeader.sampler !== ""
+        enabled: rowHeader.hasSample
+        icon.name: "document-open"
+        text: i18nc("@action:inmenu pick a file to play in place of the sample the row shows", "Replace Sample…")
+        onTriggered: applicationWindow().pickSample(rowHeader.sampler, rowHeader.choice)
+    }
+    readonly property Kirigami.Action removeSampleAction: Kirigami.Action {
+        visible: rowHeader.sampler !== ""
+        enabled: rowHeader.hasSample
+        icon.name: "edit-delete-remove"
+        text: i18nc("@action:inmenu take the sample the row shows off the sampler's list", "Remove Sample")
+        onTriggered: {
+            Tracks.removeSample(rowHeader.sampler, rowHeader.choice);
+            rowHeader.readValue();
+        }
+    }
     readonly property Kirigami.Action removeAction: Kirigami.Action {
         visible: rowHeader.isEffect || rowHeader.isSend
         icon.name: "edit-delete-remove"
@@ -142,6 +169,7 @@ Rectangle {
     // The instrument button and the options' box, for the self test.
     readonly property alias instrumentButton: instrumentButton
     readonly property alias choiceBox: choiceBox
+    readonly property alias addSampleButton: addSampleButton
     readonly property alias toggleSwitch: toggleSwitch
     readonly property alias numberBox: numberBox
     readonly property alias clearButton: clearButton
@@ -177,8 +205,14 @@ Rectangle {
     readonly property real maximum: info ? info.maximum : 1
     // A heading whose plugin is still loading.
     readonly property bool loading: status === "loading"
+    // A sampler's Sample row: the sampler's ID, empty for other rows. Its
+    // options are the samples the sampler lists, by their files' names.
+    readonly property string sampler: info ? info.sampler : ""
+    // The sample the row shows is not where the project says it is.
+    readonly property bool sampleMissing: sampler !== "" && (info?.sampleMissing ?? []).includes(choice)
     // An option parameter is chosen from a list, not slid along.
-    readonly property bool isChoice: isControl && paramControl === "choice" && paramChoices.length > 0
+    readonly property bool isChoice: isControl && (paramControl === "choice" && paramChoices.length > 0
+                                                   || paramControl === "named")
 
     function readValue(): void {
         if (!isControl) {
@@ -533,17 +567,43 @@ Rectangle {
             Accessible.name: rowHeader.name
         }
 
+        // Notes that play this sample are silent: it is not where the
+        // project says. A tap or press shows it too, for touch.
+        Loader {
+            active: rowHeader.sampleMissing
+            visible: active
+            Layout.alignment: Qt.AlignVCenter
+            sourceComponent: Kirigami.Icon {
+                implicitWidth: Kirigami.Units.iconSizes.small
+                implicitHeight: Kirigami.Units.iconSizes.small
+                source: "dialog-warning"
+                readonly property string why: i18nc("@info:tooltip", "This sample cannot be found, so notes that play it are silent. Replace it, or choose Find Missing Audio Files from the menu.")
+                HoverHandler { id: missingHover }
+                TapHandler { id: missingTap }
+                QQC2.ToolTip.text: why
+                QQC2.ToolTip.visible: missingHover.hovered || missingTap.pressed
+                QQC2.ToolTip.delay: missingTap.pressed ? 0 : Kirigami.Units.toolTipDelay
+                Accessible.role: Accessible.StaticText
+                Accessible.name: why
+            }
+        }
+
         // An option parameter: its choices, by name. Choosing one is one
-        // undo step.
+        // undo step. A sampler's samples are its options, by file name.
         QQC2.ComboBox {
             id: choiceBox
             visible: rowHeader.isChoice
-            enabled: rowHeader.movable
+            enabled: rowHeader.movable && count > 0
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
             font: Kirigami.Theme.smallFont
-            model: rowHeader.paramChoices.map(c => DeviceNames.name(c))
+            model: ValueText.labels(rowHeader.paramControl, rowHeader.paramChoices)
             currentIndex: rowHeader.choice
+            // A new model puts the box back on its first entry: a
+            // sampler's list changes while its choice may stay.
+            onModelChanged: currentIndex = Qt.binding(() => rowHeader.choice)
+            displayText: rowHeader.sampler !== "" && count === 0
+                ? i18nc("@item:inlistbox a sampler without a sample", "No Sample") : currentText
             onActivated: (i) => {
                 Automation.chooseRowOption(rowHeader.track, rowHeader.index, i);
                 rowHeader.readValue();
@@ -552,6 +612,18 @@ Rectangle {
             }
             Accessible.name: rowHeader.name
             Accessible.description: rowHeader.valueText
+        }
+        // A sampler takes files: this adds one to its list; the row's
+        // menu also replaces and removes the sample the row shows.
+        QQC2.ToolButton {
+            id: addSampleButton
+            visible: rowHeader.sampler !== ""
+            Layout.alignment: Qt.AlignVCenter
+            action: rowHeader.addSampleAction
+            display: QQC2.AbstractButton.IconOnly
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
 
         // A parameter its plugin lets no host automate has no mode to
@@ -685,7 +757,8 @@ Rectangle {
                 onTriggered: Automation.removeLane(rowHeader.track, rowHeader.lane)
             }
             Repeater {
-                model: [rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
+                model: [rowHeader.addSampleAction, rowHeader.replaceSampleAction, rowHeader.removeSampleAction,
+                        rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
                 delegate: QQC2.MenuItem {
                     required property Kirigami.Action modelData
                     action: modelData

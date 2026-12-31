@@ -206,7 +206,14 @@ played.
   `{"type": "plugin", "format": "Clap" | "Lv2" | "Vst3", "id": "<PluginDescriptor id>"}`.
 - `params` maps parameter IDs (as JSON object keys) to plain values. Only
   values that differ from the default need to be present.
-- `state` is the plugin's own state blob, base64, or null.
+- `state` is the device's own state blob, base64, or null. A plugin's is
+  the plugin's business. A built-in device's is a JSON object
+  `{device, version, params, extra}` with a version of its own, apart from
+  the project's `schema_version`: 1 with parameters only, 2 with `extra`
+  data (a sampler's `zones`), 3 when a sampler also lists `choices`, the
+  samples its Sample parameter switches between. A build that does not
+  know a version leaves the device without its state (a sampler silent)
+  and says so, and keeps the blob as it is when it saves.
 
 ### Send
 

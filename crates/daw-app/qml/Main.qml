@@ -534,6 +534,35 @@ Kirigami.ApplicationWindow {
         id: engineError
     }
 
+    // The one dialog that picks a file for a sampler, here and not in the
+    // row that asks: the row may be gone by the time a file is picked.
+    AudioFileDialog {
+        id: sampleDialog
+        // The sampler's ID, and the place on its list the file goes to;
+        // -1 adds it to the list.
+        property string sampler
+        property int at: -1
+        title: at < 0 ? i18nc("@title:window", "Add Sample") : i18nc("@title:window", "Replace Sample")
+        onAccepted: take(selectedFile)
+        // Gives the sampler the file.
+        function take(file: url): void {
+            if (at < 0) {
+                Tracks.addSample(sampler, file);
+            } else {
+                Tracks.replaceSample(sampler, at, file);
+            }
+        }
+    }
+
+    // Asks for an audio file for the sampler `sampler`: in place of the
+    // sample at place `at` on its list, or as another one when `at` is -1.
+    function pickSample(sampler: string, at: int): AudioFileDialog {
+        sampleDialog.sampler = sampler;
+        sampleDialog.at = at;
+        sampleDialog.open();
+        return sampleDialog;
+    }
+
     ExportDialog {
         id: exportDialog
         onExportFinished: message => root.notify(message)

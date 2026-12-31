@@ -91,6 +91,18 @@ pub struct HeaderRow {
     pub count: Option<usize>,
     /// How many of an Effects heading's are switched on.
     pub on: Option<usize>,
+    /// The sampler behind its Sample row, which also takes files; `None`
+    /// for other rows.
+    pub sample: Option<SampleRow>,
+}
+
+/// The sampler behind its Sample row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SampleRow {
+    pub device: daw_model::DeviceId,
+    /// Which of its samples, by their places on its list, are not where
+    /// the project says: notes that play one are silent.
+    pub missing: Vec<usize>,
 }
 
 /// What a device's heading shows and switches.
@@ -238,6 +250,7 @@ impl AppState {
                     },
                     on: matches!(g, Group::Effects)
                         .then(|| effects(t).filter(|d| d.enabled).count()),
+                    sample: None,
                 },
                 RowKind::Control(target) => {
                     // Under its device's heading (or the fold of the rest
@@ -300,7 +313,29 @@ impl AppState {
             device: None,
             count: None,
             on: None,
+            sample: self.sample_row(t, target),
         }
+    }
+
+    /// What the row of `target` on track `t` shows of its sampler, when
+    /// it is a sampler's Sample parameter.
+    fn sample_row(&self, t: &Track, target: AutomationTarget) -> Option<SampleRow> {
+        let AutomationTarget::DeviceParam { device, param } = target else {
+            return None;
+        };
+        if param != daw_devices::devices::sampler::SAMPLE {
+            return None;
+        }
+        let d = t.devices.iter().find(|d| d.id == device)?;
+        if !daw_session::is_sampler(d) {
+            return None;
+        }
+        let bundle = self.doc.bundle();
+        let samples = crate::sampler::samples(d);
+        let missing = (0..samples.len())
+            .filter(|&at| crate::device_panel::sample_is_missing(&samples[at], bundle))
+            .collect();
+        Some(SampleRow { device, missing })
     }
 
     /// Switches a device on, or off (bypassed), as an undo step.

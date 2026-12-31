@@ -17,8 +17,9 @@
 use daw_arrange::{LaneScale, ParamCatalog};
 use daw_core::event::ParamId;
 use daw_core::plugin::Steps;
-use daw_devices::{ParamKind, ParamSpec, ParamUnit, Sampler, Taper};
-use daw_model::commands::{Batch, DeviceField, MoveDevice, SetDevice, SetParam};
+use daw_devices::devices::sampler::SAMPLE;
+use daw_devices::{ParamKind, ParamSpec, ParamUnit, Taper};
+use daw_model::commands::{DeviceField, MoveDevice, SetDevice, SetParam};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,8 +45,13 @@ pub enum ParamControl {
     Integer,
     /// Off (0) or on (1): a switch.
     Toggle,
-    /// One of these labels, by index: a combo box.
+    /// One of these labels, by index: a combo box. The labels are words
+    /// of the device, which a front end shows in the user's language.
     Choice(Vec<String>),
+    /// One of these, by index, like [`Choice`](Self::Choice), but they
+    /// are names the user gave things (a sampler's files), shown as they
+    /// are; and none of them is the one to go back to.
+    Named(Vec<String>),
     /// Only these evenly spaced values from `min` to `max`, not whole
     /// numbers: a slider that stops at each (a plugin's stepped parameter).
     Steps(Steps),
@@ -146,9 +152,10 @@ impl ParamDesc {
         match self.control {
             ParamControl::Continuous { .. } => None,
             ParamControl::Steps(s) => Some(s),
-            ParamControl::Integer | ParamControl::Toggle | ParamControl::Choice(_) => {
-                Steps::whole(self.min, self.max)
-            }
+            ParamControl::Integer
+            | ParamControl::Toggle
+            | ParamControl::Choice(_)
+            | ParamControl::Named(_) => Steps::whole(self.min, self.max),
         }
     }
 
@@ -229,12 +236,19 @@ impl ParamDesc {
         }
     }
 
-    /// The labels of a choice parameter; empty for other kinds.
+    /// The labels of a choice parameter, or the names of a named one;
+    /// empty for other kinds.
     pub fn choices(&self) -> &[String] {
         match &self.control {
-            ParamControl::Choice(labels) => labels,
+            ParamControl::Choice(labels) | ParamControl::Named(labels) => labels,
             _ => &[],
         }
+    }
+
+    /// The value a reset puts it back to: its default, unless it has
+    /// none to speak of (see [`ParamControl::Named`]).
+    pub fn reset_value(&self) -> Option<f64> {
+        (!matches!(self.control, ParamControl::Named(_))).then_some(self.default)
     }
 
     /// Which of an option parameter's choices `value` is, counted from 0;
@@ -261,13 +275,14 @@ impl ParamDesc {
     }
 
     /// How QML names the kind of control: "continuous", "integer",
-    /// "toggle", "choice" or "steps".
+    /// "toggle", "choice", "named" or "steps".
     pub fn control_name(&self) -> &'static str {
         match self.control {
             ParamControl::Continuous { .. } => "continuous",
             ParamControl::Integer => "integer",
             ParamControl::Toggle => "toggle",
             ParamControl::Choice(_) => "choice",
+            ParamControl::Named(_) => "named",
             ParamControl::Steps(_) => "steps",
         }
     }
@@ -300,13 +315,43 @@ impl BuiltinParams {
         }
     }
 
+    /// The specs in the order they show: a sampler's sample before the
+    /// settings of how it plays. (The specs' own order is the saved one.)
+    fn shown(device: &Device) -> Vec<&'static ParamSpec> {
+        let mut specs: Vec<_> = Self::specs(device).iter().collect();
+        if daw_session::is_sampler(device) {
+            specs.sort_by_key(|s| s.id != SAMPLE);
+        }
+        specs
+    }
+
     fn spec(device: &Device, param: ParamId) -> Option<&'static ParamSpec> {
         Self::specs(device).iter().find(|s| s.id == param)
     }
 
     /// One parameter of a built-in device.
     pub fn param(&self, device: &Device, param: ParamId) -> Option<ParamDesc> {
-        Self::spec(device, param).map(ParamDesc::from_spec)
+        Self::spec(device, param).map(|spec| Self::desc(device, spec))
+    }
+
+    /// `spec` as `device` has it: a sampler's Sample parameter chooses
+    /// among the samples the sampler lists, by their files' names.
+    fn desc(device: &Device, spec: &ParamSpec) -> ParamDesc {
+        let desc = ParamDesc::from_spec(spec);
+        if spec.id != SAMPLE || !daw_session::is_sampler(device) {
+            return desc;
+        }
+        let samples = crate::sampler::samples(device);
+        let names = crate::sampler::names(&samples);
+        ParamDesc {
+            // A scale needs two ends, also with one sample or none (a
+            // value past the list plays its last sample).
+            max: names.len().saturating_sub(1).max(1) as f64,
+            // And a lane something to switch between.
+            automatable: names.len() > 1,
+            control: ParamControl::Named(names),
+            ..desc
+        }
     }
 
     /// The name of a parameter, for headers.
@@ -317,18 +362,19 @@ impl BuiltinParams {
 
 impl ParamCatalog for BuiltinParams {
     fn listed(&self, device: &Device) -> Vec<ParamId> {
-        Self::specs(device).iter().map(|s| s.id).collect()
+        Self::shown(device).iter().map(|s| s.id).collect()
     }
 
     fn can_automate(&self, device: &Device, param: ParamId) -> bool {
-        Self::spec(device, param).is_none_or(|s| s.automatable)
+        self.param(device, param).is_none_or(|p| p.automatable)
     }
 
     fn automatable(&self, device: &Device) -> Vec<ParamId> {
-        Self::specs(device)
-            .iter()
-            .filter(|s| s.automatable)
-            .map(|s| s.id)
+        Self::shown(device)
+            .into_iter()
+            .map(|spec| Self::desc(device, spec))
+            .filter(|p| p.automatable)
+            .map(|p| p.id)
             .collect()
     }
 
@@ -350,8 +396,9 @@ impl ParamSource for BuiltinParams {
         let DeviceSource::Builtin { kind } = &device.source else {
             return None;
         };
-        let specs = daw_devices::param_specs(kind)?;
-        Some(specs.iter().map(ParamDesc::from_spec).collect())
+        daw_devices::param_specs(kind)?;
+        let specs = Self::shown(device).into_iter();
+        Some(specs.map(|s| Self::desc(device, s)).collect())
     }
 }
 
@@ -402,9 +449,9 @@ pub struct DeviceView {
 /// What a sampler device plays, as the panel shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SamplerView {
-    /// The file it plays as the project stores it, or `None` while it has
-    /// none (or its saved state can't be read). A zone map with several
-    /// files names its first.
+    /// The file new notes play while no lane decides, as the project
+    /// stores it: the one of its samples its Sample parameter is set to.
+    /// `None` while it has none (or its saved state can't be read).
     pub sample: Option<PathBuf>,
     /// The file is not where the project says it is, so the sampler is
     /// silent. Only whoever knows where the project is can tell
@@ -418,9 +465,9 @@ impl SamplerView {
         if !daw_session::is_sampler(device) {
             return None;
         }
-        let sample = daw_model::files::StateFiles::files(&daw_session::BuiltinStateFiles, device)
-            .into_iter()
-            .next();
+        let mut samples = crate::sampler::samples(device);
+        let sample =
+            crate::sampler::chosen(device, samples.len()).map(|at| samples.swap_remove(at));
         Some(Self {
             sample,
             missing: false,
@@ -430,14 +477,21 @@ impl SamplerView {
     /// Sets [`missing`](Self::missing) by looking for the file, relative
     /// to `bundle` as the project stores it.
     pub fn look_for_sample(&mut self, bundle: Option<&Bundle>) {
-        self.missing = self.sample.as_deref().is_some_and(|source| {
-            let path = match bundle {
-                Some(b) => b.resolve(source),
-                None => source.to_path_buf(),
-            };
-            !path.is_file()
-        });
+        self.missing = self
+            .sample
+            .as_deref()
+            .is_some_and(|source| sample_is_missing(source, bundle));
     }
+}
+
+/// Whether the sample `source`, as the project stores it, is not where
+/// the project (in `bundle`, if saved) says it is.
+pub(crate) fn sample_is_missing(source: &Path, bundle: Option<&Bundle>) -> bool {
+    let path = match bundle {
+        Some(b) => b.resolve(source),
+        None => source.to_path_buf(),
+    };
+    !path.is_file()
 }
 
 impl DeviceView {
@@ -535,6 +589,9 @@ impl DevicePanel {
             .map_or((None, Vec::new()), |(s, d)| (Some(s), d));
         let params = descs
             .into_iter()
+            // What a sampler plays is the panel's sampler part
+            // ([`SamplerView`]), not a setting among the others.
+            .filter(|desc| !matches!(desc.control, ParamControl::Named(_)))
             .map(|desc| {
                 let value = device
                     .params
@@ -671,35 +728,6 @@ impl DevicePanel {
             Some(id) => set_device_enabled(doc, id, on),
             None => Ok(()),
         }
-    }
-
-    /// Whether the open device is a sampler, which
-    /// [`load_sample`](Self::load_sample) gives its sample.
-    pub fn plays_samples(&self, project: &Project) -> bool {
-        self.view(project).is_some_and(|v| v.sampler.is_some())
-    }
-
-    /// Gives the open device, when it is a sampler, one sample to play over
-    /// every key, replacing what it played, as an undo step of its own.
-    /// `source` is the file as the project stores it (see
-    /// [`AppState::store_audio`](crate::state::AppState::store_audio)).
-    /// Other devices are left alone.
-    pub fn load_sample(&self, doc: &mut Document, source: &Path) -> Result<(), Message> {
-        let Some(view) = self.view(doc.project()) else {
-            return Ok(());
-        };
-        if view.sampler.is_none() {
-            return Ok(());
-        }
-        let state = Sampler::state_with_sample(source);
-        let set = SetDevice {
-            id: view.id,
-            field: DeviceField::State(Some(state.into())),
-        };
-        doc.seal();
-        let r = doc.execute(Batch::new("Load Sample", vec![Box::new(set)]));
-        doc.seal();
-        r.map(|_| ()).map_err(Message::from)
     }
 
     /// Moves the device `step` places along its chain (-1 earlier, 1
@@ -1046,13 +1074,20 @@ impl AppDevicePanel {
         });
     }
 
-    /// Loads `file` into the open sampler: the file is checked and brought
-    /// into the project as an imported clip's file is, then given to the
-    /// sampler as an undo step. Problems go to the status line.
+    /// Loads `file` into the open sampler, in place of the sample the
+    /// panel shows (see [`AppState::load_sample`](crate::state::AppState::load_sample)).
+    /// Problems go to the status line.
     pub fn load_sample(&mut self, file: &Path) {
+        let Some(device) = self.inner.device() else {
+            return;
+        };
         crate::state::with(|s| {
             s.end_drag();
-            if let Err(e) = s.load_sample(&self.inner, file) {
+            let slot = s.doc.project().device(device);
+            let Some(slot) = slot.map(crate::sampler::Slot::of_parameter) else {
+                return;
+            };
+            if let Err(e) = s.load_sample(device, file, slot) {
                 s.report(e);
             }
         });
@@ -1305,47 +1340,76 @@ mod tests {
     }
 
     #[test]
-    fn a_sample_load_is_an_undo_step_that_brings_back_the_one_before() {
+    fn the_panel_shows_the_sample_the_sampler_plays() {
+        use crate::sampler::{Slot, load};
         let (mut doc, panel, id) = sampler_rig();
         assert_eq!(sample(&doc, &panel), None, "a new sampler plays nothing");
-        panel
-            .load_sample(&mut doc, Path::new("audio/kick.wav"))
-            .unwrap();
-        assert_eq!(doc.history().undo_label().as_deref(), Some("Load Sample"));
+        load(&mut doc, id, Path::new("audio/kick.wav"), Slot::New).unwrap();
         assert_eq!(sample(&doc, &panel), Some("audio/kick.wav".into()));
-        // The state the session restores: one zone over every key.
-        let (track, index) = doc.project().device_location(id).unwrap();
-        let device = &doc.project().track(track).unwrap().devices[index];
-        assert_eq!(
-            device.state.as_ref().unwrap().0[..],
-            Sampler::state_with_sample("audio/kick.wav")[..]
-        );
-
-        panel
-            .load_sample(&mut doc, Path::new("audio/snare.wav"))
-            .unwrap();
-        assert_eq!(sample(&doc, &panel), Some("audio/snare.wav".into()));
-        doc.undo().unwrap();
+        load(&mut doc, id, Path::new("audio/snare.wav"), Slot::New).unwrap();
         assert_eq!(
             sample(&doc, &panel),
-            Some("audio/kick.wav".into()),
-            "each load is its own step"
+            Some("audio/snare.wav".into()),
+            "the one its Sample parameter is set to"
         );
-        doc.undo().unwrap();
-        assert_eq!(sample(&doc, &panel), None);
-        doc.redo().unwrap();
-        assert_eq!(sample(&doc, &panel), Some("audio/kick.wav".into()));
+        let view = panel.view(doc.project()).unwrap();
+        assert!(
+            view.params.iter().all(|p| p.desc.id != SAMPLE),
+            "which the panel does not list among the settings as well"
+        );
+        assert_eq!(
+            view.params.len(),
+            BuiltinParams
+                .listed(&doc.project().device(id).unwrap().clone())
+                .len()
+                - 1
+        );
     }
 
     #[test]
-    fn only_a_sampler_takes_a_sample() {
-        let (mut doc, panel, _, _) = rig(TrackKind::Audio);
-        assert_eq!(panel.view(doc.project()).unwrap().sampler, None);
-        let before = doc.revision();
-        panel
-            .load_sample(&mut doc, Path::new("audio/kick.wav"))
-            .unwrap();
-        assert_eq!(doc.revision(), before, "an EQ is left alone");
+    fn a_samplers_sample_parameter_is_a_choice_of_its_samples_and_comes_first() {
+        use crate::sampler::{Slot, load};
+        let (mut doc, _, id) = sampler_rig();
+        let sample = |doc: &Document| {
+            let d = doc.project().device(id).unwrap();
+            (BuiltinParams.param(d, SAMPLE).unwrap(), d.clone())
+        };
+        let (none, d) = sample(&doc);
+        assert_eq!(none.choices(), Vec::<String>::new());
+        assert!(!none.automatable);
+        assert_eq!(BuiltinParams.listed(&d)[0], SAMPLE);
+        assert_eq!(BuiltinParams.describe(&d).unwrap()[0], none);
+        assert!(!BuiltinParams.automatable(&d).contains(&SAMPLE));
+
+        load(&mut doc, id, Path::new("audio/kick.wav"), Slot::New).unwrap();
+        let (one, _) = sample(&doc);
+        assert_eq!(one.choices(), ["kick"]);
+        assert!(!one.automatable, "nothing to switch between");
+
+        load(&mut doc, id, Path::new("audio/snare drum.flac"), Slot::New).unwrap();
+        let (two, d) = sample(&doc);
+        assert_eq!(two.choices(), ["kick", "snare drum"]);
+        assert_eq!((two.min, two.max, two.automatable), (0.0, 1.0, true));
+        assert!(BuiltinParams.can_automate(&d, SAMPLE));
+        assert_eq!(
+            BuiltinParams.automatable(&d)[0],
+            SAMPLE,
+            "offered for a lane, in the order the rows show"
+        );
+        assert!(
+            matches!(two.control, ParamControl::Named(_)) && two.control_name() == "named",
+            "file names are shown as they are"
+        );
+        assert_eq!(two.reset_value(), None, "no sample is the default one");
+        assert_eq!(
+            two.choice_at(0.6),
+            Some(1),
+            "the nearest, as the sampler plays"
+        );
+        assert!(
+            BuiltinParams.describe(&d).unwrap().contains(&two),
+            "the panel says the same"
+        );
     }
 
     #[test]

@@ -362,7 +362,8 @@ fn a_sample_is_copied_into_the_bundle_and_named_relative_to_it() {
     let panel = add_sampler(&mut s);
     s.save_as(&dir.path().join("Song")).unwrap();
 
-    s.load_sample(&panel, &file).unwrap();
+    s.load_sample(panel.device().unwrap(), &file, crate::sampler::Slot::New)
+        .unwrap();
     let source = loaded_sample(&s, &panel).unwrap();
     assert!(source.is_relative(), "{source:?}");
     let bundle = s.doc.bundle().unwrap();
@@ -384,7 +385,9 @@ fn a_file_that_is_not_audio_is_refused_and_not_copied() {
     s.save_as(&dir.path().join("Song")).unwrap();
     let revision = s.doc.revision();
 
-    let e = s.load_sample(&panel, &file).unwrap_err();
+    let e = s
+        .load_sample(panel.device().unwrap(), &file, crate::sampler::Slot::New)
+        .unwrap_err();
     let fields = e.fields();
     assert_eq!(
         (fields.context, fields.reason, fields.file),
@@ -413,19 +416,80 @@ fn audio_copies(s: &AppState) -> usize {
 }
 
 #[test]
-fn a_sample_for_a_panel_with_no_sampler_open_is_not_copied() {
+fn a_sample_for_a_device_that_is_no_sampler_is_not_copied() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("kick.wav");
     write_tone(&file);
     let mut s = state();
-    let mut panel = add_sampler(&mut s);
+    add_sampler(&mut s);
     s.save_as(&dir.path().join("Song")).unwrap();
-    panel.close();
+    let track = s.doc.project().tracks[0].id;
+    let eq = daw_model::Device::new(
+        "daw.eq",
+        daw_model::DeviceSource::Builtin {
+            kind: "daw.eq".into(),
+        },
+    );
+    let id = eq.id;
+    s.doc
+        .execute(daw_model::commands::AddDevice {
+            track,
+            index: 1,
+            device: eq,
+        })
+        .unwrap();
     let revision = s.doc.revision();
 
-    s.load_sample(&panel, &file).unwrap();
+    s.load_sample(id, &file, crate::sampler::Slot::New).unwrap();
+    // Nor one that is gone.
+    s.load_sample(DeviceId::new(), &file, crate::sampler::Slot::New)
+        .unwrap();
     assert_eq!(s.doc.revision(), revision, "nothing changed");
     assert_eq!(audio_copies(&s), 0);
+}
+
+#[test]
+fn a_sample_for_a_full_list_is_refused_before_it_is_copied() {
+    use crate::sampler::Slot;
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = state();
+    let panel = add_sampler(&mut s);
+    let id = panel.device().unwrap();
+    s.save_as(&dir.path().join("Song")).unwrap();
+    let max = daw_devices::devices::sampler::MAX_CHOICES;
+    for i in 0..max {
+        let source = PathBuf::from(format!("audio/{i}.wav"));
+        crate::sampler::load(&mut s.doc, id, &source, Slot::New).unwrap();
+    }
+    let file = dir.path().join("kick.wav");
+    write_tone(&file);
+    let revision = s.doc.revision();
+
+    let e = s.load_sample(id, &file, Slot::New).unwrap_err();
+    let f = e.fields();
+    assert_eq!(
+        (f.reason, f.number, f.file.as_deref()),
+        (
+            crate::message::Reason::SampleListFull,
+            max as u64,
+            Some(&*file)
+        )
+    );
+    assert_eq!(s.doc.revision(), revision, "nothing changed");
+    assert_eq!(audio_copies(&s), 0, "and no file was left in the project");
+
+    // In place of one it has, it still goes; in place of one it has
+    // not, nothing is copied.
+    s.load_sample(id, &file, Slot::At(max)).unwrap();
+    assert_eq!(audio_copies(&s), 0);
+    s.load_sample(id, &file, Slot::At(3)).unwrap();
+    assert_eq!(audio_copies(&s), 1);
+    // And so does another once one is removed.
+    s.remove_sample(id, 0);
+    let other = dir.path().join("snare.wav");
+    write_tone(&other);
+    s.load_sample(id, &other, Slot::New).unwrap();
+    assert_eq!(audio_copies(&s), 2);
 }
 
 /// Saved state names a sample as text. A project with a folder of its own
@@ -441,12 +505,15 @@ fn a_sample_whose_path_is_not_text_is_refused_until_the_project_is_saved() {
     let mut s = state();
     let panel = add_sampler(&mut s);
 
-    let e = s.load_sample(&panel, &file).unwrap_err();
+    let e = s
+        .load_sample(panel.device().unwrap(), &file, crate::sampler::Slot::New)
+        .unwrap_err();
     assert_eq!(e.fields().reason, crate::message::Reason::NameNotText);
     assert_eq!(loaded_sample(&s, &panel), None);
 
     s.save_as(&dir.path().join("Song")).unwrap();
-    s.load_sample(&panel, &file).unwrap();
+    s.load_sample(panel.device().unwrap(), &file, crate::sampler::Slot::New)
+        .unwrap();
     assert_eq!(
         loaded_sample(&s, &panel),
         Some(PathBuf::from("audio/audio.wav"))
@@ -460,7 +527,8 @@ fn a_sample_that_has_gone_shows_as_missing() {
     write_tone(&file);
     let mut s = state();
     let panel = add_sampler(&mut s);
-    s.load_sample(&panel, &file).unwrap();
+    s.load_sample(panel.device().unwrap(), &file, crate::sampler::Slot::New)
+        .unwrap();
     let sampler = |s: &AppState| {
         let mut v = panel.view(s.doc.project()).unwrap().sampler.unwrap();
         v.look_for_sample(s.doc.bundle());
@@ -483,7 +551,8 @@ fn a_sampler_file_is_relinked_and_collected() {
     let mut s = state();
     let panel = add_sampler(&mut s);
     // Unsaved: the sampler names the file where it is.
-    s.load_sample(&panel, &file).unwrap();
+    s.load_sample(panel.device().unwrap(), &file, crate::sampler::Slot::New)
+        .unwrap();
     assert_eq!(loaded_sample(&s, &panel).as_deref(), Some(file.as_path()));
 
     let moved = dir.path().join("moved/kick.wav");
@@ -507,6 +576,95 @@ fn a_sampler_file_is_relinked_and_collected() {
     assert_eq!(s.external_file_count(), 0);
     s.doc.undo().unwrap();
     assert_eq!(loaded_sample(&s, &panel).as_deref(), Some(moved.as_path()));
+}
+
+/// Every sample of a sampler's list is a file of the project: found
+/// missing, relinked and collected, each in its place on the list.
+#[test]
+fn the_files_of_a_samplers_list_are_relinked_and_collected() {
+    use crate::sampler::Slot;
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["kick.wav", "snare.wav"].map(|f| dir.path().join(f));
+    files.iter().for_each(|f| write_tone(f));
+    let mut s = state();
+    let panel = add_sampler(&mut s);
+    let id = panel.device().unwrap();
+    for file in &files {
+        s.load_sample(id, file, Slot::New).unwrap();
+    }
+    let listed = |s: &AppState| crate::sampler::samples(s.doc.project().device(id).unwrap());
+    assert_eq!(listed(&s), files);
+
+    let moved = dir.path().join("moved/snare.wav");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&files[1], &moved).unwrap();
+    let missing = s.missing_files();
+    assert_eq!(missing.len(), 1, "the one of the two that moved");
+    assert_eq!(missing[0].devices.len(), 1);
+    assert_eq!(s.relink(&files[1], &moved).unwrap(), 1);
+    assert_eq!(listed(&s), [files[0].clone(), moved.clone()]);
+    assert!(s.missing_files().is_empty());
+
+    // Saved, the project can take both in.
+    s.save_as(&dir.path().join("Song")).unwrap();
+    assert_eq!(s.external_file_count(), 2);
+    assert_eq!(s.collect_files().unwrap(), 2);
+    assert_eq!(
+        listed(&s),
+        ["audio/kick.wav", "audio/snare.wav"].map(PathBuf::from)
+    );
+    assert_eq!(
+        crate::sampler::chosen(s.doc.project().device(id).unwrap(), 2),
+        Some(1),
+        "and the parameter still chooses the second"
+    );
+}
+
+/// A row shows the sample its lane plays at the playhead, which need not
+/// be the one the parameter is set to. Replace and Remove are given the
+/// sample the row shows.
+#[test]
+fn the_sample_a_lane_plays_is_the_one_its_row_replaces_and_removes() {
+    use crate::sampler::Slot;
+    use daw_devices::devices::sampler::SAMPLE;
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["a.wav", "b.wav", "c.wav", "z.wav"].map(|f| dir.path().join(f));
+    files.iter().for_each(|f| write_tone(f));
+    let mut s = state();
+    let panel = add_sampler(&mut s);
+    let id = panel.device().unwrap();
+    for file in &files[..3] {
+        s.load_sample(id, file, Slot::New).unwrap();
+    }
+    // The parameter is set to c; a lane plays b from the start.
+    let target = daw_model::AutomationTarget::DeviceParam {
+        device: id,
+        param: SAMPLE,
+    };
+    let mut lane = daw_model::AutomationLane::new(target);
+    lane.points = vec![daw_model::AutomationPoint::new(TickTime(0), 1.0)];
+    let track = s.doc.project().tracks[0].id;
+    s.doc
+        .execute(daw_model::commands::AddLane { track, lane })
+        .unwrap();
+    s.sync();
+    let shown = |s: &AppState| {
+        let c = s.target_control(0, target).unwrap();
+        assert!(c.following && !c.resets, "{c:?}");
+        c.choice.unwrap()
+    };
+    let names = |s: &AppState| {
+        crate::sampler::names(&crate::sampler::samples(
+            s.doc.project().device(id).unwrap(),
+        ))
+    };
+    assert_eq!(shown(&s), 1);
+
+    s.load_sample(id, &files[3], Slot::At(shown(&s))).unwrap();
+    assert_eq!(names(&s), ["a", "z", "c"]);
+    s.remove_sample(id, shown(&s));
+    assert_eq!(names(&s), ["a", "c"]);
+    assert_eq!(shown(&s), 1, "the lane's point plays the next one, c");
 }
 
 /// The thread's own state, as a front end has it: nothing exists until the

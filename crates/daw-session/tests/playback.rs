@@ -946,6 +946,58 @@ fn a_sampler_given_a_sample_plays_it_and_undo_takes_it_back() {
     assert!(peak(&undone) < 1e-6, "undo empties the sampler again");
 }
 
+/// A sampler that lists samples plays the one its Sample parameter is
+/// set to in the document. A listed file that cannot be read is a
+/// warning and silence for the notes that choose it, not for the rest.
+#[test]
+fn a_sampler_plays_the_listed_sample_its_parameter_chooses() {
+    use daw_devices::devices::sampler::SAMPLE;
+    use daw_model::commands::{DeviceField, SetDevice, SetParam};
+    let (mut rig, track) = instrument_rig("daw.sampler");
+    dc_file(rig.dir(), "loud.wav", 2 * BEAT as usize, 0.5);
+    dc_file(rig.dir(), "soft.wav", 2 * BEAT as usize, 0.25);
+    let device = rig.doc.project().track(track).unwrap().devices[0].id;
+    let list = ["loud.wav", "gone.wav", "soft.wav"].map(std::path::PathBuf::from);
+    let state = daw_devices::Sampler::state_with_choices(None, &list).unwrap();
+    rig.doc
+        .execute(SetDevice {
+            id: device,
+            field: DeviceField::State(Some(state.into())),
+        })
+        .unwrap();
+    rig.sync();
+    assert_eq!(
+        rig.session.warnings(),
+        &[Warning::CannotRead {
+            path: rig.dir().join("gone.wav")
+        }],
+        "only the file that is not there"
+    );
+    let level = |rig: &mut Rig, sample: f64| {
+        rig.doc
+            .execute(SetParam {
+                device,
+                param: SAMPLE,
+                value: Some(sample),
+            })
+            .unwrap();
+        rig.sync();
+        rig.session.locate(TickTime(0)).unwrap();
+        rig.session.play().unwrap();
+        let out = rig.run(4 * BEAT as usize);
+        rig.session.stop().unwrap();
+        // The note's velocity is 0.8.
+        peak(&out[30_000..70_000]) / 0.8
+    };
+    assert!((level(&mut rig, 0.0) - 0.5).abs() < 1e-3);
+    assert!(level(&mut rig, 1.0) < 1e-6, "the missing one is silent");
+    assert!((level(&mut rig, 2.0) - 0.25).abs() < 1e-3);
+    assert!(
+        (level(&mut rig, 9.0) - 0.25).abs() < 1e-3,
+        "past the list: the last"
+    );
+}
+
 /// A sampler's new node is the only new one: a synth on another track
 /// keeps its node, and so the note it holds, through the swap.
 #[test]
