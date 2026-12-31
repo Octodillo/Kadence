@@ -25,7 +25,9 @@
 //! moves the files, so there the paste may find them gone, and says so.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use daw_arrange::PasteRefusal;
@@ -96,14 +98,18 @@ impl Pasting {
 }
 
 /// Text for the system clipboard that stands for a copy only the window
-/// that made it can paste: no window reads it as a clipboard, and no two
-/// copies have the same. With it on the system clipboard, an older copy's
+/// that made it can paste: no window reads it as a clipboard, and two
+/// copies have the same only by a chance of one in 2^64 (each process has
+/// a random number of its own; process IDs repeat between sandboxes).
+/// With it on the system clipboard, an older copy's
 /// text does not come back as if it were newer, and a copy made in another
 /// program still empties this one.
 fn text_of_a_copy_kept_here() -> String {
+    static PROCESS: OnceLock<u64> = OnceLock::new();
     static COPIES: AtomicU64 = AtomicU64::new(0);
+    let process = PROCESS.get_or_init(|| RandomState::new().hash_one(std::process::id()));
     let copy = COPIES.fetch_add(1, Ordering::Relaxed);
-    format!("{{\"here\":[{},{copy}]}}", std::process::id())
+    format!("{{\"here\":[{process},{copy}]}}")
 }
 
 /// Where a paste goes.
@@ -661,6 +667,17 @@ mod tests {
         assert!(!other.holds_clipboard());
         s.system_clipboard_changed(None);
         assert!(!s.holds_clipboard());
+
+        // And an older copy's text, should it come back, is another copy.
+        s.arrange.select_all(s.doc.project());
+        s.copy(Arrange).expect("text for the system clipboard");
+        s.system_clipboard_changed(Some(&earlier));
+        s.locate(TickTime(16 * PPQ));
+        s.paste(Arrange);
+        assert_eq!(
+            sources(&s, track).last(),
+            Some(&base.path().join("other.wav"))
+        );
     }
 
     /// #318: the copy named the take by its whole path in the unsaved
