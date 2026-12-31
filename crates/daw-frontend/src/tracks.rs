@@ -14,6 +14,8 @@ use daw_model::{
     AudioInput, AutomationTarget, InputChannels, MidiInput, Monitoring, Track, TrackId,
     TrackKind as ModelKind,
 };
+use daw_plugin_host::Realtime;
+use daw_session::PluginStatus;
 
 use crate::device_panel::ParamDesc;
 use crate::instrument::{self, InstrumentChoice};
@@ -82,6 +84,39 @@ pub struct HeaderRow {
     /// its place among the strip's inserts, a send's level its place
     /// among the strip's sends.
     pub item: Option<usize>,
+    /// The device an Instrument or effect heading stands for; `None` for
+    /// other rows, and for an Instrument heading without one.
+    pub device: Option<DeviceHead>,
+    /// How many an Effects or Sends heading holds.
+    pub count: Option<usize>,
+    /// How many of an Effects heading's are switched on.
+    pub on: Option<usize>,
+}
+
+/// What a device's heading shows and switches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceHead {
+    pub id: daw_model::DeviceId,
+    /// Off means bypassed: audio goes around it.
+    pub enabled: bool,
+    /// How its plugin is doing; `None` for a built-in device.
+    pub status: Option<PluginStatus>,
+    /// Its plugin got no real-time priority, so it may drop out.
+    pub not_realtime: bool,
+}
+
+/// A plugin's status as QML tells them apart; empty for a built-in device.
+pub fn status_name(status: Option<&PluginStatus>) -> &'static str {
+    match status {
+        None => "",
+        Some(PluginStatus::Running) => "running",
+        Some(PluginStatus::Crashed) => "crashed",
+        Some(PluginStatus::Missing) => "missing",
+        Some(PluginStatus::Waiting) => "waiting",
+        Some(PluginStatus::Failed(_)) => "failed",
+        Some(PluginStatus::NoLoader) => "unavailable",
+        Some(PluginStatus::Loading) => "loading",
+    }
 }
 
 /// One track, as its header shows it.
@@ -186,6 +221,23 @@ impl AppState {
                         Group::Device(id) => instrument::effect_index(t, id),
                         _ => None,
                     },
+                    device: heading_device(t, g).map(|d| {
+                        let session = self.engine.session();
+                        DeviceHead {
+                            id: d.id,
+                            enabled: d.enabled,
+                            status: session.and_then(|s| s.plugin_status(d.id)),
+                            not_realtime: session.and_then(|s| s.plugin_realtime(d.id))
+                                == Some(Realtime::Refused),
+                        }
+                    }),
+                    count: match g {
+                        Group::Effects => Some(effects(t).count()),
+                        Group::Sends => Some(t.sends.len()),
+                        _ => None,
+                    },
+                    on: matches!(g, Group::Effects)
+                        .then(|| effects(t).filter(|d| d.enabled).count()),
                 },
                 RowKind::Control(target) => {
                     // Under its device's heading (or the fold of the rest
@@ -245,7 +297,33 @@ impl AppState {
                 AutomationTarget::SendLevel { send } => t.sends.iter().position(|s| s.id == send),
                 _ => None,
             },
+            device: None,
+            count: None,
+            on: None,
         }
+    }
+
+    /// Switches a device on, or off (bypassed), as an undo step.
+    pub fn set_device_enabled(&mut self, id: daw_model::DeviceId, on: bool) {
+        if let Err(e) = crate::device_panel::set_device_enabled(&mut self.doc, id, on) {
+            self.report(e);
+        }
+        self.sync();
+    }
+
+    /// Restarts a device's crashed plugin with its state; it plays again
+    /// after a later tick. Returns false if it has no sandbox to restart.
+    pub fn reload_plugin(&mut self, id: daw_model::DeviceId) -> bool {
+        let reloading = self
+            .engine
+            .session_mut()
+            .is_some_and(|s| s.reload_plugin(id));
+        if reloading {
+            // Its values are read again once it is back.
+            self.plugin_values_epoch += 1;
+            self.touch();
+        }
+        reloading
     }
 
     /// Hardware inputs the running audio engine has.
@@ -427,6 +505,20 @@ impl AppState {
     }
 }
 
+/// The track's effects: every device after its instrument, if it has one.
+fn effects(t: &daw_model::Track) -> impl Iterator<Item = &daw_model::Device> {
+    t.devices.iter().skip(instrument::effects_start(t))
+}
+
+/// The device the heading of group `g` on track `t` stands for.
+fn heading_device(t: &daw_model::Track, g: Group) -> Option<&daw_model::Device> {
+    match g {
+        Group::Instrument => instrument::instrument_of(t),
+        Group::Device(id) => t.devices.iter().find(|d| d.id == id),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,5 +696,118 @@ mod tests {
         assert_eq!(items(LaneKind::Device), [Some(0), Some(1)]);
         assert_eq!(items(LaneKind::Send), [Some(0)]);
         assert_eq!(items(LaneKind::Volume), [None]);
+    }
+
+    #[test]
+    fn device_headings_carry_their_device_and_bypass_it() {
+        let mut s = state();
+        s.add_track(TrackKind::Instrument, "Keys".into());
+        s.set_lanes_expanded(0, true);
+        let heading = |s: &AppState| {
+            s.header_rows(0)
+                .into_iter()
+                .find(|r| r.device.is_some())
+                .and_then(|r| r.device)
+                .unwrap()
+        };
+        let synth = s.doc.project().tracks[0].devices[0].id;
+        assert_eq!(heading(&s).id, synth);
+        assert!(heading(&s).enabled);
+
+        s.set_device_enabled(synth, false);
+        assert!(!heading(&s).enabled);
+        assert_eq!(
+            s.doc.history().undo_label().as_deref(),
+            Some("Bypass Device")
+        );
+        s.doc.undo().unwrap();
+        assert!(heading(&s).enabled, "one undo step");
+    }
+
+    #[test]
+    fn a_plugins_status_has_a_name_qml_can_tell_apart() {
+        use daw_session::PluginStatus as S;
+        let statuses = [
+            S::Running,
+            S::Crashed,
+            S::Missing,
+            S::Waiting,
+            S::Failed("no".into()),
+            S::NoLoader,
+            S::Loading,
+        ];
+        let names: std::collections::HashSet<_> =
+            statuses.iter().map(|s| status_name(Some(s))).collect();
+        assert_eq!(names.len(), statuses.len(), "each its own: {names:?}");
+        // Empty is for a device without a plugin.
+        assert!(!names.contains(""));
+        assert_eq!(status_name(None), "");
+    }
+
+    /// An effect in an instrument track's first slot (from an older
+    /// project) is an effect: counted, and not the Instrument heading's
+    /// device.
+    #[test]
+    fn an_effect_in_the_instrument_slot_is_counted_as_an_effect() {
+        let mut s = state();
+        let mut t = daw_model::Track::new(daw_model::TrackKind::Instrument, "Keys");
+        let eq = daw_model::Device::new(
+            "daw.eq",
+            daw_model::DeviceSource::Builtin {
+                kind: "daw.eq".into(),
+            },
+        );
+        t.devices.push(eq);
+        s.doc
+            .execute(daw_model::commands::AddTrack::new(0, t))
+            .unwrap();
+        s.sync();
+        s.set_lanes_expanded(0, true);
+        let rows = s.header_rows(0);
+        let effects = rows.iter().find(|r| r.on.is_some()).unwrap();
+        assert_eq!((effects.on, effects.count), (Some(1), Some(1)));
+        let instrument = rows
+            .iter()
+            .find(|r| r.name.kind == LaneKind::Instrument)
+            .unwrap();
+        assert!(instrument.device.is_none());
+    }
+
+    #[test]
+    fn effects_and_sends_headings_count_what_is_there() {
+        let mut s = state();
+        s.add_track(TrackKind::Bus, "Verb".into());
+        s.add_track(TrackKind::Instrument, "Keys".into());
+        let keys = 1;
+        let track = s.doc.project().tracks[keys].id;
+        s.set_lanes_expanded(keys as i32, true);
+        let counts = |s: &AppState| -> Vec<(Option<usize>, Option<usize>)> {
+            let rows = s.header_rows(keys).into_iter();
+            rows.filter(|r| r.count.is_some() || r.on.is_some())
+                .map(|r| (r.on, r.count))
+                .collect()
+        };
+        // Effects (the instrument is not one), then Sends.
+        assert_eq!(counts(&s), [(Some(0), Some(0)), (None, Some(0))]);
+
+        for (index, kind) in [(1, "daw.eq"), (2, "daw.delay")] {
+            let device = daw_model::Device::new(
+                kind,
+                daw_model::DeviceSource::Builtin { kind: kind.into() },
+            );
+            let id = device.id;
+            s.doc
+                .execute(daw_model::commands::AddDevice {
+                    track,
+                    index,
+                    device,
+                })
+                .unwrap();
+            if index == 2 {
+                s.set_device_enabled(id, false);
+            }
+        }
+        s.sync();
+        assert_eq!(counts(&s), [(Some(1), Some(2)), (None, Some(0))]);
     }
 }

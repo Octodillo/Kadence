@@ -120,6 +120,23 @@ impl LaneScale {
         }
     }
 
+    /// `v` if it is on the scale, else the nearest value that is. Unlike a
+    /// trip through `to_norm` and `from_norm`, a value on the scale comes
+    /// back exactly.
+    pub fn clamp(self, v: f64) -> f64 {
+        match self {
+            Self::Db { floor, max } => {
+                if v <= floor {
+                    SILENCE_DB
+                } else {
+                    v.min(max)
+                }
+            }
+            Self::Range { min, max, .. } if max > min => self.snap(v.clamp(min, max)),
+            Self::Range { min, .. } => min,
+        }
+    }
+
     /// The value at height `n` (0 to 1).
     pub fn from_norm(self, n: f64) -> f64 {
         let n = n.clamp(0.0, 1.0);
@@ -159,6 +176,16 @@ pub trait ParamCatalog: Send + Sync {
     /// The parameters of `device` to offer a new lane for, in display
     /// order. (A lane can exist for one that is not offered.)
     fn automatable(&self, device: &Device) -> Vec<ParamId>;
+    /// Every parameter of `device` to show a control for, in display
+    /// order: the automatable ones, and those a plugin does not let a host
+    /// automate, which a row can still set.
+    fn listed(&self, device: &Device) -> Vec<ParamId> {
+        self.automatable(device)
+    }
+    /// Whether a lane may automate `param` of `device`.
+    fn can_automate(&self, _device: &Device, _param: ParamId) -> bool {
+        true
+    }
     /// The range of one parameter, if `device` has it.
     fn scale(&self, device: &Device, param: ParamId) -> Option<LaneScale>;
     /// The value a parameter has when the document doesn't store one: the
@@ -380,7 +407,7 @@ impl Arrange {
                 .lane_rows(row)
                 .get(index)?
                 .target()
-                .filter(|_| starts)?;
+                .filter(|&t| starts && self.takes_lane(doc.project(), track, t))?;
             self.new_lane(doc, track, target).ok()
         });
         let Some(lane) = lane else {
@@ -438,7 +465,23 @@ impl Arrange {
         self.lane_frame(project, self.lanes.selected_lane()?)
     }
 
+    /// Whether `target` on `track` may have a lane: not a parameter its
+    /// plugin does not let a host automate, which has a control only.
+    fn takes_lane(&self, project: &Project, track: TrackId, target: AutomationTarget) -> bool {
+        let AutomationTarget::DeviceParam { device, param } = target else {
+            return true;
+        };
+        let (Some(catalog), Some(t)) = (&self.params, project.track(track)) else {
+            return true;
+        };
+        t.devices
+            .iter()
+            .find(|d| d.id == device)
+            .is_none_or(|d| catalog.can_automate(d, param))
+    }
+
     /// Adds an empty lane for `target` on `track`, as its own undo step.
+    /// The callers ask `takes_lane` first.
     fn new_lane(
         &mut self,
         doc: &mut Document,
@@ -464,6 +507,9 @@ impl Arrange {
         target: AutomationTarget,
     ) -> Outcome {
         self.end_drag(doc);
+        if !self.takes_lane(doc.project(), track, target) {
+            return Outcome::default();
+        }
         self.expanded.insert(track);
         Outcome::from_result(self.new_lane(doc, track, target).map(|_| ()))
     }

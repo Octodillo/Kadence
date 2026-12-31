@@ -47,6 +47,7 @@ const QML_FILES: &[&str] = &[
     "qml/EditNames.qml",
     "qml/SelfTest.qml",
     "qml/Benchmark.qml",
+    "qml/PluginWindowAction.qml",
     "qml/TrackActions.qml",
     "qml/TrackHeader.qml",
     "qml/RowHeader.qml",
@@ -165,6 +166,7 @@ fn main() {
             // Shared helpers without state: one instance for the whole app.
             .qml_file(QmlFile::from("qml/ValueText.qml").singleton(true))
             .qml_file(QmlFile::from("qml/DeviceNames.qml").singleton(true))
+            .qml_file(QmlFile::from("qml/PluginStatusText.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Wheel.qml").singleton(true))
             .qml_file(QmlFile::from("qml/UiClock.qml").singleton(true)),
     )

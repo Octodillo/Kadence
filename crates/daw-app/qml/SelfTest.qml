@@ -306,6 +306,43 @@ Item {
             Project.undo();
             keys.rowHeader(option).readValue();
             check(Automation.rowControl(2, option).choice === was && box.currentIndex === was, "choosing an option is one undo step");
+            // A whole-number parameter is set by its value, one undo step
+            // a change, and a row whose control left its default offers to
+            // put it back.
+            const whole = rows(2).findIndex(r => r.kind === Automation.DeviceParamLane && r.control === "integer");
+            const start = Automation.rowControl(2, whole);
+            const up = start.value < rows(2)[whole].maximum ? start.value + 1 : start.value - 1;
+            const wholeRow = keys.rowHeader(whole);
+            const number = wholeRow?.numberBox ?? null;
+            const clear = wholeRow?.clearButton ?? null;
+            check(whole > instrument && start.movable && number !== null && number.visible && number.enabled
+                  && number.value === start.value && !wholeRow.choiceBox.visible && !wholeRow.toggleSwitch.visible,
+                  "a whole-number parameter has a spin box (row " + whole + ")");
+            // As the user's change of the box.
+            number.value = up;
+            number.valueModified();
+            const set = Automation.rowControl(2, whole);
+            check(set.value === up && number.value === up && (set.resets || up === set.default),
+                  "a whole-number parameter is set by its box");
+            check(clear.enabled === set.resets && clear.icon.name === "edit-reset", "a control off its default offers a reset");
+            clear.click();
+            const reset = Automation.rowControl(2, whole);
+            check(reset.value === reset.default && !reset.resets && !clear.enabled && number.value === reset.default,
+                  "a row's reset puts its control back to the default");
+            Project.undo();
+            check(Automation.rowControl(2, whole).value === up, "the reset is one undo step");
+            Project.undo();
+            check(Automation.rowControl(2, whole).value === start.value, "and so is the change");
+            // Volume resets the same way, to 0 dB.
+            const volumeRow = keys.rowHeader(0);
+            check(!volumeRow.clearButton.enabled, "a fader at 0 dB has nothing to reset");
+            Automation.setRowValue(2, 0, -6);
+            volumeRow.readValue();
+            check(Automation.rowControl(2, 0).value === -6 && volumeRow.clearButton.enabled, "a fader off 0 dB offers a reset");
+            volumeRow.clearButton.click();
+            check(Automation.rowControl(2, 0).value === 0 && !volumeRow.clearButton.enabled, "which puts it back to 0 dB");
+            Project.undo();
+            Project.undo();
             // Mute and Solo are separate buttons; neither changes the other.
             keys.soloButton.click();
             check(Tracks.get(2).soloed && !Tracks.get(2).muted && keys.soloButton.checked && !keys.muteButton.checked, "the Solo button solos");
@@ -339,6 +376,29 @@ Item {
             const inserts = Mixer.get(strip).inserts.length;
             const effect = rows().findIndex(r => r.kind === Automation.DeviceGroup && r.item === inserts - 1);
             check(effect >= 0 && rows()[effect].depth === 1, "the new effect is a heading under Effects");
+            // The Effects heading counts its effects and those switched
+            // on; an effect's heading switches it.
+            const heading = rows().findIndex(r => r.kind === Automation.EffectsGroup);
+            const device = rows()[effect].device;
+            check(rows()[heading].count === inserts && rows()[heading].on === inserts && device !== "" && rows()[effect].enabled,
+                  "the Effects heading counts its effects");
+            const bass = window.pageStack.currentItem.trackHeaders.itemAtIndex(0);
+            const effectRow = bass?.rowHeader(effect) ?? null;
+            const bypass = effectRow?.deviceSwitch ?? null;
+            check(bypass !== null && bypass.visible && bypass.checked, "an effect's heading has its switch, on");
+            // A built-in device has no plugin: nothing to report, no window.
+            check(!effectRow.troubleButton.visible && !effectRow.windowAction.visible && !effectRow.loading,
+                  "a built-in effect's heading shows no plugin trouble and no window button");
+            check(bass.rowHeader(heading).summaryLabel.visible && bass.rowHeader(heading).summaryLabel.text.includes(String(inserts)),
+                  "the Effects heading says how many are on");
+            bypass.click();
+            check(!rows()[effect].enabled && rows()[heading].on === inserts - 1 && !bypass.checked,
+                  "switching an effect off shows on its heading and in the count");
+            Project.undo();
+            check(rows()[effect].enabled && rows()[heading].on === inserts && bypass.checked, "and undo switches it on again");
+            const sendsHeading = rows().findIndex(r => r.kind === Automation.SendsGroup);
+            check(bass.rowHeader(sendsHeading).summaryLabel.text.includes(String(rows()[sendsHeading].count)) && rows()[sendsHeading].count > 0,
+                  "the Sends heading says how many sends there are");
             const send = rows().findIndex(r => r.kind === Automation.SendLane && r.item >= 0);
             check(send >= 0 && rows()[send].depth === 1 && rows()[send].lane === -1, "the new send's level is a row under Sends");
             // What the rows' Remove actions do.

@@ -17,8 +17,8 @@
 
 mod automation_write;
 
-pub use automation_write::ParamStart;
 use automation_write::Take;
+pub use automation_write::{CONTROL_DEFAULT, ParamStart};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

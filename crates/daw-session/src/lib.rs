@@ -421,6 +421,9 @@ pub struct TickReport {
     /// A plugin loaded on another thread arrived since the last tick: what the app knows of
     /// its parameters and status is out of date.
     pub plugins_loaded: bool,
+    /// A plugin crashed, or came back from a reload, since the last tick: its
+    /// [status](Session::plugin_status) differs from what the app last read.
+    pub plugin_status_changed: bool,
 }
 
 impl Session {
@@ -732,6 +735,7 @@ impl Session {
         // Plugins that arrived from loading on another thread join the graph.
         let plugins_loaded = self.plugins.poll_loading();
         rebuild |= plugins_loaded;
+        let mut plugin_status_changed = false;
         for (&device, slot) in &mut self.plugins.slots {
             let plugins::Slot::Live(l) = slot else {
                 continue;
@@ -758,6 +762,7 @@ impl Session {
             if crashed != l.crashed {
                 l.crashed = crashed;
                 rebuild = true;
+                plugin_status_changed = true;
                 // Back from a reload: it missed what was sent to the bypass meanwhile.
                 l.fresh = !crashed;
                 if crashed {
@@ -805,6 +810,7 @@ impl Session {
             error,
             state_changed,
             plugins_loaded,
+            plugin_status_changed,
         }
     }
 

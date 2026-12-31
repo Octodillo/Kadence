@@ -80,6 +80,14 @@ pub mod qobject {
         /// a lane one, to record into.
         #[qinvokable]
         fn set_row_mode(self: Pin<&mut Automation>, track: i32, row: i32, mode: LaneMode);
+        /// Sets the row's control back to its default (`rowControl`'s
+        /// `default`), as one undo step.
+        #[qinvokable]
+        fn reset_row(self: Pin<&mut Automation>, track: i32, row: i32);
+        /// Sets the row's control to `value`, in its own unit, as one undo
+        /// step: for a switch and a spin box.
+        #[qinvokable]
+        fn set_row_value(self: Pin<&mut Automation>, track: i32, row: i32, value: f64);
         #[qinvokable]
         fn set_lane_mode(self: Pin<&mut Automation>, track: i32, lane: i32, mode: LaneMode);
         #[qinvokable]
@@ -220,6 +228,14 @@ impl qobject::Automation {
         self.edit(|s| s.set_row_open(track, row, on));
     }
 
+    fn reset_row(self: Pin<&mut Self>, track: i32, row: i32) {
+        self.edit(|s| s.reset_row(track, row));
+    }
+
+    fn set_row_value(self: Pin<&mut Self>, track: i32, row: i32, value: f64) {
+        self.edit(|s| s.set_row_value(track, row, value));
+    }
+
     fn set_row_mode(self: Pin<&mut Self>, track: i32, row: i32, mode: qobject::LaneMode) {
         self.edit(|s| s.set_row_mode(track, row, lane_mode(mode)));
     }
@@ -247,6 +263,19 @@ impl qobject::Automation {
         put(
             "editable",
             QVariant::from(&c.as_ref().is_some_and(|c| c.editable)),
+        );
+        put(
+            "movable",
+            QVariant::from(&c.as_ref().is_some_and(|c| c.movable)),
+        );
+        put(
+            "resets",
+            QVariant::from(&c.as_ref().is_some_and(|c| c.resets)),
+        );
+        // Only read while `resets`, which a control without one never is.
+        put(
+            "default",
+            QVariant::from(&c.as_ref().and_then(|c| c.default).unwrap_or(0.0)),
         );
         let choice = c.as_ref().and_then(|c| c.choice);
         put(

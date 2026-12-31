@@ -12,12 +12,14 @@ import io.github.octodillo.daw
 // Sends), which opens and closes it, or one control: its name, the control
 // itself, the mode of its automation lane (off, read, write) and, once it
 // has a lane, a button to remove that. The lane itself is drawn beside the
-// header, in the timeline; clicking there starts one.
+// header, in the timeline; clicking there starts one. A control without
+// a lane has a button to put it back to its default instead.
 //
 // Headings and sends also do what the track's channel strip does with
-// them, through the Mixer: Effects adds an effect and Sends a send, an
-// effect or the instrument shows its settings, and an effect or a send
-// can be removed.
+// them, through the Mixer: Effects adds an effect and Sends a send, and
+// an effect or a send can be removed. The heading of a device (an effect
+// or the instrument) switches it on and off, opens its plugin's window,
+// says what is wrong with its plugin, and in its menu shows its settings.
 Rectangle {
     id: rowHeader
 
@@ -38,6 +40,14 @@ Rectangle {
     property string instrument: ""
     property int instrumentChoice: -1
 
+    readonly property string summary: {
+        if (!info || info.count <= 0) {
+            return "";
+        }
+        return info.on >= 0
+            ? i18nc("@info %1 of %2 effects are switched on", "%1 of %2 on", info.on, info.count)
+            : i18ncp("@info", "%1 send", "%1 sends", info.count);
+    }
     // An Automation.LaneKind; -1 for no row.
     readonly property int kind: info ? info.kind : -1
     readonly property bool isControl: kind >= 0 && kind <= Automation.DeviceParamLane
@@ -76,6 +86,19 @@ Rectangle {
         onTriggered: DevicePanel.open(rowHeader.isEffect
             ? Mixer.insertDevice(rowHeader.strip, rowHeader.item)
             : Mixer.instrumentDevice(rowHeader.strip))
+    }
+    // The device an Instrument or effect heading stands for; empty for
+    // other rows.
+    readonly property string device: info ? info.device : ""
+    readonly property bool switchedOn: info ? info.enabled : true
+    // Why the device's plugin doesn't play, or may drop out; empty when
+    // all is well. Loading has its own spinner.
+    readonly property string status: info ? info.status : ""
+    readonly property string trouble: status === "running"
+        ? (info.notRealtime ? PluginStatusText.notRealtime() : "")
+        : status === "loading" ? "" : PluginStatusText.text(status, info ? info.error : "")
+    readonly property Kirigami.Action windowAction: PluginWindowAction {
+        device: rowHeader.device
     }
     readonly property Kirigami.Action removeAction: Kirigami.Action {
         visible: rowHeader.isEffect || rowHeader.isSend
@@ -119,18 +142,41 @@ Rectangle {
     // The instrument button and the options' box, for the self test.
     readonly property alias instrumentButton: instrumentButton
     readonly property alias choiceBox: choiceBox
+    readonly property alias toggleSwitch: toggleSwitch
+    readonly property alias numberBox: numberBox
+    readonly property alias clearButton: clearButton
+    readonly property alias deviceSwitch: deviceSwitch
+    readonly property alias troubleButton: troubleButton
+    readonly property alias summaryLabel: summaryLabel
     // Which of its choices an option parameter is at; -1 for other controls.
     property int choice: -1
     property bool following: false
-    // Moving the control during playback records over its lane.
-    property bool writes: false
     // False for a parameter nothing describes (its plugin is not loaded):
     // there is no scale to move it along.
     property bool editable: true
+    // The header may move the control now: no lane that plays decides it.
+    property bool movable: true
     // How a device parameter's value is worded (see ValueText.param).
     readonly property string paramControl: info ? info.control : ""
     readonly property string paramUnit: info ? info.unit : ""
     readonly property var paramChoices: info ? info.choices : []
+    // Whether a lane may automate the control (a plugin may refuse).
+    readonly property bool automatable: info ? info.automatable : true
+    // The control can be put back to its default, and what that is (see
+    // `Automation.rowControl`).
+    property bool canReset: false
+    property real paramDefault: 0
+    // A toggle parameter is a switch.
+    readonly property bool isToggle: isControl && paramControl === "toggle"
+    // A whole-number parameter is a spin box, and a stepped one's slider
+    // stops at each of its values.
+    readonly property bool isInteger: isControl && paramControl === "integer"
+    readonly property bool hasSlider: isControl && !isChoice && !isToggle && !isInteger
+    readonly property int stepCount: info ? info.stepCount : 0
+    readonly property real minimum: info ? info.minimum : 0
+    readonly property real maximum: info ? info.maximum : 1
+    // A heading whose plugin is still loading.
+    readonly property bool loading: status === "loading"
     // An option parameter is chosen from a list, not slid along.
     readonly property bool isChoice: isControl && paramControl === "choice" && paramChoices.length > 0
 
@@ -142,8 +188,10 @@ Rectangle {
         value = control.value;
         choice = control.choice;
         following = control.following;
-        writes = control.writes;
         editable = control.editable;
+        movable = control.movable;
+        canReset = control.resets;
+        paramDefault = control.default;
         if (!slider.pressed) {
             slider.value = control.position;
         }
@@ -179,15 +227,17 @@ Rectangle {
     }
 
     // The value with its unit, for the tooltip and screen readers.
-    readonly property string valueText: {
+    readonly property string valueText: wording(value)
+    // A value of the row's control in words.
+    function wording(v: real): string {
         switch (kind) {
         case Automation.VolumeLane:
         case Automation.SendLane:
-            return ValueText.level(value);
+            return ValueText.level(v);
         case Automation.PanLane:
-            return ValueText.pan(value);
+            return ValueText.pan(v);
         case Automation.DeviceParamLane:
-            return ValueText.param(value, paramControl, paramUnit, paramChoices);
+            return ValueText.param(v, paramControl, paramUnit, paramChoices);
         }
         return "";
     }
@@ -196,6 +246,7 @@ Rectangle {
     function dismiss(): void {
         instrumentButton.dismiss();
         rowMenu.dismiss();
+        troubleMenu.dismiss();
         effectMenu.dismiss();
         sendMenu.dismiss();
     }
@@ -254,6 +305,15 @@ Rectangle {
                     elide: Text.ElideRight
                     font: Kirigami.Theme.smallFont
                 }
+                // How many effects there are and are on, or how many sends.
+                QQC2.Label {
+                    id: summaryLabel
+                    visible: text !== ""
+                    Layout.alignment: Qt.AlignVCenter
+                    text: rowHeader.summary
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.6
+                }
             }
         }
 
@@ -271,6 +331,52 @@ Rectangle {
             onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(rowHeader.track))
         }
 
+        // The plugin loads on another thread, a moment after its device
+        // is added or its project opens; its parameters come with it.
+        QQC2.BusyIndicator {
+            visible: rowHeader.loading
+            running: visible
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            QQC2.ToolTip.text: i18nc("@info:tooltip", "The plugin is loading")
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
+        // What is wrong with the device's plugin: the icon says it on
+        // hover, and opens a menu with what can be done.
+        QQC2.ToolButton {
+            id: troubleButton
+            visible: rowHeader.isGroup && rowHeader.trouble !== ""
+            Layout.alignment: Qt.AlignVCenter
+            icon.name: "dialog-" + PluginStatusText.severity(rowHeader.status)
+            display: QQC2.AbstractButton.IconOnly
+            text: rowHeader.trouble
+            onClicked: troubleMenu.popup(troubleButton, 0, troubleButton.height)
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
+        // Off bypasses the device: audio goes around it.
+        QQC2.Switch {
+            id: deviceSwitch
+            visible: rowHeader.isGroup && rowHeader.device !== ""
+            Layout.alignment: Qt.AlignVCenter
+            checked: rowHeader.switchedOn
+            onToggled: {
+                Tracks.setDeviceEnabled(rowHeader.device, checked);
+                checked = Qt.binding(() => rowHeader.switchedOn);
+            }
+            Accessible.name: i18nc("@option:check %1 is a device", "%1 on", rowHeader.name)
+            QQC2.ToolTip.text: rowHeader.switchedOn
+                ? i18nc("@info:tooltip", "On. Switch off to bypass it.")
+                : i18nc("@info:tooltip", "Bypassed: audio goes around it")
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
         // A heading's actions, as buttons. (A send's are in its menu: the
         // control's row has no room for them.)
         QQC2.ToolButton {
@@ -284,7 +390,7 @@ Rectangle {
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
         Repeater {
-            model: [rowHeader.settingsAction, rowHeader.removeAction]
+            model: [rowHeader.windowAction, rowHeader.removeAction]
             delegate: QQC2.ToolButton {
                 required property Kirigami.Action modelData
                 action: modelData
@@ -336,12 +442,14 @@ Rectangle {
         // slider elsewhere. It follows its lane while the lane plays.
         QQC2.Slider {
             id: slider
-            visible: rowHeader.isControl && !rowHeader.isChoice
+            visible: rowHeader.hasSlider
+            stepSize: rowHeader.stepCount > 0 ? 1 / rowHeader.stepCount : 0
+            snapMode: rowHeader.stepCount > 0 ? QQC2.Slider.SnapAlways : QQC2.Slider.NoSnap
             Layout.preferredWidth: Kirigami.Units.gridUnit * 4.5
             Layout.alignment: Qt.AlignVCenter
             from: 0
             to: 1
-            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            enabled: rowHeader.movable
             // A press and its release are one gesture, and one undo step;
             // a key press is a gesture of its own.
             function move(): void {
@@ -375,7 +483,7 @@ Rectangle {
         // The value in words and its unit, as the device panel words it,
         // beside the slider.
         QQC2.Label {
-            visible: rowHeader.isControl && !rowHeader.isChoice
+            visible: rowHeader.hasSlider
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 3
             horizontalAlignment: Text.AlignRight
@@ -385,12 +493,52 @@ Rectangle {
             opacity: rowHeader.mode === Automation.LaneOff ? 0.6 : 1
         }
 
+        // A whole-number parameter, each change one undo step.
+        QQC2.SpinBox {
+            id: numberBox
+            visible: rowHeader.isInteger
+            enabled: rowHeader.movable
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
+            font: Kirigami.Theme.smallFont
+            from: Math.round(rowHeader.minimum)
+            to: Math.round(rowHeader.maximum)
+            value: Math.round(rowHeader.value)
+            editable: true
+            onValueModified: {
+                Automation.setRowValue(rowHeader.track, rowHeader.index, value);
+                rowHeader.readValue();
+                // Keep following the control, as it may refuse the change.
+                value = Qt.binding(() => Math.round(rowHeader.value));
+            }
+            Accessible.name: rowHeader.name
+        }
+
+        // A toggle parameter: a switch, on or off, as one undo step.
+        QQC2.Switch {
+            id: toggleSwitch
+            visible: rowHeader.isToggle
+            enabled: rowHeader.movable
+            Layout.alignment: Qt.AlignVCenter
+            Layout.fillWidth: true
+            checked: rowHeader.value >= 0.5
+            text: rowHeader.valueText
+            font: Kirigami.Theme.smallFont
+            onToggled: {
+                Automation.setRowValue(rowHeader.track, rowHeader.index, checked ? 1 : 0);
+                rowHeader.readValue();
+                // Keep following the control, as it may refuse the change.
+                checked = Qt.binding(() => rowHeader.value >= 0.5);
+            }
+            Accessible.name: rowHeader.name
+        }
+
         // An option parameter: its choices, by name. Choosing one is one
         // undo step.
         QQC2.ComboBox {
             id: choiceBox
             visible: rowHeader.isChoice
-            enabled: rowHeader.editable && (!rowHeader.following || rowHeader.writes)
+            enabled: rowHeader.movable
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
             font: Kirigami.Theme.smallFont
@@ -406,8 +554,15 @@ Rectangle {
             Accessible.description: rowHeader.valueText
         }
 
+        // A parameter its plugin lets no host automate has no mode to
+        // choose, unless a lane from an older project automates it: that
+        // one can still be switched off. The box keeps its place, so the
+        // controls stay in line.
         QQC2.ComboBox {
             visible: rowHeader.isControl
+            enabled: rowHeader.automatable || rowHeader.lane >= 0
+            opacity: enabled ? 1 : 0
+            Accessible.ignored: !enabled
             Layout.alignment: Qt.AlignVCenter
             Layout.maximumWidth: Kirigami.Units.gridUnit * 4.5
             flat: true
@@ -431,18 +586,36 @@ Rectangle {
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
 
-        // Keeps its place without a lane, so the controls stay in line.
+        // With a lane, removes it; without one, puts the control back to
+        // its default. Keeps its place when neither applies, so the
+        // controls stay in line.
         QQC2.ToolButton {
+            id: clearButton
+            readonly property bool removes: rowHeader.lane >= 0
+            // When this button last removed a lane: it then turns into
+            // Reset under the pointer, which the second click of a
+            // double-click must not press.
+            property real removedAt: 0
             visible: rowHeader.isControl
-            enabled: rowHeader.lane >= 0
+            enabled: removes || rowHeader.canReset
             opacity: enabled ? 1 : 0
             Layout.alignment: Qt.AlignVCenter
-            icon.name: "list-remove"
+            icon.name: removes ? "list-remove" : "edit-reset"
             display: QQC2.AbstractButton.IconOnly
-            text: i18nc("@action:button", "Remove Automation")
-            onClicked: Automation.removeLane(rowHeader.track, rowHeader.lane)
+            text: removes ? i18nc("@action:button", "Remove Automation")
+                          : i18nc("@action:button put a control back to its default value", "Reset to Default")
+            onClicked: {
+                if (removes) {
+                    removedAt = Date.now();
+                    Automation.removeLane(rowHeader.track, rowHeader.lane);
+                } else if (Date.now() - removedAt > Qt.styleHints.mouseDoubleClickInterval) {
+                    Automation.resetRow(rowHeader.track, rowHeader.index);
+                    rowHeader.readValue();
+                }
+            }
             Accessible.ignored: !enabled
-            QQC2.ToolTip.text: text
+            QQC2.ToolTip.text: removes ? text
+                : i18nc("@info:tooltip %1 is a value", "Reset to %1", rowHeader.wording(rowHeader.paramDefault))
             QQC2.ToolTip.visible: hovered
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
@@ -455,6 +628,25 @@ Rectangle {
         opacity: 0.5
     }
 
+    LazyMenu {
+        id: troubleMenu
+        menu: QQC2.Menu {
+            width: Kirigami.Units.gridUnit * 18
+            QQC2.Label {
+                width: parent ? parent.width : implicitWidth
+                padding: Kirigami.Units.smallSpacing
+                wrapMode: Text.Wrap
+                text: rowHeader.trouble
+            }
+            QQC2.MenuItem {
+                visible: rowHeader.status === "crashed"
+                height: visible ? implicitHeight : 0
+                icon.name: "view-refresh"
+                text: i18nc("@action:button restart a crashed plugin", "Reload Plugin")
+                onTriggered: Tracks.reloadPlugin(rowHeader.device)
+            }
+        }
+    }
     LazyMenu {
         id: effectMenu
         menu: AddEffectMenu {
@@ -493,7 +685,7 @@ Rectangle {
                 onTriggered: Automation.removeLane(rowHeader.track, rowHeader.lane)
             }
             Repeater {
-                model: [rowHeader.addAction, rowHeader.settingsAction, rowHeader.removeAction]
+                model: [rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
                 delegate: QQC2.MenuItem {
                     required property Kirigami.Action modelData
                     action: modelData
