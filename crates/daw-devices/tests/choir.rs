@@ -31,35 +31,71 @@ fn held(choir: &mut Choir, key: u8, velocity: f32, setup: Setup) -> Vec<f32> {
     r.channels[0][frames / 2..].to_vec()
 }
 
+/// What sounds in `x`, a recording at 48 kHz.
+fn heard(x: &[f32]) -> Spectrum {
+    Spectrum::of(x, 48000.0)
+}
+
 /// How near a pitch counts as that pitch, as a share of it: a third of a
 /// semitone. No voice is on a pitch exactly, cycle after cycle.
 const NEAR: f64 = 0.02;
 
-/// How strongly a note of `hz` is present in `x`: all that sounds
-/// [`NEAR`] it.
-fn strength(x: &[f32], hz: f64, sample_rate: f64) -> f64 {
-    Spectrum::of(x, sample_rate).between(hz * (1.0 - NEAR), hz * (1.0 + NEAR))
+/// How strongly a note of `hz` is present: all that sounds [`NEAR`] it.
+/// A recording shorter than a hundred periods of the note is too short
+/// to tell so little apart, and what is a semitone away is counted in
+/// part.
+fn strength(heard: &Spectrum, hz: f64) -> f64 {
+    heard.between(hz * (1.0 - NEAR), hz * (1.0 + NEAR))
 }
 
-/// The strength of all that sounds between two frequencies in a
-/// recording at 48 kHz.
-fn band(x: &[f32], from: f64, to: f64) -> f64 {
-    Spectrum::of(x, 48000.0).between(from, to)
+/// How far from `hz` the pitch is that sounds within two semitones of
+/// it, in cents.
+fn cents_off(heard: &Spectrum, hz: f64) -> f64 {
+    1200.0 * (heard.middle(hz * 0.89, hz * 1.12) / hz).log2()
 }
 
 #[test]
 fn the_measure_finds_a_tone_wherever_it_is_and_how_strong_it_is() {
-    for (hz, frames) in [(220.0, 24000), (223.7, 24000), (3210.0, 12000)] {
-        let x = sine(hz, 0.5, 48000.0, frames);
-        let at = strength(&x, hz, 48000.0);
-        assert!((at - 0.25).abs() < 0.005, "{hz}: {at}");
-        let beside = strength(&x, hz * 1.06, 48000.0);
-        assert!(beside < 0.01 * at, "{hz}: {beside}");
-        let middle = Spectrum::of(&x, 48000.0).middle(hz * 0.9, hz * 1.1);
-        assert!((middle - hz).abs() < 0.5, "{hz}: {middle}");
-        let all = band(&x, 20.0, 20000.0);
-        assert!((all - 0.25).abs() < 0.005, "{hz}: {all}");
+    let cases = [
+        (220.0, 24000, 48000.0),
+        (223.7, 24000, 48000.0),
+        (3210.0, 12000, 48000.0),
+        (220.0, 16384, 44100.0),
+        (9000.0, 11025, 22050.0),
+        (440.0, 96000, 192000.0),
+    ];
+    for (hz, frames, rate) in cases {
+        let x = sine(hz, 0.5, rate, frames);
+        let heard = Spectrum::of(&x, rate);
+        let at = strength(&heard, hz);
+        assert!((at - 0.25).abs() < 0.005, "{hz} at {rate}: {at}");
+        let beside = strength(&heard, hz * 1.06);
+        assert!(beside < 0.01 * at, "{hz} at {rate}: {beside}");
+        let off = cents_off(&heard, hz);
+        assert!(off.abs() < 0.5, "{hz} at {rate}: {off} cents");
+        assert!((cents_off(&heard, hz * 1.03) + 51.2).abs() < 0.5);
+        let all = heard.between(20.0, rate / 2.0);
+        assert!((all - 0.25).abs() < 0.005, "{hz} at {rate}: {all}");
     }
+    // As much noise as there is, whatever the length.
+    for frames in [1000, 24000] {
+        let x = noise(7, 0.5, frames);
+        let all = heard(&x).between(0.0, 24000.0);
+        let is = f64::from(rms(&x)) / 2f64.sqrt();
+        assert!((all / is - 1.0).abs() < 0.05, "{frames}: {all} of {is}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "of a spectrum up to 11025 Hz")]
+fn the_measure_refuses_what_a_recording_cannot_hold() {
+    Spectrum::of(&sine(440.0, 0.5, 22050.0, 1000), 22050.0).between(10000.0, 20000.0);
+}
+
+#[test]
+#[should_panic(expected = "of a spectrum up to 24000 Hz")]
+fn the_measure_refuses_a_range_that_ends_before_it_begins() {
+    heard(&sine(440.0, 0.5, 48000.0, 1000)).between(1000.0, 500.0);
 }
 
 /// Seconds to frames at the listening rate.
@@ -207,8 +243,8 @@ fn sings_in_tune_and_as_loud_at_every_sample_rate() {
         };
         let x = held(&mut soloist(), 57, 0.8, setup);
         // Within five cents, over half a second.
-        let sung = Spectrum::of(&x, sample_rate).middle(200.0, 240.0);
-        assert!((219.4..220.6).contains(&sung), "{sample_rate}: {sung} Hz");
+        let off = cents_off(&Spectrum::of(&x, sample_rate), 220.0);
+        assert!(off.abs() < 5.0, "{sample_rate}: {off} cents");
         f64::from(rms(&x))
     };
     let usual = level_at(48000.0);
@@ -230,9 +266,8 @@ fn vowels_are_told_apart_by_their_resonances() {
         tenor.set_param(SECTION, 3.0);
         tenor.set_param(VOWEL, vowel);
         let x = held(&mut tenor, 48, 0.8, Setup::default());
-        let low = band(&x, 500.0, 1300.0);
-        let high = band(&x, 1500.0, 2300.0);
-        high / low
+        let heard = heard(&x);
+        heard.between(1500.0, 2300.0) / heard.between(500.0, 1300.0)
     };
     let [oo, oh, ah, eh, ee] = [0.0, 1.0, 2.0, 3.0, 4.0].map(balance);
     assert!(
@@ -277,11 +312,18 @@ fn no_voice_vowel_or_pitch_blares_or_is_lost() {
 
 /// What singers were measured to have on every vowel: little above
 /// 5 kHz. All that sounds there, the overtones and what the unevenness
-/// of the folds makes of them, is under a twelfth of what is below 1 kHz
-/// for every voice and vowel, and a fortieth over them all.
+/// of the folds makes of them, is under a fourteenth of what is below
+/// 1 kHz for every voice and vowel and a fiftieth over them all at
+/// 48 kHz, where the voice was set against the singers; a mouth's high
+/// resonances fall elsewhere at another rate, where it is a little more.
 #[test]
 fn a_held_vowel_has_little_at_the_top_at_every_sample_rate() {
     for sample_rate in [22050.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0] {
+        let (most, most_of_all) = if sample_rate == 48000.0 {
+            (0.07, 0.02)
+        } else {
+            (0.08, 0.025)
+        };
         let mut all = 0.0;
         for section in [0.0, 1.0, 2.0, 3.0, 4.0] {
             for vowel in [0.0, 1.0, 2.0, 3.0, 4.0] {
@@ -296,13 +338,13 @@ fn a_held_vowel_has_little_at_the_top_at_every_sample_rate() {
                 let heard = Spectrum::of(&x, sample_rate);
                 let (top, low) = (heard.between(5000.0, 8000.0), heard.between(100.0, 1000.0));
                 assert!(
-                    top < 0.08 * low,
+                    top < most * low,
                     "{sample_rate}, section {section}, vowel {vowel}: {top} over {low}"
                 );
                 all += top / low;
             }
         }
-        assert!(all / 25.0 < 0.025, "{sample_rate}: {}", all / 25.0);
+        assert!(all / 25.0 < most_of_all, "{sample_rate}: {}", all / 25.0);
     }
 }
 
@@ -310,7 +352,11 @@ fn a_held_vowel_has_little_at_the_top_at_every_sample_rate() {
 fn a_note_sung_harder_is_louder_and_brighter() {
     let sung = |velocity: f32| {
         let x = held(&mut soloist(), 48, velocity, Setup::default());
-        (rms(&x), band(&x, 2000.0, 6000.0) / band(&x, 100.0, 1000.0))
+        let heard = heard(&x);
+        (
+            rms(&x),
+            heard.between(2000.0, 6000.0) / heard.between(100.0, 1000.0),
+        )
     };
     let (soft, soft_bright) = sung(0.2);
     let (hard, hard_bright) = sung(1.0);
@@ -330,7 +376,11 @@ fn brightness_and_breath_are_heard() {
         }
         let x = held(&mut solo, 48, 0.8, Setup::default());
         // At the very top there is next to nothing but breath.
-        (band(&x, 3000.0, 8000.0), band(&x, 10000.0, 20000.0))
+        let heard = heard(&x);
+        (
+            heard.between(3000.0, 8000.0),
+            heard.between(10000.0, 20000.0),
+        )
     };
     let (dark, _) = top(&[(BRIGHTNESS, 0.0)]);
     let (bright, dry) = top(&[(BRIGHTNESS, 1.0)]);
@@ -482,20 +532,14 @@ fn the_oldest_note_is_stolen_whole() {
     let r = render(&mut c, 48000, &[], &events, Setup::default());
     assert_eq!(c.active_singers(), 8);
     let (before, after) = r.channels[0].split_at(24000);
-    let (before, after) = (&before[12000..], &after[12000..]);
+    let (before, after) = (heard(&before[12000..]), heard(&after[12000..]));
     // Overtones of the stolen A that neither the E nor the higher A has.
     for gone in [550.0, 770.0] {
-        let (was, is) = (
-            strength(before, gone, 48000.0),
-            strength(after, gone, 48000.0),
-        );
+        let (was, is) = (strength(&before, gone), strength(&after, gone));
         assert!(was > 5.0 * is, "{gone} Hz: {was} before, {is} after");
     }
     let stays = 164.81;
-    let (was, is) = (
-        strength(before, stays, 48000.0),
-        strength(after, stays, 48000.0),
-    );
+    let (was, is) = (strength(&before, stays), strength(&after, stays));
     assert!(is > 0.7 * was, "the E: {was} before, {is} after");
 }
 
@@ -614,11 +658,15 @@ fn pitch_bend_moves_the_note_by_its_range() {
         (0, note_on(45, 0.8)),
     ];
     let r = render(&mut solo, 48000, &[], &events, Setup::default());
-    let x = &r.channels[0][24000..];
-    // An octave up from 110 Hz, all but the last step of the wheel.
+    let heard = heard(&r.channels[0][24000..]);
+    // An octave up from 110 Hz, all but the last step of the wheel: the
+    // note is there to within five cents, and no longer where it was.
     let up = 220.0 * 2f64.powf(-1.0 / 8192.0);
-    assert!(strength(x, up, 48000.0) > 8.0 * strength(x, 110.0 * 1.5, 48000.0));
-    assert!(strength(x, up, 48000.0) > 8.0 * strength(x, up * 1.06, 48000.0));
+    let off = cents_off(&heard, up);
+    assert!(off.abs() < 5.0, "{off} cents");
+    for below in [110.0, 165.0] {
+        assert!(strength(&heard, up) > 8.0 * strength(&heard, below));
+    }
 }
 
 #[test]
@@ -696,9 +744,7 @@ fn a_stop_is_silent_and_then_let_go_and_a_hiss_is_a_hiss() {
     let hum = &x[at(1.45)..at(1.49)];
     let loud = rms(hum) / sung;
     assert!((0.1..0.8).contains(&loud), "m is {loud} of the vowel");
-    // Darker than the vowel is at that very time, when the voice itself
-    // is as bright in both.
-    assert!(hissiness(hum) < hissiness(&vowel[at(1.45)..at(1.49)]));
+    assert!(hissiness(hum) < plain);
 }
 
 #[test]
@@ -770,10 +816,9 @@ fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
     }
     for (key, from) in [(52.0, 0.7), (57.0, 1.2), (55.0, 1.7)] {
         let hz = 440.0 * 2f64.powf((key - 69.0) / 12.0);
-        let note = &x[at(from)..at(from + 0.25)];
-        // A tone away: nearer is not told apart in a quarter of a second.
-        let off = strength(note, hz * 2f64.powf(2.0 / 12.0), 48000.0);
-        assert!(strength(note, hz, 48000.0) > 3.0 * off, "key {key}");
+        // Three singers, each a little off as singers are.
+        let off = cents_off(&heard(&x[at(from)..at(from + 0.25)]), hz);
+        assert!(off.abs() < 15.0, "key {key}: {off} cents");
     }
 
     // With time between two notes, the second is a new breath: the voice

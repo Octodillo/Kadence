@@ -210,9 +210,12 @@ pub struct Spectrum {
 }
 
 impl Spectrum {
-    /// Of all of `x`, faded in and out (a Hann window) so that a steady
-    /// tone stays within a few steps of its frequency.
+    /// Of all of `x`, which is not empty, faded in and out (a Hann
+    /// window) so that a steady tone stays within two steps of its
+    /// frequency, or within two periods of the recording's length where
+    /// that is wider.
     pub fn of(x: &[f32], sample_rate: f64) -> Self {
+        assert!(!x.is_empty());
         let size = x.len().next_power_of_two();
         let window = |i: usize| {
             let turn = std::f64::consts::TAU * (i as f64 + 0.5) / x.len() as f64;
@@ -235,29 +238,40 @@ impl Spectrum {
         }
     }
 
-    /// The steps from `from` to `to`, in Hz.
-    fn steps(&self, from: f64, to: f64) -> &[f64] {
-        let last = self.power.len() - 1;
-        let first = ((from / self.step_hz).round() as usize).min(last);
-        let end = ((to / self.step_hz).round() as usize).min(last);
-        &self.power[first..=end.max(first)]
+    /// The steps nearest `from` to nearest `to`, in Hz, both among them,
+    /// and the number of the first. A range the spectrum does not hold
+    /// is a mistake in the test that asks.
+    #[track_caller]
+    fn steps(&self, from: f64, to: f64) -> (usize, &[f64]) {
+        let half_rate = (self.power.len() - 1) as f64 * self.step_hz;
+        assert!(
+            0.0 <= from && from <= to && to <= half_rate,
+            "{from} to {to} Hz of a spectrum up to {half_rate} Hz"
+        );
+        let step = |hz: f64| (hz / self.step_hz).round() as usize;
+        (step(from), &self.power[step(from)..=step(to)])
     }
 
     /// How strongly the recording sounds between two frequencies, as the
-    /// half amplitude of one tone that would sound as strongly.
+    /// half amplitude of one tone that would sound as strongly. The steps
+    /// at both ends count, so neighbouring ranges share one; a tone needs
+    /// two steps to either side, and one within them of 0 Hz or of half
+    /// the rate is not measured rightly.
+    #[track_caller]
     pub fn between(&self, from: f64, to: f64) -> f64 {
-        self.steps(from, to).iter().sum::<f64>().sqrt()
+        self.steps(from, to).1.iter().sum::<f64>().sqrt()
     }
 
-    /// The frequency in the middle of what sounds between two, by power.
+    /// The frequency in the middle of what sounds between two, by power;
+    /// of silence, not a number.
+    #[track_caller]
     pub fn middle(&self, from: f64, to: f64) -> f64 {
-        let steps = self.steps(from, to);
-        let first = (from / self.step_hz).round();
+        let (first, steps) = self.steps(from, to);
         let all: f64 = steps.iter().sum();
         let weighed: f64 = steps
             .iter()
             .enumerate()
-            .map(|(i, power)| (first + i as f64) * power)
+            .map(|(i, power)| (first + i) as f64 * power)
             .sum();
         weighed / all * self.step_hz
     }
