@@ -107,21 +107,37 @@ const ALSO: &[(&str, Sound)] = &[
     ("t\u{35c}ʃ", Sound::Ch),
     ("d\u{361}ʒ", Sound::Dj),
     ("d\u{35c}ʒ", Sound::Dj),
+    ("ʧ", Sound::Ch),
+    ("ʤ", Sound::Dj),
     ("g", Sound::G),
     ("r", Sound::R),
     ("ɾ", Sound::R),
+    ("ʁ", Sound::R),
+    ("ɫ", Sound::L),
+    ("ɝ", Sound::Er),
+    ("ɚ", Sound::Schwa),
+    ("c\u{327}", Sound::X),
     ("ɒ", Sound::Aw),
     ("œ", Sound::Oe),
     ("ɐ", Sound::Schwa),
     ("ç", Sound::X),
 ];
 
-/// Marks that say how a word is stressed, split or tied, which a note
-/// already settles: they are passed over.
-const PASSED_OVER: &[char] = &['ˈ', 'ˌ', '.', '\u{361}', '\u{35c}', '\u{329}', '-', ' '];
+/// Marks that say how a word is stressed or split, which a note already
+/// settles: they are passed over.
+const PASSED_OVER: &[char] = &['ˈ', 'ˌ', '.', '-', 'ˑ'];
 
-/// The mark after a vowel that is held long.
-const LONG: char = 'ː';
+/// The marks after a vowel that is held long: the IPA one and the colon
+/// of a plain keyboard.
+const LONG: &[char] = &['ː', ':'];
+
+/// Whether `letter` is written on or between letters without being a
+/// sound of its own: accents and other marks that combine with the letter
+/// before them, tie bars, and characters of no width. A lyric says the
+/// same with and without them as far as the choir can sing it.
+fn is_a_mark(letter: char) -> bool {
+    matches!(letter, '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
+}
 
 impl Sound {
     pub fn is_vowel(self) -> bool {
@@ -131,6 +147,16 @@ impl Sound {
     /// The sound `text` begins with and how many bytes spell it. Where two
     /// spellings fit, the longer one wins: "tʃ" is one sound.
     fn leading(text: &str) -> Option<(Sound, usize)> {
+        Self::spelled(text).or_else(|| {
+            // A capital of a plain keyboard is its small letter.
+            let first = text.chars().next().filter(char::is_ascii_uppercase)?;
+            let mut small = [0; 4];
+            let small = first.to_ascii_lowercase().encode_utf8(&mut small);
+            Self::spelled(small).map(|(sound, _)| (sound, first.len_utf8()))
+        })
+    }
+
+    fn spelled(text: &str) -> Option<(Sound, usize)> {
         let spelled = Sound::ALL.iter().map(|&sound| (sound.ipa(), sound));
         spelled
             .chain(ALSO.iter().copied())
@@ -217,8 +243,10 @@ pub struct Syllable {
     pub onset: Cluster,
     pub nucleus: Nucleus,
     pub coda: Cluster,
-    /// How many written sounds are not sung: letters the choir does not
-    /// know, a third vowel, a consonant beyond [`MAX_CLUSTER`].
+    /// How many written letters are not sung: letters the choir does not
+    /// know, a third vowel, a vowel after the closing consonants, a
+    /// consonant beyond [`MAX_CLUSTER`]. Marks that are passed over are
+    /// not counted. It stops counting at 255.
     pub unsung: u8,
 }
 
@@ -228,39 +256,54 @@ impl Syllable {
     pub fn parse(ipa: &str) -> Self {
         let mut syllable = Self::default();
         let mut rest = ipa;
-        // The vowel written last, for a long mark that follows it.
-        let mut second_is_last = false;
+        // Whether the letter just read was the second vowel of a
+        // diphthong, which a long mark right after it makes the held one.
+        let mut after_second = false;
         while let Some(letter) = rest.chars().next() {
-            if letter == LONG {
-                if second_is_last
-                    && let Nucleus::Moving { holds_second, .. } = &mut syllable.nucleus
-                {
-                    *holds_second = true;
+            let passed = PASSED_OVER.contains(&letter) || letter.is_whitespace();
+            let sound = Sound::leading(rest).filter(|_| !passed);
+            let Some((sound, bytes)) = sound else {
+                rest = &rest[letter.len_utf8()..];
+                if LONG.contains(&letter) {
+                    syllable.hold_second_if(after_second);
+                } else if is_a_mark(letter) {
+                    // A mark on the letter before it: that letter is
+                    // still the one just read.
+                    continue;
+                } else if !passed {
+                    syllable.unsung = syllable.unsung.saturating_add(1);
                 }
-                rest = &rest[letter.len_utf8()..];
-                continue;
-            }
-            if PASSED_OVER.contains(&letter) || letter.is_whitespace() {
-                rest = &rest[letter.len_utf8()..];
-                continue;
-            }
-            let Some((sound, bytes)) = Sound::leading(rest) else {
-                syllable.unsung = syllable.unsung.saturating_add(1);
-                rest = &rest[letter.len_utf8()..];
+                after_second = false;
                 continue;
             };
             rest = &rest[bytes..];
-            second_is_last = false;
-            if !syllable.take(sound, &mut second_is_last) {
+            let vowels_before = syllable.vowels();
+            if !syllable.take(sound) {
                 syllable.unsung = syllable.unsung.saturating_add(1);
             }
+            after_second = vowels_before == 1 && syllable.vowels() == 2;
         }
         syllable.hold_a_consonant();
         syllable
     }
 
+    /// How many vowels the syllable holds so far.
+    fn vowels(&self) -> usize {
+        match self.nucleus {
+            Nucleus::Unwritten => 0,
+            Nucleus::Held(_) => 1,
+            Nucleus::Moving { .. } => 2,
+        }
+    }
+
+    fn hold_second_if(&mut self, after_second: bool) {
+        if after_second && let Nucleus::Moving { holds_second, .. } = &mut self.nucleus {
+            *holds_second = true;
+        }
+    }
+
     /// Puts the next written sound in its place. False when there is none.
-    fn take(&mut self, sound: Sound, second_is_last: &mut bool) -> bool {
+    fn take(&mut self, sound: Sound) -> bool {
         let after_vowel = self.coda.len > 0;
         match (sound.is_vowel(), self.nucleus) {
             (false, Nucleus::Unwritten) => self.onset.push(sound),
@@ -276,7 +319,6 @@ impl Syllable {
                     to: sound,
                     holds_second: false,
                 };
-                *second_is_last = true;
                 true
             }
             (true, Nucleus::Moving { .. }) => false,
@@ -285,7 +327,9 @@ impl Syllable {
 
     /// A syllable written without a vowel holds its first consonant that
     /// can carry a note, as in a hum ("m"). Where none can ("t", "ʃ"), the
-    /// consonants are followed by the vowel the choir is set to.
+    /// consonants are followed by the vowel the choir is set to. Only the
+    /// first [`MAX_CLUSTER`] consonants are looked at: the rest were not
+    /// kept.
     fn hold_a_consonant(&mut self) {
         if self.nucleus != Nucleus::Unwritten {
             return;
@@ -341,7 +385,9 @@ mod tests {
         let read = Syllable::parse("tʃɜtʃ");
         assert_eq!(read.onset, cluster(&[Sound::Ch]));
         assert_eq!(read.coda, cluster(&[Sound::Ch]));
-        assert_eq!(Syllable::parse("t͡ʃa").onset, cluster(&[Sound::Ch]));
+        for tied in ["t͡ʃa", "t͜ʃa", "ʧa"] {
+            assert_eq!(Syllable::parse(tied).onset, cluster(&[Sound::Ch]), "{tied}");
+        }
     }
 
     #[test]
@@ -354,6 +400,12 @@ mod tests {
         assert_eq!(Syllable::parse("maɪ").nucleus, moving(false));
         assert_eq!(Syllable::parse("maɪː").nucleus, moving(true));
         assert_eq!(Syllable::parse("maːɪ").nucleus, moving(false));
+        // The mark counts only right after the second vowel.
+        assert_eq!(Syllable::parse("maɪ?ː").nucleus, moving(false));
+        assert_eq!(Syllable::parse("maɪ ː").nucleus, moving(false));
+        assert_eq!(Syllable::parse("maɪnː").nucleus, moving(false));
+        // An accent on that vowel does not come between them.
+        assert_eq!(Syllable::parse("maɪ\u{301}ː").nucleus, moving(true));
     }
 
     #[test]
@@ -361,6 +413,29 @@ mod tests {
         assert_eq!(Syllable::parse("ˈglɔ."), Syllable::parse("ɡlɔ"));
         assert_eq!(Syllable::parse("ri"), Syllable::parse("ɹi"));
         assert_eq!(Syllable::parse(" la "), Syllable::parse("la"));
+        assert_eq!(Syllable::parse("LA"), Syllable::parse("la"));
+        assert_eq!(Syllable::parse("ai:"), Syllable::parse("aiː"));
+        assert_eq!(Syllable::parse("bɝd"), Syllable::parse("bɜd"));
+    }
+
+    #[test]
+    fn marks_on_a_letter_are_neither_sung_nor_counted() {
+        for marked in ["ɑ\u{303}", "ɑ\u{301}", "\u{feff}ɑ", "ɑ\u{200d}"] {
+            assert_eq!(Syllable::parse(marked), Syllable::parse("ɑ"), "{marked:?}");
+        }
+        // The same letter written as one character or as two.
+        assert_eq!(Syllable::parse("ic\u{327}"), Syllable::parse("iç"));
+        assert_eq!(Syllable::parse("iç").coda, cluster(&[Sound::X]));
+    }
+
+    #[test]
+    fn a_note_holds_one_syllable_however_it_is_split() {
+        // A break between two vowels does not make two syllables.
+        assert_eq!(Syllable::parse("a.ɪ"), Syllable::parse("aɪ"));
+        // A second word's vowel has no note to be sung on.
+        let two = Syllable::parse("la la");
+        assert_eq!(two.coda, cluster(&[Sound::L]));
+        assert_eq!(two.unsung, 1);
     }
 
     #[test]
@@ -380,6 +455,10 @@ mod tests {
         assert_eq!(read.onset, cluster(&[Sound::P]));
         assert_eq!(read.nucleus, Nucleus::Held(Sound::Z));
         assert_eq!(read.coda, cluster(&[Sound::T]));
+        // Only among the consonants that were kept.
+        let crowded = Syllable::parse("spstm");
+        assert_eq!(crowded.nucleus, Nucleus::Unwritten);
+        assert_eq!(crowded.unsung, 1);
     }
 
     #[test]
@@ -393,5 +472,7 @@ mod tests {
         let crowded = Syllable::parse("spstɹa");
         assert_eq!(crowded.unsung, 1);
         assert_eq!(crowded.onset.sounds().len(), MAX_CLUSTER);
+        let endless = "?".repeat(1000);
+        assert_eq!(Syllable::parse(&endless).unsung, u8::MAX);
     }
 }
