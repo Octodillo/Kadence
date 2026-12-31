@@ -45,6 +45,7 @@ def metadata(dependencies, members, root="/nowhere", registry=()):
             for name in dependencies
         ],
         "workspace_members": [f"{name} 0.1.0" for name in members],
+        "target_directory": os.path.join(root, "target"),
         "resolve": {
             "nodes": [
                 {"id": f"{name} 0.1.0", "deps": [{"pkg": f"{dep} 0.1.0"} for dep in deps]}
@@ -110,14 +111,22 @@ class Dependencies(unittest.TestCase):
         )
         self.assertEqual(found, {"app": ["app", "cxx-qt"], "logic": ["logic", "helper", "glib"]})
 
-    def test_the_path_is_a_shortest_one_to_the_first_toolkit_found(self):
-        found = check.toolkit_paths(
-            metadata(
-                {"logic": ["far", "gtk4"], "far": ["farther"], "farther": ["cxx"], "gtk4": [], "cxx": []},
-                members=["logic"],
+    def test_the_path_is_a_shortest_one(self):
+        for first, second in [("far", "near"), ("near", "far")]:
+            found = check.toolkit_paths(
+                metadata(
+                    {
+                        "logic": [first, second],
+                        "far": ["farther"],
+                        "farther": ["cxx"],
+                        "near": ["gtk4"],
+                        "gtk4": [],
+                        "cxx": [],
+                    },
+                    members=["logic"],
+                )
             )
-        )
-        self.assertEqual(found, {"logic": ["logic", "gtk4"]})
+            self.assertEqual(found, {"logic": ["logic", "near", "gtk4"]})
 
     def test_a_crate_that_reaches_none_is_not_named(self):
         found = check.toolkit_paths(metadata({"logic": ["serde"], "serde": []}, members=["logic"]))
@@ -137,6 +146,16 @@ class Libraries(unittest.TestCase):
             ("Kirigami", "Kirigami"),
             ("PlasmaQuick", "PlasmaQuick"),
             ("poppler-qt6", "poppler-qt6"),
+            ("phonon4qt6", "phonon4qt6"),
+            ("canberra-gtk3", "canberra-gtk3"),
+            ("javascriptcoregtk-4.1", "javascriptcoregtk-4.1"),
+            ("gdk_pixbuf-2.0", "gdk_pixbuf-2.0"),
+            ("gmodule-2.0", "gmodule-2.0"),
+            ("gthread-2.0", "gthread-2.0"),
+            ("girepository-2.0", "girepository-2.0"),
+            ("graphene-1.0", "graphene-1.0"),
+            ("atk-1.0", "atk-1.0"),
+            ("static=name=Qt6Core", "Qt6Core"),
             ("gtk-4", "gtk-4"),
             ("gtk4", "gtk4"),
             ("gtk-3", "gtk-3"),
@@ -161,7 +180,9 @@ class Libraries(unittest.TestCase):
     def test_other_libraries_are_not(self):
         for flag in [
             "jack", "dylib=lilv-0", "asound", "stdc++", "static=livi", "X11", "xcb", "qtz", "kf",
-            "kfr", "handyman", "glibc", "gion", "my-kf5", "name=with=Qt6Core=jack",
+            "kfr", "handyman", "glibc", "gion", "gobjects", "my-kf5", "name=with=Qt6Core=jack",
+            "adwind", "gskit", "gdkit", "pipewire-0.3", "lilv-0", "suil-0", "sndfile", "fftw3",
+            "webp", "websockets", "atkins", "qt",
             "framework=CoreAudio", "framework=Quartz", "dylib=QtCore",
         ]:  # fmt: skip
             self.assertIsNone(check.toolkit_library(flag), flag)
@@ -175,6 +196,7 @@ class Libraries(unittest.TestCase):
             ("native=C:\\Qt\\lib", "C:\\Qt\\lib"),
         ]:
             self.assertEqual(check.toolkit_folder(flag), folder, flag)
+        self.assertEqual(check.toolkit_folder("native=/odd=name/qt6"), "/odd=name/qt6")
         for flag in ["native=/usr/lib", "native=/home/qt6fan/target/debug", "/usr/lib/quartz", "native=/opt/kf"]:
             self.assertIsNone(check.toolkit_folder(flag), flag)
 
@@ -192,12 +214,19 @@ class BuildScripts(unittest.TestCase):
             ran("b", linked_libs=["gtk-4"]),
             ran("c"),
             ran("d", linked_paths=["native=/usr/lib/qt6"]),
+            # Its own output, in a checkout that happens to be under qt/.
+            ran("e", linked_paths=["native=/home/me/qt/app/target/debug/build/e-1/out"]),
+            ran("f", linked_paths=["native=/home/me/qt/app/target-of-another/qt6"]),
             "",
         ]
-        names = {f"{crate} 0.1.0": crate for crate in "abc"}
+        names = {f"{crate} 0.1.0": crate for crate in "abcf"}
         self.assertEqual(
-            check.linked_toolkits(messages, names),
-            {"b": ["KF6I18n", "Qt6Core", "gtk-4"], "d 0.1.0": ["/usr/lib/qt6"]},
+            check.linked_toolkits(messages, names, "/home/me/qt/app/target"),
+            {
+                "b": ["KF6I18n", "Qt6Core", "gtk-4"],
+                "d 0.1.0": ["/usr/lib/qt6"],
+                "f": ["/home/me/qt/app/target-of-another/qt6"],
+            },
         )
 
 
@@ -226,10 +255,21 @@ class LinkAttributes(unittest.TestCase):
             /* nor is
                #[link(name = "Qt6Svg")] */
             let name = "Qt6Network"; // outside an attribute, only text
+            builder.link(name = "Qt6Xml");
+            #[derive(Debug)] fn f() { a.link(name = "Qt6Pdf") }
+            let x = y[#z].unlink(name = "Qt6Help");
+            const GLOB: &str = "src/*.rs";
+            #[link(name = "Qt6Dbus")]
+            const URL: &str = "https://example.invalid/*/"; #[link(name = "Qt6Charts")]
+            const QUOTED: &str = "a \\" /* still the string";
+            #[link(name = "Qt6Scxml")]
         """
         self.assertEqual(
             check.link_attributes(source),
-            ["Qt6Core", "gtk-4", "KF6I18n", "Qt6Quick", "Qt6Gui", "Qt6Qml", "adwaita-1", "QtCore"],
+            [
+                "Qt6Core", "gtk-4", "KF6I18n", "Qt6Quick", "Qt6Gui", "Qt6Qml", "adwaita-1", "QtCore",
+                "Qt6Dbus", "Qt6Charts", "Qt6Scxml",
+            ],  # fmt: skip
         )
 
     def test_the_crates_kept_here_are_read_but_for_the_front_ends(self):
@@ -271,8 +311,8 @@ with open(os.path.join(here, "calls"), "a") as calls:
     calls.write(" ".join(sys.argv[1:]) + "\\n")
 with open(os.path.join(here, sys.argv[1] + ".out")) as out:
     sys.stdout.write(out.read())
-status = os.path.join(here, sys.argv[1] + ".status")
-sys.exit(int(open(status).read()) if os.path.exists(status) else 0)
+with open(os.path.join(here, sys.argv[1] + ".status")) as status:
+    sys.exit(int(status.read()))
 """
 
 
@@ -338,15 +378,16 @@ class Script(unittest.TestCase):
         write(os.path.join(self.root, "logic", "src", "lib.rs"), QT)
         status, said, _ = self.run_script()
         self.assertEqual(status, 1)
-        self.assertIn("lib.rs links a UI toolkit: Qt6Core", said)
+        self.assertIn(f"error: {os.path.relpath(self.root)}/logic/src/lib.rs links a UI toolkit: Qt6Core", said)
         self.assertNotIn("daw-app", said)
+        self.assertTrue(said.endswith("see docs/toolkit-neutrality.md.\n"), said)
 
     def test_a_build_script_that_links_a_toolkit_fails(self):
         ran = {"reason": "build-script-executed", "package_id": "logic 0.1.0", "linked_libs": ["Qt6Core"]}
         self.answer("check", json.dumps(ran) + "\n")
         status, said, _ = self.run_script()
         self.assertEqual(status, 1)
-        self.assertIn("error: the build script of logic links a UI toolkit: Qt6Core", said)
+        self.assertIn("error: the build script of logic links or searches a UI toolkit: Qt6Core", said)
 
     def test_a_build_that_fails_fails_with_cargos_status(self):
         self.answer("check", "", status=101)

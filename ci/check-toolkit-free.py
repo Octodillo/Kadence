@@ -62,22 +62,29 @@ NOT_TOOLKIT = {"iced-x86", "iced_x86"}
 
 # A toolkit's library, by the start of its name as a linker is given it,
 # drawn where the crate names above are: Qt's (Qt6Core), KDE's (KF6I18n,
-# Kirigami, PlasmaQuick), GTK's and what it stands on (gtk-4, gdk-3, adw-1,
-# adwaita-1, handy-1, glib-2.0, gio-2.0, pango-1.0, cairo, webkitgtk-6.0),
-# or a library made for Qt (poppler-qt6).
+# Kirigami, PlasmaQuick), GTK's (gtk-4, gdk-3, gsk-4, adw-1, adwaita-1,
+# handy-1, webkitgtk-6.0) and what GTK stands on (glib-2.0, gobject-2.0,
+# gio-2.0, pango-1.0, cairo, ...), or a library made for Qt or GTK
+# (poppler-qt6, canberra-gtk3). The glib family counts on purpose, as its
+# crates do: a crate below the front ends that needs it (GStreamer, say)
+# is a decision to make here, not to slip in.
 TOOLKIT_LIBRARY = re.compile(
-    r"(lib)?(Qt\d|KF\d|Kirigami|Plasma|gtk|gdk|gsk|adw|handy-|webkit"
-    r"|glib-|gobject-|gio-|pango|cairo|.*-qt\d)",
+    r"(lib)?(Qt\d|KF\d|Kirigami|Plasma|gtk|gdk[-_]|gsk-|adw-|adwaita|handy-|webkit"
+    r"|glib-|gobject-|gio-|gmodule-|gthread-|girepository-|graphene-|atk-|pango|cairo"
+    r"|.*(qt|gtk)-?\d)",
     re.IGNORECASE,
 )
-# A folder a linker searches that is a toolkit's own (/usr/lib/qt6).
+# A folder a linker searches that is a toolkit's own (/usr/lib/qt6,
+# ~/Qt/6.7.0/gcc_64/lib).
 TOOLKIT_FOLDER = re.compile(r"(qt\d?|kf\d|gtk-\d.*)", re.IGNORECASE)
 
-# Rust comments, which may quote an attribute without being one.
-COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+# A string, or a Rust comment, which may quote an attribute without
+# being one. Strings are matched so that what looks like a comment
+# inside one ("src/*.rs", a URL) is not taken for one.
+STRING_OR_COMMENT = re.compile(r'(?P<string>"(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 # `link(…)` in an attribute: `#[link(…)]`, `#![link(…)]` and
 # `#[cfg_attr(…, link(…))]`.
-LINK_ATTRIBUTE = re.compile(r"#\s*!?\s*\[[^\]]*?\blink\s*\((?P<body>[^)]*)\)", re.DOTALL)
+LINK_ATTRIBUTE = re.compile(r"#\s*!?\s*\[[^\]]*?\blink\s*\((?P<body>[^)]*)\)")
 LINK_NAME = re.compile(r"\bname\s*=\s*r?#*\"(?P<name>[^\"]*)\"")
 LINK_FRAMEWORK = re.compile(r"\bkind\s*=\s*\"framework\"")
 
@@ -131,13 +138,16 @@ def toolkit_paths(metadata):
     return found
 
 
-def linked_toolkits(messages, names):
+def linked_toolkits(messages, names, built_in):
     """The toolkit libraries that build scripts link and the toolkit
     folders they have the linker search, as
     {crate whose build script it is: [library or folder, ...]}. `messages`
     are the JSON lines of a cargo build of everything but the front ends,
     so any crate named here is built for a crate that must stay
-    toolkit-free; `names` maps package ids to crate names."""
+    toolkit-free; `names` maps package ids to crate names. A search
+    folder under `built_in`, where cargo builds, is the build's own
+    whatever the folders above it are called."""
+    built_in = os.path.join(built_in, "")
     found = {}
     for line in messages:
         if not line.startswith("{"):
@@ -146,7 +156,11 @@ def linked_toolkits(messages, names):
         if message.get("reason") != "build-script-executed":
             continue
         linked = [toolkit_library(spec) for spec in message.get("linked_libs", [])]
-        linked += [toolkit_folder(spec) for spec in message.get("linked_paths", [])]
+        linked += [
+            toolkit_folder(spec)
+            for spec in message.get("linked_paths", [])
+            if not spec.split("=", 1)[-1].startswith(built_in)
+        ]
         linked = sorted(filter(None, linked))
         if linked:
             crate = names.get(message["package_id"], message["package_id"])
@@ -157,7 +171,8 @@ def linked_toolkits(messages, names):
 def link_attributes(source):
     """The toolkit libraries the `link` attributes of Rust `source` name."""
     found = []
-    for attribute in LINK_ATTRIBUTE.finditer(COMMENT.sub("", source)):
+    code = STRING_OR_COMMENT.sub(lambda found: found.group("string") or "", source)
+    for attribute in LINK_ATTRIBUTE.finditer(code):
         body = attribute.group("body")
         kind = "framework=" if LINK_FRAMEWORK.search(body) else ""
         for name in LINK_NAME.finditer(body):
@@ -233,10 +248,10 @@ def main(arguments):
     if status != 0:
         return status
     names = {p["id"]: p["name"] for p in metadata["packages"]}
-    linked = linked_toolkits(output.splitlines(), names)
+    linked = linked_toolkits(output.splitlines(), names, metadata["target_directory"])
     for crate, libraries in sorted(linked.items()):
         print(
-            f"error: the build script of {crate} links a UI toolkit: {', '.join(libraries)}",
+            f"error: the build script of {crate} links or searches a UI toolkit: {', '.join(libraries)}",
             file=sys.stderr,
         )
 
