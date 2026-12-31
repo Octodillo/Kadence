@@ -25,9 +25,12 @@ pub const MAX_LEAD: f64 = 0.15;
 pub const MAX_TAIL: f64 = (MAX_LEAD + MAX_CLUSTER as f64 * LONGEST) * MOST_HURRY;
 /// The least of a note left to what it holds while there is room for it.
 const LEAST_HELD: f64 = 0.04;
-/// The longest the mouth takes from one vowel of a diphthong to the other.
+/// The longest that the vowel of a diphthong that is not held gets: the
+/// second as the note ends, or the first before a second that is held.
+/// The mouth sets off for the second where that begins, and the singer's
+/// tube takes about this long to get there.
 pub(super) const MOVE: f64 = 0.12;
-/// The largest share of what is held that the move may take.
+/// The largest share of what is held that this vowel may take.
 const MOVE_SHARE: f64 = 0.4;
 /// How far consonants may be hurried where there is no room for them.
 const MOST_HURRY: f64 = 0.4;
@@ -107,8 +110,6 @@ impl Room {
 pub enum Sung {
     /// One sound, held or passed through.
     Sound(Sound),
-    /// On the way from one vowel to another.
-    Moving { from: Sound, to: Sound },
     /// The vowel the choir is set to.
     Unwritten,
 }
@@ -162,11 +163,10 @@ impl Plan {
     /// has none here.
     pub fn vowels(&self) -> impl Iterator<Item = Sound> + '_ {
         let of = |span: &Span| match span.sung {
-            Sung::Sound(sound) if sound.is_vowel() => [Some(sound), None],
-            Sung::Moving { from, to } => [Some(from), Some(to)],
-            Sung::Sound(_) | Sung::Unwritten => [None, None],
+            Sung::Sound(sound) => sound.is_vowel().then_some(sound),
+            Sung::Unwritten => None,
         };
-        self.spans().iter().flat_map(of).flatten()
+        self.spans().iter().filter_map(of)
     }
 
     /// Where the plan begins, also when it has no span.
@@ -218,14 +218,14 @@ impl Plan {
                 holds_second,
             } => {
                 let start = self.end();
-                let moving = MOVE.min(MOVE_SHARE * (end - start));
-                if holds_second {
-                    self.then(Sung::Moving { from, to }, start + moving);
-                    self.then(Sung::Sound(to), end);
+                let brief = MOVE.min(MOVE_SHARE * (end - start));
+                let second_from = if holds_second {
+                    start + brief
                 } else {
-                    self.then(Sung::Sound(from), end - moving);
-                    self.then(Sung::Moving { from, to }, end);
-                }
+                    end - brief
+                };
+                self.then(Sung::Sound(from), second_from);
+                self.then(Sung::Sound(to), end);
             }
         }
     }
@@ -277,12 +277,12 @@ pub fn plan(syllable: &Syllable, room: Room) -> Plan {
 pub fn close(syllable: &Syllable, at: f64) -> Plan {
     let mut plan = Plan::from(clean(at));
     if let Nucleus::Moving {
-        from,
         to,
         holds_second: false,
+        ..
     } = syllable.nucleus
     {
-        plan.then(Sung::Moving { from, to }, plan.end() + MOVE);
+        plan.then(Sung::Sound(to), plan.end() + MOVE);
     }
     plan.consonants(&syllable.coda, plan.end() + total(&syllable.coda));
     plan
@@ -369,8 +369,9 @@ mod tests {
             let held = plan.spans()[syllable.onset.sounds().len()];
             assert_eq!(held.start, 0.0, "{ipa}");
         }
-        // No sliver of the first vowel where the mouth moves at once.
-        assert!(!sings(&planned("vfflaɪː", 1.0, 0.0), Sound::A));
+        // Also the first vowel of a diphthong that holds its second.
+        let held = span_of(&planned("vfflaɪː", 1.0, 0.0), Sung::Sound(Sound::A));
+        assert_eq!((held.start, held.end), (0.0, MOVE));
     }
 
     #[test]
@@ -478,23 +479,24 @@ mod tests {
 
     #[test]
     fn a_diphthong_moves_as_the_note_ends_or_at_once() {
-        let moving = Sung::Moving {
-            from: Sound::A,
-            to: Sound::Ih,
-        };
+        let (first, second) = (Sung::Sound(Sound::A), Sung::Sound(Sound::Ih));
         let late = planned("maɪ", 1.0, 0.0);
-        assert_eq!(span_of(&late, moving).start, 0.88);
-        assert_eq!(span_of(&late, moving).end, 1.0);
-        assert!(!sings(&late, Sound::Ih));
+        assert_eq!(span_of(&late, first).start, 0.0);
+        assert_eq!(span_of(&late, second).start, 0.88);
+        assert_eq!(span_of(&late, second).end, 1.0);
 
+        // Held on its second vowel, it still begins on its first.
         let early = planned("maɪː", 1.0, 0.0);
-        assert_eq!(span_of(&early, moving).start, 0.0);
-        assert_eq!(span_of(&early, Sung::Sound(Sound::Ih)).end, 1.0);
-        assert!(!sings(&early, Sound::A));
+        assert_eq!(span_of(&early, first).start, 0.0);
+        assert_eq!(span_of(&early, second).start, 0.12);
+        assert_eq!(span_of(&early, second).end, 1.0);
 
-        // On a short note the move takes its share and no more.
+        // On a short note the vowel that is not held takes its share and
+        // no more.
         let short = planned("aɪ", 0.1, 0.0);
-        assert!(close_to(span_of(&short, moving).start, 0.06));
+        assert!(close_to(span_of(&short, second).start, 0.06));
+        let short = planned("aɪː", 0.1, 0.0);
+        assert!(close_to(span_of(&short, second).start, 0.04));
     }
 
     #[test]
@@ -536,13 +538,9 @@ mod tests {
         assert_eq!(open.end(), f64::INFINITY);
 
         let closed = close(&syllable, 2.0);
-        let moving = Sung::Moving {
-            from: Sound::A,
-            to: Sound::Ih,
-        };
         let spans = [
             Span {
-                sung: moving,
+                sung: Sung::Sound(Sound::Ih),
                 start: 2.0,
                 end: 2.0 + MOVE,
             },

@@ -526,10 +526,11 @@ mod tests {
     }
 
     #[test]
-    fn a_diphthong_that_moves_as_its_note_begins_gives_way_like_any_other() {
+    fn a_diphthong_that_holds_its_second_vowel_gives_way_like_any_other() {
         // The note was begun before the next one was told of, and its
-        // move is at its start. That is no planned line that a shorter
-        // note would bend: the mouth sets off for the second vowel.
+        // first vowel is over soon. That is the same vowel for as long
+        // as it lasts in a shorter note too: the way to the second is no
+        // planned line that a shorter note would bend.
         for length in (1..=400).map(|i| f64::from(i) * 0.005) {
             let (room, ..) = met("aɪːtʃtʃtʃtʃ", length, 0.0, "stɹɑ").unwrap();
             let given = given_up(length, lead(&Syllable::parse("stɹɑ")));

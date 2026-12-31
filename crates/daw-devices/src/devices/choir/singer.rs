@@ -10,7 +10,7 @@ use super::glottis::{Air, Glottis, Ring, Voicing};
 use super::lyrics::Sound;
 use super::mouthing::{pose_at, still_until};
 use super::phrase::{MAX_LEAD, MAX_TAIL, Plan, Sung};
-use super::tube::{TUBE_RATE, Tube};
+use super::tube::{Glide, TUBE_RATE, Tube};
 use super::vowels::{Mouth, Voices};
 use crate::dsp::{Adsr, OnePole, key_to_hz, one_pole_coef, one_pole_lowpass_coef};
 use crate::voices::Stealable;
@@ -20,10 +20,13 @@ use crate::voices::Stealable;
 /// its shape is not worked out for every sample.
 const CONTROL_SAMPLES: u8 = 16;
 
-/// How long the tube of a mouth takes to get two thirds of the way to a
-/// new shape ([`Tube::glide`]). Singers who were recorded took 100 to
-/// 300 ms from one sound to the next.
+/// How long the tube of a mouth takes to get two thirds of the way to
+/// the shape of another vowel ([`Tube::glide`]). Singers who were
+/// recorded took 100 to 300 ms from one vowel to the next.
 const GLIDE_MS: f64 = 50.0;
+/// How long it takes to open that far again after a consonant: a tongue
+/// and lips are quicker than a jaw.
+const LET_GO_MS: f64 = 20.0;
 
 /// At full spread: how far a singer may be out of tune and come in late.
 const DETUNE_CENTS: f32 = 14.0;
@@ -503,10 +506,13 @@ impl Singer {
             self.tube.shape(&mouth, rate);
             (self.mouth, self.gliding) = (mouth, false);
         } else if mouth != self.mouth || self.gliding {
-            let per_control = GLIDE_MS / f64::from(CONTROL_SAMPLES);
-            let share = one_pole_coef(per_control, f64::from(rate));
+            let share = |ms: f64| one_pole_coef(ms / f64::from(CONTROL_SAMPLES), f64::from(rate));
+            let pace = Glide {
+                moves: share(GLIDE_MS),
+                lets_go: share(LET_GO_MS),
+            };
             self.mouth = mouth;
-            self.gliding = !self.tube.glide(&mouth, share, rate);
+            self.gliding = !self.tube.glide(&mouth, pace, rate);
         }
         self.placed = true;
         self.tube.settle();
@@ -833,5 +839,28 @@ mod singing_tests {
         singer.release();
         while singer.tick(&direction).is_some() {}
         assert_eq!(sung(&mut singer), first);
+    }
+
+    #[test]
+    fn a_singer_that_sings_again_starts_on_its_first_sound_at_once() {
+        // Its tube has the shape of the note before, from which it must
+        // not glide: a new note begins on its own vowel.
+        let d = direction(0.0);
+        let seat = Seat::new(0, 1, 0.0, 0.0);
+        let begun = |singer: &mut Singer, key: u8| {
+            singer.sing((key, 1, 0.8), None, seat, 7, (48000.0, 48000.0));
+            singer.tick(&d);
+            (singer.tube, singer.gliding)
+        };
+        let mut singer = Singer::default();
+        singer.set_envelope(10.0, 10.0, 48000.0);
+        let (low, _) = begun(&mut singer, 43);
+        singer.release();
+        while singer.tick(&d).is_some() {}
+        let (again, gliding) = begun(&mut singer, 84);
+        let (fresh, _) = begun(&mut Singer::default(), 84);
+        assert_ne!(low.widths(), fresh.widths(), "another mouth");
+        assert_eq!(again.widths(), fresh.widths());
+        assert!(!gliding);
     }
 }
