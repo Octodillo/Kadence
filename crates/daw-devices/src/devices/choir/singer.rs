@@ -5,8 +5,11 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 
 use daw_core::event::NoteId;
 
-use super::glottis::{Glottis, Voicing};
+use super::consonants::Pose;
+use super::glottis::{Air, Glottis, Voicing};
 use super::lyrics::Sound;
+use super::mouthing::{pose_at, still_until};
+use super::phrase::{MAX_LEAD, MAX_TAIL, Plan};
 use super::tube::{TUBE_RATE, Tube};
 use super::vowels::{Mouth, Voices};
 use crate::dsp::{Adsr, OnePole, key_to_hz, one_pole_coef, one_pole_lowpass_coef};
@@ -23,6 +26,11 @@ const VOWEL_GLIDE_MS: f64 = 45.0;
 /// At full spread: how far a singer may be out of tune and come in late.
 const DETUNE_CENTS: f32 = 14.0;
 const LATE_MS: f32 = 30.0;
+/// How fast the pitch gets to the next note of a line sung in one breath
+/// (the time it takes to cover two thirds of the way), and how long the
+/// mouth takes from where it is to the first sound of that note.
+const SLIDE_MS: f64 = 25.0;
+const JOINS_OVER: f64 = 0.025;
 /// At full spread: how far each of a singer's two slow wanderings takes the
 /// pitch, in cents.
 const DRIFT_CENTS: f32 = 4.0;
@@ -173,10 +181,34 @@ pub(crate) struct Singer {
     /// it out again at every update would cost as much as the voice.
     wanted: Mouth,
     wanted_for: Option<(Sound, Voices, f32)>,
+    /// The mouths of the other vowels the note's lyric is made from,
+    /// worked out along with it.
+    known: [Option<(Sound, Mouth)>; 4],
     /// Whether the mouth is already somewhere: a new singer starts on the
     /// vowel instead of gliding to it.
     placed: bool,
     tube: Tube,
+    /// The syllable the note is sung on, laid out in time, when it has a
+    /// lyric.
+    plan: Option<Plan>,
+    /// Until when in the plan the singer holds the pose it has
+    /// ([`still_until`]).
+    still_until: f64,
+    /// How many samples had been sung when the plan began.
+    planned_at: u32,
+    /// What the singer did when a plan began on a voice that carried on:
+    /// the plan is joined from there.
+    leaving: Option<Pose>,
+    /// How far the pitch still is from the key, in keys, after another
+    /// note was sung on from.
+    slide: f32,
+    /// How much of the voice sounds, and how loud air hisses in the mouth
+    /// and rushes through the voice box: the rest of the singer's
+    /// [`Pose`], whose mouth the tube has.
+    voice: f32,
+    hiss: f32,
+    puff: f32,
+    air: Air,
     /// The last two steps and how many samples of the stride are left,
     /// when a step lasts several samples.
     stepped: [f32; 2],
@@ -197,25 +229,44 @@ impl Singer {
     /// Starts a note after the seat's wait, or on a singer that still
     /// sounds, sings it again at once from where the voice is. `chance` is a
     /// random number that sets where a new note's vibrato, wanderings and
-    /// breath start.
+    /// breath start. A note with a lyric is sung from the start of `plan`,
+    /// which is ahead of the note where consonants lead into it.
     pub fn sing(
         &mut self,
         (key, id, velocity): (u8, NoteId, f32),
+        plan: Option<Plan>,
         seat: Seat,
         chance: u32,
-        sample_rate: f32,
+        (sample_rate, rate): (f32, f32),
     ) {
         // A singer comes in late by the clock, whatever its own rate.
         let sounding = self.envelope.is_active();
+        self.slide = if sounding {
+            self.slide + f32::from(self.key) - f32::from(key)
+        } else {
+            0.0
+        };
+        self.leaving = (sounding && plan.is_some()).then_some(Pose {
+            mouth: self.mouth,
+            voice: self.voice,
+            hiss: self.hiss,
+            puff: self.puff,
+        });
         self.key = key;
         self.id = id;
         self.seat = seat;
         self.effort = velocity;
         self.wanted_for = None;
+        self.plan = plan;
+        // The plan counts from here, also on a voice that carries on.
+        self.planned_at = if sounding { self.age } else { 0 };
+        self.until_control = 0;
         if !sounding {
             let part = |shift: u32| ((chance >> shift) & 0xff) as f32 / 256.0;
             self.wobble = [part(0), part(8), part(16)];
             self.glottis.start(part(24), chance);
+            self.air.start(chance.rotate_left(16), rate);
+            (self.voice, self.hiss, self.puff) = (1.0, 0.0, 0.0);
             self.tube.silence();
             self.tilt.reset();
             self.stepped = [0.0; 2];
@@ -233,14 +284,29 @@ impl Singer {
             .set(attack_ms, 1.0, 1.0, release_ms, sample_rate);
     }
 
-    /// Ends the note. A singer that had not come in yet never does.
-    pub fn release(&mut self) {
+    /// Ends the note. A singer that had not come in yet never does, and
+    /// one whose lyric is about to end sings it to the end, which ends
+    /// the note by itself: the last consonants are not cut off.
+    pub fn release(&mut self, rate: f32) {
         if self.late > 0 {
             self.late = 0;
             self.envelope.kill();
-        } else {
+        } else if !self.ends_soon(rate) {
             self.envelope.gate_off();
         }
+    }
+
+    /// Where the singer is in the plan of its lyric, in seconds from the
+    /// start of the note.
+    fn sung_to(&self, plan: &Plan, rate: f32) -> f64 {
+        plan.start() + f64::from(self.age - self.planned_at) / f64::from(rate)
+    }
+
+    /// Whether the lyric ends within the time a plan may run on after its
+    /// note, counted from a note that began as far ahead as a plan may.
+    fn ends_soon(&self, rate: f32) -> bool {
+        self.plan
+            .is_some_and(|plan| plan.end() - self.sung_to(&plan, rate) <= MAX_LEAD + MAX_TAIL)
     }
 
     /// The singer's next sample, left and right, or `None` once the note
@@ -281,8 +347,13 @@ impl Singer {
         self.age = self.age.saturating_add(1);
 
         let source = self.glottis.tick(self.step, self.voicing, direction.breath);
-        let voiced = self.tilt.process(source, self.tilt_coef);
-        let sample = self.tube.step(voiced, 0.0);
+        let voiced = self.tilt.process(source, self.tilt_coef) * self.voice;
+        let air = if self.hiss > 0.0 || self.puff > 0.0 {
+            self.air.tick()
+        } else {
+            0.0
+        };
+        let sample = self.tube.step(voiced + air * self.puff, air * self.hiss);
         let envelope = self.envelope.tick();
         if !self.envelope.is_active() {
             return None;
@@ -306,7 +377,14 @@ impl Singer {
             + seat.drift_cents
                 * (cycle(self.wobble[1], seat.drift_hz[0])
                     + cycle(self.wobble[2], seat.drift_hz[1]));
-        let hz = key_to_hz(f32::from(self.key) + d.bend + cents / 100.0);
+        if self.slide != 0.0 {
+            let per_control = SLIDE_MS / f64::from(CONTROL_SAMPLES);
+            self.slide *= 1.0 - one_pole_coef(per_control, f64::from(rate));
+            if self.slide.abs() < 1e-3 {
+                self.slide = 0.0;
+            }
+        }
+        let hz = key_to_hz(f32::from(self.key) + self.slide + d.bend + cents / 100.0);
         self.step = (hz / rate).min(0.45);
 
         let (low, high) = EVENING_RANGE;
@@ -327,22 +405,66 @@ impl Singer {
         // The mouth goes by the note that is meant, not by where vibrato
         // and the singer's wandering take it: it holds still on a held
         // note, and a tube that keeps its shape costs far less.
+        let meant = key_to_hz(f32::from(self.key) + d.bend);
+        let (voices, key, build) = (d.voices, f32::from(self.key), seat.build);
+        let worked_out = |sound: Sound| voices.mouth(sound, key, meant).built(build);
         let asked = Some((d.vowel, d.voices, d.bend));
         if self.wanted_for != asked {
-            let meant = key_to_hz(f32::from(self.key) + d.bend);
             self.wanted_for = asked;
-            self.wanted = d
-                .voices
-                .mouth(d.vowel, f32::from(self.key), meant)
-                .built(seat.build);
+            self.wanted = worked_out(d.vowel);
+            self.known = [None; 4];
+            self.still_until = f64::NEG_INFINITY;
+            let named = self.plan.iter().flat_map(Plan::vowels);
+            // j and w are made from the mouths of i and u.
+            for sound in named.chain([Sound::I, Sound::U]) {
+                let known = |k: &Option<(Sound, Mouth)>| k.is_some_and(|(s, _)| s == sound);
+                if sound != d.vowel
+                    && !self.known.iter().any(known)
+                    && let Some(free) = self.known.iter_mut().find(|k| k.is_none())
+                {
+                    *free = Some((sound, worked_out(sound)));
+                }
+            }
         }
         let wanted = self.wanted;
-        let mouth = if self.placed && !self.mouth.reached(&wanted) {
-            let per_control = VOWEL_GLIDE_MS / f64::from(CONTROL_SAMPLES);
-            self.mouth
-                .toward(&wanted, one_pole_coef(per_control, f64::from(rate)))
+        let mouth = if let Some(plan) = self.plan {
+            let t = self.sung_to(&plan, rate);
+            if t >= plan.end() && !self.envelope.is_releasing() {
+                self.envelope.gate_off();
+            }
+            if t < self.still_until {
+                self.mouth
+            } else {
+                let (known, unwritten) = (self.known, d.vowel);
+                let mouth_of = |sound: Sound| {
+                    let known = known.iter().flatten().find(|(s, _)| *s == sound);
+                    match known {
+                        _ if sound == unwritten => wanted,
+                        Some(&(_, mouth)) => mouth,
+                        None => worked_out(sound),
+                    }
+                };
+                let pose = pose_at(&plan, t, unwritten, mouth_of);
+                let joined = (t - plan.start()) / JOINS_OVER;
+                let pose = match self.leaving {
+                    Some(from) if joined < 1.0 => from.toward(&pose, joined as f32),
+                    _ => {
+                        self.still_until = still_until(&plan, t);
+                        pose
+                    }
+                };
+                (self.voice, self.hiss, self.puff) = (pose.voice, pose.hiss, pose.puff);
+                pose.mouth
+            }
         } else {
-            wanted
+            (self.voice, self.hiss, self.puff) = (1.0, 0.0, 0.0);
+            if self.placed && !self.mouth.reached(&wanted) {
+                let per_control = VOWEL_GLIDE_MS / f64::from(CONTROL_SAMPLES);
+                self.mouth
+                    .toward(&wanted, one_pole_coef(per_control, f64::from(rate)))
+            } else {
+                wanted
+            }
         };
         // A mouth that holds still, as on every held note, costs nothing more.
         if mouth != self.mouth || !self.placed {
@@ -442,7 +564,13 @@ mod singing_tests {
     fn high_note() -> Singer {
         let mut singer = Singer::default();
         singer.set_envelope(10.0, 100.0, 48000.0);
-        singer.sing((76, 1, 0.8), Seat::new(5, 16, 1.0, 1.0), 12345, 48000.0);
+        singer.sing(
+            (76, 1, 0.8),
+            None,
+            Seat::new(5, 16, 1.0, 1.0),
+            12345,
+            (48000.0, 48000.0),
+        );
         singer
     }
 
@@ -495,7 +623,7 @@ mod singing_tests {
     /// A singer that has sung `key` from `seat` for a second.
     fn sung(singer: &mut Singer, key: u8, seat: Seat) {
         singer.set_envelope(5.0, 50.0, 48000.0);
-        singer.sing((key, 0, 0.8), seat, 1, 48000.0);
+        singer.sing((key, 0, 0.8), None, seat, 1, (48000.0, 48000.0));
         for _ in 0..48000 {
             singer.tick(&direction(0.0));
         }

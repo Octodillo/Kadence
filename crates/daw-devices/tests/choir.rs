@@ -3,6 +3,8 @@ mod common;
 use common::*;
 use daw_core::event::EventKind;
 use daw_core::node::Node;
+use daw_devices::devices::choir::lyrics::Syllable;
+use daw_devices::devices::choir::phrase::{Room, given_up, lead, plan};
 use daw_devices::devices::choir::*;
 use daw_devices::{Choir, Device};
 
@@ -65,6 +67,82 @@ fn chord(keys: &[u8], from: f64, to: f64, velocity: f32) -> Vec<(usize, EventKin
     keys.iter()
         .flat_map(|&key| [(at(from), note_on(key, velocity)), (at(to), note_off(key))])
         .collect()
+}
+
+/// Events and the frames they come at.
+type Events = Vec<(usize, EventKind)>;
+
+/// One sung note of a line: its syllable in IPA, key, start and length in
+/// seconds.
+type Sung = (&'static str, u8, f64, f64);
+
+/// The plans and the note events of `line`, sung by one part, with note
+/// numbers from `first`. Each note is started as far ahead of its time as
+/// its plan begins, which is what the look-ahead of the engine will do,
+/// and is sung on from the note before it where no time is between them.
+fn sung(line: &[Sung], first: i32, velocity: f32) -> (Vec<(i32, Lyric)>, Events) {
+    let syllables: Vec<_> = line.iter().map(|n| Syllable::parse(n.0)).collect();
+    // What the consonants of note `i` want of the note before it.
+    let wanted = |i: usize| {
+        let (_, _, start, _) = line[i];
+        let (_, _, before, length) = line[i - 1];
+        lead(&syllables[i]) - (start - (before + length))
+    };
+    let mut plans = Vec::new();
+    let mut events = Vec::new();
+    for (i, &(_, key, start, length)) in line.iter().enumerate() {
+        let room = Room {
+            ahead: if i == 0 {
+                f64::INFINITY
+            } else {
+                let (_, _, before, was) = line[i - 1];
+                start - (before + was) + given_up(was, wanted(i))
+            },
+            length,
+            cut: if i + 1 < line.len() {
+                wanted(i + 1)
+            } else {
+                0.0
+            },
+        };
+        let plan = plan(&syllables[i], room);
+        let note_id = first + i as i32;
+        let follows = i > 0 && {
+            let (_, _, before, was) = line[i - 1];
+            start - (before + was) < 0.01
+        };
+        let after = follows.then(|| note_id - 1);
+        plans.push((note_id, Lyric { plan, after }));
+        let on = EventKind::NoteOn {
+            channel: 0,
+            key,
+            velocity,
+            note_id,
+        };
+        let off = EventKind::NoteOff {
+            channel: 0,
+            key: Some(key),
+            velocity: 0.0,
+            note_id,
+        };
+        events.push((at(start + plan.start()), on));
+        events.push((at(start + length), off));
+    }
+    (plans, events)
+}
+
+/// A choir that sings `parts`, each a line of its own, and the events of
+/// all of them.
+fn singing(mut choir: Choir, parts: &[&[Sung]]) -> (Choir, Vec<(usize, EventKind)>) {
+    let mut plans = Vec::new();
+    let mut events = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let (p, e) = sung(part, 1000 * i as i32, 0.75);
+        plans.extend(p);
+        events.extend(e);
+    }
+    choir.set_lyrics(std::sync::Arc::new(Lyrics::new(plans)));
+    (choir, events)
 }
 
 /// A short performance that uses most of what the choir does.
@@ -538,6 +616,161 @@ fn denormals() {
     check_denormals(&mut Choir::new(), &[], &events, 2.0);
 }
 
+/// One plain tenor that sings `line`, left channel, for `seconds`.
+fn solo_line(line: &[Sung], seconds: f64) -> Vec<f32> {
+    let (mut choir, events) = singing(soloist(), &[line]);
+    let setup = Setup::default();
+    render(&mut choir, at(seconds), &[], &events, setup).channels[0].clone()
+}
+
+/// How much of `x` is hiss: the size of its sample-to-sample steps next to
+/// its own size. A sung vowel is far below 1, a hiss is above it.
+fn hissiness(x: &[f32]) -> f32 {
+    let steps: Vec<f32> = x.windows(2).map(|w| w[1] - w[0]).collect();
+    rms(&steps) / rms(x).max(1e-12)
+}
+
+#[test]
+fn a_stop_is_silent_and_then_let_go_and_a_hiss_is_a_hiss() {
+    // Each on a note of one second that starts at 0.5 s; the consonants
+    // after the vowel end with the note.
+    let vowel = solo_line(&[("ɑ", 52, 0.5, 1.0)], 2.0);
+    let sung = rms(&vowel[at(1.0)..at(1.4)]);
+    assert!(hissiness(&vowel[at(1.0)..at(1.4)]) < 0.5);
+
+    for stop in ["ɑp", "ɑt", "ɑk"] {
+        let x = solo_line(&[(stop, 52, 0.5, 1.0)], 2.0);
+        let shut = rms(&x[at(1.455)..at(1.48)]);
+        assert!(shut < sung * 1e-2, "{stop} is held shut: {shut} of {sung}");
+        let let_go = peak(&x[at(1.5)..at(1.53)]);
+        assert!(let_go > sung * 0.1, "{stop} is let go: {let_go}");
+        assert!(let_go < sung * 6.0, "{stop} is no bang: {let_go}");
+    }
+    let plain = hissiness(&vowel[at(1.0)..at(1.4)]);
+    for (hiss, least, most) in [("ɑs", 0.15, 0.5), ("ɑʃ", 0.15, 0.5), ("ɑf", 0.05, 0.2)] {
+        let x = solo_line(&[(hiss, 52, 0.5, 1.0)], 2.0);
+        let held = &x[at(1.44)..at(1.49)];
+        assert!(hissiness(held) > 3.0 * plain, "{hiss}: {}", hissiness(held));
+        let loud = rms(held) / sung;
+        assert!(
+            (least..most).contains(&loud),
+            "{hiss} is {loud} of the vowel"
+        );
+    }
+    // A hum is the voice, softer and darker than the vowel.
+    let x = solo_line(&[("ɑm", 52, 0.5, 1.0)], 2.0);
+    let hum = &x[at(1.45)..at(1.49)];
+    let loud = rms(hum) / sung;
+    assert!((0.1..0.8).contains(&loud), "m is {loud} of the vowel");
+    assert!(hissiness(hum) < plain);
+}
+
+#[test]
+fn a_note_with_a_lyric_ends_by_itself_and_keeps_its_last_consonant() {
+    // The key is let go 40 ms early, in the middle of the s.
+    let syllable = Syllable::parse("ɑs");
+    let plan = plan(&syllable, Room::alone(1.0));
+    let mut choir = soloist();
+    choir.set_param(RELEASE, 5.0);
+    choir.set_lyrics(std::sync::Arc::new(Lyrics::new([(
+        7,
+        Lyric { plan, after: None },
+    )])));
+    let on = EventKind::NoteOn {
+        channel: 0,
+        key: 52,
+        velocity: 0.8,
+        note_id: 7,
+    };
+    let off = EventKind::NoteOff {
+        channel: 0,
+        key: Some(52),
+        velocity: 0.0,
+        note_id: 7,
+    };
+    let events = [(0, on), (at(0.96), off)];
+    let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+    let end = &x[at(0.965)..at(0.995)];
+    assert!(
+        hissiness(end) > 0.4 && rms(end) > 1e-3,
+        "{}",
+        hissiness(end)
+    );
+    assert_eq!(peak(&x[at(1.6)..]), 0.0, "and the note is over");
+    assert_eq!(choir.active_singers(), 0);
+}
+
+#[test]
+fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
+    let legato = [
+        ("lɑ", 52, 0.5, 0.5),
+        ("lɑ", 57, 1.0, 0.5),
+        ("ɑ", 55, 1.5, 0.5),
+    ];
+    let (mut choir, events) = singing(choir(&[(SINGERS, 3.0), (RELEASE, 200.0)]), &[&legato]);
+    // Just after the second note has begun, and the key of the first
+    // was let go, its three singers are the only ones.
+    render(&mut choir, at(1.02), &[], &events, Setup::default());
+    assert_eq!(
+        choir.active_singers(),
+        3,
+        "the singers of the first note sing on"
+    );
+    let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+    // The voice does not stop between the notes, and each is in tune.
+    for joint in [1.0, 1.5] {
+        let around = rms(&x[at(joint - 0.08)..at(joint + 0.02)]);
+        assert!(
+            around > 0.3 * rms(&x[at(0.7)..at(0.9)]),
+            "at {joint}: {around}"
+        );
+    }
+    for (key, from) in [(52.0, 0.7), (57.0, 1.2), (55.0, 1.7)] {
+        let hz = 440.0 * 2f64.powf((key - 69.0) / 12.0);
+        let note = &x[at(from)..at(from + 0.25)];
+        let off = strength(note, hz * 2f64.powf(1.0 / 12.0), 48000.0);
+        assert!(strength(note, hz, 48000.0) > 3.0 * off, "key {key}");
+    }
+
+    // With time between two notes, the second is a new breath.
+    let apart = [("lɑ", 52, 0.5, 0.4), ("lɑ", 57, 1.2, 0.5)];
+    let (lyrics, _) = sung(&apart, 0, 0.75);
+    assert_eq!(lyrics[1].1.after, None);
+}
+
+#[test]
+fn sung_words_stay_bounded_at_every_rate() {
+    let words = [
+        "stɹɑŋ", "tʃɑtʃ", "dʒʌdʒ", "ʃaɪn", "θɪŋks", "ʒu", "ðə", "kwɪk", "splæʃ", "hɑ", "ŋɑ", "xɑx",
+    ];
+    let line: Vec<Sung> = words
+        .iter()
+        .enumerate()
+        .map(|(i, &ipa)| (ipa, [40, 52, 64][i % 3], 0.3 + i as f64 * 0.3, 0.3))
+        .collect();
+    let (plans, events) = sung(&line, 0, 1.0);
+    for sample_rate in [44100.0, 48000.0, 96000.0, 192000.0] {
+        let mut choir = choir(&[(SINGERS, 4.0)]);
+        choir.set_lyrics(std::sync::Arc::new(Lyrics::new(plans.clone())));
+        let scaled: Vec<_> = events
+            .iter()
+            .map(|&(frame, event)| ((frame as f64 * sample_rate / 48000.0) as usize, event))
+            .collect();
+        let setup = Setup {
+            sample_rate,
+            ..Setup::default()
+        };
+        let frames = (4.5 * sample_rate) as usize;
+        let r = render(&mut choir, frames, &[], &scaled, setup);
+        for channel in &r.channels {
+            assert!(channel.iter().all(|v| v.is_finite()), "{sample_rate}");
+            let loudest = peak(channel);
+            assert!((0.01..1.0).contains(&loudest), "{sample_rate}: {loudest}");
+        }
+        assert_eq!(choir.active_singers(), 0, "{sample_rate}");
+    }
+}
+
 /// Writes short pieces sung by the choir as WAV files into the folder named
 /// by `KADENCE_CHOIR_LISTEN`, for judging the sound by ear. Does nothing
 /// without it.
@@ -628,4 +861,84 @@ fn listening_examples() {
         .flat_map(|(i, v)| chord(&[43, 55, 62, 67], i as f64 * 2.0, i as f64 * 2.0 + 1.8, v))
         .collect();
     write("5-soft-to-loud", &mut Choir::new(), 9.0, events);
+
+    // Words. Each line starts half a second in, so that the consonants of
+    // its first note have their room.
+    let words = |name: &str, choir: Choir, seconds: f64, parts: &[&[Sung]]| {
+        let (mut choir, events) = singing(choir, parts);
+        write(name, &mut choir, seconds, events);
+    };
+    let solo = || choir(&[(SINGERS, 1.0)]);
+    // A line of `syllables` on `keys`, one every `step` seconds, legato.
+    fn line(syllables: &[&'static str], keys: &[u8], step: f64) -> Vec<Sung> {
+        syllables
+            .iter()
+            .zip(keys.iter().cycle())
+            .enumerate()
+            .map(|(i, (&ipa, &key))| (ipa, key, 0.5 + i as f64 * step, step))
+            .collect()
+    }
+
+    // Every consonant before and after "ah", one tenor on one note.
+    let tour = [
+        "lɑ", "ɹɑ", "wɑ", "jɑ", "mɑ", "nɑ", "ɑŋ", "sɑ", "ʃɑ", "fɑ", "θɑ", "hɑ", "zɑ", "ʒɑ", "vɑ",
+        "ðɑ", "pɑ", "tɑ", "kɑ", "bɑ", "dɑ", "ɡɑ", "tʃɑ", "dʒɑ", "ɑl", "ɑm", "ɑn", "ɑs", "ɑʃ", "ɑf",
+        "ɑp", "ɑt", "ɑk",
+    ];
+    let notes = line(&tour, &[52], 0.7);
+    words("7-solo-every-consonant", solo(), 24.5, &[&notes]);
+
+    // "Alleluia, amen", one tenor.
+    let alleluia = ["ɑ", "le", "lu", "jɑ", "ɑ", "mɛn"];
+    let mut notes = line(&alleluia, &[52, 55, 57, 55, 53, 52], 0.9);
+    notes[3].3 = 1.6;
+    notes[4].2 += 1.0;
+    notes[5].2 += 1.0;
+    notes[5].3 = 2.0;
+    words("8-solo-alleluia-amen", solo(), 9.5, &[&notes]);
+
+    // English with diphthongs and clusters: "shine my light, sing a song
+    // of joy".
+    let english = ["ʃaɪn", "maɪ", "laɪt", "sɪŋ", "ə", "sɔŋ", "ʌv", "dʒɔɪ"];
+    let mut notes = line(&english, &[50, 54, 57, 57, 55, 54, 52, 50], 0.8);
+    notes[7].3 = 2.0;
+    words("9-solo-english", solo(), 9.0, &[&notes]);
+
+    // Four parts sing "Alleluia, amen" on the progression above.
+    let parts: Vec<Vec<Sung>> = (0..4)
+        .map(|part| {
+            let keys: Vec<u8> = [0usize, 1, 2, 3, 2, 4]
+                .iter()
+                .map(|&chord| progression[chord][part])
+                .collect();
+            let mut notes = line(&alleluia, &keys, 1.2);
+            notes[3].3 = 2.0;
+            notes[4].2 += 1.2;
+            notes[5].2 += 1.2;
+            notes[5].3 = 2.6;
+            notes
+        })
+        .collect();
+    let parts: Vec<&[Sung]> = parts.iter().map(Vec::as_slice).collect();
+    words("10-choir-alleluia-amen", Choir::new(), 12.0, &parts);
+
+    // Four parts sing "Kyrie eleison".
+    let kyrie = ["ki", "ɹi", "e", "e", "le", "i", "sɔn"];
+    let parts: Vec<Vec<Sung>> = (0..4)
+        .map(|part| {
+            let keys: Vec<u8> = [0usize, 1, 2, 3, 3, 2, 4]
+                .iter()
+                .map(|&chord| progression[chord][part])
+                .collect();
+            let mut notes = line(&kyrie, &keys, 1.0);
+            notes[2].3 = 1.6;
+            for late in &mut notes[3..] {
+                late.2 += 1.0;
+            }
+            notes[6].3 = 2.4;
+            notes
+        })
+        .collect();
+    let parts: Vec<&[Sung]> = parts.iter().map(Vec::as_slice).collect();
+    words("11-choir-kyrie-eleison", Choir::new(), 12.0, &parts);
 }

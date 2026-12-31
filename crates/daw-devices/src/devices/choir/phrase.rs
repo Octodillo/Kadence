@@ -157,6 +157,17 @@ impl Plan {
         &self.spans[..self.len]
     }
 
+    /// The vowels that are sung, in their order. A lyric that names none
+    /// has none here.
+    pub fn vowels(&self) -> impl Iterator<Item = Sound> + '_ {
+        let of = |span: &Span| match span.sung {
+            Sung::Sound(sound) if sound.is_vowel() => [Some(sound), None],
+            Sung::Moving { from, to } => [Some(from), Some(to)],
+            Sung::Sound(_) | Sung::Unwritten => [None, None],
+        };
+        self.spans().iter().flat_map(of).flatten()
+    }
+
     /// Where the plan begins, also when it has no span.
     pub fn start(&self) -> f64 {
         self.start
