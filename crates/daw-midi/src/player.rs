@@ -38,7 +38,9 @@
 //!   counted ([`PlayerHandle::take_event_overflows`]) and the player's
 //!   state follows what went out: a note-off or sustain-pedal lift is sent
 //!   first thing in the next block, and a sequence note starts then, a
-//!   chased one included.
+//!   chased one included. A note announced as it starts needs room for
+//!   two events, and waits likewise; into a list of one event it starts
+//!   unannounced.
 //!   Nothing is left sounding for good.
 //!
 //! `process` never allocates, locks or blocks.
@@ -722,9 +724,10 @@ impl MidiPlayer {
     }
 
     /// Starts `n`, which still lasts `left` frames, ending the note already
-    /// on its key. `false` when `out` is full: `n` is not sounding, and the
-    /// caller starts it later.
-    fn start_note(&mut self, out: &mut EventList, (frame, left): (u32, i64), n: &SeqNote) -> bool {
+    /// on its key. `false` when `out` has no room for its note on, or for
+    /// that and the announcement a listener gets first: `n` is not
+    /// sounding, and the caller starts it later.
+    fn start_note(&mut self, out: &mut EventList, frame: u32, left: i64, n: &SeqNote) -> bool {
         // Retrigger: stop the same key on the same channel first.
         if let Some(i) = self
             .active
@@ -741,12 +744,12 @@ impl MidiPlayer {
             self.note_off(out, frame, a);
         }
         let announced = self.ahead.id_of(n);
-        if announced.is_none() {
-            let id = self.next_note_id;
-            let at = (frame, left);
-            if !self.ahead.announce_start(out, &self.shared, n, id, at) {
-                return false;
-            }
+        // The id `note_on` gives a note that has none yet.
+        let fresh = self.next_note_id;
+        if announced.is_none()
+            && !(self.ahead).announce_at_start(out, &self.shared, n, fresh, frame, left)
+        {
+            return false;
         }
         let on = self.note_on(out, frame, (n.channel, n.key), n.velocity, announced);
         let Some(note_id) = on else {
@@ -863,7 +866,7 @@ impl MidiPlayer {
                 }
             } else if n.end.0 > pos
                 && sounding.is_none()
-                && !self.start_note(out, (0, n.end.0 - pos), &n)
+                && !self.start_note(out, 0, n.end.0 - pos, &n)
             {
                 self.chase_again = true;
                 break;
@@ -992,7 +995,7 @@ impl Node for MidiPlayer {
                 (None, None) => break,
                 (Some(on), _) => {
                     let left = on.end.0 - on.start.0.max(pos);
-                    if !self.start_note(out, (frame_of(on.start.0), left), &on) {
+                    if !self.start_note(out, frame_of(on.start.0), left, &on) {
                         // No room: it starts with the next block.
                         break;
                     }

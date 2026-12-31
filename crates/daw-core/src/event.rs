@@ -54,10 +54,13 @@ pub enum EventKind {
         key: u8,
         velocity: f32,
         note_id: NoteId,
-        /// Frames from this event to the note on. 0 when the note on is the next event.
+        /// Frames from this event to the note on. 0 when the note on is the next event
+        /// from this source.
         starts_in: u32,
-        /// Frames the note lasts from its note on, as written: less than its whole length
-        /// when playback starts inside it.
+        /// Frames from the note on to the note's written end, as far as is known when
+        /// this is sent: the whole note when it is announced early (also when its note on
+        /// then comes late), and what is left of it when it is announced as it starts
+        /// late or inside the note.
         length: u32,
         /// The sender's lasting name for the note, the same each time it is played: what
         /// data kept per note (a lyric) is filed under.
@@ -120,6 +123,13 @@ impl EventList {
             _ => self.events.push(e),
         }
         Ok(())
+    }
+
+    /// Counts an event that its sender held back because the list had no
+    /// room for all that must go out with it, as [`push`](Self::push)
+    /// counts one it refuses.
+    pub fn refuse(&mut self) {
+        self.overflow += 1;
     }
 
     /// How many events [`push`](Self::push) refused since the last call:

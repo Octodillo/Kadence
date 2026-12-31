@@ -515,11 +515,23 @@ proptest! {
         // Every id announced so far, and those called off.
         let (mut announced, mut called_off) = (Vec::new(), Vec::new());
         let mut run = |rig: &mut Rig, pos: i64, size: i64, playing: bool, played: i64| {
-            for (t, kind) in rig.block(pos, size as u32, playing, &[]) {
+            let events = rig.block(pos, size as u32, playing, &[]);
+            for (at, &(t, kind)) in events.iter().enumerate() {
                 let now = played + (t - pos);
                 match kind {
                     EventKind::NoteAhead { note_id, key, starts_in, .. } => {
                         prop_assert!((0..=window).contains(&starts_in));
+                        prop_assert!(listens.get(), "{} announced to nobody", note_id);
+                        if starts_in == 0 {
+                            // Its note on is the very next event.
+                            let next = events.get(at + 1).copied();
+                            let on = matches!(
+                                next,
+                                Some((when, EventKind::NoteOn { note_id: id, .. }))
+                                    if when == t && id == note_id
+                            );
+                            prop_assert!(on, "after {} at its start: {:?}", note_id, next);
+                        }
                         prop_assert!(!announced.contains(&note_id), "id {} twice", note_id);
                         announced.push(note_id);
                         open.push((note_id, key, now + i64::from(starts_in)));
@@ -532,7 +544,9 @@ proptest! {
                             prop_assert!(now >= due, "note {} is early", note_id);
                             prop_assert!(now == due || !roomy, "note {} is late", note_id);
                         } else {
-                            prop_assert!(!listens.get(), "note {} was not announced", note_id);
+                            // A list of one event cannot hold both.
+                            let told = !listens.get() || room < 2;
+                            prop_assert!(told, "note {} was not announced", note_id);
                         }
                     }
                     EventKind::NoteOff { note_id, .. } => {
@@ -648,20 +662,60 @@ fn a_note_under_the_play_position_is_announced_as_it_starts_with_what_is_left_of
 
 #[test]
 fn a_note_announced_as_it_starts_waits_for_room_for_both_events() {
-    let mut rig = listening(vec![note(1000, 3000, 60, 7)]);
-    rig.limit_output(1);
-    let mut events = rig.play(1000, 1200, &[100]);
+    // Two notes start where playback does; the list holds three events.
+    let mut rig = listening(vec![note(1000, 3000, 60, 7), note(1000, 3000, 64, 8)]);
+    rig.limit_output(3);
+    let mut events = rig.play(1000, 1100, &[100]);
     assert_eq!(
         told(&events),
-        [],
+        [(1000, 0, What::Ahead(0)), (1000, 0, What::On)],
         "an announcement alone would promise a note on"
     );
+    // The list counts the start it had no room for, as the engine reads it.
+    assert!(rig.take_out_overflow() > 0);
     assert!(rig.handle.take_event_overflows() > 0);
-    rig.limit_output(2);
-    events.extend(rig.play(1200, 1300, &[100]));
+    events.extend(rig.play(1100, 1200, &[100]));
     assert_eq!(
-        told(&events),
-        [(1200, 0, What::Ahead(0)), (1200, 0, What::On)]
+        told(&events)[2..],
+        [(1100, 1, What::Ahead(0)), (1100, 1, What::On)]
     );
-    assert_eq!(announced(&events), [(1200, 0, 0, 1800, 7)]);
+    assert_eq!(announced(&events)[1], (1100, 1, 0, 1900, 8));
+}
+
+#[test]
+fn a_list_of_one_event_gets_the_notes_without_announcements_at_their_start() {
+    // It could never hold an announcement and its note on together.
+    let notes = (0..5).map(|i| note(1000 + 500 * i, 1100 + 500 * i, 60, i as u64));
+    let mut rig = listening(notes.collect());
+    rig.limit_output(1);
+    let events = rig.play(1000, 3200, &[100]);
+    let ons = told(&events).into_iter().filter(|t| t.2 == What::On);
+    let ons: Vec<i64> = ons.map(|(t, ..)| t).collect();
+    assert_eq!(ons, [1000, 1500, 2000, 2500, 3000]);
+}
+
+#[test]
+fn notes_past_those_kept_announced_are_announced_as_they_start() {
+    // A chord of 100 notes: 64 are announced a window ahead.
+    let chord = (0..100).map(|i| note(10_000, 13_000, i as u8, 500 + i as u64));
+    let mut rig = listening(chord.collect());
+    let events = rig.play(0, 11_000, &[256]);
+    let ahead = announced(&events);
+    assert_eq!(ahead.len(), 100);
+    let early: Vec<_> = ahead.iter().filter(|a| a.2 > 0).collect();
+    let at_start: Vec<_> = ahead.iter().filter(|a| a.2 == 0).collect();
+    assert_eq!((early.len(), at_start.len()), (64, 36));
+    assert!(at_start.iter().all(|a| (a.0, a.3) == (10_000, 3000)));
+    // Each of the 100 starts once, under the id it was announced with.
+    let mut ons: Vec<NoteId> = told(&events)
+        .into_iter()
+        .filter(|t| t.2 == What::On)
+        .map(|(_, id, _)| id)
+        .collect();
+    let mut ids: Vec<NoteId> = ahead.iter().map(|a| a.1).collect();
+    ons.sort_unstable();
+    ids.sort_unstable();
+    assert_eq!(ons, ids);
+    ids.dedup();
+    assert_eq!(ids.len(), 100);
 }
