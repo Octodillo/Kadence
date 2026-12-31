@@ -1176,6 +1176,18 @@ impl AppState {
         self.piano.sync(self.doc.project(), selected);
     }
 
+    /// Brings the note editor up to date before it is shown or painted,
+    /// once its size is set. In this order: it follows the project and
+    /// the selected track ([`sync_piano`](Self::sync_piano)), fits notes
+    /// that were opened before it had a size, and only then
+    /// [shares its place](Self::share_position) in the song with the
+    /// arrangement, which so comes along to where the fit put it.
+    pub fn prepare_notes_view(&mut self) {
+        self.sync_piano();
+        self.piano.fit_if_pending(self.doc.project());
+        self.share_position();
+    }
+
     /// Keeps the arrange view and the piano roll at the same place in the
     /// song: whichever of them moved since the last call takes the other
     /// along, so that both have the same song position at their left edge.

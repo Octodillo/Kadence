@@ -1,6 +1,6 @@
 //! What the window's own commands do, where that is more than one call on
-//! the state: Undo and Redo, Zoom In and Out, importing audio, opening a
-//! recent project.
+//! the state: Undo and Redo, Zoom In and Out, Humanize, importing audio,
+//! opening a recent project.
 
 use std::path::Path;
 
@@ -22,6 +22,15 @@ impl AppState {
         if let Err(e) = self.doc.redo() {
             self.report(e.into());
         }
+    }
+
+    /// Humanize for the selected notes, differently each time it is
+    /// asked for (redo replays the same notes: the edit stores them).
+    pub fn humanize_notes(&mut self) -> daw_arrange::Outcome {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+        self.piano.humanize(&mut self.doc, seed)
     }
 
     /// Zooms the timeline of `page` by `factor` for a command that has no

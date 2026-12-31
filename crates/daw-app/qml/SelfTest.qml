@@ -877,6 +877,9 @@ Item {
             const list = edit.instrumentList;
             list.setView(instruments[1], PianoRoll.NotesFaded);
             check(roll.noteView(instruments[1]) === PianoRoll.NotesFaded, "fade an instrument's notes");
+            // A number that names no view changes nothing.
+            list.setView(instruments[1], 7);
+            check(roll.noteSetting(instruments[1]) === PianoRoll.NotesFaded, "a view that is none is ignored");
             list.setView(0, PianoRoll.NotesHidden);
             check(roll.noteView(0) === PianoRoll.NotesShown && roll.noteSetting(0) === PianoRoll.NotesHidden,
                   "the current instrument shows in full, however it is set");

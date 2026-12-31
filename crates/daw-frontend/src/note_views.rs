@@ -91,25 +91,6 @@ impl AppState {
 
     /// Brings the notes of the instrument `track` back in full, however
     /// they came to be faded: set so, or by another instrument's focus.
-    /// Brings the note editor up to date before it is shown or painted,
-    /// once its size is set: it follows the project and the selected
-    /// track, fits the notes if a newly shown instrument asked for that,
-    /// and then keeps its place in the song with the arrangement's.
-    pub fn prepare_notes_view(&mut self) {
-        self.sync_piano();
-        self.piano.fit_if_pending(self.doc.project());
-        self.share_position();
-    }
-
-    /// Humanize for the selected notes, differently each time it is
-    /// asked for (redo replays the same notes: the edit stores them).
-    pub fn humanize_notes(&mut self) -> daw_arrange::Outcome {
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        self.piano.humanize(&mut self.doc, seed)
-    }
-
     pub fn show_notes_of(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
             self.piano.show_notes_of(self.doc.project(), track);
@@ -172,14 +153,41 @@ mod tests {
         s.arrange.view.scroll_x = 700.0;
         s.prepare_notes_view();
         assert_eq!(s.piano.track(s.doc.project()), Some(bass));
-        let left = |v: &daw_arrange::TimelineView| v.x_to_tick(0.0).0;
         assert!(left(&s.arrange.view) > 0);
+        assert_views_together(&s);
+    }
+
+    /// The song position at a view's left edge, in ticks.
+    fn left(view: &daw_arrange::TimelineView) -> i64 {
+        view.x_to_tick(0.0).0
+    }
+
+    fn assert_views_together(s: &AppState) {
         let apart = left(&s.piano.view) - left(&s.arrange.view);
         assert!(apart.abs() <= 1, "{apart} ticks apart");
     }
 
+    /// The order matters: notes opened before the editor has a size are
+    /// fitted once it has one, and the arrangement comes along to where
+    /// the fit put them in the same go.
     #[test]
-    fn humanize_moves_the_selected_notes_as_one_edit() {
+    fn preparing_fits_the_notes_opened_before_there_was_a_size_and_takes_the_arrangement_along() {
+        let mut s = state();
+        let (_, bass) = two_instruments(&mut s);
+        let at = TickTime(64 * PPQ);
+        s.arrange.selected_track = Some(bass);
+        s.piano.open(s.doc.project(), bass, at);
+        assert_eq!(left(&s.piano.view), 0, "no size yet: the fit waits");
+        s.piano.resize(800.0, 400.0);
+        s.prepare_notes_view();
+        // A little room before the place, as a fit leaves.
+        let before = at.0 - left(&s.piano.view);
+        assert!((0..PPQ).contains(&before), "{before} ticks before it");
+        assert_views_together(&s);
+    }
+
+    #[test]
+    fn humanize_moves_the_selected_notes_as_one_edit_differently_each_time() {
         let mut s = state();
         two_instruments(&mut s);
         let notes = |s: &AppState| -> Vec<Note> {
@@ -191,9 +199,15 @@ mod tests {
         assert_eq!(notes(&s), before);
         s.piano.select_all(s.doc.project());
         assert!(s.humanize_notes().document);
-        assert_ne!(notes(&s), before);
+        let first = notes(&s);
+        assert_ne!(first, before);
         s.doc.undo().unwrap();
         assert_eq!(notes(&s), before);
+        // Asked for again, it is another variation.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        s.humanize_notes();
+        assert_ne!(notes(&s), first);
+        assert_ne!(notes(&s), before);
     }
 
     #[test]
