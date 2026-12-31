@@ -67,13 +67,13 @@ reported instead of closing Kadence.
 
 Plugins load in the background, a few at a time, so a project with large
 instruments opens at once and you can work while they arrive. Until its
-plugin is ready a device is bypassed, and its device panel says that it is
-loading.
+plugin is ready a device is bypassed, and its heading among the rows under
+its track says that it is loading.
 
 That process asks for real-time priority, directly or through RealtimeKit
 (`rtkit`) or the desktop portal, so the plugin's audio keeps up while the
 computer is busy. A plugin that did not get it still plays, but its sound
-may drop out under load, and its device panel says so. If no plugin gets
+may drop out under load, and its heading says so. If no plugin gets
 it, Kadence also says so once. Most Plasma desktops run RealtimeKit; check
 that the `rtkit` package is installed and its service running.
 RealtimeKit grants a limited number of programs, so with many plugins some
@@ -182,18 +182,18 @@ text field never starts playback or mutes a track.
   each note), **Singers** how many sing each note, and **Spread** how far
   apart they are in pitch and timing. It has no recorded voices in it, so
   it sounds like a choir heard through a synthesizer. The sampler
-  is silent until it has a sample: choose **Show Instrument Settings** from
-  the instrument button and click **Load Sample…** in its device panel, or
-  use the **Sample** row under its track (see
+  is silent until it has a sample: give it one in the **Sample** row under
+  its track (see
   [Controls and automation](#controls-and-automation-in-the-arrange-page)),
-  which can also hold several samples to switch between. (The device
-  panel shows and loads the one sample the sampler is set to.)
+  which can also hold several samples to switch between. **Show Instrument
+  Settings** in the instrument button's menu on the Mix page takes you to
+  those rows.
   It plays the file (WAV, FLAC, Ogg Vorbis, MP3 or AIFF) over every key,
   at its recorded pitch on middle C. The file is copied into the project
   like imported audio, and **Undo** brings back the sample before. Files
   up to ten minutes long can be loaded. In a project that has not been
   saved yet the file stays where it is until **Collect Audio Files** copies
-  it in. If it goes missing, the device panel says so, and **Find Missing
+  it in. If it goes missing, its **Sample** row says so, and **Find Missing
   Audio Files…** finds it like a clip's file.
 - **Bus**, to group tracks or share an effect such as reverb.
 
@@ -459,11 +459,12 @@ the master, with level meters.
 - The fader sets the volume (double-click for 0 dB) and the knob the pan
   (double-click to centre).
 - **Add Effect** adds a built-in effect (EQ, compressor, delay, reverb,
-  utility) or a plugin. Click an effect to open its device panel, where you
-  set its parameters, bypass it or move it. Double-click a control to reset
-  it. For a plugin, **Show Plugin Interface** opens its own window (an X11
-  window, through XWayland on a Wayland session), and **Reload Plugin**
-  starts it again if it crashed.
+  utility) or a plugin. Click an effect to go to its rows under its track,
+  where you set its parameters, bypass it or move it (see
+  [Controls and automation](#controls-and-automation-in-the-arrange-page)):
+  on the Edit page for an instrument track or the master, on the Arrange
+  page for the others. A plugin's heading there also opens its own window
+  and starts it again after a crash.
 - **Add Send** sends the track to a bus. **Pre** sends before the fader
   instead of after it.
 - The output button at the bottom chooses where the track goes: the master
@@ -517,7 +518,6 @@ page does:
   (**Reload Plugin** after a crash). A plugin that is still loading shows a
   spinner. An effect's heading also removes the effect; the **Instrument**
   heading has the instrument button, which picks another instrument.
-  Right-click a heading for the device's settings.
 - Drag an effect by the handle at the start of its heading onto another
   effect's heading to take that one's place in the chain; a frame shows
   where it would land. Let go anywhere else and nothing moves. **Move

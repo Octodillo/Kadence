@@ -26,7 +26,7 @@ impl AppState {
     /// editor state: the user closes these windows themselves.
     ///
     /// It also acts on what it finds: when an editor open in `shown` has
-    /// closed, the device panel is told to read the plugin's values again
+    /// closed, the rows are told to read the plugin's values again
     /// (`plugin_values_epoch`). So one caller polls, with what it showed
     /// last.
     pub fn poll_plugin_editors(&mut self, shown: &Editors) -> Option<Editors> {
@@ -39,7 +39,7 @@ impl AppState {
             with_editor: those(Self::plugin_has_editor),
         };
         // The user closed a window: what they set there shows in the
-        // device panel.
+        // plugin's rows.
         if editors.closed_since(shown) {
             self.plugin_values_epoch += 1;
         }

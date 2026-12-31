@@ -26,7 +26,7 @@ neutral `Pointer` input.
 
 The problem is one level up. About 12,000 lines of application logic that
 use no Qt type at all live inside `daw-app`, the Qt crate: the app state,
-the audio start-up policy, the mixer, automation lanes, the device panel,
+the audio start-up policy, the mixer, automation lanes, device parameters,
 tracks, transport, recording, export, recovery and settings. A second front
 end cannot depend on `daw-app`, since that crate cannot be built without Qt
 6, KDE Frameworks and `qmake` (`build.rs`). Every one of those modules would
@@ -60,7 +60,7 @@ unit tests, as counted when this audit was written:
 |---|---|---|
 | `state.rs`, `state/tests.rs` | 1,859 | `AppState`: the open document, engine, views, autosave, recovery, plugin catalog; the GUI-thread `with` |
 | `session_mixer.rs`, `session_mixer/automation_write.rs` | 2,035 | `AppMixer`: strips, sends, inserts, touch-write automation |
-| `device_panel.rs` | 1,394 | The device panel's parameters and their values |
+| `device_panel.rs` (since then `device_params.rs`, without the panel) | 1,394 | The device panel's parameters and their values |
 | `lanes.rs` | 1,072 | Automation lane modes, parameter names and ranges |
 | `audio.rs` | 780 | `AudioControl`: the audio settings, start-up fallbacks, restarts and the problem on show (added by item 3 below) |
 | `engine.rs` | 869 | `EngineHandle`, `SessionEngine`, `StubEngine`, plugin loading |

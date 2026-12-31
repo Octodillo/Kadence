@@ -86,6 +86,20 @@ Item {
         return Tracks.get(row).trackId;
     }
 
+    // Closes the rows of a track (`row` -1: the master), headings first.
+    function fold(row: int, track: var): void {
+        const rows = track.rows;
+        for (let i = rows.length - 1; i >= 0; i--) {
+            if (rows[i].open === true) {
+                Automation.setRowOpen(track.trackId, i, false);
+            }
+        }
+        Automation.setExpanded(track.trackId, false);
+        Tracks.sync();
+        const now = row < 0 ? Tracks.master : Tracks.get(row);
+        check(!now.expanded, "rows closed again");
+    }
+
     function addTrackInFront(name: string): void {
         Tracks.add(Tracks.InstrumentTrack, name);
         for (let i = 0; i < Tracks.count; i++) {
@@ -113,7 +127,6 @@ Item {
         () => {
             check(window.visible, "window visible");
             check(window.pageStack.currentItem.title === i18nc("@title", "Arrange"), "starts on Arrange");
-            check(!window.devicePanelDrawer.drawerOpen, "no device panel at start");
             check(Array.from(window.pageStack.currentItem.actions).includes(window.recordAction),
                   "Record button on the Arrange toolbar");
             shoot(window.title, "arrange");
@@ -422,7 +435,7 @@ Item {
             const arrange = window.pageStack.currentItem;
             arrange.trackHeaders.forceLayout();
             const header = arrange.trackHeaders.itemAtIndex(0)?.rowHeader(effect) ?? null;
-            check(header !== null && header.removeAction.visible && header.settingsAction.visible, "an effect's heading can remove it");
+            check(header !== null && header.removeAction.visible, "an effect's heading can remove it");
             const sendItem = rows()[send].item;
             // The removal shows in the rows at once.
             header?.removeAction.trigger();
@@ -655,63 +668,67 @@ Item {
             shoot(window.title, "mix-routing");
         },
         () => {
-            // Click the compressor added above: its panel opens.
+            // Click the compressor added above: the app goes to its
+            // settings, the rows under its track, on the page that lists
+            // the track with them.
             const id = Mixer.insertDevice(0, 0);
-            check(id !== "" && DevicePanel.open(id), "open the compressor's panel");
-            check(DevicePanel.active && DevicePanel.deviceKind === "daw.compressor", "panel shows the compressor");
-            check(DevicePanel.paramCount > 0, "compressor parameters listed");
-            check(!PluginEditors.hasEditor(id), "a built-in device has no plugin interface");
-            // Drag the threshold: one undo step.
+            check(id !== "" && !PluginEditors.hasEditor(id), "a built-in device has no plugin interface");
+            const opened = (rows, device) => {
+                const at = rows.findIndex(r => r.device === device);
+                return at >= 0 && rows[at].open && rows[at + 1]?.kind === Automation.DeviceParamLane;
+            };
+            check(!opened(Tracks.get(0).rows, id), "the compressor's rows start closed");
             Project.tick();
             const before = Project.undoText;
-            DevicePanel.setValue(0, -30, true);
-            DevicePanel.setValue(0, -24, true);
-            DevicePanel.endGesture();
-            // Project's properties follow the document on its tick.
+            window.revealDevice(id);
+            const onNotes = Tracks.get(0).kind === Tracks.InstrumentTrack;
+            const page = window.pageStack.currentItem;
+            check(window.pageActions[onNotes ? 2 : 0].checked && (onNotes ? page.instrumentList : page.trackHeaders) !== undefined,
+                  "a device clicked in the mixer is shown where its track's rows are");
+            check(Tracks.get(0).expanded && opened(Tracks.get(0).rows, id) && Arrangement.selectedTrack === 0,
+                  "its track is selected and its rows are open down to its parameters");
             Project.tick();
-            check(Project.undoText === "Change Parameter", "parameter edit undoes");
-            Project.undo();
-            check(Project.undoText === before, "a drag is one undo step");
-            Project.redo();
-            DevicePanel.setDeviceEnabled(false);
-            Project.tick();
-            check(!DevicePanel.switchedOn && Project.undoText === "Bypass Device", "bypass");
-            DevicePanel.setDeviceEnabled(true);
-            check(DevicePanel.switchedOn, "switch back on");
+            check(Project.undoText === before, "which is no edit");
+            window.revealDevice("");
+            check(window.pageStack.currentItem === page, "no device, no move");
+            test.fold(0, Tracks.get(0));
         },
         () => {
-            // Beside the page on a wide window, the panel takes room from
-            // it rather than covering its toolbar.
-            if (window.wideScreen) {
-                // The drawer slides in; a slow machine may not have
-                // started the animation yet.
-                const panel = window.devicePanelDrawer;
-                if (window.pageStack.anchors.rightMargin === 0 && test.waits < 10) {
-                    return false;
-                }
-                test.waits = 0;
-                check(window.pageStack.anchors.rightMargin > 0,
-                      "device panel beside the page (modal " + panel.modal + ", visible " + panel.visible
-                      + ", position " + panel.position + ")");
-            }
-            shoot(window.title, "mix-device");
-        },
-        () => {
-            // The demo's Keys track plays the synth: its panel opens too.
+            // The demo's Keys track plays the synth: an instrument's rows
+            // are beside its notes, and it becomes the current one.
             const keys = 2;
-            check(DevicePanel.open(Mixer.instrumentDevice(keys)), "open the instrument's panel");
-            check(DevicePanel.deviceKind === "daw.synth" && DevicePanel.instrument, "panel shows the synth");
-            check(!DevicePanel.sampler && DevicePanel.sampleName === "", "the synth takes no sample");
-            DevicePanel.close();
-            check(!DevicePanel.active, "panel closed");
+            const synth = Mixer.instrumentDevice(keys);
+            const listed = AppSettings.editInstrumentsShown;
+            AppSettings.chooseEditInstrumentsShown(false);
+            window.revealDevice(synth);
+            const edit = window.pageStack.currentItem;
+            check(window.pageActions[2].checked && edit.roll.trackIndex === keys, "an instrument is shown on the Edit page, as the current one");
+            check(edit.instrumentList.visible && !edit.instrumentList.collapsed, "with the list of instruments in sight");
+            const rows = Tracks.get(keys).rows;
+            const at = rows.findIndex(r => r.device === synth);
+            check(Tracks.get(keys).expanded && at >= 0 && rows[at].kind === Automation.InstrumentGroup && rows[at].open,
+                  "and its Instrument heading open");
+            // The master's rows are below the instruments there.
+            const masterStrip = Tracks.master.strip;
+            check(Mixer.addInsert(masterStrip, 0), "an effect on the master");
+            const onMaster = Mixer.insertDevice(masterStrip, Mixer.get(masterStrip).inserts.length - 1);
+            window.pageActions[1].trigger();
+            window.revealDevice(onMaster);
+            Tracks.sync();
+            const masterRows = Tracks.master.rows;
+            const eq = masterRows.findIndex(r => r.device === onMaster);
+            check(window.pageActions[2].checked && Tracks.master.expanded && eq >= 0 && masterRows[eq].open,
+                  "a device of the master is shown below the instruments");
+            Project.undo();
+            // As it was, and back to the mixer.
+            test.fold(keys, Tracks.get(keys));
+            Tracks.sync();
+            test.fold(-1, Tracks.master);
+            Arrangement.selectTrack(0);
+            AppSettings.chooseEditInstrumentsShown(listed);
+            window.pageActions[1].trigger();
         },
         () => {
-            // The drawer closes with an animation, slow on a loaded machine.
-            if (window.devicePanelDrawer.drawerOpen && test.waits < 25) {
-                return false;
-            }
-            test.waits = 0;
-            check(!window.devicePanelDrawer.drawerOpen, "device panel closed");
             // The plugin browser, as a strip's Add Effect menu opens it.
             // The menu is gone before the user picks, as in a track header.
             test.effectStrip = Mixer.get(0).stripId;

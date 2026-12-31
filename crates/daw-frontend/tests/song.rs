@@ -5,7 +5,7 @@
 //! send: a project bundle, an imported audio clip on an audio track, a MIDI
 //! clip with notes on an instrument track (which starts with the synth), a
 //! tempo change, effect inserts (one of them a CLAP plugin running in its
-//! sandbox host) set up through the device panel, a bus fed by a send, and
+//! sandbox host) set up through its parameters, a bus fed by a send, and
 //! volume and send automation drawn in the arrange view. Then it checks
 //! undo and redo, plays the song live (opening and closing
 //! the plugin's own editor, headless), exports it to WAV and FLAC the way the
@@ -15,7 +15,7 @@
 //! music-shaped: not silent, each part audible where it should be, and the
 //! same after the round trip.
 //!
-//! No UI toolkit runs here: the track, instrument, mixer and device panel
+//! No UI toolkit runs here: the track, instrument, mixer and parameter
 //! code it drives is this crate's. The plugin is `daw-clap-test-plugin`, a
 //! gain, built with the sandbox host the first time the test needs them.
 //!
@@ -32,7 +32,7 @@ use daw_core::event::EventList;
 use daw_core::plugin::{PluginDescriptor, PluginFormatKind};
 use daw_core::time::{PPQ, SampleTime, TickTime};
 use daw_engine::EngineConfig;
-use daw_frontend::device_panel::{BuiltinParams, DevicePanel, ParamSource, PluginParams};
+use daw_frontend::device_params::{ParamDesc, set_device_enabled};
 use daw_frontend::instrument::{self, InstrumentChoices};
 use daw_frontend::mixer::{Control, StripId};
 use daw_frontend::session_mixer::SessionMixer;
@@ -59,7 +59,7 @@ const BLOCK: usize = 256;
 const BPM: f64 = 100.0;
 /// Samples per beat at [`BPM`].
 const BEAT: usize = (RATE * 60.0 / BPM) as usize;
-/// Undo steps [`make_song`] makes. A drag in the device panel is one; a
+/// Undo steps [`make_song`] makes. A drag of a parameter is one; a
 /// lane is one to add, one per point, and one for the first point's shape.
 const EDITS: usize = 22;
 /// The song ends with its last notes, after three bars of 4/4.
@@ -83,8 +83,6 @@ struct Song {
     bus: TrackId,
     keys_send: SendId,
     plugin: DeviceId,
-    /// The device panel, open on the reverb.
-    panel: DevicePanel,
     arrange: Arrange,
     send_lane: LaneId,
     instruments: InstrumentChoices,
@@ -208,17 +206,9 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
     let added = &doc.project().track(pluck).unwrap().devices;
     assert_eq!(added.len(), 2, "the plugin goes after the EQ");
     let plugin_id = added[1].id;
-    // Turn its gain down to half in the device panel, which knows a
-    // plugin's parameters once the plugin is loaded. A drag is one undo
-    // step.
-    let plugin_params = PluginParams::default();
-    let mut panel = DevicePanel::new(vec![
-        Box::new(BuiltinParams),
-        Box::new(plugin_params.clone()),
-    ]);
-    // The plugin starts out at a quarter gain (from its saved state), so
-    // what the panel shows can only come from the plugin, not from the
-    // parameter's default of 1.
+    // The plugin starts out at a quarter gain (from its saved state),
+    // which is what the plugin itself says once it is loaded, not the
+    // parameter's default of 1: what its row shows until Kadence sets it.
     doc.store_plugin_state(plugin_id, Some(gain_state(0.25).into()))
         .unwrap();
     {
@@ -226,26 +216,32 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
         session.set_root(doc.bundle().map(|b| b.root().to_path_buf()));
         session.set_plugin_loader(Some(Box::new(plugin_loader(|c| c))));
         session.sync(&doc.snapshot()).unwrap();
+        let gain = session
+            .plugin_params(plugin_id)
+            .and_then(|infos| infos.iter().find(|i| i.id == GAIN))
+            .map(ParamDesc::from_info);
         assert!(
-            plugin_params.update(Some(&session), Some(plugin_id), doc.revision()),
-            "the device panel can describe the loaded plugin: {:?}",
+            gain.as_ref().is_some_and(|g| g.default == 1.0),
+            "the loaded plugin describes its gain: {:?}",
             session.plugin_status(plugin_id)
         );
+        assert_eq!(
+            session.with_plugin(plugin_id, |p| p.param_value(GAIN)),
+            Some(0.25),
+            "the plugin's own gain is read from the plugin"
+        );
     }
-    let device = &doc.project().track(pluck).unwrap().devices[1];
-    assert_eq!(
-        plugin_params.current(device, GAIN),
-        Some(0.25),
-        "the panel reads the plugin's own gain from the plugin"
-    );
-    panel.open(plugin_id);
-    let view = panel.view(doc.project()).unwrap();
-    let gain = view.params.iter().find(|p| p.desc.id == GAIN).unwrap();
-    assert_eq!(gain.value, 0.25, "the panel shows the plugin's own gain");
+    // Turn its gain down to half. A drag is one undo step.
+    let gain = Control::Param {
+        device: plugin_id,
+        param: GAIN,
+    };
     for value in [0.8, 0.65, 0.5] {
-        panel.set_value(&mut doc, GAIN, value).unwrap();
+        mixer
+            .set(&mut doc, None, strip(pluck), gain, value)
+            .unwrap();
     }
-    panel.end_gesture(&mut doc);
+    doc.seal();
     mixer
         .set(&mut doc, None, strip(pluck), Control::Pan, -0.2)
         .unwrap();
@@ -277,11 +273,12 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
     let bus = add_track(&mut doc, 2, TrackKind::Bus, "Reverb");
     assert!(mixer.add_insert(&mut doc, strip(bus), "daw.reverb"));
     let reverb = doc.project().track(bus).unwrap().devices[0].id;
-    panel.open(reverb);
-    panel
-        .set_value(&mut doc, daw_devices::devices::reverb::MIX, 1.0)
-        .unwrap();
-    panel.end_gesture(&mut doc);
+    let mix = Control::Param {
+        device: reverb,
+        param: daw_devices::devices::reverb::MIX,
+    };
+    mixer.set(&mut doc, None, strip(bus), mix, 1.0).unwrap();
+    doc.seal();
     // The keys' send into the reverb bus, added from the keys' strip.
     let choices = mixer
         .strips(doc.project(), None)
@@ -320,7 +317,6 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
         bus,
         keys_send,
         plugin: plugin_id,
-        panel,
         arrange,
         send_lane,
         empty,
@@ -612,7 +608,6 @@ fn make_save_reload_and_render_a_song() {
         bus,
         keys_send,
         plugin,
-        mut panel,
         mut arrange,
         send_lane,
         empty,
@@ -736,10 +731,9 @@ fn make_save_reload_and_render_a_song() {
         "the export starts at the top of the song"
     );
 
-    // Bypassing the plugin in the device panel takes it out, latency and
-    // all: the song sounds as it does without it.
-    panel.open(plugin);
-    panel.set_enabled(&mut doc, false).unwrap();
+    // Bypassing the plugin takes it out, latency and all: the song sounds
+    // as it does without it.
+    set_device_enabled(&mut doc, plugin, false).unwrap();
     let bypassed = render(&mut doc);
     doc.undo().unwrap();
     assert!(
@@ -814,8 +808,8 @@ fn make_save_reload_and_render_a_song() {
         .unwrap();
     let routed = render(&mut doc);
     let routed_pluck = rms(&routed, 0.1, 3.0);
-    panel.open(reverb_of(&doc, bus));
-    panel.set_enabled(&mut doc, false).unwrap();
+    let reverb = reverb_of(&doc, bus);
+    set_device_enabled(&mut doc, reverb, false).unwrap();
     let through = render(&mut doc);
     doc.undo().unwrap();
     doc.undo().unwrap();
@@ -849,7 +843,7 @@ fn make_save_reload_and_render_a_song() {
 
     // Swap the synth for the sampler from the mixer. With no samples
     // loaded the keys go quiet and nothing else changes; given the pluck as
-    // its sample in the device panel, the keys sound again. Undo takes the
+    // its sample, the keys sound again. Undo takes the
     // sample back, then brings the synth back.
     let sampler = instruments
         .position(&builtin_source("daw.sampler"))
@@ -882,7 +876,6 @@ fn make_save_reload_and_render_a_song() {
         .source
         .clone();
     let sampler = doc.project().track(keys).unwrap().devices[0].id;
-    panel.open(sampler);
     daw_frontend::sampler::load(
         &mut doc,
         sampler,

@@ -20,7 +20,7 @@ use daw_model::{
 use daw_session::{Session, strip_gain};
 
 use super::{SessionMixer, find, strip_id};
-use crate::device_panel::BuiltinParams;
+use crate::device_params::BuiltinParams;
 use crate::double_click::Clicks;
 use crate::message::Message;
 use crate::mixer::{Control, StripId};
@@ -37,7 +37,7 @@ fn tolerance(control: Control) -> f64 {
     }
 }
 
-/// What a control (in the device panel or a lane's header) knows about a
+/// What a control (of a row under a track) knows about a
 /// parameter it starts recording: the
 /// value it shows (a plugin's own value, when the document holds none) and
 /// how far a take of it may stray, from the parameter's range.
@@ -58,9 +58,6 @@ pub(super) struct Take {
     /// The control's static value when the document holds none.
     fallback: Option<f64>,
     tolerance: f64,
-    /// How often the hand moved the control since the take started (a
-    /// take moved only once is a click).
-    moves: u32,
 }
 
 /// What a fader, a pan control and a send's level are at when nothing set
@@ -113,7 +110,6 @@ impl SessionMixer {
         };
         let take = &mut self.takes[i];
         take.value = value;
-        take.moves += 1;
         if let Some(s) = session {
             record(take, s);
             if let Some((key, param, v)) = live_param(project, s, take) {
@@ -122,39 +118,6 @@ impl SessionMixer {
             }
         }
         Ok(true)
-    }
-
-    /// Lets go of every device parameter a take records (the device
-    /// panel's controls were released, or the panel closed). A take the
-    /// hand moved only once was a click, not a gesture: it is dropped
-    /// unwritten and returned, with the value clicked, for the caller to
-    /// set as the parameter's static value.
-    pub fn release_params(
-        &mut self,
-        doc: &mut Document,
-        mut session: Option<&mut Session>,
-    ) -> Result<Vec<(Control, f64)>, Message> {
-        let mut clicks = Vec::new();
-        let mut r = Ok(());
-        while let Some(i) = self
-            .takes
-            .iter()
-            .position(|t| matches!(t.control, Control::Param { .. }))
-        {
-            let take = self.takes.remove(i);
-            let Some(session) = session.as_deref_mut() else {
-                continue;
-            };
-            let done = if take.moves <= 1 {
-                clicks.push((take.control, take.value));
-                self.drop_take(doc, session, take)
-            } else {
-                self.end(doc, session, take)
-            };
-            r = r.and(done);
-        }
-        doc.seal();
-        r.map(|()| clicks)
     }
 
     /// Whether a take is running.
@@ -239,7 +202,7 @@ impl SessionMixer {
     }
 
     /// Grabs a device parameter, as [`touch`](Self::touch) does, with what
-    /// the device panel knows about it.
+    /// its row knows about it.
     pub fn touch_param(
         &mut self,
         doc: &mut Document,
@@ -295,7 +258,6 @@ impl SessionMixer {
                     value,
                     fallback,
                     tolerance,
-                    moves: 0,
                 };
                 record(&mut take, session);
                 // Hold the take's value before the lane stops playing, so
@@ -344,21 +306,6 @@ impl SessionMixer {
         r
     }
 
-    /// Ends a take without writing it.
-    fn drop_take(
-        &mut self,
-        doc: &mut Document,
-        session: &mut Session,
-        take: Take,
-    ) -> Result<(), Message> {
-        if let Some((key, param, _)) = live_param(doc.project(), session, &take) {
-            session
-                .set_live_param(key, param, None)
-                .map_err(Message::from)?;
-        }
-        self.suspend(doc, session)
-    }
-
     /// Records held controls on the clock. A take ends when the transport
     /// stops, and starts over when the play position jumps back (a loop
     /// wrapped, the user located).
@@ -392,8 +339,6 @@ impl SessionMixer {
                     value: take.value,
                     fallback: take.fallback,
                     tolerance: take.tolerance,
-                    // The gesture goes on: letting go writes it.
-                    moves: take.moves.max(2),
                 };
                 let done = std::mem::replace(take, next);
                 if let Err(e) = commit(doc, session, done) {

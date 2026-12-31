@@ -122,7 +122,7 @@ pub mod qobject {
         ) -> bool;
         #[qinvokable]
         fn remove_insert(self: Pin<&mut Mixer>, row: i32, insert: i32);
-        /// The id of an insert's device, for `DevicePanel.open`; empty if
+        /// The id of an insert's device, for `Tracks.revealDevice`; empty if
         /// there is none.
         #[qinvokable]
         fn insert_device(self: &Mixer, row: i32, insert: i32) -> QString;

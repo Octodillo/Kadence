@@ -7,8 +7,8 @@ import QtQuick
 import io.github.octodillo.daw
 
 // Words control values with their units, in the user's language, the same
-// way wherever they show (the channel strip, the device panel, the
-// automation lanes): levels, pan positions and device parameters.
+// way wherever they show (the channel strip, the rows under a
+// track, the automation lanes): levels, pan positions and device parameters.
 // A singleton: ValueText.level(-6).
 QtObject {
     function number(v: real, decimals: int): string {
@@ -59,7 +59,7 @@ QtObject {
         }
         switch (unit) {
         case "dB":
-            return value <= DevicePanel.silentDb ? i18nc("@label silence in decibels", "−∞ dB")
+            return value <= Tracks.deviceSilentDb ? i18nc("@label silence in decibels", "−∞ dB")
                                           : i18nc("@label decibels", "%1 dB", number(value, 1));
         case "Hz":
             return value >= 1000 ? i18nc("@label kilohertz", "%1 kHz", number(value / 1000, 2))
