@@ -158,7 +158,7 @@ QQC2.ToolBar {
             }
             QQC2.SpinBox {
                 id: numeratorField
-                from: 1
+                from: Transport.minMeterNumerator
                 to: Transport.maxMeterNumerator
                 value: Transport.meterNumerator
                 editable: true

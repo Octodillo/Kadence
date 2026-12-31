@@ -444,7 +444,8 @@ impl TempoData {
     /// Slowest and fastest tempo the UI offers.
     pub const MIN_BPM: f64 = 20.0;
     pub const MAX_BPM: f64 = 999.0;
-    /// Largest time signature numerator the UI offers.
+    /// Smallest and largest time signature numerator the UI offers.
+    pub const MIN_NUMERATOR: u8 = 1;
     pub const MAX_NUMERATOR: u8 = 32;
     /// Largest time signature denominator the UI offers (a 1/32 note).
     pub const MAX_DENOMINATOR: u8 = 32;
@@ -505,7 +506,7 @@ impl TempoData {
 
     /// This map with the time signature in effect at `tick` set to
     /// `numerator`/`denominator`. The numerator is clamped to
-    /// 1..=[`MAX_NUMERATOR`](Self::MAX_NUMERATOR); the denominator is
+    /// [`MIN_NUMERATOR`](Self::MIN_NUMERATOR)..=[`MAX_NUMERATOR`](Self::MAX_NUMERATOR); the denominator is
     /// rounded down to a power of two from 1 to
     /// [`MAX_DENOMINATOR`](Self::MAX_DENOMINATOR).
     pub fn with_meter_at(&self, tick: TickTime, numerator: u8, denominator: u8) -> Self {
@@ -514,7 +515,7 @@ impl TempoData {
         let denominator = 1 << (7 - denominator.leading_zeros().min(7));
         let i = out.meter_index_at(tick);
         if let Some(m) = out.meters.get_mut(i) {
-            m.numerator = numerator.clamp(1, Self::MAX_NUMERATOR);
+            m.numerator = numerator.clamp(Self::MIN_NUMERATOR, Self::MAX_NUMERATOR);
             m.denominator = denominator;
         }
         out

@@ -23,9 +23,10 @@ use crate::state::AppState;
 pub enum Step {
     /// The state ran a beat: show the project again.
     Project,
-    /// Then the transport,
+    /// The transport follows: after the project on a beat (the playhead
+    /// moved), after the track list on a change,
     Transport,
-    /// and the plugin scan.
+    /// and on a beat the plugin scan.
     Plugins,
     /// An export is running: poll it ([`AppState::poll_export`]).
     Export,

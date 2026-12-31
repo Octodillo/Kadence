@@ -50,12 +50,13 @@ pub mod qobject {
         #[qproperty(i32, meter_denominator)]
         /// The slowest and the fastest tempo on offer; `setTempo` holds a
         /// tempo to them.
-        #[qproperty(f64, min_bpm)]
-        #[qproperty(f64, max_bpm)]
-        /// The most beats a bar may have.
-        #[qproperty(i32, max_meter_numerator)]
+        #[qproperty(f64, min_bpm, READ = min_bpm, CONSTANT)]
+        #[qproperty(f64, max_bpm, READ = max_bpm, CONSTANT)]
+        /// The fewest and the most beats a bar may have.
+        #[qproperty(i32, min_meter_numerator, READ = min_meter_numerator, CONSTANT)]
+        #[qproperty(i32, max_meter_numerator, READ = max_meter_numerator, CONSTANT)]
         /// The beat note values on offer, smallest number first.
-        #[qproperty(QList_i32, meter_denominators)]
+        #[qproperty(QList_i32, meter_denominators, READ = meter_denominators, CONSTANT)]
         /// The click sounds while playing.
         #[qproperty(bool, metronome)]
         /// The click's level in dB.
@@ -65,6 +66,12 @@ pub mod qobject {
         /// A count-in is under way.
         #[qproperty(bool, counting_in)]
         type Transport = super::TransportRust;
+
+        fn min_bpm(self: &Transport) -> f64;
+        fn max_bpm(self: &Transport) -> f64;
+        fn min_meter_numerator(self: &Transport) -> i32;
+        fn max_meter_numerator(self: &Transport) -> i32;
+        fn meter_denominators(self: &Transport) -> QList_i32;
 
         /// Copies the state into the properties if the project or the
         /// playhead moved since the last time. Called by the UI's clock
@@ -143,10 +150,6 @@ pub struct TransportRust {
     bpm: f64,
     meter_numerator: i32,
     meter_denominator: i32,
-    min_bpm: f64,
-    max_bpm: f64,
-    max_meter_numerator: i32,
-    meter_denominators: QList<i32>,
     metronome: bool,
     metronome_volume: f64,
     count_in_bars: i32,
@@ -156,19 +159,33 @@ pub struct TransportRust {
 }
 
 impl cxx_qt::Initialize for qobject::Transport {
-    fn initialize(mut self: Pin<&mut Self>) {
-        self.as_mut().set_min_bpm(TempoData::MIN_BPM);
-        self.as_mut().set_max_bpm(TempoData::MAX_BPM);
-        self.as_mut()
-            .set_max_meter_numerator(i32::from(TempoData::MAX_NUMERATOR));
-        self.as_mut()
-            .set_meter_denominators(list(TempoData::denominators().map(i32::from)));
+    fn initialize(self: Pin<&mut Self>) {
         // The state took the saved click when it was created.
         self.sync();
     }
 }
 
 impl qobject::Transport {
+    fn min_bpm(&self) -> f64 {
+        TempoData::MIN_BPM
+    }
+
+    fn max_bpm(&self) -> f64 {
+        TempoData::MAX_BPM
+    }
+
+    fn min_meter_numerator(&self) -> i32 {
+        i32::from(TempoData::MIN_NUMERATOR)
+    }
+
+    fn max_meter_numerator(&self) -> i32 {
+        i32::from(TempoData::MAX_NUMERATOR)
+    }
+
+    fn meter_denominators(&self) -> QList<i32> {
+        list(TempoData::denominators().map(i32::from))
+    }
+
     fn sync(mut self: Pin<&mut Self>) {
         let seen = self.seen;
         let Some((at, shown)) = state::with(|s| s.transport_view(seen)) else {

@@ -212,7 +212,12 @@ come back with new features. Those moved so far:
     by `Clock.revise`; the rows call `Project.sync`, which shows an edit
     without a beat; the transport bar reads its limits and its beat note
     values from `Transport`, which has them from `TempoData`, and leaves
-    holding a dragged tempo to them to `choose_bpm`.*
+    holding a dragged tempo to them to `choose_bpm`. Left in QML as how
+    the control is shown: a step of the wheel, an arrow key or a third of
+    a grid unit of drag is one beat per minute. Still each caller's own:
+    showing a Mixer edit at once (the rows do, the Mix page waits for the
+    beat), where `Tracks`, `Transport` and `Arrangement` say `edited` and
+    the clock shows it (#326).*
 
 ## Leaks in the other direction
 

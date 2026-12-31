@@ -37,10 +37,11 @@ pub mod qobject {
         /// The state ran a beat: show the project again.
         #[qsignal]
         fn project_turn(self: Pin<&mut Clock>);
-        /// Then the transport,
+        /// The transport follows: after the project on a beat, after the
+        /// track list on a change (`revise`),
         #[qsignal]
         fn transport_turn(self: Pin<&mut Clock>);
-        /// and the plugin scan.
+        /// and on a beat the plugin scan.
         #[qsignal]
         fn plugins_turn(self: Pin<&mut Clock>);
         /// An export is running: poll it.
