@@ -3,8 +3,6 @@ mod common;
 use common::*;
 use daw_core::event::EventKind;
 use daw_core::node::Node;
-use daw_devices::devices::choir::lyrics::Syllable;
-use daw_devices::devices::choir::phrase::{Room, given_up, lead, plan};
 use daw_devices::devices::choir::*;
 use daw_devices::{Choir, Device};
 
@@ -76,73 +74,83 @@ type Events = Vec<(usize, EventKind)>;
 /// seconds.
 type Sung = (&'static str, u8, f64, f64);
 
-/// The plans and the note events of `line`, sung by one part, with note
-/// numbers from `first`. Each note is started as far ahead of its time as
-/// its plan begins, which is what the look-ahead of the engine will do,
-/// and is sung on from the note before it where no time is between them.
-fn sung(line: &[Sung], first: i32, velocity: f32) -> (Vec<(i32, Lyric)>, Events) {
-    let syllables: Vec<_> = line.iter().map(|n| Syllable::parse(n.0)).collect();
-    // What the consonants of note `i` want of the note before it.
-    let wanted = |i: usize| {
-        let (_, _, start, _) = line[i];
-        let (_, _, before, length) = line[i - 1];
-        lead(&syllables[i]) - (start - (before + length))
-    };
-    let mut plans = Vec::new();
+/// The lyric of each note, under the name it is announced with.
+type Lyrics = Vec<(u64, &'static str)>;
+
+/// The lyrics and the events of `line`, sung by one part, with note
+/// numbers from `first`, as a note player sends them at `rate` frames a
+/// second: each note is announced as far ahead as the choir asks, or at
+/// frame 0 with what notice is left.
+fn sung_at(line: &[Sung], first: i32, velocity: f32, rate: f64) -> (Lyrics, Events) {
+    let frame = |seconds: f64| (seconds * rate) as usize;
+    let notice = (NOTICE * rate).ceil() as usize;
+    let mut lyrics = Vec::new();
     let mut events = Vec::new();
-    for (i, &(_, key, start, length)) in line.iter().enumerate() {
-        let room = Room {
-            ahead: if i == 0 {
-                f64::INFINITY
-            } else {
-                let (_, _, before, was) = line[i - 1];
-                start - (before + was) + given_up(was, wanted(i))
-            },
-            length,
-            cut: if i + 1 < line.len() {
-                wanted(i + 1)
-            } else {
-                0.0
-            },
-        };
-        let plan = plan(&syllables[i], room);
+    for (i, &(ipa, key, start, length)) in line.iter().enumerate() {
         let note_id = first + i as i32;
-        let follows = i > 0 && {
-            let (_, _, before, was) = line[i - 1];
-            start - (before + was) < 0.01
-        };
-        let after = follows.then(|| note_id - 1);
-        plans.push((note_id, Lyric { plan, after }));
-        let on = EventKind::NoteOn {
+        let uid = note_id as u64;
+        lyrics.push((uid, ipa));
+        let (on, off) = (frame(start), frame(start + length));
+        let told = on.saturating_sub(notice);
+        let ahead = EventKind::NoteAhead {
             channel: 0,
             key,
             velocity,
             note_id,
+            starts_in: (on - told) as u32,
+            length: (off - on) as u32,
+            uid,
         };
-        let off = EventKind::NoteOff {
-            channel: 0,
-            key: Some(key),
-            velocity: 0.0,
-            note_id,
-        };
-        events.push((at(start + plan.start()), on));
-        events.push((at(start + length), off));
+        events.push((told, ahead));
+        events.push((on, note_on_id(key, velocity, note_id)));
+        events.push((off, note_off_id(key, note_id)));
     }
-    (plans, events)
+    // In the order they come, and the notes in the order they start.
+    events.sort_by_key(|&(frame, _)| frame);
+    (lyrics, events)
+}
+
+/// [`sung_at`] the listening rate.
+fn sung(line: &[Sung], first: i32, velocity: f32) -> (Lyrics, Events) {
+    sung_at(line, first, velocity, 48000.0)
+}
+
+fn note_on_id(key: u8, velocity: f32, note_id: i32) -> EventKind {
+    EventKind::NoteOn {
+        channel: 0,
+        key,
+        velocity,
+        note_id,
+    }
+}
+
+fn note_off_id(key: u8, note_id: i32) -> EventKind {
+    EventKind::NoteOff {
+        channel: 0,
+        key: Some(key),
+        velocity: 0.0,
+        note_id,
+    }
+}
+
+/// `choir` with `lyrics` as the words of its track.
+fn with_words(mut choir: Choir, lyrics: Lyrics) -> Choir {
+    choir.set_words(std::sync::Arc::new(Words::new(lyrics)));
+    choir
 }
 
 /// A choir that sings `parts`, each a line of its own, and the events of
 /// all of them.
-fn singing(mut choir: Choir, parts: &[&[Sung]]) -> (Choir, Vec<(usize, EventKind)>) {
-    let mut plans = Vec::new();
+fn singing(choir: Choir, parts: &[&[Sung]]) -> (Choir, Vec<(usize, EventKind)>) {
+    let mut lyrics = Vec::new();
     let mut events = Vec::new();
     for (i, part) in parts.iter().enumerate() {
-        let (p, e) = sung(part, 1000 * i as i32, 0.75);
-        plans.extend(p);
+        let (l, e) = sung(part, 1000 * i as i32, 0.75);
+        lyrics.extend(l);
         events.extend(e);
     }
-    choir.set_lyrics(std::sync::Arc::new(Lyrics::new(plans)));
-    (choir, events)
+    events.sort_by_key(|&(frame, _)| frame);
+    (with_words(choir, lyrics), events)
 }
 
 /// A short performance that uses most of what the choir does.
@@ -668,27 +676,10 @@ fn a_stop_is_silent_and_then_let_go_and_a_hiss_is_a_hiss() {
 #[test]
 fn a_note_with_a_lyric_ends_by_itself_and_keeps_its_last_consonant() {
     // The key is let go 40 ms early, in the middle of the s.
-    let syllable = Syllable::parse("ɑs");
-    let plan = plan(&syllable, Room::alone(1.0));
-    let mut choir = soloist();
+    let (lyrics, mut events) = sung(&[("ɑs", 52, 0.0, 1.0)], 7, 0.8);
+    let mut choir = with_words(soloist(), lyrics);
     choir.set_param(RELEASE, 5.0);
-    choir.set_lyrics(std::sync::Arc::new(Lyrics::new([(
-        7,
-        Lyric { plan, after: None },
-    )])));
-    let on = EventKind::NoteOn {
-        channel: 0,
-        key: 52,
-        velocity: 0.8,
-        note_id: 7,
-    };
-    let off = EventKind::NoteOff {
-        channel: 0,
-        key: Some(52),
-        velocity: 0.0,
-        note_id: 7,
-    };
-    let events = [(0, on), (at(0.96), off)];
+    events.last_mut().unwrap().0 = at(0.96);
     let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
     let end = &x[at(0.965)..at(0.995)];
     assert!(
@@ -702,31 +693,23 @@ fn a_note_with_a_lyric_ends_by_itself_and_keeps_its_last_consonant() {
 
 #[test]
 fn all_notes_off_ends_a_lyric_at_once_and_a_live_note_has_none() {
-    let syllable = Syllable::parse("lɑt");
-    let plan = plan(&syllable, Room::alone(0.3));
-    let lyric = Lyric { plan, after: None };
-    let mut choir = soloist();
+    // A short note that starts at 0.1 s; all notes off comes 0.1 s in.
+    let (lyrics, mut events) = sung(&[("lɑt", 52, 0.1, 0.3)], 7, 0.8);
+    let mut choir = with_words(soloist(), lyrics);
     choir.set_param(RELEASE, 5.0);
-    choir.set_lyrics(std::sync::Arc::new(Lyrics::new([(7, lyric), (-1, lyric)])));
-    let on = EventKind::NoteOn {
-        channel: 0,
-        key: 52,
-        velocity: 0.8,
-        note_id: 7,
-    };
-    let all_off = EventKind::Midi([0xB0, 123, 0]);
-    let events = [(0, on), (at(0.1), all_off)];
+    events.pop();
+    events.push((at(0.2), EventKind::Midi([0xB0, 123, 0])));
     let x = render(&mut choir, at(1.0), &[], &events, Setup::default()).channels[0].clone();
-    assert!(rms(&x[at(0.05)..at(0.1)]) > 1e-3);
+    assert!(rms(&x[at(0.15)..at(0.2)]) > 1e-3);
     assert_eq!(
-        peak(&x[at(0.2)..]),
+        peak(&x[at(0.3)..]),
         0.0,
         "nothing of the lyric is sung after it"
     );
     assert_eq!(choir.active_singers(), 0);
 
-    // A note played live has no number, so no lyric is its own: it is
-    // held until its key is let go, whatever was given for "no number".
+    // A note played live is not announced, so it has no lyric: it is
+    // held until its key is let go.
     let events = [(0, note_on(52, 0.8)), (at(0.9), note_off(52))];
     let x = render(&mut choir, at(1.0), &[], &events, Setup::default()).channels[0].clone();
     assert!(rms(&x[at(0.6)..at(0.9)]) > 1e-3);
@@ -764,10 +747,133 @@ fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
         assert!(strength(note, hz, 48000.0) > 3.0 * off, "key {key}");
     }
 
-    // With time between two notes, the second is a new breath.
+    // With time between two notes, the second is a new breath: the voice
+    // stops between them, and other singers begin.
     let apart = [("lɑ", 52, 0.5, 0.4), ("lɑ", 57, 1.2, 0.5)];
-    let (lyrics, _) = sung(&apart, 0, 0.75);
-    assert_eq!(lyrics[1].1.after, None);
+    let (mut choir, events) = singing(self::choir(&[(SINGERS, 3.0), (RELEASE, 20.0)]), &[&apart]);
+    let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+    let between = rms(&x[at(0.96)..at(1.03)]);
+    assert!(between < 0.02 * rms(&x[at(0.6)..at(0.8)]), "{between}");
+    assert!(rms(&x[at(1.3)..at(1.6)]) > 1e-3);
+}
+
+#[test]
+fn the_choir_asks_to_hear_of_notes_ahead_and_begins_their_consonants_before_them() {
+    for sample_rate in [44100.0, 48000.0, 96000.0] {
+        let mut choir = Choir::new();
+        choir.prepare(sample_rate, 64);
+        let asked = f64::from(choir.look_ahead()) / sample_rate;
+        assert!((NOTICE..NOTICE + 1e-4).contains(&asked), "{asked}");
+    }
+    let line = [("sɑ", 52, 1.0, 0.5)];
+    let x = solo_line(&line, 2.0);
+    assert_eq!(peak(&x[..at(0.85)]), 0.0);
+    let before = &x[at(0.94)..at(0.99)];
+    assert!(rms(before) > 1e-4 && hissiness(before) > 0.4, "the s");
+    let on = &x[at(1.1)..at(1.4)];
+    assert!(rms(on) > 1e-3 && hissiness(on) < 0.3, "the vowel");
+
+    // Told of only as it starts, the note is sung on its lyric all the
+    // same, late: the s is on the note.
+    let (lyrics, mut events) = sung(&line, 0, 0.75);
+    let on_at = at(1.0);
+    let EventKind::NoteAhead { starts_in, .. } = &mut events[0].1 else {
+        panic!("the note is told of first");
+    };
+    *starts_in = 0;
+    events[0].0 = on_at;
+    let mut choir = with_words(soloist(), lyrics.clone());
+    let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+    assert_eq!(peak(&x[..on_at]), 0.0);
+    let late = &x[at(1.0)..at(1.03)];
+    assert!(rms(late) > 1e-4 && hissiness(late) > 0.4, "the s, late");
+    let on = &x[at(1.2)..at(1.4)];
+    assert!(rms(on) > 1e-3 && hissiness(on) < 0.3);
+
+    // Not told of at all, it is a note played live: no s.
+    let mut choir = with_words(soloist(), lyrics);
+    let x = render(&mut choir, at(2.0), &[], &events[1..], Setup::default()).channels[0].clone();
+    let start = &x[at(1.0)..at(1.03)];
+    assert!(
+        rms(start) > 1e-4 && hissiness(start) < 0.4,
+        "{}",
+        hissiness(start)
+    );
+}
+
+#[test]
+fn a_note_that_is_called_off_is_not_sung_and_the_note_before_has_its_end_again() {
+    // A note off for a note that was told of and has not started.
+    let alone = [("lɑ", 52, 0.2, 1.0)];
+    let line = [alone[0], ("stɑ", 55, 1.2, 0.5)];
+    let (lyrics, events) = sung(&line, 0, 0.75);
+    let told = events
+        .iter()
+        .position(|(_, e)| matches!(e, EventKind::NoteAhead { note_id: 1, .. }))
+        .unwrap();
+    for called_off in [events[told].0 + 100, at(1.15)] {
+        let mut events: Events = events
+            .iter()
+            .filter(|(_, e)| !matches!(e, EventKind::NoteOn { note_id: 1, .. }))
+            .filter(|(_, e)| !matches!(e, EventKind::NoteOff { note_id: 1, .. }))
+            .copied()
+            .collect();
+        events.push((called_off, note_off_id(55, 1)));
+        events.sort_by_key(|&(frame, _)| frame);
+        let mut choir = with_words(soloist(), lyrics.clone());
+        choir.set_param(RELEASE, 5.0);
+        let x = render(&mut choir, at(2.5), &[], &events, Setup::default()).channels[0].clone();
+        assert_eq!(peak(&x[at(1.3)..]), 0.0, "called off at {called_off}");
+        assert_eq!(choir.active_singers(), 0);
+        if called_off < at(1.0) {
+            // The first note is sung as if nothing had followed it.
+            let mut choir = with_words(soloist(), lyrics.clone());
+            choir.set_param(RELEASE, 5.0);
+            let (_, events) = sung(&alone, 0, 0.75);
+            let whole = render(&mut choir, at(2.5), &[], &events, Setup::default());
+            assert_eq!(x, whole.channels[0]);
+        } else {
+            // Its consonants had begun: they stop there.
+            let begun = &x[at(1.1)..at(1.15)];
+            assert!(rms(begun) > 1e-4, "{}", rms(begun));
+        }
+    }
+}
+
+#[test]
+fn a_note_being_sung_ends_early_for_the_consonants_of_the_next() {
+    // A rest too short for the s: the vowel before it gives up the rest
+    // of the time, though it had begun before the choir knew of the s.
+    let line = [("lɑ", 52, 0.2, 1.0), ("sɑ", 52, 1.23, 0.5)];
+    let (lyrics, events) = sung(&line, 0, 0.75);
+    let mut choir = with_words(soloist(), lyrics);
+    choir.set_param(RELEASE, 5.0);
+    let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+    let vowel = rms(&x[at(0.6)..at(1.0)]);
+    let s = &x[at(1.18)..at(1.22)];
+    assert!(hissiness(s) > 0.4, "{}", hissiness(s));
+    assert!(rms(s) < 0.3 * vowel, "{} of {vowel}", rms(s));
+}
+
+#[test]
+fn a_reset_forgets_the_notes_the_choir_was_told_of() {
+    let (lyrics, events) = sung(&[("sɑt", 52, 0.5, 0.3)], 0, 0.75);
+    let mut choir = with_words(soloist(), lyrics);
+    choir.set_param(RELEASE, 5.0);
+    render(&mut choir, at(0.3), &[], &events, Setup::default());
+    choir.reset();
+    // The note on alone is a note played live, held until its key is let
+    // go; the lyric would have ended it.
+    let events = [(0, note_on_id(52, 0.75, 0))];
+    let x = render_prepared(
+        &mut choir,
+        at(1.0),
+        &[],
+        &events,
+        Setup::default(),
+        &daw_core::time::Timeline::constant(120.0, 4, 4),
+    );
+    assert!(rms(&x.channels[0][at(0.8)..]) > 1e-3);
 }
 
 #[test]
@@ -780,14 +886,9 @@ fn sung_words_stay_bounded_at_every_rate() {
         .enumerate()
         .map(|(i, &ipa)| (ipa, [40, 52, 64][i % 3], 0.3 + i as f64 * 0.3, 0.3))
         .collect();
-    let (plans, events) = sung(&line, 0, 1.0);
     for sample_rate in [44100.0, 48000.0, 96000.0, 192000.0] {
-        let mut choir = choir(&[(SINGERS, 4.0)]);
-        choir.set_lyrics(std::sync::Arc::new(Lyrics::new(plans.clone())));
-        let scaled: Vec<_> = events
-            .iter()
-            .map(|&(frame, event)| ((frame as f64 * sample_rate / 48000.0) as usize, event))
-            .collect();
+        let (lyrics, scaled) = sung_at(&line, 0, 1.0, sample_rate);
+        let mut choir = with_words(choir(&[(SINGERS, 4.0)]), lyrics);
         let setup = Setup {
             sample_rate,
             ..Setup::default()

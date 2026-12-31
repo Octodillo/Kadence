@@ -281,6 +281,13 @@ impl Singer {
         self.envelope.gate_on();
     }
 
+    /// The note's syllable is laid out anew: what was sung of it stands,
+    /// and the rest follows `plan`.
+    pub fn replan(&mut self, plan: Plan) {
+        self.plan = Some(plan);
+        self.still_until = f64::NEG_INFINITY;
+    }
+
     pub fn set_envelope(&mut self, attack_ms: f64, release_ms: f64, sample_rate: f64) {
         self.envelope
             .set(attack_ms, 1.0, 1.0, release_ms, sample_rate);

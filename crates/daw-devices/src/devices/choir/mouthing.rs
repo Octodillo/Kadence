@@ -48,6 +48,36 @@ fn moves_on_at(span: &Span) -> f64 {
     span.end - takes.min((span.end - span.start) / 2.0)
 }
 
+/// Until when two plans of one note have a singer do the same, `None`
+/// when they are the same plan: how far a note that is being sung can be
+/// laid out anew without a jump of the mouth.
+pub(crate) fn same_until(a: &Plan, b: &Plan) -> Option<f64> {
+    if a.start() != b.start() {
+        return Some(f64::NEG_INFINITY);
+    }
+    let (ours, theirs) = (a.spans(), b.spans());
+    let same = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
+    // A sound that is still while it lasts is the same sound in a longer
+    // span, until the mouth moves on from the shorter one.
+    let still = |sung| match sung {
+        Sung::Sound(sound) => sound.manner() != Manner::Affricate,
+        Sung::Unwritten => true,
+        Sung::Moving { .. } => false,
+    };
+    match (ours.get(same), theirs.get(same)) {
+        (None, None) => None,
+        (Some(a), Some(b)) if a.sung == b.sung && a.start == b.start && still(a.sung) => {
+            Some(moves_on_at(a).min(moves_on_at(b)))
+        }
+        // Another sound follows: the mouth moves on to it from the span
+        // before, which is the same in both.
+        _ => Some(
+            same.checked_sub(1)
+                .map_or(a.start(), |i| moves_on_at(&ours[i])),
+        ),
+    }
+}
+
 /// The vowel a consonant in span `at` is made in the mouth of: the one
 /// that follows it, or else the one before it.
 fn vowel_beside(spans: &[Span], at: usize, unwritten: Sound) -> Sound {
