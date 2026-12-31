@@ -123,6 +123,9 @@ pub struct AppState {
     /// Stands in for `scratch` as the unsaved project's folder while there
     /// is none.
     unsaved_fallback: TempFolder,
+    /// The folder every Kadence's scratch folder is in, once the session
+    /// started with one.
+    scratch_base: Option<PathBuf>,
     /// The (`doc_serial`, revision) last written to `scratch`.
     scratch_saved: Option<(u64, u64)>,
     /// What Copy or Cut took last (see `clipboard.rs`).
@@ -304,6 +307,7 @@ impl AppState {
             recent: Vec::new(),
             scratch: None,
             unsaved_fallback: TempFolder::new(),
+            scratch_base: None,
             scratch_saved: None,
             clipboard: None,
             note_views_saved: Default::default(),
@@ -726,10 +730,12 @@ impl AppState {
         self.recovery = recovery::find(recovery_base, &self.recent);
         let stand_in = self.unsaved_root().to_path_buf();
         self.scratch = recovery_base.and_then(|b| Scratch::create(b).ok());
+        self.scratch_base = recovery_base.map(Path::to_path_buf);
         self.scratch_saved = None;
         // An unsaved project's audio is looked for in the scratch folder
         // now: what was recorded before there was one comes along.
         if self.scratch.is_some() && recovery::bring_audio(&stand_in, self.unsaved_root()).is_ok() {
+            self.rehome_clipboard(&stand_in);
             let _ = std::fs::remove_dir_all(recovery::audio_dir(&stand_in));
         }
         self.resync();
@@ -837,10 +843,25 @@ impl AppState {
             .unwrap_or_else(|| self.unsaved_root().to_path_buf())
     }
 
+    /// Whether `file` is in the folder of a project that was never saved,
+    /// this Kadence's or another's: it is gone once that project is saved
+    /// or dropped, so nothing that is to last may name it there.
+    pub(crate) fn is_unsaved_audio(&self, file: &Path) -> bool {
+        // By the folder's real place too: links on the way to it (a home
+        // folder kept elsewhere) are resolved in a path that was.
+        let base = self.scratch_base.as_deref();
+        let real = base.and_then(|base| base.canonicalize().ok());
+        recovery::in_unsaved_folder(base, file)
+            || recovery::in_unsaved_folder(real.as_deref(), file)
+    }
+
     /// Deletes the audio recorded into a project that had no bundle, once
-    /// it is saved (the bundle has it) or dropped.
-    fn remove_unsaved_audio(&self) {
-        let _ = std::fs::remove_dir_all(recovery::audio_dir(self.unsaved_root()));
+    /// it is saved (the bundle has it) or dropped. A clipboard that still
+    /// names a file of it pastes nothing from then on.
+    fn remove_unsaved_audio(&mut self) {
+        let audio = recovery::audio_dir(self.unsaved_root());
+        self.clipboard_loses(&audio);
+        let _ = std::fs::remove_dir_all(audio);
     }
 
     /// Puts the open bundle first in the recent list.
@@ -1311,6 +1332,7 @@ impl AppState {
         self.stop_recording();
         self.store_plugin_states();
         let was_untitled = self.doc.bundle().is_none();
+        let old_root = self.media_root();
         // A bundle's audio is copied by the document; an unsaved project's
         // is brought in from the folder it lived in. A project file that is
         // already there is left for the document to refuse.
@@ -1334,6 +1356,7 @@ impl AppState {
         self.save_note_views();
         // Relative audio paths are inside the new bundle now.
         self.resync();
+        self.rehome_clipboard(&old_root);
         if was_untitled {
             self.remove_unsaved_audio();
             if let Some(s) = &self.scratch {
@@ -1546,20 +1569,33 @@ impl AppState {
     /// is. Check it with [`probe_audio`] first, so a file that can't be
     /// played isn't copied.
     pub fn store_audio(&self, file: &Path) -> Result<StoredAudio, Message> {
-        Ok(match self.doc.bundle() {
-            Some(b) => {
-                let source = b
-                    .import_audio(file)
-                    .map_err(|e| Message::ImportCopy(file.to_path_buf(), e))?;
-                StoredAudio {
-                    path: b.resolve(&source),
-                    source,
-                }
-            }
-            None => StoredAudio {
+        match self.doc.bundle() {
+            Some(_) => self
+                .copy_audio_in(file)
+                .map_err(|e| Message::ImportCopy(file.to_path_buf(), e)),
+            None => Ok(StoredAudio {
                 path: file.to_path_buf(),
                 source: file.to_path_buf(),
-            },
+            }),
+        }
+    }
+
+    /// Copies the audio file `file` into the project's own audio folder:
+    /// its bundle's, or the one in the folder it lives in until it is
+    /// saved, which the first save brings along.
+    pub(crate) fn copy_audio_in(&self, file: &Path) -> Result<StoredAudio, FormatError> {
+        let dir = match self.doc.bundle() {
+            Some(b) => b.audio_dir_for_writing()?,
+            None => {
+                let dir = recovery::audio_dir(self.unsaved_root());
+                std::fs::create_dir_all(&dir).map_err(FormatError::io(&dir))?;
+                dir
+            }
+        };
+        let source = daw_model::bundle::copy_audio_into(&dir, file)?;
+        Ok(StoredAudio {
+            path: self.media_root().join(&source),
+            source,
         })
     }
 }
@@ -1587,9 +1623,12 @@ impl StoredAudio {
 /// Opens `file` as audio, so a file that can't be played is refused before
 /// it is added, and returns what the file says about itself.
 pub fn probe_audio(file: &Path) -> Result<AudioFileInfo, Message> {
-    Decoder::open(file)
-        .map(|d| d.info().clone())
-        .map_err(|e| Message::ImportDecode(file.to_path_buf(), e))
+    open_as_audio(file).map_err(|e| Message::ImportDecode(file.to_path_buf(), e))
+}
+
+/// What `file` says about itself when opened as audio.
+pub(crate) fn open_as_audio(file: &Path) -> Result<AudioFileInfo, daw_media::MediaError> {
+    Decoder::open(file).map(|d| d.info().clone())
 }
 
 #[cfg(test)]

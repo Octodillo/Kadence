@@ -307,6 +307,13 @@ before anything else.
   Kadence says so and changes nothing.
 - A copy can be pasted into another Kadence window. Copying something
   else in another program empties it.
+- A pasted audio clip plays the same file as the clip it was copied from.
+  The recordings of a project that was never saved go away when it is
+  saved (the saved project has them then) or closed without saving. So a
+  clip copied from such a project and pasted into another project or
+  window brings a copy of its file along. If the project it was copied
+  from was closed without saving first, or saved by another window,
+  nothing is pasted, and Kadence says that the file is gone.
 
 ### Tempo and time signature
 
