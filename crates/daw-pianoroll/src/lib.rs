@@ -314,6 +314,25 @@ impl PianoRoll {
         self.sync(project, None);
     }
 
+    /// Whether the automation lane `lane` has a row under the notes.
+    pub fn lane_shown(&self, lane: daw_model::LaneId) -> bool {
+        self.settings.lane_shown(lane)
+    }
+
+    /// Gives the automation lane `lane` a row under the notes, or keeps it
+    /// out: it plays all the same. Points picked on a lane that leaves are
+    /// no longer picked.
+    pub fn set_lane_shown(
+        &mut self,
+        project: &Project,
+        lane: daw_model::LaneId,
+        shown: bool,
+    ) -> Outcome {
+        self.settings.set_lane_shown(lane, shown);
+        self.sync(project, None);
+        outcome_view()
+    }
+
     /// How the notes of the instrument `track` are drawn.
     pub fn note_view(&self, track: TrackId) -> NoteView {
         self.settings.view(track)
@@ -389,7 +408,7 @@ impl PianoRoll {
         }
         self.settings.set_current(track);
         self.lanes.clear_selection();
-        self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
+        self.count_lanes(project);
         self.gesture = None;
         self.audition = None;
         self.live.clear();
@@ -449,7 +468,7 @@ impl PianoRoll {
         if notes_changed {
             self.check_time_range(project, edit);
         }
-        self.lane_count = self.lane_track(project).map_or(0, |t| t.automation.len());
+        self.count_lanes(project);
         self.lanes.check(project);
         self.forget_hidden_points(project);
         self.clamp_scroll();

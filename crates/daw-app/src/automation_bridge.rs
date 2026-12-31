@@ -85,6 +85,10 @@ pub mod qobject {
         /// a lane one, to record into.
         #[qinvokable]
         fn set_row_mode(self: Pin<&mut Automation>, track: &QString, row: i32, mode: LaneMode);
+        /// Gives the row's lane a row under the notes of the note editor,
+        /// or keeps it out. It plays either way; no undo step.
+        #[qinvokable]
+        fn set_row_shown(self: Pin<&mut Automation>, track: &QString, row: i32, shown: bool);
         /// Sets the row's control back to its default (`rowControl`'s
         /// `default`), as one undo step.
         #[qinvokable]
@@ -262,6 +266,10 @@ impl qobject::Automation {
 
     fn set_row_open(self: Pin<&mut Self>, track: &QString, row: i32, on: bool) {
         self.edit_track(track, |s, track| s.set_row_open(track, row, on));
+    }
+
+    fn set_row_shown(self: Pin<&mut Self>, track: &QString, row: i32, shown: bool) {
+        self.edit_track(track, |s, track| s.set_row_shown(track, row, shown));
     }
 
     fn reset_row(self: Pin<&mut Self>, track: &QString, row: i32) {

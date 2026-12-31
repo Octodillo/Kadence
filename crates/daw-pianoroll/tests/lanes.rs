@@ -170,6 +170,47 @@ fn hiding_the_lanes_drops_their_point_selection() {
 }
 
 #[test]
+fn a_lane_kept_out_has_no_row_and_its_points_cannot_be_touched() {
+    let mut r = Rig::new();
+    let volume = r.doc.project().tracks[0].automation[1].id;
+    let (x, y) = r.at(Q, 0.0);
+    r.click(x, y);
+    assert_eq!(r.points().len(), 1);
+    assert!(r.pr.lanes.points_selected(r.doc.project()));
+    let copied = r.pr.copy(r.doc.project()).expect("the point is copied");
+    let rows = r.pr.lanes_rect();
+
+    assert!(r.pr.lane_shown(r.pan));
+    r.pr.set_lane_shown(r.doc.project(), r.pan, false);
+    assert!(!r.pr.lane_shown(r.pan));
+    // The volume lane has the one row that is left, at the bottom.
+    assert_eq!(r.pr.lane_count(), 1);
+    assert_eq!(r.pr.lanes_rect().h, r.pr.lane_height);
+    assert_eq!(r.pr.lanes_rect().bottom(), rows.bottom());
+    assert!(r.pr.lane_frame(r.doc.project(), r.pan).is_none());
+    let frame = r.pr.lane_frame(r.doc.project(), volume).unwrap();
+    assert_eq!(frame.rect.y, r.pr.lanes_rect().y);
+
+    // Its picked point is let go: Delete and a paste leave the lane alone.
+    assert!(!r.pr.lanes.points_selected(r.doc.project()));
+    r.pr.delete_selection(&mut r.doc);
+    assert!(r.pr.paste(&mut r.doc, &copied, TickTime(2 * Q)).is_err());
+    assert_eq!(r.points().len(), 1);
+    // A click in the row lands on the lane that is drawn there.
+    let (x, y) = (frame.tick_x(TickTime(Q)), frame.rect.y + frame.rect.h / 2.0);
+    r.click(x, y);
+    assert_eq!(r.points().len(), 1);
+    assert_eq!(r.doc.project().tracks[0].automation[1].points.len(), 1);
+
+    // Shown again, it has its row and its point back.
+    r.pr.set_lane_shown(r.doc.project(), r.pan, true);
+    assert_eq!(r.pr.lane_count(), 2);
+    assert_eq!(r.pr.lanes_rect(), rows);
+    assert!(r.pr.lane_frame(r.doc.project(), r.pan).is_some());
+    assert_eq!(r.points().len(), 1);
+}
+
+#[test]
 fn lanes_share_their_part_of_a_short_roll() {
     let mut r = Rig::new();
     // 100 px under the ruler: the two lanes share half of it.

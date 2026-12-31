@@ -885,6 +885,24 @@ Item {
             check(roll.laneCount === lanes + 1 && roll.lanesHeight > 0
                   && roll.lanesHeight <= roll.laneCount * roll.laneHeight,
                   "the Edit page shows the track's automation lanes");
+            // The row's eye takes its lane from under the notes and
+            // brings it back; the lane is still there.
+            const laneTrack = edit.instrumentList.header(roll.trackIndex);
+            const eyed = () => laneTrack.rowHeader(free);
+            Tracks.sync();
+            check(eyed().laneEye.visible && eyed().info.shown, "a row with a lane has an eye");
+            const laneUndo = Project.undoText;
+            eyed().laneEye.click();
+            Tracks.sync();
+            roll.refresh();
+            check(roll.laneCount === lanes && !eyed().info.shown && eyed().lane >= 0 && Project.undoText === laneUndo,
+                  "the eye takes the lane's row from under the notes, and is no undo step");
+            check(roll.lanes.length === lanes, "the names beside the rows follow");
+            eyed().laneEye.click();
+            Tracks.sync();
+            roll.refresh();
+            check(roll.laneCount === lanes + 1 && eyed().info.shown && roll.lanes.length === lanes + 1,
+                  "and brings it back");
             const lanesToggle = edit.editActions[25];
             lanesToggle.trigger();
             check(!edit.lanesShown && roll.lanesHeight === 0, "hide the automation lanes");

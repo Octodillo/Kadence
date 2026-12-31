@@ -548,6 +548,12 @@ page does:
 - A control that has no automation and is not at its default has a button
   at the end of its row that puts it back (**Reset to Default**); on a row
   with automation the same place removes the automation.
+- On an instrument's track, a row with automation also has an eye. The
+  note editor gives each automated control of the current instrument a row
+  under the notes; the eye takes this one's row away there (**Hide Under
+  Notes**) and brings it back. The automation plays either way, and the
+  Arrange page keeps drawing it beside its row. The choice is kept with the
+  project and is not an undo step.
 - Right-click a send's row to remove it or to take it **Pre-Fader**.
 - Right-click the track header and choose **Output** to send the track to
   the master or to a bus.

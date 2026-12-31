@@ -220,6 +220,7 @@ Rectangle {
     readonly property alias toggleSwitch: toggleSwitch
     readonly property alias numberBox: numberBox
     readonly property alias clearButton: clearButton
+    readonly property alias laneEye: laneEye
     readonly property alias deviceSwitch: deviceSwitch
     readonly property alias troubleButton: troubleButton
     readonly property alias summaryLabel: summaryLabel
@@ -735,6 +736,24 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             action: rowHeader.addSampleAction
             display: QQC2.AbstractButton.IconOnly
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
+        // Whether the row's lane shows under the notes of the note editor,
+        // where each lane takes a row of its own; kept out, it plays all
+        // the same. Only on a row that has such a lane.
+        QQC2.ToolButton {
+            id: laneEye
+            readonly property bool shown: rowHeader.info ? rowHeader.info.shown : true
+            visible: rowHeader.info ? rowHeader.info.hides : false
+            Layout.alignment: Qt.AlignVCenter
+            icon.name: shown ? "view-visible" : "view-hidden"
+            display: QQC2.AbstractButton.IconOnly
+            text: shown ? i18nc("@action:button keep an automation lane out of the rows under the notes", "Hide Under Notes")
+                        : i18nc("@action:button give an automation lane its row under the notes again", "Show Under Notes")
+            onClicked: Automation.setRowShown(rowHeader.trackId, rowHeader.index, !shown)
             QQC2.ToolTip.text: text
             QQC2.ToolTip.visible: hovered
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

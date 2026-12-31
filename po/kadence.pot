@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-31 15:40+0000\n"
+"POT-Creation-Date: 2026-12-31 17:41+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3677,6 +3677,17 @@ msgstr ""
 #: crates/daw-app/qml/RowHeader.qml
 msgctxt "@item:inlistbox a sampler without a sample"
 msgid "No Sample"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt ""
+"@action:button keep an automation lane out of the rows under the notes"
+msgid "Hide Under Notes"
+msgstr ""
+
+#: crates/daw-app/qml/RowHeader.qml
+msgctxt "@action:button give an automation lane its row under the notes again"
+msgid "Show Under Notes"
 msgstr ""
 
 #: crates/daw-app/qml/RowHeader.qml
