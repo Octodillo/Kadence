@@ -1,0 +1,101 @@
+# Pitfalls that have cost time before
+
+Each of these compiled, or looked right, and was wrong. Add to the list
+when you find another; remove an entry when the code makes it impossible.
+
+Paths without a crate are in `crates/daw-app/`.
+
+## QML
+
+- **Bindings on a revision counter.** A binding written as a block,
+  `{ revision; return x }`, may not be evaluated again when `revision`
+  changes. Write `revision >= 0 ? x : fallback`.
+- **One polling timer.** `UiClock.qml` owns the only timer that polls.
+  Polled state listens to `UiClock.onTicked` (about 30 a second), `onSlow`
+  or `onFrame` (while playing); views redraw on `UiClock.revised`. Do not
+  add a repeating `Timer` to a view. A one-shot delay (a long press, a
+  debounced save) is fine.
+- **Singleton state follows the app through `sync()`,** which `UiClock`
+  calls on every revision. A property that looks stale is usually missing
+  from a `sync()`.
+- **Callbacks that outlive their item.** A callback handed to something
+  that lives longer than the menu or delegate that made it (the plugin
+  browser's pick, for example) must live in the window, and find its
+  target by a stable id, never by row.
+- **Modifier-clicks on controls.** A `TapHandler` on a button or delegate
+  does not stop the control's own click, and a child with `z < 0` gets
+  events after its parent. Use a `MouseArea` that accepts only that press
+  (`AltClickArea.qml`).
+- **Checkable menu items.** A `MenuItem` with a `checked:` binding loses
+  the binding on click. Use `autoExclusive` and set `checked` when the
+  menu opens.
+- **List literals** cannot mix ids with inline objects or use spread.
+- **New QML files** are listed in `QML_FILES` in `build.rs`; singletons
+  are registered there with `.singleton(true)` instead.
+- **QML is compiled ahead of time,** which is stricter than at run time:
+  no default parameter values in functions, no inline objects in an
+  `actions: [...]` list.
+- **`SelfTest.qml` finds toolbar actions by index.** A change that moves,
+  adds or removes an action usually means updating it.
+- **Pointer and touch** on the timeline and piano roll go through
+  `CanvasPointer.qml` and the toolkit-free `daw_arrange::{Surface, Input}`;
+  do not add a second path. Touch needs larger reach than a mouse; see the
+  scripted touch test in [docs/testing.md](../testing.md).
+
+## CXX-Qt bridges
+
+- **Names.** Only an `extern "RustQt"` block with `#[auto_cxx_name]`
+  turns `row_of` into `rowOf`. Elsewhere add `#[cxx_name = "rowOf"]`, or
+  the method compiles and QML throws at run time.
+- **Qenums mirror Rust enums name for name** (message contexts and
+  reasons, for example). Add the value on both sides in the same change.
+- **One bridge per file.**
+- **Do not name a method `label`, in any crate,** unless it gives an undo
+  step name: `crates/daw-app/tests/edit_names.rs` scans every crate's
+  `src/` and reads `fn label(&self)` and lines starting `let label = ` as
+  step names.
+- **KDE Frameworks calls without Rust bindings** live in
+  `src/cpp/kadence.cpp`, reached through plain `cxx`.
+- **The integration tests link the library,** so `daw-app` is a lib and a
+  bin; test-only bridges live in `test_helper.rs`.
+- `qqc2-desktop-style` needs a `QApplication`, not a `QGuiApplication`.
+
+## Editing and undo
+
+- **A drag is one undo step.** Gestures record through
+  `daw_arrange::DragStep`, and Escape ends them with `Document::abandon`.
+  A drag built from separate commands leaves several steps behind.
+- **View state that edits move** (a time range, a selection) must say
+  what happens to it on undo, and have a test for it.
+- **Ids of sounding notes are unique and stable;** the player keys on
+  them. Anything that makes one stored note sound more than once must
+  derive an id per sounding.
+
+## Audio tests
+
+- **Never link `system:` ports in a test.** On PipeWire's JACK they are
+  the default sink and source, which means real speakers and a real
+  microphone. Tests use the fake hardware client. Mind the default:
+  `HostConfig::default()` in `daw-session` connects to the physical ports
+  on start, as the app should. A test or tool starts from
+  `HostConfig::quiet(name)`, which connects to nothing; the app's test
+  modes do.
+- **PipeWire shows other clients' ports and links asynchronously.** Wait
+  until a port is visible before connecting to it.
+- **Client names carry the process id:** PipeWire does not rename
+  duplicates, and tests run in parallel processes.
+- **JACK tests run with `--test-threads 1`;** jackd under parallel load
+  sometimes never runs a client's callback.
+- **`assert_no_alloc` called directly only warns** in this workspace; use
+  `daw_test_support::no_alloc`, which fails the test.
+- **Golden audio files:** set `KADENCE_UPDATE_GOLDEN` only after an
+  intended change, and listen to or diff the result before committing.
+
+## Tooling
+
+- **Clippy** rejects `to_*(&self)` on `Copy` types; take `self`.
+- **`Cargo.lock` conflicts:** regenerate, do not hand-merge.
+- **Generating files by slicing line ranges** out of others breaks at the
+  seams; compile after every such step.
+- **A renamed CI job** needs the branch ruleset updated with it; see
+  [pull-requests.md](pull-requests.md#required-checks).
