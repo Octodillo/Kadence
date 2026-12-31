@@ -39,6 +39,13 @@ environment switches the tests read.
 tied to Qt, and the plan to move the rest into a crate another front end
 can use.
 
+## Contributing
+
+[CLAUDE.md](CLAUDE.md) is the short version of how work on Kadence is done,
+for coding agents and people alike; [docs/process/](docs/process/README.md)
+has the details: pull requests and the independent review, code rules,
+building, known pitfalls, and tests on a real machine.
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).

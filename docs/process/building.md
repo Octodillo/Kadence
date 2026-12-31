@@ -1,0 +1,116 @@
+# Building and testing
+
+[README.md](../../README.md) has the two-line version and
+[docs/testing.md](../testing.md) the test helpers and the `KADENCE_`
+switches. This page is what an agent needs on a machine that is not set
+up yet.
+
+## Toolchain
+
+- Current stable Rust, with rustfmt and clippy. Run `rustup update stable`
+  first: CI uses the newest stable, and an older clippy fails or passes
+  differently.
+- Minimum supported Rust is 1.95:
+  `cargo +1.95 check --workspace --exclude daw-app --all-targets --locked`.
+- CI runs tests with `cargo nextest run`; `cargo test` runs the same tests
+  where nextest is not installed.
+
+## Without Qt (everything except `daw-app`)
+
+On Debian or Ubuntu:
+
+```sh
+sudo apt-get install -y --no-install-recommends \
+    pkg-config libasound2-dev libjack-jackd2-dev liblilv-dev lv2-dev xvfb
+```
+
+```sh
+cargo fmt --all --check
+ci/check-toolkit-free.py
+cargo clippy --workspace --exclude daw-app --all-targets -- -D warnings
+xvfb-run -a -s "-noreset" cargo test --workspace --exclude daw-app --no-fail-fast
+cargo test --workspace --exclude daw-app --doc
+```
+
+- Tests that need LV2 test plugins (`mda-lv2`, `x42-plugins`) skip
+  themselves when the plugins are missing. CI sets
+  `KADENCE_REQUIRE_LV2_PLUGINS=1` to make that an error; set it locally
+  only when the plugins are installed.
+- A lilv line `error: (string):1:12: expected prefixed name` in test
+  output is harmless.
+- The JACK tests are `#[ignore]`d. `ci/pipewire-jack-tests.sh` runs them
+  on a private, headless PipeWire with a null sink and source; it needs
+  `pipewire pipewire-jack wireplumber dbus`.
+- CI also runs clippy with `--release`; code behind `debug_assertions`
+  can pass one and fail the other.
+
+A change to `daw-app` made on a machine without Qt is untested until CI
+builds it. Prefer the container below to pushing and waiting.
+
+## With Qt (`daw-app`)
+
+`ci/arch-build-deps.sh stable rustfmt clippy` installs everything on Arch
+Linux; the `neon` job in `.github/workflows/ci.yml` shows the KDE neon
+packages. Then the commands above work without `--exclude daw-app`.
+
+Running the app in tests or without a display:
+
+```sh
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1
+cargo test -p daw-app
+target/debug/kadence --smoke-test
+target/debug/kadence --color-scheme BreezeDark --screenshot-dir shots
+target/debug/kadence --test-script probe.qml     # see docs/testing.md
+```
+
+These modes use the stub or a quiet audio setup: nothing is heard and no
+hardware port is linked.
+
+### An Arch container on a machine without Qt
+
+When the host has Docker but no Qt (a cloud sandbox, for example):
+
+1. Start `dockerd` if it is not running.
+2. If Docker Hub refuses pulls (HTTP 429), import the Arch bootstrap
+   tarball instead: download `archlinux-bootstrap-x86_64.tar.zst` from an
+   Arch mirror, unpack it with `--strip-components=1`, and
+   `tar -c . | docker import - archboot`.
+3. Build an image on it: set a mirror, `pacman-key --init` and
+   `--populate`, then run `ci/arch-build-deps.sh stable rustfmt clippy`.
+   Behind a TLS-inspecting proxy, add its CA to
+   `/etc/ca-certificates/trust-source/anchors/` and run `update-ca-trust`
+   first.
+4. Run it with the repository mounted, and `CARGO_TARGET_DIR` and
+   `CARGO_HOME` on mounted host folders so they survive a restart.
+
+Setup takes about ten minutes and a cold `daw-app` build about fifteen on
+four cores.
+
+## Pitfalls
+
+- **Disk.** One `target/` grows past 13 GB with debug info. On a small
+  disk build with
+  `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0`
+  and delete `target/debug` when short. A full disk shows up as compile
+  errors that make no sense, or as commands with no output.
+- **One target directory per worktree.** The CXX-Qt build script caches
+  absolute paths, so a target shared by two worktrees compiles files from
+  the wrong tree ("method not found" for a method that exists). The same
+  can happen in one tree after resets and merges back and forth:
+  `cargo clean -p <crate>` when an error names something that is there.
+- **Do not switch branches under a running build or test.** It tests a
+  mix of trees.
+- **Proxy settings change.** Where the network goes through a session
+  proxy, pass the proxy variables to each `docker exec`, not once at
+  `docker run`; nested cargo builds (the smoke test builds the CLAP test
+  plugin) otherwise fail to download.
+- **Screenshots are not byte-reproducible.** Two runs of the same binary
+  differ in many files (paths with process ids, timing-dependent
+  notices). To show that a change is not visible, compare the pixel
+  difference against the difference between two runs of `main`.
+- **Known noise in the offscreen self test:** lines saying
+  `kf.kirigami.layouts: Could not create delegate for ToolBarLayout` are
+  on `main` too.
+- **CMake and cargo share a build** in CI (`ci/check-install.sh` installs
+  from `target/`); `QMAKE=qmake6` is set for both so they share
+  fingerprints.
