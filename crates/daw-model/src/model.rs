@@ -676,7 +676,7 @@ pub struct Track {
     #[serde(default)]
     pub clips: Vec<Arc<Clip>>,
     /// The notes of an instrument track, at song positions, sorted by
-    /// start, then key. Commands reach them through
+    /// start, then key, then id. Commands reach them through
     /// [`NoteHome::Track`](crate::NoteHome). Shared like the clips, so
     /// that a copy of the track for an edit elsewhere on it, or for the
     /// engine's snapshot, does not copy them.

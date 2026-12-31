@@ -196,7 +196,7 @@ fn find_exception(state: &RegionState, id: ExceptionId) -> Result<(usize, usize)
         let at = instance.exceptions.iter().position(|e| e.id == id)?;
         Some((i, at))
     });
-    found.next().ok_or_else(|| invalid("exception not found"))
+    found.next().ok_or(ModelError::ExceptionNotFound(id))
 }
 
 /// Runs [`RegionEdit`]s as one undoable step (see the [module](self) text).
@@ -223,10 +223,6 @@ impl EditRegions {
     /// that set the same thing again, as a drag does, merge.
     pub fn one(edit: RegionEdit) -> Self {
         Self::new(edit.label(), vec![edit])
-    }
-
-    pub fn edits(&self) -> &[RegionEdit] {
-        &self.edits
     }
 
     /// The regions and instances after the edits, checked against the

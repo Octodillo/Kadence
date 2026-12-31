@@ -252,13 +252,13 @@ impl LaneEditor {
         self.selection(project).is_some_and(|(_, s)| !s.is_empty())
     }
 
-    /// Whether point `index` of `lane` is selected, for drawing.
-    /// The lane the selection is on, unchecked against the project (see
-    /// [`check`](Self::check)).
+    /// The lane the selection is on, unchecked against the project:
+    /// [`selection`](Self::selection) gives it only while it still holds.
     pub fn selected_lane(&self) -> Option<LaneId> {
         self.selection.as_ref().map(|(l, _)| *l)
     }
 
+    /// Whether point `index` of `lane` is selected, for drawing.
     fn is_selected(&self, lane: LaneId, index: usize) -> bool {
         self.selection
             .as_ref()

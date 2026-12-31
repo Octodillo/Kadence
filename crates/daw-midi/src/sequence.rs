@@ -1,7 +1,7 @@
 //! Notes compiled to sample time for the player.
 //!
-//! Compiling happens off the audio thread whenever notes, clips or the tempo
-//! change. The [`MidiPlayer`](crate::player::MidiPlayer) then only compares
+//! Compiling happens off the audio thread whenever a track's notes or the
+//! tempo change. The [`MidiPlayer`](crate::player::MidiPlayer) then only compares
 //! sample positions.
 
 use daw_core::time::{SampleTime, TempoMap};
@@ -102,8 +102,8 @@ impl Sequence {
 /// Compiles notes into one sequence, converting ticks to samples through
 /// `tempo`. `notes` are `(uid, note)` pairs at song positions, as they are
 /// heard: the caller has already left out what is not played (for the
-/// project model, `Track::heard_notes` does). A note
-/// with no length left in samples is dropped by [`Sequence::new`].
+/// project model, `Project::heard_notes` does). A note with no length left
+/// in samples is dropped by [`Sequence::new`].
 pub fn compile(
     notes: impl IntoIterator<Item = (u64, NoteData)>,
     tempo: &dyn TempoMap,

@@ -67,8 +67,8 @@ pub struct Region {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RegionPart {
     pub track: TrackId,
-    /// Timed from the region's start, sorted by start, then key. Commands
-    /// reach them through [`NoteHome::Region`].
+    /// Timed from the region's start, sorted by start, then key, then
+    /// id. Commands reach them through [`NoteHome::Region`].
     /// Shared, so a copy of the region for an edit of another part, or
     /// for the engine's snapshot, does not copy them.
     #[serde(default)]

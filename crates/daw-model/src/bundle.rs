@@ -159,7 +159,7 @@ fn track_notes_from_clips(track: &mut Value) -> Result<(), FormatError> {
             notes.push((in_song, key, id, note));
         }
     }
-    // As a track keeps them: by start, then key.
+    // As a track keeps them: by start, then key, then id.
     notes.sort_by_key(|(start, key, id, _)| (*start, *key, *id));
     track["clips"] = Value::from(audio);
     track["notes"] = notes.into_iter().map(|(.., note)| note).collect();

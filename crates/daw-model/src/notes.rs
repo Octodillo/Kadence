@@ -39,7 +39,7 @@ impl NoteHome {
 }
 
 impl Project {
-    /// The notes stored in `home`, sorted by start, then key.
+    /// The notes stored in `home`, sorted by start, then key, then id.
     pub fn notes(&self, home: NoteHome) -> Result<&[Note], ModelError> {
         match home {
             NoteHome::Track(id) => {
@@ -110,7 +110,8 @@ fn not_in_region() -> ModelError {
     invalid("the track is not one of the region's instruments")
 }
 
-/// The order notes are kept in: by start, then key.
+/// The order notes are kept in: by start, then key, then id. A file with
+/// another order is refused.
 pub(crate) fn sort_key(n: &Note) -> (TickTime, u8, NoteUid) {
     (n.start, n.key, n.id)
 }

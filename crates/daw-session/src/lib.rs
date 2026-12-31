@@ -699,9 +699,10 @@ impl Session {
             .map(|t| (t.id, t.armed, t.midi_input.channel))
             .collect();
         self.apply_gates();
-        // A parameter the engine would not take must not keep the clips
-        // from being sent.
+        // A parameter the engine would not take must not keep the notes
+        // and clips from being sent.
         let params = self.send_params(snapshot);
+        self.send_notes(snapshot, self.retime);
         self.send_clips(snapshot, self.retime);
         self.retime = false;
         self.apply_inputs(snapshot);
@@ -1363,8 +1364,10 @@ impl Session {
         Ok(())
     }
 
-    fn send_clips(&mut self, snapshot: &ProjectSnapshot, all: bool) {
-        let mut built = self.built.take().expect("built before clips");
+    /// Compiles and sends the notes of the instrument tracks whose notes
+    /// changed, or of `all` (after a change of tempo).
+    fn send_notes(&mut self, snapshot: &ProjectSnapshot, all: bool) {
+        let mut built = self.built.take().expect("built before notes");
         let sources = snapshot.note_sources();
         for track in snapshot.all_tracks() {
             let Some(handle) = built.midi.get_mut(&track.id) else {
@@ -1389,6 +1392,14 @@ impl Session {
             }
             built.midi_notes.insert(track.id, source);
         }
+        self.built = Some(built);
+    }
+
+    /// Sends the audio clips of the tracks whose clips changed or whose
+    /// files have become readable, or of `all`, and lets go of the media
+    /// no clip uses.
+    fn send_clips(&mut self, snapshot: &ProjectSnapshot, all: bool) {
+        let mut built = self.built.take().expect("built before clips");
         for track in snapshot.all_tracks() {
             let Some(handle) = built.players.get_mut(&track.id) else {
                 continue;

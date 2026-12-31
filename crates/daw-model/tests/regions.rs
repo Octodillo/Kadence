@@ -310,6 +310,14 @@ fn an_exception_leaves_notes_out_of_one_instance_only() {
     assert_eq!(r.heard(r.keys).len(), 4);
     r.run(EditRegions::one(RegionEdit::RemoveException(e.id)));
     assert_eq!(r.heard(r.keys).len(), 6);
+
+    // Gone, it is named as what is missing, as a region or an instance is.
+    for edit in [
+        RegionEdit::RemoveException(e.id),
+        RegionEdit::SetException(e.clone()),
+    ] {
+        assert_eq!(r.edit(vec![edit]), Err(ModelError::ExceptionNotFound(e.id)));
+    }
     r.round_trip();
 }
 
