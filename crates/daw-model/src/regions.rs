@@ -671,13 +671,8 @@ impl<'a> Linking<'a> {
                     .collect(),
                 ..instance.clone()
             });
-        }
-        // Each region once, in the order of the instances that bring it.
-        let mut listed = HashSet::new();
-        for instance in self.instances {
-            let family = families.get(&instance.region).into_iter().flatten();
-            for region in family {
-                if listed.insert(region.id) {
+            for region in family.iter() {
+                if !regions.iter().any(|r| r.id == region.id) {
                     regions.push(region);
                 }
             }
