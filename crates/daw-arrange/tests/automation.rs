@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use daw_arrange::automation::static_value;
 use daw_arrange::{
-    Arrange, Env, Group, Hit, Input, LaneScale, Outcome, ParamCatalog, PointShape, Pointer, Prim,
-    Reach, RowKind, Snap, Surface,
+    Arrange, Env, Group, Hit, Input, LaneScale, Menu, Outcome, ParamCatalog, PointShape, Pointer,
+    Prim, Reach, RowKind, Snap, Surface,
 };
 use daw_core::event::ParamId;
 use daw_core::level::SILENCE_DB;
@@ -389,6 +389,43 @@ fn shapes_and_curve_bending() {
     assert!((pts[0].curve - 1.0).abs() < 1e-9, "{}", pts[0].curve);
     r.doc.undo().unwrap();
     assert_eq!(r.points(lane)[0].curve, 0.0);
+}
+
+/// A right click on a lane asks for the point menu: with the shape of the
+/// point under it, which it selects, or beside the points with none. The
+/// Menu key asks for the same for the selected points.
+#[test]
+fn the_point_menu_says_the_shape_of_the_point_under_it() {
+    let mut r = Rig::new();
+    r.add_lane(0, AutomationTarget::Pan);
+    r.click(r.x(BAR), r.y(0, 0, 0.0));
+    r.arrange.set_point_shape(&mut r.doc, PointShape::Step);
+    r.click(r.x(2 * BAR), r.y(0, 0, 1.0));
+    let right = |r: &mut Rig, x: f64, y: f64| {
+        let p = Pointer {
+            button: daw_arrange::Button::Right,
+            ..Pointer::left(x, y)
+        };
+        let out = r.input(Input::Press(p));
+        r.input(Input::Release(p));
+        out.context_menu
+    };
+
+    let (x, y) = (r.x(BAR), r.y(0, 0, 0.0));
+    let on_point = Menu::Points(Some(PointShape::Step));
+    assert_eq!(right(&mut r, x, y), Some(on_point));
+    assert_eq!(r.arrange.selection_menu(r.doc.project()), on_point);
+
+    let (x, y) = (r.x(3 * BAR), r.y(0, 0, 0.5));
+    assert_eq!(right(&mut r, x, y), Some(Menu::Points(None)));
+    // The point stays selected, as after any press beside it with a
+    // button that adds none.
+    assert_eq!(r.arrange.selection_menu(r.doc.project()), on_point);
+
+    // A row without a lane has nothing to offer.
+    assert_eq!(r.arrange.lane_rows(0)[0].lane, None);
+    let (x, y) = (r.x(BAR), r.arrange.lane_rect(0, 0).y + 5.0);
+    assert_eq!(right(&mut r, x, y), None);
 }
 
 #[test]

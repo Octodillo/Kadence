@@ -133,10 +133,6 @@ pub mod qobject {
         #[qinvokable]
         fn choose_row_option(self: Pin<&mut Automation>, track: &QString, row: i32, choice: i32);
 
-        /// The selected points' shape, a `PointShape`; -1 with nothing
-        /// selected.
-        #[qinvokable]
-        fn point_shape(self: &Automation) -> i32;
         /// Gives the selected points a `PointShape`.
         #[qinvokable]
         fn set_point_shape(self: Pin<&mut Automation>, shape: PointShape);
@@ -359,14 +355,6 @@ impl qobject::Automation {
                 s.choose_option(track, target, choice);
             }
         });
-    }
-
-    fn point_shape(&self) -> i32 {
-        state::with(|s| {
-            s.arrange
-                .point_shape(s.doc.project())
-                .map_or(-1, shape_index)
-        })
     }
 
     fn set_point_shape(self: Pin<&mut Self>, to: qobject::PointShape) {

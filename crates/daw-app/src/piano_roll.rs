@@ -13,7 +13,7 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QVariant};
 use daw_arrange::{Input, Reach};
 use daw_midi::edit::{Quantize, QuantizeEnds};
-use daw_pianoroll::{Accidentals, PianoRoll as Roll};
+use daw_pianoroll::{Accidentals, Menu, PianoRoll as Roll};
 
 use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
@@ -249,10 +249,6 @@ pub mod qobject {
         /// Selects the looped stretch of time and its notes.
         #[qinvokable]
         fn select_loop_range(self: Pin<&mut PianoRoll>);
-        /// The selected automation points' shape, an
-        /// `Automation.PointShape`, or -1.
-        #[qinvokable]
-        fn point_shape(self: &PianoRoll) -> i32;
         /// Gives the selected automation points an `Automation.PointShape`
         /// (an int here: the enum's type belongs to `Automation`).
         #[qinvokable]
@@ -261,13 +257,20 @@ pub mod qobject {
         #[qinvokable]
         fn delete_points(self: Pin<&mut PianoRoll>);
 
-        /// A context menu was asked for over a note.
+        /// Asks for the menu a right click on the selection would open,
+        /// at `x`, `y`: the Menu key's, which has no place on the grid.
+        #[qinvokable]
+        fn menu_key(self: Pin<&mut PianoRoll>, x: f64, y: f64);
+
+        /// The menu of the notes was asked for: `by_pointer` where the
+        /// pointer is, otherwise by the Menu key.
         #[qsignal]
-        fn context_menu_requested(self: Pin<&mut PianoRoll>, x: f64, y: f64);
-        /// A context menu was asked for over an automation lane, on a
-        /// point or between points.
+        fn note_menu_requested(self: Pin<&mut PianoRoll>, x: f64, y: f64, by_pointer: bool);
+        /// The menu of an automation lane was asked for; `shape` is the
+        /// `Automation.PointShape` of the selected points when it is
+        /// about them, or -1.
         #[qsignal]
-        fn lane_menu_requested(self: Pin<&mut PianoRoll>, x: f64, y: f64, on_point: bool);
+        fn point_menu_requested(self: Pin<&mut PianoRoll>, x: f64, y: f64, shape: i32);
     }
 
     unsafe extern "RustQt" {
@@ -499,24 +502,31 @@ impl qobject::PianoRoll {
     /// Applies an outcome, then redraws and tells QML.
     fn after(mut self: Pin<&mut Self>, out: daw_arrange::Outcome) {
         let any = out.document || out.view || out.locate.is_some() || out.set_loop.is_some();
-        let (menu, lane_menu) = state::with(|s| {
+        let menu = state::with(|s| {
             s.apply(out);
             s.sync_audition();
-            (
-                s.piano.take_menu_request(),
-                s.piano.take_lane_menu_request(),
-            )
+            s.piano.take_menu_request()
         });
         if any {
             self.as_mut().refresh();
         }
-        let (px, py) = self.rust().last_press;
-        if menu {
-            self.as_mut().context_menu_requested(px, py);
+        if let Some(menu) = menu {
+            let (x, y) = self.rust().last_press;
+            self.open_menu(menu, x, y, true);
         }
-        if let Some(on_point) = lane_menu {
-            self.lane_menu_requested(px, py, on_point);
+    }
+
+    /// Has QML open `menu` at `x`, `y`.
+    fn open_menu(self: Pin<&mut Self>, menu: Menu, x: f64, y: f64, by_pointer: bool) {
+        match menu {
+            Menu::Notes => self.note_menu_requested(x, y, by_pointer),
+            Menu::Points(shape) => self.point_menu_requested(x, y, shape.map_or(-1, shape_index)),
         }
+    }
+
+    fn menu_key(self: Pin<&mut Self>, x: f64, y: f64) {
+        let menu = state::with(|s| s.piano.selection_menu(s.doc.project()));
+        self.open_menu(menu, x, y, false);
     }
 
     /// Hands pointer input to the piano roll and shows what came of it.
@@ -789,10 +799,6 @@ impl qobject::PianoRoll {
 
     fn select_all(self: Pin<&mut Self>) {
         self.act(|s| s.piano.select_all(s.doc.project()));
-    }
-
-    fn point_shape(&self) -> i32 {
-        state::with(|s| s.piano.point_shape(s.doc.project()).map_or(-1, shape_index))
     }
 
     fn set_point_shape(self: Pin<&mut Self>, i: i32) {

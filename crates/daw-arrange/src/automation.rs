@@ -17,7 +17,7 @@ use daw_model::{
 use crate::lane_editor::{LaneFrame, LaneGrid, lane_of};
 use crate::rows::Group;
 use crate::scene::Rect;
-use crate::{Arrange, Button, Hit, Outcome, Pointer, Reach};
+use crate::{Arrange, Button, Hit, Menu, Outcome, Pointer, Reach};
 
 /// How a lane maps its target's values to heights.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -397,7 +397,7 @@ impl Arrange {
         };
         self.selected_track = Some(track);
         self.selection.clear();
-        let menu = (p.button == Button::Right).then_some(hit);
+        let menu = p.button == Button::Right;
         // A plain click beside a control without a lane starts automating
         // it: the lane is added, and the press goes on to add its first
         // point.
@@ -410,12 +410,11 @@ impl Arrange {
                 .filter(|&t| starts && self.takes_lane(doc.project(), track, t))?;
             self.new_lane(doc, track, target).ok()
         });
+        // A row without a lane (a group, or a control nothing automates
+        // yet) has no menu.
         let Some(lane) = lane else {
             self.lanes.clear_selection();
-            return Outcome {
-                context_menu: menu,
-                ..Outcome::view()
-            };
+            return Outcome::view();
         };
         // A hit lane's track is expanded, so its frame is there.
         let project = doc.project();
@@ -424,10 +423,13 @@ impl Arrange {
         };
         let grid = self.lane_grid(project);
         // A lane that can't be edited has no point menu: the press says why.
-        let menu = menu.filter(|_| frame.editable());
+        let menu = menu && frame.editable();
         let o = self.lanes.press(doc, &frame, &grid, p, lane, point);
+        // Over a point, which the press selected, the menu is about the
+        // selected points.
+        let shape = point.and_then(|_| self.point_shape(doc.project()));
         Outcome {
-            context_menu: menu,
+            context_menu: menu.then_some(Menu::Points(shape)),
             ..o
         }
     }

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use daw_arrange::{Arrange, Button, Env, Hit, Pointer, Prim, Reach, Snap, Zone};
+use daw_arrange::{Arrange, Button, Env, Hit, Menu, Pointer, Prim, Reach, Snap, Zone};
 use daw_core::time::{PPQ, SampleTime, SegmentTempoMap, TickTime};
 use daw_model::commands::{AddClip, AddTrack};
 use daw_model::{Clip, ClipId, Document, Note, Project, Track, TrackId, TrackKind};
@@ -321,8 +321,64 @@ fn right_click_asks_for_a_menu() {
         ..Pointer::left(r.x(BAR / 2), r.y(0))
     };
     let out = r.arrange.press(&mut r.doc, p);
-    assert!(matches!(out.context_menu, Some(Hit::Clip { clip, .. }) if clip == id));
+    assert_eq!(out.context_menu, Some(Menu::Clips));
     assert!(r.arrange.selection.contains(&id));
+}
+
+/// A menu is about what is under the pointer: one opened beside the
+/// selected clips is not about them, so its Delete must not take them.
+#[test]
+fn a_right_click_beside_the_selected_clips_deselects_them() {
+    for beside in [Beside::Lane, Beside::BelowTheTracks, Beside::Ruler] {
+        let mut r = Rig::new();
+        let id = r.audio(0, 0, BAR, 0);
+        r.arrange.selection.insert(id);
+        let (x, y) = match beside {
+            Beside::Lane => (r.x(BAR * 3), r.y(0)),
+            Beside::BelowTheTracks => (r.x(BAR / 2), r.y(40)),
+            Beside::Ruler => (r.x(BAR / 2), 2.0),
+        };
+        let p = Pointer {
+            button: Button::Right,
+            ..Pointer::left(x, y)
+        };
+        let out = r.arrange.press(&mut r.doc, p);
+        assert_eq!(out.context_menu, Some(Menu::Timeline), "{beside:?}");
+        assert!(!r.arrange.has_selection(r.doc.project()), "{beside:?}");
+    }
+}
+
+#[derive(Debug)]
+enum Beside {
+    Lane,
+    BelowTheTracks,
+    Ruler,
+}
+
+/// The time range stays for a menu opened anywhere beside a clip: the
+/// menu's Delete, Insert Time and Delete Time are about it.
+#[test]
+fn a_right_click_keeps_the_time_range() {
+    let mut r = Rig::new();
+    r.audio(0, 0, BAR, 0);
+    r.arrange.select_time_range(TickTime(0), TickTime(BAR));
+    let p = Pointer {
+        button: Button::Right,
+        ..Pointer::left(r.x(BAR * 3), r.y(0))
+    };
+    let out = r.arrange.press(&mut r.doc, p);
+    assert_eq!(out.context_menu, Some(Menu::Timeline));
+    assert!(r.arrange.time_range().is_some());
+}
+
+/// The Menu key opens what a right click on the selection would.
+#[test]
+fn the_menu_for_the_selection() {
+    let mut r = Rig::new();
+    let id = r.audio(0, 0, BAR, 0);
+    assert_eq!(r.arrange.selection_menu(r.doc.project()), Menu::Timeline);
+    r.arrange.selection.insert(id);
+    assert_eq!(r.arrange.selection_menu(r.doc.project()), Menu::Clips);
 }
 
 #[test]
@@ -660,7 +716,7 @@ fn a_double_tap_and_a_menu_are_about_what_is_under_the_finger() {
         ..Pointer::left(x, y)
     };
     let out = r.arrange.press(&mut r.doc, right);
-    assert!(matches!(out.context_menu, Some(Hit::Lane { .. })));
+    assert_eq!(out.context_menu, Some(Menu::Timeline));
     assert!(r.arrange.selection.is_empty());
     r.arrange.release(&mut r.doc, right);
     // A double tap is about the empty lane there too: it resets none of

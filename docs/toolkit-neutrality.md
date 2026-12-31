@@ -220,6 +220,17 @@ come back with new features. Those moved so far:
     beat), where `Tracks`, `Transport` and `Arrangement` say `edited` and
     the clock shows it (#326).*
 
+14. **Which context menu opens** (`ArrangePage.qml`, `EditPage.qml`). The
+    views told QML where a right click landed and QML picked the menu;
+    for the Menu key QML picked again from the selection, and looked up
+    the selected points' shape for the point menu. The Arrange page also
+    switched its timeline menu's Delete off for clips selected elsewhere.
+    *Done: `daw_arrange::Menu` and `daw_pianoroll::Menu` name the menu,
+    with the points' shape; a press asks for one in its outcome, the Menu
+    key through `selection_menu`, and the views pass it on as one signal
+    per menu. A right click beside the clips now deselects them, so the
+    shared Delete is right there without a second rule.*
+
 ## Leaks in the other direction
 
 No Qt type appears in an engine API. A few names were shaped for Qt and are

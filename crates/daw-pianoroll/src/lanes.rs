@@ -19,7 +19,7 @@ use daw_arrange::{
 };
 use daw_model::{AutomationLane, Document, LaneId, Project, Track};
 
-use crate::{PianoRoll, outcome_view};
+use crate::{Menu, PianoRoll, outcome_view};
 
 /// The most of the height under the ruler the lane rows take.
 pub const MAX_LANES_SHARE: f64 = 0.5;
@@ -193,10 +193,15 @@ impl PianoRoll {
         };
         let grid = self.lane_grid(project);
         // A lane that can't be edited has no point menu: the press says why.
-        if p.button == Button::Right && frame.editable() {
-            self.lane_menu_requested = Some(point.is_some());
+        let menu = p.button == Button::Right && frame.editable();
+        let out = self.lanes.press(doc, &frame, &grid, p, lane, point);
+        if menu {
+            // Over a point, which the press selected, the menu is about
+            // the selected points.
+            let shape = point.and_then(|_| self.point_shape(doc.project()));
+            self.menu_requested = Some(Menu::Points(shape));
         }
-        self.lanes.press(doc, &frame, &grid, p, lane, point)
+        out
     }
 
     /// Moves a lane drag, if one is in progress.
@@ -215,13 +220,6 @@ impl PianoRoll {
             Some((lane, frame, Some(index))) => self.lanes.delete_point(doc, &frame, lane, index),
             _ => Outcome::default(),
         }
-    }
-
-    /// Whether the last press asked for the point menu, and whether it was
-    /// on a point (the menu's shapes apply) rather than between points.
-    /// Asking clears the request.
-    pub fn take_lane_menu_request(&mut self) -> Option<bool> {
-        self.lane_menu_requested.take()
     }
 
     // -----------------------------------------------------------------------
