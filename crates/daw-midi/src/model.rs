@@ -159,6 +159,17 @@ impl NoteEdit {
         self
     }
 
+    /// Adds a copy of each of `notes`, `offset` ticks later and under a
+    /// fresh ID, with all else the note holds: its lyric too.
+    pub fn add_copies(mut self, notes: &[Note], offset: i64) -> Self {
+        self.add.extend(notes.iter().map(|n| Note {
+            id: NoteUid::new(),
+            start: TickTime((n.start.0 + offset).max(0)),
+            ..n.clone()
+        }));
+        self
+    }
+
     /// The IDs the added notes will have, in order.
     pub fn added_ids(&self) -> Vec<NoteUid> {
         self.add.iter().map(|n| n.id).collect()
@@ -237,7 +248,8 @@ pub fn delete_selection(home: NoteHome, selected: &[NoteUid]) -> Option<Box<dyn 
 }
 
 /// Splits every selected note that `at` (counted as the home's notes are)
-/// falls inside.
+/// falls inside. The first part is the note as it was, with its lyric; the
+/// second is a new note without one.
 pub fn split_selection(
     home: NoteHome,
     notes: &[Note],
@@ -259,7 +271,9 @@ pub fn split_selection(
         .into_command()
 }
 
-/// Glues touching or overlapping selected notes on the same key.
+/// Glues touching or overlapping selected notes on the same key. The
+/// first note of each run stays, with its own lyric; the lyrics of the
+/// notes it takes in go with them.
 pub fn glue_selection(
     home: NoteHome,
     notes: &[Note],
@@ -303,7 +317,7 @@ pub fn duplicate_selection(
     offset: i64,
 ) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
     let copied = selected_notes(notes, selected);
-    adding(NoteEdit::new(home, "Duplicate Notes").add_notes(edit::duplicate(&copied, offset)))
+    adding(NoteEdit::new(home, "Duplicate Notes").add_copies(&copied, offset))
 }
 
 /// Adds copies of `notes`, which count from tick 0 as a clipboard's do,
@@ -313,7 +327,7 @@ pub fn paste_notes(
     notes: &[Note],
     at: TickTime,
 ) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
-    adding(NoteEdit::new(home, "Paste Notes").add_notes(edit::duplicate(notes, at.0)))
+    adding(NoteEdit::new(home, "Paste Notes").add_copies(notes, at.0))
 }
 
 /// Deletes the selected notes, as the edit a cut is.
@@ -343,7 +357,7 @@ mod tests {
     use super::*;
     use daw_core::time::PPQ;
     use daw_model::commands::AddTrack;
-    use daw_model::{Document, Project, TrackKind};
+    use daw_model::{Document, Lyric, Project, TrackKind};
 
     use crate::edit::{Quantize, Snap};
     use crate::grid::Grid;
@@ -463,6 +477,94 @@ mod tests {
             doc.undo().unwrap();
         }
         assert_eq!(notes(&doc, home), [NoteData::new(0, 200, 60, 0.8)]);
+    }
+
+    /// The lyrics of the stored notes, in their order.
+    fn lyrics(doc: &Document, home: NoteHome) -> Vec<Lyric> {
+        stored(doc, home).into_iter().map(|n| n.lyric).collect()
+    }
+
+    fn sung(start: i64, len: i64, key: u8, text: &str) -> Note {
+        Note {
+            lyric: Lyric::new(text, text),
+            ..n(start, len, key)
+        }
+    }
+
+    #[test]
+    fn copies_of_a_note_have_its_lyric_and_all_else_it_holds() {
+        let mut a = sung(100, 100, 60, "Glo");
+        a.muted = true;
+        a.channel = 3;
+        let id = a.id;
+        let (mut doc, home) = doc_with_track(vec![a.clone()]);
+        let now = stored(&doc, home);
+        let (cmd, copies) = duplicate_selection(home, &now, &[id], 200).unwrap();
+        doc.execute_boxed(cmd).unwrap();
+        // What a clipboard holds counts from tick 0.
+        let held = Note {
+            start: TickTime(0),
+            ..a.clone()
+        };
+        let (cmd, pasted) = paste_notes(home, &[held], TickTime(700)).unwrap();
+        doc.execute_boxed(cmd).unwrap();
+        let expected = [(id, 100), (copies[0], 300), (pasted[0], 700)].map(|(id, start)| Note {
+            id,
+            start: TickTime(start),
+            ..a.clone()
+        });
+        assert_eq!(stored(&doc, home), expected);
+        assert!(id != copies[0] && id != pasted[0] && copies[0] != pasted[0]);
+    }
+
+    #[test]
+    fn a_syllable_starts_once_when_notes_are_split_and_glued() {
+        let a = sung(0, 200, 60, "Glo");
+        let b = sung(200, 100, 60, "ri");
+        let (mut doc, home) = doc_with_track(vec![a.clone(), b.clone()]);
+        let now = stored(&doc, home);
+        doc.execute_boxed(split_selection(home, &now, &[a.id], TickTime(50)).unwrap())
+            .unwrap();
+        let glo = Lyric::new("Glo", "Glo");
+        let ri = Lyric::new("ri", "ri");
+        assert_eq!(lyrics(&doc, home), [glo.clone(), Lyric::default(), ri]);
+
+        let now = stored(&doc, home);
+        let all: Vec<NoteUid> = now.iter().map(|n| n.id).collect();
+        doc.execute_boxed(glue_selection(home, &now, &all, 0).unwrap())
+            .unwrap();
+        assert_eq!(lyrics(&doc, home), [glo]);
+        assert_eq!(stored(&doc, home)[0].length.0, 300);
+    }
+
+    #[test]
+    fn an_edit_of_notes_in_place_leaves_their_lyrics() {
+        let a = sung(10, 100, 60, "Glo");
+        let b = sung(250, 100, 62, "ri");
+        let ids = [a.id, b.id];
+        let (mut doc, home) = doc_with_track(vec![a, b]);
+        let before = lyrics(&doc, home);
+        let grid = Grid::note(16);
+        let meter = meter(&doc.project().tempo);
+        let snap = Snap::new(&grid, &meter, TickTime(PPQ));
+        let mut step = |label: &'static str, op: &dyn Fn(&mut [Note])| {
+            let now = stored(&doc, home);
+            let cmd = edit_selection(home, &now, &ids, label, |ns| op(ns)).unwrap();
+            doc.execute_boxed(cmd).unwrap();
+        };
+        step("Quantize", &|ns| {
+            edit::quantize(ns, &snap, Quantize::default())
+        });
+        step("Transpose", &|ns| {
+            edit::transpose(ns, 2);
+        });
+        step("Reverse", &|ns| edit::reverse(ns));
+        // Reversed in time, each note still has its own syllable.
+        let mut after = stored(&doc, home);
+        after.sort_by_key(|n| ids.iter().position(|id| *id == n.id));
+        let after: Vec<Lyric> = after.into_iter().map(|n| n.lyric).collect();
+        assert_eq!(after, before);
+        assert_eq!(stored(&doc, home)[0].key, 64);
     }
 
     #[test]

@@ -604,3 +604,25 @@ fn a_ruler_click_that_wobbles_moves_the_playhead_like_a_still_one() {
     assert_eq!(r.arrange.release(&mut r.doc, wobble).locate, still);
     assert_eq!(r.arrange.time_range(), None);
 }
+
+#[test]
+fn notes_moved_by_inserted_time_keep_their_lyrics() {
+    let mut r = Rig::new();
+    let home = daw_model::NoteHome::Track(r.keys);
+    let words = |r: &Rig| -> Vec<(daw_model::NoteUid, daw_model::Lyric)> {
+        let notes = &r.doc.project().track(r.keys).unwrap().notes;
+        notes.iter().map(|n| (n.id, n.lyric.clone())).collect()
+    };
+    let mut notes = r.doc.project().track(r.keys).unwrap().notes.to_vec();
+    for (note, text) in notes.iter_mut().zip(["Glo", "ri", "a", "in"]) {
+        note.lyric = daw_model::Lyric::new(text, text);
+    }
+    r.doc
+        .execute(daw_model::commands::EditNotes { home, notes })
+        .unwrap();
+    let before = words(&r);
+    r.select(BAR, 2 * BAR);
+    r.run(|a, doc, env| a.insert_time(doc, env));
+    assert_eq!(r.notes(), [(0, 4), (8, 4), (12, 4), (16, 8)]);
+    assert_eq!(words(&r), before);
+}

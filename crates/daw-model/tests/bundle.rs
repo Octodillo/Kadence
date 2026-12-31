@@ -826,12 +826,14 @@ fn project_with_every_key() -> Project {
         .push(AutomationLane::new(AutomationTarget::Volume));
     inst.automation
         .push(AutomationLane::new(AutomationTarget::Pan));
+    std::sync::Arc::make_mut(&mut inst.notes)[0].lyric = Lyric::new("Glo", "glɔ");
     let inst = inst.id;
     p.tracks = tracks;
     // A linked region with a nested one, and an instance that leaves
     // things out.
     let mut note = Note::new(TickTime(0), TickTime(120), 60, 0.5);
     note.muted = true;
+    note.lyric = Lyric::new("ri", "ri");
     let mut fill = Region::new("Fill", Color(4, 5, 6), TickTime(480), [inst]);
     fill.parts[0] = RegionPart::new(inst, vec![note.clone()]);
     let nested = NestedInstance::new(fill.id, TickTime(480));
@@ -1182,4 +1184,95 @@ fn view_settings_are_kept_beside_the_project_and_default_when_unreadable() {
 
     std::fs::write(bundle.view_file(), "not json").unwrap();
     assert_eq!(bundle.load_view(), ViewSettings::default());
+}
+
+/// The first track's notes in the JSON of `p`.
+fn notes_json(p: &Project) -> Vec<Value> {
+    let file: Value = serde_json::from_str(&bundle::to_json(p).unwrap()).unwrap();
+    file["project"]["tracks"][0]["notes"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_lyric_is_saved_with_its_note_and_only_what_it_holds() {
+    let mut p = Project::new("Song");
+    let mut track = Track::new(TrackKind::Instrument, "Choir");
+    let note = |start: i64, lyric: Lyric| Note {
+        lyric,
+        ..Note::new(TickTime(start), TickTime(100), 60, 0.5)
+    };
+    track.notes = vec![
+        note(0, Lyric::default()),
+        note(100, Lyric::new("Glo", "glɔ")),
+        // Spelled and not yet singable, and sung without a spelling.
+        note(200, Lyric::new("ri", "")),
+        note(300, Lyric::new("", "a")),
+    ]
+    .into();
+    p.tracks.push(track.into());
+    let notes = notes_json(&p);
+    assert_eq!(notes[0].get("lyric"), None);
+    assert_eq!(
+        notes[1]["lyric"],
+        serde_json::json!({"text": "Glo", "ipa": "glɔ"})
+    );
+    assert_eq!(notes[2]["lyric"], serde_json::json!({"text": "ri"}));
+    assert_eq!(notes[3]["lyric"], serde_json::json!({"ipa": "a"}));
+    let back = bundle::from_json(&bundle::to_json(&p).unwrap()).unwrap();
+    assert_eq!(back, p);
+}
+
+#[test]
+fn a_version_6_file_has_no_lyrics_and_loads_as_it_is() {
+    let mut p = Project::new("Song");
+    let mut track = Track::new(TrackKind::Instrument, "Keys");
+    track.notes = vec![Note::new(TickTime(0), TickTime(100), 60, 0.5)].into();
+    p.tracks.push(track.into());
+    let mut file: Value = serde_json::from_str(&bundle::to_json(&p).unwrap()).unwrap();
+    file["version"] = 6.into();
+    assert_eq!(bundle::from_json(&file.to_string()).unwrap(), p);
+    assert_eq!(bundle::SCHEMA_VERSION, 7);
+}
+
+#[test]
+fn a_lyric_no_one_could_have_typed_is_refused() {
+    let with = |lyric: Lyric| {
+        let mut p = Project::new("Song");
+        let mut track = Track::new(TrackKind::Instrument, "Choir");
+        let mut note = Note::new(TickTime(0), TickTime(100), 60, 0.5);
+        note.lyric = lyric;
+        track.notes = vec![note].into();
+        p.tracks.push(track.into());
+        p.validate()
+    };
+    let most = "é".repeat(MAX_LYRIC_BYTES / 2);
+    assert_eq!(with(Lyric::new(most.clone(), most.clone())), Ok(()));
+    assert!(with(Lyric::new(format!("{most}a"), "")).is_err());
+    assert!(with(Lyric::new("", format!("{most}a"))).is_err());
+    assert_eq!(MAX_LYRIC_BYTES, 256, "docs/project-format.md names it");
+    assert!(with(Lyric::new("Glo\nri", "")).is_err());
+    assert!(with(Lyric::new("", "a\u{0}")).is_err());
+    // Unicode's own line breaks are no control characters.
+    assert!(with(Lyric::new("Glo\u{2028}ri", "")).is_err());
+    assert!(with(Lyric::new("", "a\u{2029}")).is_err());
+    // A lyric of white space would show as nothing.
+    assert!(with(Lyric::new(" ", "")).is_err());
+    assert!(with(Lyric::new("Glo ", "")).is_err());
+    assert!(with(Lyric::new("", "\u{a0}a")).is_err());
+    // Within a lyric a space is a word break, and a joiner shapes text.
+    assert_eq!(with(Lyric::new("in ex", "می\u{200c}خواهم")), Ok(()));
+}
+
+#[test]
+fn a_note_without_words_pays_one_pointer_for_them() {
+    assert_eq!(size_of::<Lyric>(), size_of::<usize>());
+    assert_eq!(Lyric::new("", ""), Lyric::default());
+    assert!(Lyric::new("", "").is_empty());
+    let lyric = Lyric::new("Glo", "glɔ");
+    assert_eq!((lyric.text(), lyric.ipa()), ("Glo", "glɔ"));
+    // A file may hold the key with nothing in it: still no lyric.
+    let empty: Lyric = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty, Lyric::default());
 }

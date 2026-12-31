@@ -295,18 +295,6 @@ pub fn glue<N: EditNote>(notes: &[N], gap: i64) -> GluePlan {
     plan
 }
 
-/// Copies of `notes` moved `offset` ticks later.
-pub fn duplicate<N: EditNote>(notes: &[N], offset: i64) -> Vec<NoteData> {
-    notes
-        .iter()
-        .map(|n| {
-            let mut d = n.data();
-            d.start = TickTime((d.start.0 + offset).max(0));
-            d
-        })
-        .collect()
-}
-
 /// How far "Duplicate" moves a copy: the selection's span rounded up to
 /// the grid, so the copy lands right after the original on a grid line.
 pub fn duplicate_offset<N: EditNote>(notes: &[N], snap: Option<&Snap>) -> i64 {
@@ -554,8 +542,6 @@ mod tests {
         let notes = [n(10, Q, 60), n(Q, 100, 62)];
         assert_eq!(duplicate_offset(&notes, Some(&snap)), 2 * Q);
         assert_eq!(duplicate_offset(&notes, None), Q + 90);
-        let copies = duplicate(&notes, 2 * Q);
-        assert_eq!(starts(&copies), [2 * Q + 10, 3 * Q]);
     }
 
     #[test]

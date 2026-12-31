@@ -913,6 +913,93 @@ impl FadeShape {
     }
 }
 
+/// The longest spelling or IPA text of a [`Lyric`], in bytes: a syllable
+/// is a few letters, and a note with a whole line on it still fits.
+pub const MAX_LYRIC_BYTES: usize = 256;
+
+/// The words of a note, for an instrument that sings: a spelling and what
+/// is sung. Both are typed by the user and neither is made from the other.
+///
+/// Most notes have no words, and notes are copied on every edit, so a
+/// lyric costs a note one pointer, and nothing more while it is empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Words", into = "Words")]
+pub struct Lyric(Option<Box<Words>>);
+
+/// A [`Lyric`] as a file holds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Words {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    ipa: String,
+}
+
+impl From<Words> for Lyric {
+    fn from(words: Words) -> Self {
+        Self::new(words.text, words.ipa)
+    }
+}
+
+impl From<Lyric> for Words {
+    fn from(lyric: Lyric) -> Self {
+        lyric.0.map(|words| *words).unwrap_or_default()
+    }
+}
+
+impl Lyric {
+    pub fn new(text: impl Into<String>, ipa: impl Into<String>) -> Self {
+        let words = Words {
+            text: text.into(),
+            ipa: ipa.into(),
+        };
+        // One form for "no words", so that equal lyrics compare equal.
+        let any = !(words.text.is_empty() && words.ipa.is_empty());
+        Self(any.then(|| Box::new(words)))
+    }
+
+    /// The spelling shown on the note, such as "Glo".
+    pub fn text(&self) -> &str {
+        self.0.as_ref().map_or("", |words| &words.text)
+    }
+
+    /// What is sung, in the International Phonetic Alphabet, such as "glɔ".
+    /// A lyric without it is shown and not sung.
+    pub fn ipa(&self) -> &str {
+        self.0.as_ref().map_or("", |words| &words.ipa)
+    }
+
+    /// Whether the note has no words at all.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Checks that each text is short, is one line of text and has no
+    /// white space around it (so none is only white space). Characters
+    /// that shape text without showing, such as joiners and direction
+    /// marks, are let through: some scripts need them.
+    pub fn check(&self) -> Result<(), ModelError> {
+        for text in [self.text(), self.ipa()] {
+            if text.len() > MAX_LYRIC_BYTES {
+                return Err(invalid("lyric is too long"));
+            }
+            if text.chars().any(breaks_a_line) {
+                return Err(invalid("lyric holds a control character"));
+            }
+            if text.trim() != text {
+                return Err(invalid("lyric has white space around it"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `c` is a control character or one of Unicode's two line
+/// breaks that are not.
+fn breaks_a_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// A note of an instrument track.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
@@ -926,10 +1013,17 @@ pub struct Note {
     /// Kept and shown, but not played.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
+    /// Its words. They belong to the note: they move, copy, paste and
+    /// repeat with it, and an instrument that does not sing leaves them
+    /// alone. A syllable starts once: of a split note the first part has
+    /// it, and notes glued into one are sung on the first one's.
+    #[serde(default, skip_serializing_if = "Lyric::is_empty")]
+    pub lyric: Lyric,
 }
 
 impl Note {
-    /// Checks key, channel and velocity ranges and a positive length.
+    /// Checks key, channel and velocity ranges, a positive length and the
+    /// lyric.
     pub fn check(&self) -> Result<(), ModelError> {
         if self.key > 127 || self.channel > 15 {
             return Err(invalid("note key or channel out of range"));
@@ -939,7 +1033,7 @@ impl Note {
         if !(0.0..=1.0).contains(&self.velocity) {
             return Err(invalid("velocity must be within 0..1"));
         }
-        Ok(())
+        self.lyric.check()
     }
 
     pub fn new(start: TickTime, length: TickTime, key: u8, velocity: f64) -> Self {
@@ -951,6 +1045,7 @@ impl Note {
             key,
             velocity,
             muted: false,
+            lyric: Lyric::default(),
         }
     }
 }

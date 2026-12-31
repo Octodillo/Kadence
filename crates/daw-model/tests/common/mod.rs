@@ -48,7 +48,9 @@ fn version_4_track(track: &mut Value) {
             continue;
         }
         for note in &mut notes {
-            note.as_object_mut().unwrap().remove("muted");
+            let note = note.as_object_mut().unwrap();
+            note.remove("muted");
+            note.remove("lyric");
         }
         let end = notes.iter().map(note_end).max().unwrap_or(0);
         clips.push(json!({
