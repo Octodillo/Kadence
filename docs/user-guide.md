@@ -455,11 +455,13 @@ them under the track:
 - **Instrument** (on instrument tracks), **Effects** and **Sends**. These
   are groups: click one to open it. Effects lists each effect, and an effect
   (or the instrument) opens to its parameters; Sends lists the level of each
-  send. A plugin lists the parameters it lets a host automate, once it has
-  loaded; past the first 32 the rest fold under **More Parameters**.
+  send. A plugin lists all its parameters once it has loaded; past the
+  first 32 the rest fold under **More Parameters**.
 
 Each control has a row in the timeline beside it. Click there to start
-automating the control: the click adds the first point. Drag points to move
+automating the control: the click adds the first point. (A plugin's
+parameter that the plugin lets no host automate has its control only: a
+click in its row does nothing.) Drag points to move
 them, double-click one to delete it, and right-click a point to choose the
 shape of the curve that leaves it. The **−** button on a row removes its
 automation. A parameter that takes only some values (a switch, a list, a
@@ -493,7 +495,8 @@ page does:
   not let a host automate has its control, but no automation.
 - A parameter that is one of a list of options has a combo box on its row,
   an on/off parameter a switch, and one that takes whole numbers a box to
-  type or step them. Each change is one undo step. While the row's
+  type or step them; a slider whose parameter has only a few values stops
+  at each of them. Each change is one undo step. While the row's
   automation plays, the automation decides and the control only shows it.
 - A control that has no automation and is not at its default has a button
   at the end of its row that puts it back (**Reset to Default**); on a row

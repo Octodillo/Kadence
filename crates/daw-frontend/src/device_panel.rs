@@ -473,6 +473,28 @@ impl Default for DevicePanel {
     }
 }
 
+/// Switches device `id` on, or off (bypassed: audio goes around it), as
+/// an undo step of its own. Nothing for no such device, or one already so.
+pub fn set_device_enabled(doc: &mut Document, id: DeviceId, on: bool) -> Result<(), Message> {
+    let project = doc.project();
+    let Some(device) = project
+        .device_location(id)
+        .and_then(|(t, i)| project.track(t)?.devices.get(i))
+    else {
+        return Ok(());
+    };
+    if device.enabled == on {
+        return Ok(());
+    }
+    doc.seal();
+    let r = doc.execute(SetDevice {
+        id,
+        field: DeviceField::Enabled(on),
+    });
+    doc.seal();
+    r.map(|_| ()).map_err(Message::from)
+}
+
 impl DevicePanel {
     pub fn new(sources: Vec<Box<dyn ParamSource>>) -> Self {
         Self {
@@ -645,19 +667,10 @@ impl DevicePanel {
 
     /// Switches the device on, or off (bypassed: audio goes around it).
     pub fn set_enabled(&self, doc: &mut Document, on: bool) -> Result<(), Message> {
-        let Some(view) = self.view(doc.project()) else {
-            return Ok(());
-        };
-        if view.enabled == on {
-            return Ok(());
+        match self.device {
+            Some(id) => set_device_enabled(doc, id, on),
+            None => Ok(()),
         }
-        doc.seal();
-        let r = doc.execute(SetDevice {
-            id: view.id,
-            field: DeviceField::Enabled(on),
-        });
-        doc.seal();
-        r.map(|_| ()).map_err(Message::from)
     }
 
     /// Whether the open device is a sampler, which
@@ -930,16 +943,7 @@ impl AppDevicePanel {
         let Some(device) = self.inner.device() else {
             return false;
         };
-        let reloading = crate::state::with(|s| {
-            s.engine
-                .session_mut()
-                .is_some_and(|session| session.reload_plugin(device))
-        });
-        if reloading {
-            // Its values are read again once it is back.
-            self.plugins.clear();
-        }
-        reloading
+        crate::state::with(|s| s.reload_plugin(device))
     }
 
     /// Changes whenever the view may have changed from elsewhere.

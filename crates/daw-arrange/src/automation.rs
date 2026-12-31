@@ -120,6 +120,23 @@ impl LaneScale {
         }
     }
 
+    /// `v` if it is on the scale, else the nearest value that is. Unlike a
+    /// trip through `to_norm` and `from_norm`, a value on the scale comes
+    /// back exactly.
+    pub fn clamp(self, v: f64) -> f64 {
+        match self {
+            Self::Db { floor, max } => {
+                if v <= floor {
+                    SILENCE_DB
+                } else {
+                    v.min(max)
+                }
+            }
+            Self::Range { min, max, .. } if max > min => self.snap(v.clamp(min, max)),
+            Self::Range { min, .. } => min,
+        }
+    }
+
     /// The value at height `n` (0 to 1).
     pub fn from_norm(self, n: f64) -> f64 {
         let n = n.clamp(0.0, 1.0);

@@ -28,7 +28,7 @@ use daw_model::{AutomationTarget, Device, DeviceId, DeviceSource, LaneId, Projec
 use crate::device_panel::{BuiltinParams, PLUGIN_REREAD, ParamDesc};
 use crate::message::Message;
 use crate::mixer::{Control, StripId};
-use crate::session_mixer::{ParamStart, strip_id};
+use crate::session_mixer::{CONTROL_DEFAULT, ParamStart, strip_id};
 use crate::state::AppState;
 
 /// What a row under a track is, as its header words it: a control (which
@@ -112,8 +112,8 @@ impl PluginLanes {
             .filter(ParamDesc::has_range)
             .map(|p| (p.id, p))
             .collect();
-        let automatable = Self::automatable_of(infos, &params);
-        let listed = Self::listed_of(infos, &params);
+        let automatable = Self::shown_of(infos, &params, true);
+        let listed = Self::shown_of(infos, &params, false);
         Self {
             described: infos.len(),
             params,
@@ -123,29 +123,18 @@ impl PluginLanes {
         }
     }
 
-    /// The parameters of `infos` a host may automate and a lane can show
-    /// (those in `params`), in the plugin's order, each once.
-    fn automatable_of(
+    /// The parameters of `infos` a lane can show (those in `params`), in
+    /// the plugin's order, each once: all of them, or only those a host
+    /// may automate.
+    fn shown_of(
         infos: &[daw_core::plugin::ParamInfo],
         params: &HashMap<ParamId, ParamDesc>,
+        only_automatable: bool,
     ) -> Vec<ParamId> {
         let mut seen = HashSet::new();
         infos
             .iter()
-            .filter(|i| i.automatable && params.contains_key(&i.id) && seen.insert(i.id))
-            .map(|i| i.id)
-            .collect()
-    }
-
-    /// The parameters of `infos` a lane can show (those in `params`),
-    /// automatable or not, in the plugin's order, each once.
-    fn listed_of(
-        infos: &[daw_core::plugin::ParamInfo],
-        params: &HashMap<ParamId, ParamDesc>,
-    ) -> Vec<ParamId> {
-        let mut seen = HashSet::new();
-        infos
-            .iter()
+            .filter(|i| i.automatable || !only_automatable)
             .filter(|i| params.contains_key(&i.id) && seen.insert(i.id))
             .map(|i| i.id)
             .collect()
@@ -162,8 +151,8 @@ impl PluginLanes {
                 None => !(i.min.is_finite() && i.max.is_finite() && i.min != i.max),
             })
             // In the same order: the rows list them so.
-            && self.automatable == Self::automatable_of(infos, &self.params)
-            && self.listed == Self::listed_of(infos, &self.params)
+            && self.automatable == Self::shown_of(infos, &self.params, true)
+            && self.listed == Self::shown_of(infos, &self.params, false)
     }
 }
 
@@ -390,7 +379,7 @@ pub struct LaneControl {
     pub movable: bool,
     /// What the control is set to when nothing set it, in the unit of
     /// `value`: 0 dB, pan centre or a parameter's own default. `None` for
-    /// a control without one (a send's level, an unknown parameter).
+    /// a parameter nothing describes.
     pub default: Option<f64>,
     /// The header offers to put it back to `default`: it has no lane (a
     /// lane's row offers to remove the lane there), it can be moved, and
@@ -533,13 +522,37 @@ impl AppState {
     }
 
     /// Sets the control in row `row` back to its default, as one undo
-    /// step. Nothing for a row whose control has none.
+    /// step, heard and written into automation as a move of the control
+    /// is. Nothing for a row that does not offer it
+    /// ([`LaneControl::resets`]).
     pub fn reset_row(&mut self, track: i32, row: i32) {
-        let Some(target) = self.row_target(track, row) else {
+        if let Some(target) = self.row_target(track, row) {
+            self.reset_control(track, target);
+        }
+    }
+
+    /// Sets the control behind `target` back to its default (see
+    /// [`reset_row`](Self::reset_row)).
+    pub fn reset_control(&mut self, track: i32, target: AutomationTarget) {
+        if !self.target_control(track, target).is_some_and(|c| c.resets) {
             return;
-        };
-        if let Some(default) = self.target_default(track, target) {
-            self.set_control_value(track, target, default);
+        }
+        match target {
+            // The mixer's own reset, which also takes back the edits of a
+            // double-click's clicks.
+            AutomationTarget::Volume
+            | AutomationTarget::Pan
+            | AutomationTarget::SendLevel { .. } => {
+                self.run_control(track, target, |s, id, control, _| {
+                    let session = s.engine.session_mut();
+                    s.mixer.reset(&mut s.doc, session, id, control)
+                });
+            }
+            AutomationTarget::DeviceParam { .. } => {
+                if let Some(default) = self.target_default(track, target) {
+                    self.set_control_value(track, target, default);
+                }
+            }
         }
     }
 
@@ -586,9 +599,7 @@ impl AppState {
                 .and_then(|p| p.choice_at(value)),
             movable,
             default,
-            resets: lane.is_none()
-                && movable
-                && default.is_some_and(|d| (scale.to_norm(value) - scale.to_norm(d)).abs() > 1e-6),
+            resets: lane.is_none() && movable && default.is_some_and(|d| d != value),
         })
     }
 
@@ -596,29 +607,13 @@ impl AppState {
     /// [`LaneControl::default`]).
     fn target_default(&self, track: i32, target: AutomationTarget) -> Option<f64> {
         match target {
-            AutomationTarget::Volume | AutomationTarget::Pan => Some(0.0),
+            AutomationTarget::Volume
+            | AutomationTarget::Pan
+            | AutomationTarget::SendLevel { .. } => Some(CONTROL_DEFAULT),
             AutomationTarget::DeviceParam { .. } => {
                 self.target_param(track, target).map(|p| p.default)
             }
-            _ => None,
         }
-    }
-
-    /// Sets the control behind `target` to `value`, in its own unit, as
-    /// one undo step: what a switch, a spin box or a reset does, where a
-    /// slider's drag is a step from press to release. A value off the
-    /// scale goes to its nearest end; one that is no number does nothing.
-    pub fn set_control_value(&mut self, track: i32, target: AutomationTarget, value: f64) {
-        if !value.is_finite() {
-            return;
-        }
-        let Some(t) = self.track_at_index(track) else {
-            return;
-        };
-        let norm = lane_scale(self.arrange.params.as_ref(), t, target).to_norm(value);
-        self.begin_control(track, target);
-        self.set_control(track, target, norm.clamp(0.0, 1.0));
-        self.end_control(track, target);
     }
 
     /// Sets the option parameter behind `target` to its choice `choice`,
@@ -738,6 +733,40 @@ impl AppState {
             let session = s.engine.session_mut();
             s.mixer.set(&mut s.doc, session, id, control, value)
         });
+    }
+
+    /// Sets the control behind `target` to `value`, in its own unit, as
+    /// one undo step: what a switch, a spin box or a reset does, where a
+    /// slider's drag is a step from press to release. The value is set as
+    /// given, not through the control's position (a logarithmic scale
+    /// would miss it by a rounding error); one off the scale goes to its
+    /// nearest end. Nothing happens, and no undo step is made, when the
+    /// header may not move the control or it is at `value` already.
+    pub fn set_control_value(&mut self, track: i32, target: AutomationTarget, value: f64) {
+        let Some(c) = self.target_control(track, target) else {
+            return;
+        };
+        if !value.is_finite() || !c.movable {
+            return;
+        }
+        let Some(scale) = self
+            .track_at_index(track)
+            .map(|t| lane_scale(self.arrange.params.as_ref(), t, target))
+        else {
+            return;
+        };
+        let value = self
+            .target_param(track, target)
+            .map_or_else(|| scale.clamp(value), |p| p.sanitize(value));
+        if value == c.value {
+            return;
+        }
+        self.begin_control(track, target);
+        self.run_control(track, target, |s, id, control, _| {
+            let session = s.engine.session_mut();
+            s.mixer.set(&mut s.doc, session, id, control, value)
+        });
+        self.end_control(track, target);
     }
 
     /// The user let go of a control: ends its take and the undo step.
@@ -1408,6 +1437,63 @@ mod tests {
             assert_eq!(value(&s), desc.max, "{}", desc.name);
             s.set_control_value(0, target, f64::NAN);
             assert_eq!(value(&s), desc.max, "{}", desc.name);
+            // Where it is already: no undo step that undoes nothing.
+            let steps = s.doc.history().undo_len();
+            s.set_control_value(0, target, desc.max);
+            assert_eq!(s.doc.history().undo_len(), steps, "{}", desc.name);
+        }
+    }
+
+    /// Every built-in parameter, moved away and reset from its row, is at
+    /// its default to the last bit (a trip through a logarithmic slider's
+    /// position would miss it), so the row and the device panel agree
+    /// that it is.
+    #[test]
+    fn a_reset_row_is_at_its_default_exactly() {
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        let mut t = Track::new(TrackKind::Instrument, "Keys");
+        let mut targets = Vec::new();
+        for kind in ["daw.synth", "daw.delay", "daw.compressor", "daw.eq"] {
+            let d = Device::new(kind, DeviceSource::Builtin { kind: kind.into() });
+            for p in BuiltinParams.listed(&d) {
+                let desc = BuiltinParams.param(&d, p).unwrap();
+                let target = AutomationTarget::DeviceParam {
+                    device: d.id,
+                    param: p,
+                };
+                targets.push((target, desc));
+            }
+            t.devices.push(d);
+        }
+        s.doc
+            .execute(daw_model::commands::AddTrack::new(0, t))
+            .unwrap();
+        s.sync();
+        s.set_lanes_expanded(0, true);
+        let log = crate::device_panel::ParamControl::Continuous { log: true };
+        assert!(
+            targets.iter().any(|(_, d)| d.control == log),
+            "a logarithmic one"
+        );
+        for (target, desc) in targets {
+            let control = |s: &AppState| s.target_control(0, target).unwrap();
+            assert!(!control(&s).resets, "{}: at its default", desc.name);
+            let away = if desc.default == desc.max {
+                desc.min
+            } else {
+                desc.max
+            };
+            s.set_control_value(0, target, away);
+            assert!(control(&s).resets, "{}", desc.name);
+            let steps = s.doc.history().undo_len();
+            s.reset_control(0, target);
+            let c = control(&s);
+            assert_eq!(c.value, desc.default, "{}", desc.name);
+            assert!(!c.resets, "{}", desc.name);
+            assert_eq!(s.doc.history().undo_len(), steps + 1, "{}", desc.name);
+            // Nothing left to reset: no further step.
+            s.reset_control(0, target);
+            assert_eq!(s.doc.history().undo_len(), steps + 1, "{}", desc.name);
         }
     }
 }

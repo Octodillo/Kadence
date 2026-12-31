@@ -63,6 +63,10 @@ pub(super) struct Take {
     moves: u32,
 }
 
+/// What a fader, a pan control and a send's level are at when nothing set
+/// them: 0 dB, and the centre.
+pub const CONTROL_DEFAULT: f64 = 0.0;
+
 impl SessionMixer {
     fn take_of(&self, track: TrackId, control: Control) -> Option<usize> {
         self.takes
@@ -211,7 +215,7 @@ impl SessionMixer {
         r
     }
 
-    /// Puts a control back to its default (0 dB, centre) as one undo step,
+    /// Puts a control back to its default ([`CONTROL_DEFAULT`]) as one undo step,
     /// written into automation like a touch while writing. The edits of a
     /// double-click's clicks on it just before are taken back.
     pub fn reset(
@@ -222,7 +226,7 @@ impl SessionMixer {
         control: Control,
     ) -> Result<(), Message> {
         let value = match control {
-            Control::Volume | Control::Pan | Control::Send(_) => 0.0,
+            Control::Volume | Control::Pan | Control::Send(_) => CONTROL_DEFAULT,
             Control::Param { .. } => return Ok(()),
         };
         Clicks::take_back(self.clicks.take(), (id, control), doc).map_err(Message::from)?;

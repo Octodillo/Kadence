@@ -290,7 +290,6 @@ fn row_map(lane: &HeaderRow) -> QVariant {
     put("param", text(&lane.name.param));
     put("depth", QVariant::from(&i32::from(lane.depth)));
     put("open", QVariant::from(&lane.open));
-    put("loading", QVariant::from(&lane.loading));
     let device = lane.device.as_ref();
     put(
         "device",

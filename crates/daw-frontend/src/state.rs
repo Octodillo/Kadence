@@ -968,9 +968,10 @@ impl AppState {
             self.touch();
         }
         self.record_plugin_changes(report.state_changed);
-        // A warning may be a crash, which the device's heading shows.
-        if !report.warnings.is_empty() {
-            self.view_revision += 1;
+        // A device's heading shows a crash, a plugin back from a reload,
+        // and (told by a warning) one that does not run in real time.
+        if report.plugin_status_changed || !report.warnings.is_empty() {
+            self.touch();
         }
         if let Some(w) = report.warnings.into_iter().next() {
             self.report(Message::Warning(w));

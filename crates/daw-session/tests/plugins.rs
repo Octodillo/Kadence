@@ -181,6 +181,8 @@ struct Rig {
     news: Vec<Warning>,
     /// Devices ticks reported a state change of.
     changed: Vec<DeviceId>,
+    /// Ticks that said a plugin's status changed.
+    status_changes: usize,
 }
 
 impl Rig {
@@ -240,6 +242,7 @@ impl Rig {
             dir,
             news: Vec::new(),
             changed: Vec::new(),
+            status_changes: 0,
         };
         rig.sync();
         rig.session.play().unwrap();
@@ -267,6 +270,7 @@ impl Rig {
             assert!(report.error.is_none(), "{:?}", report.error);
             self.news.extend(report.warnings);
             self.changed.extend(report.state_changed);
+            self.status_changes += usize::from(report.plugin_status_changed);
         }
         out
     }
@@ -1556,6 +1560,9 @@ fn a_crashed_plugin_has_no_editor_to_open() {
     // SAFETY: plain syscall on a process this test started.
     assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) }, 0);
     let start = Instant::now();
+    // The tick that finds the crash says the status changed, and so does
+    // the one that finds the plugin back: an app showing the status reads
+    // it again then.
     while rig.status() != Some(PluginStatus::Crashed) {
         assert!(
             start.elapsed() < Duration::from_secs(20),
@@ -1563,6 +1570,7 @@ fn a_crashed_plugin_has_no_editor_to_open() {
         );
         rig.run(BLOCK);
     }
+    assert_eq!(rig.status_changes, 1, "the crash is told once");
     assert!(!rig.session.plugin_editor_open(rig.device));
     assert!(rig.session.open_plugin_editor(rig.device, "Gain").is_err());
     // A reload opens the editor again.
@@ -1571,6 +1579,7 @@ fn a_crashed_plugin_has_no_editor_to_open() {
         assert!(start.elapsed() < Duration::from_secs(20), "not reloaded");
         rig.run(BLOCK);
     }
+    assert_eq!(rig.status_changes, 2, "and so is the reload");
     assert!(rig.session.plugin_editor_open(rig.device));
 }
 
