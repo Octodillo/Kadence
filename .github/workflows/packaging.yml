@@ -10,8 +10,8 @@
 # jobs there are, so a pull request runs them only when it changes what a
 # package is made from: the recipes, the installed data, the build scripts
 # or the dependencies. A change to the code alone is built as a package
-# once it is on main (.github/workflows/install.yml builds it from source
-# before that). See docs/process/pull-requests.md, "How often CI runs".
+# once it is on main (.github/workflows/install.yml builds and installs it
+# from source before that). See docs/process/pull-requests.md, "How often CI runs".
 #
 # The package jobs run the scripts the Release workflow runs (ci/*-package.sh).
 # The weekly run also checks the dependencies against the RustSec advisories.
@@ -20,19 +20,28 @@ name: Packaging
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - docs/**
-      - '**.md'
+    # Everything but the documentation. README.md goes into the packages.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**.md'
+      - README.md
   pull_request:
     paths:
       - packaging/**
+      - '!packaging/**.md'
       - data/**
       - ci/**
+      # Translations are installed; the template is not.
+      - po/**
+      - '!po/kadence.pot'
       - CMakeLists.txt
       - Cargo.lock
       - '**/Cargo.toml'
-      - '**/build.rs'
+      - crates/*/build.rs
       - rust-toolchain.toml
+      - README.md
+      - LICENSE
       - .github/workflows/packaging.yml
   schedule:
     # Weekly, to catch distro updates that break the build.

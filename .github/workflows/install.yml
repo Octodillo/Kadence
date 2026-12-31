@@ -7,26 +7,34 @@
 #   has refused QML that every newer Qt loads.
 #
 # Both builds are cached, so a pull request runs them whenever it changes
-# the Plasma front end or how Kadence is built and installed. The distro
+# the code or how Kadence is built and installed: the release build and the
+# installed smoke test that every code change gets before it merges. The distro
 # packages are .github/workflows/packaging.yml.
 name: Install
 
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - docs/**
-      - '**.md'
+    # Everything but the documentation.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**.md'
   pull_request:
     paths:
-      - crates/daw-app/**
+      - crates/**
+      - third_party/**
       - data/**
       - ci/**
+      # Translations are installed; the template is not.
+      - po/**
+      - '!po/kadence.pot'
+      - packaging/third-party-licenses.py
       - CMakeLists.txt
       - Cargo.lock
-      - '**/Cargo.toml'
-      - '**/build.rs'
+      - Cargo.toml
       - rust-toolchain.toml
+      - LICENSE
       - .github/workflows/install.yml
   schedule:
     # Weekly, to catch distro updates that break the build.

@@ -95,8 +95,8 @@ old head is expected. Never skip, disable or loosen a test to get green.
 
 ## How often CI runs
 
-A push to a PR usually starts five to seven jobs and about 45 minutes of
-runner time, and the merge is then some 15 minutes away at the earliest
+A push to a PR usually starts seven jobs and about 45 minutes of runner
+time, and the merge is then some 15 minutes away at the earliest
 (the Arch check). Measured over one day of 32 merged PRs, more than half of all PR
 runs were for a head that never merged, because the PR was opened first
 and the review's fixes were pushed after. So:
@@ -110,12 +110,15 @@ and the review's fixes were pushed after. So:
   in it. Each push restarts the 15 minutes.
 - **Package builds are for `main`.** The Arch, Fedora and Flatpak package
   jobs (`packaging.yml`) are uncached release builds, more than half of
-  all runner time when every PR ran them. A PR runs them only when it touches
-  `packaging/`, `data/`, `ci/`, CMake, a `Cargo.toml`, `Cargo.lock` or a
-  `build.rs`; other changes are packaged once they are on `main`. The
-  from-source installs on KDE neon and Debian 13 (`install.yml`, cached)
-  also run for any change to `crates/daw-app`: Debian has the oldest Qt
-  and has refused QML that newer ones load.
+  all runner time when every PR ran them. A PR runs them only when it
+  changes what a package is made from besides the code: the recipes, the
+  installed data, the build scripts, the dependencies (the exact paths are
+  the workflow's `pull_request` filter). Code changes are packaged once
+  they are on `main`.
+- **Every code change is still built for release and installed** before it
+  merges, by the from-source installs on KDE neon and Debian 13
+  (`install.yml`, cached): Debian has the oldest Qt and has refused QML
+  that newer ones load.
 - On `main`, a package run that is waiting is replaced by the one for the
   next merge, so a cancelled Packaging run on `main` is expected, and a
   red one covers every merge since the last green one.
@@ -131,10 +134,12 @@ and the review's fixes were pushed after. So:
    needed a fix, or you could not run it locally: a push restarts CI, and
    the checks are not required to be up to date.
 4. Squash merge.
-5. Watch the runs on `main` that the merge starts: CI, and Packaging when
-   the PR did not run it. If one goes red, fix it at once, ahead of other
-   work: everyone else builds on it. A red Packaging run may be for
-   several merges; whoever sees it first finds the one and fixes it.
+5. Watch CI, Install and Packaging on `main` until a run that contains
+   your merge has finished: your own, or for Packaging the later one that
+   replaced it if yours was cancelled. If one goes red, fix it at once,
+   ahead of other work: everyone else builds on it. A red Packaging run
+   covers every merge since the last green one, and it is yours to check
+   if your merge is among them.
 
 `Cargo.lock` conflicts are common; regenerate the file instead of
 resolving it by hand.

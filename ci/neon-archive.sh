@@ -11,7 +11,7 @@
 # can answer a request and fail the next. So every download from it happens
 # here: the key, the package lists and the packages. When neon can't be used
 # on a pull request or a push, nothing is installed and the job is skipped
-# with a warning. On any other run (the weekly Packaging run, a manual one)
+# with a warning. On any other run (the weekly Install run, a manual one)
 # it fails, so a long outage still gets noticed. A failure of the Ubuntu
 # archive, or of the install itself, always fails.
 set -euo pipefail
