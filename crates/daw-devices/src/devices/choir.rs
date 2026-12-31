@@ -376,18 +376,13 @@ impl Choir {
         note.started = true;
         let begun = std::mem::replace(&mut note.begun, true);
         let (plan, after) = (note.plan, note.after);
-        // Singers that began it ahead may have been stopped since, by all
-        // notes off or a key let go: the note is sung all the same.
-        if !begun || !self.is_sung(id) {
+        // Singers that began it ahead and were stopped since, by all
+        // notes off or a key let go, begin it again: the note is sung
+        // all the same. Singers taken for other notes stay with those.
+        if !begun || std::mem::take(&mut note.let_go) {
             self.begin((key, velocity, id), plan, after);
             self.next_due = self.score.next_due();
         }
-    }
-
-    /// Whether a singer sings the note `id` and has not been let go.
-    fn is_sung(&mut self, id: NoteId) -> bool {
-        let mut singers = self.singers.iter_playing_mut();
-        singers.any(|singer| singer.id == id && !singer.is_releasing())
     }
 
     /// A note that was told of will not start: whoever began it stops.
@@ -408,6 +403,8 @@ impl Choir {
         }
         if id >= 0 {
             self.score.ended(id, self.clock);
+        } else {
+            self.score.let_go(key, self.clock);
         }
         for singer in self.singers.iter_playing_mut() {
             if releases(key, id, singer.key, singer.id) {
@@ -429,13 +426,13 @@ impl Segmented for Choir {
             Note::On { key, velocity, id } => self.note_on(key, velocity, id),
             Note::Off { key, id } => self.note_off(key, id),
             Note::AllOff => {
-                self.score.all_ended(self.clock);
+                self.score.let_go(None, self.clock);
                 for singer in self.singers.iter_playing_mut() {
                     singer.release();
                 }
             }
             Note::SoundOff => {
-                self.score.all_ended(self.clock);
+                self.score.let_go(None, self.clock);
                 self.singers.sound_off();
                 self.bend = 0.0;
             }

@@ -12,22 +12,23 @@
 use daw_core::event::NoteId;
 
 use super::lyrics::{MAX_CLUSTER, Syllable};
-use super::mouthing::{MOVES_ON, same_until};
+use super::mouthing::same_until;
 use super::phrase::{LONGEST, MAX_LEAD, MOVE, Plan, Room, given_up, lead, plan};
 use crate::events::Ahead;
 
 /// How long before a note the choir wants to hear of it, in seconds: by
 /// then the note before it has not sung anything that the new note
-/// changes. From the end of that note back, that is what it gives up, its
-/// closing consonants, the move of a diphthong and the mouth's move on
-/// from what it holds; and the new note's own consonants ahead of it.
+/// changes. From where the new note's consonants begin back, that is the
+/// closing consonants of the note before, the move of a diphthong and the
+/// mouth's move on from what it holds; a second [`MAX_LEAD`] is for a
+/// diphthong that moves at once (`aɪː`) on a short note, whose move the
+/// cut makes another from early in the note.
 ///
-/// One kind of note this is too short for: a diphthong that moves at
-/// once (`aɪː`) on a note so full of closing consonants that the move
-/// has less than its time, which makes it another move when the note
-/// gives up some of its end. Like a note told of late, it then keeps its
-/// end and the next note's consonants are late ([`Written::cut_end`]).
-pub const NOTICE: f64 = 2.0 * MAX_LEAD + MAX_CLUSTER as f64 * LONGEST + MOVE + MOVES_ON;
+/// For one kind of note this is too short: such a diphthong on a note so
+/// full of closing consonants that the move has far less than its time.
+/// Like a note told of late, it then keeps its end and the next note's
+/// consonants are late ([`Written::cut_end`]).
+pub const NOTICE: f64 = 2.0 * MAX_LEAD + MAX_CLUSTER as f64 * LONGEST + MOVE;
 /// The most notes kept: those to come and those just over. One told of
 /// past this is sung without its lyric.
 const MAX_WRITTEN: usize = 128;
@@ -63,6 +64,9 @@ pub(super) struct Written {
     pub begun: bool,
     /// Its note on has come: until then a note off calls it off.
     pub started: bool,
+    /// The singers that began it ahead were let go before its note on,
+    /// by something other than a note off of its own.
+    pub let_go: bool,
 }
 
 impl Written {
@@ -159,6 +163,7 @@ impl Score {
             next: None,
             begun: false,
             started: false,
+            let_go: false,
         };
         let mut changed = None;
         let rate = self.rate;
@@ -226,10 +231,17 @@ impl Score {
         }
     }
 
-    /// Every note that has started ended at `now`.
-    pub fn all_ended(&mut self, now: u64) {
-        for note in self.notes.iter_mut().filter(|note| note.started) {
-            note.end = note.end.min(now);
+    /// Every key, or the one named, was let go at `now` without naming
+    /// a note: the notes on it that have started ended then, and those
+    /// that singers had only begun are to be begun again at their note on.
+    pub fn let_go(&mut self, key: Option<u8>, now: u64) {
+        let on_key = |note: &&mut Written| key.is_none_or(|key| key == note.key);
+        for note in self.notes.iter_mut().filter(on_key) {
+            if note.started {
+                note.end = note.end.min(now);
+            } else {
+                note.let_go = note.begun;
+            }
         }
     }
 
@@ -523,7 +535,7 @@ mod tests {
             let given = given_up(length, lead(&Syllable::parse("stɹɑ")));
             if room == 0.0 {
                 kept += 1;
-                assert_eq!(ends, 1.0 + length, "{length}");
+                assert!((ends - (1.0 + length)).abs() < 1e-9, "{length}");
             } else {
                 assert!((room - given).abs() < 1e-9, "{length}: {room}");
             }
@@ -573,6 +585,11 @@ mod tests {
         score.get_mut(1).unwrap().started = true;
         score.ended(0, frames(1.0));
         score.ended(77, frames(1.0));
+        // Told again later, it still ended when it first did.
+        score.ended(0, frames(1.4));
+        tell(&mut score, frames(1.0), 3, ("li", 64, 1.05, 0.2));
+        assert_eq!(note(&mut score, 3).after, None, "a rest of 50 ms");
+        assert_eq!(note(&mut score, 0).next, Some(3), "but it follows");
         tell(
             &mut score,
             frames(3.0) - frames(NOTICE),
@@ -583,12 +600,13 @@ mod tests {
         // A note that has not started has not ended; one that ended at
         // its written end stays as it was.
         let mut score = told(&[("lɑ", 62, 0.5, 2.5)]);
-        score.all_ended(frames(1.0));
+        score.let_go(None, frames(1.0));
         score.get_mut(0).unwrap().started = true;
-        score.all_ended(frames(3.2));
+        score.let_go(Some(61), frames(1.0));
+        score.let_go(None, frames(3.2));
         tell(&mut score, frames(3.0) - 10, 1, ("li", 60, 3.0, 1.0));
         assert_eq!(note(&mut score, 1).after, Some(0));
-        score.all_ended(frames(2.0));
+        score.let_go(None, frames(2.0));
         score.call_off(1, frames(2.0));
         tell(&mut score, frames(3.0) - 10, 2, ("li", 60, 3.0, 1.0));
         assert_eq!(note(&mut score, 2).after, None);

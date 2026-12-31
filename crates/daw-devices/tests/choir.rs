@@ -891,26 +891,58 @@ fn singers_begin_a_syllable_at_its_frame_wherever_that_is_in_a_block() {
 fn a_note_whose_singers_were_stopped_ahead_of_it_is_sung_all_the_same() {
     let line = [("sɑ", 52, 1.0, 0.5)];
     let (lyrics, events) = sung(&line, 0, 0.75);
-    let rendered = |events: &Events| {
-        let mut choir = with_words(soloist(), lyrics.clone());
-        choir.set_param(RELEASE, 5.0);
-        render(&mut choir, at(2.0), &[], events, Setup::default()).channels[0].clone()
-    };
-    let whole = rendered(&events);
-    let stops = [
-        EventKind::Midi([0xB0, 123, 0]),
-        EventKind::Midi([0xB0, 120, 0]),
-        note_off(52),
-    ];
-    for stop in stops {
-        let mut events = events.clone();
-        events.push((at(0.95), stop));
-        events.sort_by_key(|&(frame, _)| frame);
-        let x = rendered(&events);
-        let (sung, wanted) = (rms(&x[at(1.1)..at(1.4)]), rms(&whole[at(1.1)..at(1.4)]));
-        assert!(sung > 0.8 * wanted, "{stop:?}: {sung} of {wanted}");
-        assert_eq!(peak(&x[at(1.9)..]), 0.0, "and it ends as written");
+    // Whether the stopped singers have died away by the note on or not.
+    for release in [5.0, 400.0] {
+        let rendered = |events: &Events| {
+            let mut choir = with_words(soloist(), lyrics.clone());
+            choir.set_param(RELEASE, release);
+            let x = render(&mut choir, at(4.0), &[], events, Setup::default());
+            (x.channels[0].clone(), choir.active_singers())
+        };
+        let (whole, _) = rendered(&events);
+        let stops = [
+            EventKind::Midi([0xB0, 123, 0]),
+            EventKind::Midi([0xB0, 120, 0]),
+            note_off(52),
+        ];
+        for stop in stops {
+            let mut events = events.clone();
+            events.push((at(0.95), stop));
+            events.sort_by_key(|&(frame, _)| frame);
+            let (x, left) = rendered(&events);
+            let (sung, wanted) = (rms(&x[at(1.1)..at(1.4)]), rms(&whole[at(1.1)..at(1.4)]));
+            assert!(
+                (0.8..1.25).contains(&(sung / wanted)),
+                "{stop:?}: {sung} of {wanted}"
+            );
+            assert_eq!(
+                (peak(&x[at(3.9)..]), left),
+                (0.0, 0),
+                "and it ends as written"
+            );
+        }
     }
+}
+
+#[test]
+fn notes_begun_ahead_whose_singers_were_taken_for_others_are_not_begun_again() {
+    // Three notes at once where two can sound: the note ons leave the
+    // two that sing as they are, their vowels on the beat.
+    let chord = [
+        ("sɑ", 50, 1.0, 0.5),
+        ("sɑ", 54, 1.0, 0.5),
+        ("sɑ", 57, 1.0, 0.5),
+    ];
+    let on_the_beat = |notes: &[Sung]| {
+        let parts: Vec<&[Sung]> = notes.chunks(1).collect();
+        let (mut choir, events) = singing(choir(&[(SINGERS, 1.0), (POLYPHONY, 2.0)]), &parts);
+        let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+        let beat = x[at(1.0)..at(1.04)].to_vec();
+        (rms(&beat), hissiness(&beat))
+    };
+    let (two, _) = on_the_beat(&chord[1..]);
+    let (loud, hiss) = on_the_beat(&chord);
+    assert!(loud > 0.7 * two && hiss < 0.3, "{loud} of {two}, {hiss}");
 }
 
 #[test]
@@ -921,24 +953,35 @@ fn a_note_let_go_early_is_not_the_one_a_later_note_follows() {
         ("ɑ", 55, 0.2, 2.8),
         [("lɑt", 50, 2.0, 1.0), ("stɑ", 53, 3.0, 0.5)],
     );
-    let rendered = |held_for: f64, let_go: f64| {
+    let rendered = |held_for: f64, let_go: f64, off: Option<EventKind>| {
         let (mut lyrics, mut events) = sung(&[(held.0, held.1, held.2, held_for)], 0, 0.75);
         let (l, e) = sung(&line, 10, 0.75);
         lyrics.extend(l);
         events.extend(e);
-        let off = events
+        let own = events
             .iter_mut()
             .find(|(_, e)| matches!(e, EventKind::NoteOff { note_id: 0, .. }));
-        off.unwrap().0 = at(let_go);
+        let own = own.unwrap();
+        (own.0, own.1) = (at(let_go), off.unwrap_or(own.1));
         events.sort_by_key(|&(frame, _)| frame);
         let mut choir = with_words(soloist(), lyrics);
         choir.set_param(RELEASE, 5.0);
         render(&mut choir, at(4.0), &[], &events, Setup::default()).channels[0].clone()
     };
-    let written_short = rendered(0.8, 1.0);
-    let let_go_early = rendered(held.3, 1.0);
+    let written_short = rendered(0.8, 1.0, None);
     assert!(rms(&written_short[at(2.2)..at(2.8)]) > 1e-3);
-    assert_eq!(written_short[at(1.5)..], let_go_early[at(1.5)..]);
+    // By its own note off, by a key let go without a note's number, by
+    // all notes off and by all sound off.
+    let offs = [
+        None,
+        Some(note_off(held.1)),
+        Some(EventKind::Midi([0xB0, 123, 0])),
+        Some(EventKind::Midi([0xB0, 120, 0])),
+    ];
+    for off in offs {
+        let let_go_early = rendered(held.3, 1.0, off);
+        assert_eq!(written_short[at(1.5)..], let_go_early[at(1.5)..], "{off:?}");
+    }
 }
 
 #[test]

@@ -14,7 +14,7 @@ use super::vowels::Mouth;
 
 /// How long the mouth takes from one sound to the next, in seconds, where
 /// the span it leaves is long enough: never more than half of it.
-pub(super) const MOVES_ON: f64 = 0.025;
+const MOVES_ON: f64 = 0.025;
 /// A stop is let go faster than that.
 const LETS_GO: f64 = 0.015;
 /// The share of tʃ and dʒ that is held shut before the hiss.
