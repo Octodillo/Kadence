@@ -276,30 +276,14 @@ Column {
                 Keys.onEscapePressed: visible = false
             }
 
-            // How the notes show in the editor, and each click the next
-            // of: shown, faded, in focus (which fades the instruments that
-            // are not). The icon is this instrument's own state, so
-            // another's focus never changes it: an open eye, a closed one,
-            // a target, or a crossed eye when hidden from the menu. The
-            // current instrument is drawn in full while it is that.
-            QQC2.ToolButton {
+            // How the notes show in the editor; a click moves on.
+            NoteViewButton {
                 id: eyeButton
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.noteView >= 0
-                icon.name: row.focused ? "zoom-select"
-                    : row.noteSetting === InstrumentList.Hidden ? "view-visible-off"
-                    : row.noteSetting === InstrumentList.Faded ? "view-hidden" : "view-visible"
-                display: QQC2.AbstractButton.IconOnly
-                text: row.focused ? i18nc("@action:button", "End Focus")
-                    : row.noteSetting === InstrumentList.Shown
-                    ? i18nc("@action:button fade an instrument's notes into the background", "Fade Notes")
-                    : row.noteSetting === InstrumentList.Faded
-                    ? i18nc("@action:button fade the notes of every other instrument", "Focus")
-                    : i18nc("@action:button show an instrument's notes again", "Show Notes")
+                setting: row.noteSetting
+                inFocus: row.focused
                 onClicked: row.cycleRequested()
-                QQC2.ToolTip.text: text
-                QQC2.ToolTip.visible: hovered
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             }
 
             // Record, with the arrow beside it that opens what it records:
