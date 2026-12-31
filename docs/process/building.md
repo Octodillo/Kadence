@@ -26,7 +26,7 @@ sudo apt-get install -y --no-install-recommends \
 
 ```sh
 cargo fmt --all --check
-ci/check-toolkit-free.py
+ci/check-toolkit-free.py   # builds all but daw-app with cargo check
 cargo clippy --workspace --exclude daw-app --all-targets -- -D warnings
 xvfb-run -a -s "-noreset" cargo test --workspace --exclude daw-app --no-fail-fast
 cargo test --manifest-path third_party/livi/Cargo.toml

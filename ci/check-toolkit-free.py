@@ -9,15 +9,19 @@ when a workspace crate other than the ones in FRONT_ENDS
 - depends, directly or through other crates, on a crate that binds a
   toolkit (by the crate's name, from `cargo metadata`),
 - is built with a build script, its own or a dependency's, that links a
-  toolkit's library (from `cargo check`, which runs the build scripts), or
-- names a toolkit's library in a `#[link]` attribute of its own source.
+  toolkit's library or searches a toolkit's folder for libraries (from
+  `cargo check` with every feature, which runs the build scripts), or
+- names a toolkit's library in a `link` attribute in the source of a
+  crate kept in this repository.
 
     ci/check-toolkit-free.py [MANIFEST]
 
-MANIFEST is the workspace's Cargo.toml by default. What this cannot see:
-a library named only in linker arguments, and logic that sits in a front
-end where it belongs below it (the other half of the rule, which is a
-reviewer's to check). ci/test-check-toolkit-free.py tests the rules.
+MANIFEST is the workspace's Cargo.toml by default. It needs what a build
+without the front ends needs. What this cannot see: a library named only
+in linker arguments, a `link` attribute a macro writes, and logic that
+sits in a front end where it belongs below it (the other half of the
+rule, which is a reviewer's to check). ci/test-check-toolkit-free.py
+tests the rules.
 """
 
 import collections
@@ -31,39 +35,58 @@ import sys
 FRONT_ENDS = {"daw-app"}
 
 # Crates that bind a UI toolkit, or generate or build such bindings, by
-# name. Each of these names, alone or followed by `-` or `_` and more:
-# what binds C++ (cxx, cxx-qt, cxxbridge-macro, the cpp crates, autocxx,
-# ritual), Qt and KDE Frameworks (qt-build-utils, qmetaobject, ki18n,
-# kconfig, ...), GTK and what it stands on (gtk4, libadwaita, relm4, glib,
-# gio, pango, cairo-rs, ...), the window makers (winit, tao) and the Rust
+# name: what binds C++ (cxx, cxx-qt, cxxbridge-macro, autocxx, ritual and,
+# below, the cpp crates), Qt and KDE Frameworks, GTK and what it stands
+# on (glib, gio, pango, cairo, ...), the window makers and the Rust
 # toolkits. A binding under a name not listed here passes the name rule;
 # add it when one appears.
-TOOLKIT = re.compile(
-    r"(cxx|cxxbridge|cpp|autocxx|ritual"
+#
+# Each of these names counts alone or followed by `-` or `_` and more
+# (cxx-qt-lib, gtk4-sys, vizia_core).
+TOOLKIT_FAMILIES = (
+    r"cxx|cxxbridge|autocxx|ritual"
     r"|qt\d*|qml|qmetaobject|qttypes"
-    r"|ki18n|kconfig|kcoreaddons|kwidgetsaddons|kxmlgui|kio"
+    r"|ki18n|kconfig|kcoreaddons|kwidgetsaddons|kxmlgui"
     r"|gtk\d*|gdk\d*|gsk\d*|libadwaita|adw|libhandy|sourceview\d*|relm4"
     r"|glib|gio|gobject|pango|pangocairo|cairo|graphene"
     r"|winit|tao|wry|tauri"
     r"|slint|iced|egui|eframe|druid|fltk|wx"
-    r"|gpui|xilem|masonry|floem|vizia|libcosmic|cosmic|dioxus|makepad)([-_].*)?"
+    r"|gpui|xilem|masonry|floem|vizia|libcosmic|dioxus|makepad"
 )
+TOOLKIT = re.compile(rf"({TOOLKIT_FAMILIES})([-_].*)?")
+# These count under exactly these names: other crates begin alike
+# (cpp_demangle, kiosk).
+TOOLKIT_CRATES = {"cpp", "cpp_macros", "cpp_build", "cpp_common", "cpp_syn", "cpp_synmap", "kio"}
+# Crates the family rule would take for a binding and that are none.
+NOT_TOOLKIT = {"iced-x86", "iced_x86"}
 
-# Crates the name rule would take for a binding and that are none.
-NOT_TOOLKIT = {"cpp_demangle"}
+# A toolkit's library, by the start of its name as a linker is given it,
+# drawn where the crate names above are: Qt's (Qt6Core), KDE's (KF6I18n,
+# Kirigami, PlasmaQuick), GTK's and what it stands on (gtk-4, gdk-3, adw-1,
+# adwaita-1, handy-1, glib-2.0, gio-2.0, pango-1.0, cairo, webkitgtk-6.0),
+# or a library made for Qt (poppler-qt6).
+TOOLKIT_LIBRARY = re.compile(
+    r"(lib)?(Qt\d|KF\d|Kirigami|Plasma|gtk|gdk|gsk|adw|handy-|webkit"
+    r"|glib-|gobject-|gio-|pango|cairo|.*-qt\d)",
+    re.IGNORECASE,
+)
+# A folder a linker searches that is a toolkit's own (/usr/lib/qt6).
+TOOLKIT_FOLDER = re.compile(r"(qt\d?|kf\d|gtk-\d.*)", re.IGNORECASE)
 
-# A toolkit's library, as a linker is given it: Qt's (Qt6Core, Qt5Gui),
-# KDE Frameworks' (KF6I18n), GTK's (gtk-4, gtk4, gtk-3) and libadwaita's.
-TOOLKIT_LIBRARY = re.compile(r"(lib)?(Qt\d|KF\d|gtk-?\d|adwaita)", re.IGNORECASE)
-
-# `#[link(name = "…")]`, with whatever else the attribute holds.
-LINK_ATTRIBUTE = re.compile(r"#\s*\[\s*link\s*\((?P<body>[^\]]*)\]", re.DOTALL)
-LINK_NAME = re.compile(r"\bname\s*=\s*\"(?P<name>[^\"]*)\"")
+# Rust comments, which may quote an attribute without being one.
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+# `link(…)` in an attribute: `#[link(…)]`, `#![link(…)]` and
+# `#[cfg_attr(…, link(…))]`.
+LINK_ATTRIBUTE = re.compile(r"#\s*!?\s*\[[^\]]*?\blink\s*\((?P<body>[^)]*)\)", re.DOTALL)
+LINK_NAME = re.compile(r"\bname\s*=\s*r?#*\"(?P<name>[^\"]*)\"")
+LINK_FRAMEWORK = re.compile(r"\bkind\s*=\s*\"framework\"")
 
 
 def is_toolkit(name):
     """Whether a crate of this name binds a toolkit."""
-    return name not in NOT_TOOLKIT and TOOLKIT.fullmatch(name) is not None
+    if name in NOT_TOOLKIT:
+        return False
+    return name in TOOLKIT_CRATES or TOOLKIT.fullmatch(name) is not None
 
 
 def toolkit_library(spec):
@@ -73,6 +96,15 @@ def toolkit_library(spec):
     name = spec.rsplit("=", 1)[-1]
     if TOOLKIT_LIBRARY.match(name) or (spec.startswith("framework=") and name.startswith("Qt")):
         return name
+    return None
+
+
+def toolkit_folder(spec):
+    """The folder a linker search path names, if one of its parts is a
+    toolkit's. `spec` is as cargo reports it: `native=/usr/lib/qt6`."""
+    folder = spec.split("=", 1)[-1]
+    if any(TOOLKIT_FOLDER.fullmatch(part) for part in folder.replace("\\", "/").split("/")):
+        return folder
     return None
 
 
@@ -100,11 +132,12 @@ def toolkit_paths(metadata):
 
 
 def linked_toolkits(messages, names):
-    """The toolkit libraries that build scripts link, as
-    {crate whose build script it is: [library, ...]}. `messages` are the
-    JSON lines of a cargo build of everything but the front ends, so any
-    crate named here is built for a crate that must stay toolkit-free;
-    `names` maps package ids to crate names."""
+    """The toolkit libraries that build scripts link and the toolkit
+    folders they have the linker search, as
+    {crate whose build script it is: [library or folder, ...]}. `messages`
+    are the JSON lines of a cargo build of everything but the front ends,
+    so any crate named here is built for a crate that must stay
+    toolkit-free; `names` maps package ids to crate names."""
     found = {}
     for line in messages:
         if not line.startswith("{"):
@@ -112,35 +145,42 @@ def linked_toolkits(messages, names):
         message = json.loads(line)
         if message.get("reason") != "build-script-executed":
             continue
-        libraries = sorted(filter(None, map(toolkit_library, message.get("linked_libs", []))))
-        if libraries:
+        linked = [toolkit_library(spec) for spec in message.get("linked_libs", [])]
+        linked += [toolkit_folder(spec) for spec in message.get("linked_paths", [])]
+        linked = sorted(filter(None, linked))
+        if linked:
             crate = names.get(message["package_id"], message["package_id"])
-            found.setdefault(crate, []).extend(libraries)
+            found.setdefault(crate, []).extend(linked)
     return found
 
 
 def link_attributes(source):
-    """The toolkit libraries the `#[link]` attributes of Rust `source`
-    name."""
-    return [
-        name.group("name")
-        for attribute in LINK_ATTRIBUTE.finditer(source)
-        for name in LINK_NAME.finditer(attribute.group("body"))
-        if toolkit_library(name.group("name"))
-    ]
+    """The toolkit libraries the `link` attributes of Rust `source` name."""
+    found = []
+    for attribute in LINK_ATTRIBUTE.finditer(COMMENT.sub("", source)):
+        body = attribute.group("body")
+        kind = "framework=" if LINK_FRAMEWORK.search(body) else ""
+        for name in LINK_NAME.finditer(body):
+            if toolkit_library(kind + name.group("name")):
+                found.append(name.group("name"))
+    return found
 
 
 def linking_sources(metadata):
-    """Each Rust file of a workspace crate that is no front end and names
-    a toolkit library in a `#[link]` attribute, as {path: [library, ...]}."""
-    members = set(metadata["workspace_members"])
+    """Each Rust file that names a toolkit library in a `link` attribute,
+    as {path: [library, ...]}, of the crates kept in this repository (the
+    workspace's and the vendored ones) that are no front end."""
     found = {}
     for package in metadata["packages"]:
-        if package["id"] not in members or package["name"] in FRONT_ENDS:
+        # A crate from a registry or from git has a source; its build
+        # script is seen when it runs.
+        if package["source"] is not None or package["name"] in FRONT_ENDS:
             continue
         root = os.path.dirname(package["manifest_path"])
         for folder, folders, files in os.walk(root):
-            folders[:] = [f for f in folders if f != "target" and not f.startswith(".")]
+            folders[:] = [
+                f for f in folders if not f.startswith(".") and not (folder == root and f == "target")
+            ]
             for file in files:
                 if not file.endswith(".rs"):
                     continue
@@ -148,21 +188,21 @@ def linking_sources(metadata):
                 with open(path, encoding="utf-8", errors="replace") as source:
                     libraries = link_attributes(source.read())
                 if libraries:
-                    found[os.path.relpath(path)] = libraries
+                    found[path] = libraries
     return found
 
 
 def cargo(arguments, manifest):
-    """Runs cargo for `manifest` and returns its exit status and output;
-    what it says on stderr is the user's to read."""
+    """Runs cargo for `manifest` and returns its exit status and what it
+    wrote to stdout; what it says on stderr is the user's to read."""
     command = [os.environ.get("CARGO", "cargo"), *arguments, "--locked", "--manifest-path", manifest]
-    result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    result = subprocess.run(command, stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
     return result.returncode, result.stdout
 
 
-def main():
+def main(arguments):
     here = os.path.dirname(os.path.abspath(__file__))
-    manifest = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "..", "Cargo.toml")
+    manifest = arguments[0] if arguments else os.path.join(here, "..", "Cargo.toml")
     # Every feature, so a toolkit behind an optional one counts too.
     status, output = cargo(["metadata", "--format-version", "1", "--all-features"], manifest)
     if status != 0:
@@ -180,12 +220,13 @@ def main():
 
     sources = linking_sources(metadata)
     for path, libraries in sorted(sources.items()):
-        print(f"error: {path} links a UI toolkit: {', '.join(libraries)}", file=sys.stderr)
+        print(f"error: {os.path.relpath(path)} links a UI toolkit: {', '.join(libraries)}", file=sys.stderr)
 
-    # What CI builds below the front ends, as it builds it (the default
-    # features): `cargo check` runs every build script and says what each
-    # one links.
-    build = ["check", "--workspace", "--all-targets", "--message-format", "json"]
+    # Everything below the front ends: `cargo check` runs every build
+    # script and says what each one links. Compiler errors and warnings
+    # are rendered to stderr, the rest stays JSON.
+    build = ["check", "--workspace", "--all-targets", "--all-features"]
+    build += ["--message-format", "json-render-diagnostics"]
     for front_end in sorted(FRONT_ENDS):
         build += ["--exclude", front_end]
     status, output = cargo(build, manifest)
@@ -208,4 +249,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
