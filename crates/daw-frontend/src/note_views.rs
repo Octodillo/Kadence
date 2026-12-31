@@ -8,9 +8,9 @@
 //!
 //! The file is written only when the settings changed, so a project that
 //! was only looked at keeps its file dates. Selecting another instrument
-//! is such a change: the current instrument is one of the settings. Closing a project with unsaved
-//! edits writes nothing: the settings may name tracks that the saved
-//! project does not have.
+//! is such a change: the current instrument is one of the settings.
+//! Closing a project with unsaved edits writes nothing: the settings may
+//! name tracks that the saved project does not have.
 
 use daw_model::{NoteView, TrackId};
 
