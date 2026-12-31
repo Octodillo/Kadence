@@ -190,7 +190,7 @@ impl PianoRoll {
             edit::nudge(n, dt);
         });
         if out.document {
-            self.follow_time_range(range, dt);
+            self.follow_time_range(doc.project(), range, dt);
         }
         out
     }
@@ -283,7 +283,7 @@ impl PianoRoll {
         let out = self.add_notes(doc, one_step(parts), ids.concat());
         // The stretch goes with the copies, so duplicating again goes on.
         if out.document {
-            self.follow_time_range(range, offset);
+            self.follow_time_range(doc.project(), range, offset);
         }
         out
     }

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use daw_arrange::{Arrange, Env, TimelineView};
+use daw_arrange::{Arrange, Env, Outcome, TimelineView};
 use daw_core::plugin::PluginError;
 use daw_core::time::{SegmentTempoMap, TickTime};
 use daw_devices::SampleBuffer;
@@ -1099,6 +1099,18 @@ impl AppState {
         self.touch();
     }
 
+    /// Runs `command`, an edit of the note editor's from a key or a menu.
+    /// A button may still be held on a note or a point: that gesture ends
+    /// first and keeps what it did, so the two do not edit by turns.
+    pub fn note_command(
+        &mut self,
+        command: impl FnOnce(&mut PianoRoll, &mut Document) -> Outcome,
+    ) -> Outcome {
+        self.end_drag();
+        self.flush_plugin_changes();
+        command(&mut self.piano, &mut self.doc)
+    }
+
     pub fn bundle_root(&self) -> Option<PathBuf> {
         self.doc.bundle().map(|b| b.root().to_path_buf())
     }
@@ -1365,7 +1377,7 @@ impl AppState {
         }
         self.relock();
         self.remember();
-        self.save_note_views();
+        self.write_note_views();
         // Relative audio paths are inside the new bundle now.
         self.resync();
         self.rehome_clipboard(&old_root);

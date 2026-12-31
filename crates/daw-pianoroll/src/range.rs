@@ -5,7 +5,9 @@
 //! are then the selection like any other, so Delete, Transpose and the
 //! rest act on them. What the stretch adds: dragging it in the ruler moves
 //! its notes in time, Duplicate puts the copy right after the stretch
-//! however much of it the notes fill, and the front end loops it.
+//! however much of it the notes fill, and the front end loops it. A
+//! stretch that is moved, nudged, duplicated or pasted onto notes takes
+//! those that start in it at the new place too.
 //!
 //! The range lasts while it says what is selected. Selecting notes any
 //! other way ends it, and so does showing or hiding an instrument, an edit
@@ -78,12 +80,22 @@ impl PianoRoll {
     /// Puts the time range where `range` is after a move by `dt` ticks:
     /// for an edit that moved its notes that far. The edit's own
     /// [`sync`](Self::sync) saw the notes away from the stretch, so the
-    /// stretch is set again from what it was before.
-    pub(crate) fn follow_time_range(&mut self, range: Option<(TickTime, TickTime)>, dt: i64) {
+    /// stretch is set again from what it was before. It takes the notes
+    /// that start there already too, as a pasted stretch does: the range
+    /// goes on saying what is selected.
+    pub(crate) fn follow_time_range(
+        &mut self,
+        project: &Project,
+        range: Option<(TickTime, TickTime)>,
+        dt: i64,
+    ) {
         self.range = range.map(|(from, to)| {
             let dt = dt.max(-from.0);
             (TickTime(from.0 + dt), TickTime(to.0 + dt))
         });
+        if let Some((from, to)) = self.range {
+            self.selection = self.starting_in(project, from, to);
+        }
     }
 
     /// The song position under the pointer on the ruler, on the grid

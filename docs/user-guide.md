@@ -389,7 +389,9 @@ notes of several are selected:
   every note of the shown instruments that starts in it, whatever its key.
   Drag the range in the ruler to move those notes, **Duplicate** (Ctrl+D)
   to repeat them right after the range, as often as you like, and Delete to
-  empty it. A click in the ruler moves the playhead and ends the range;
+  empty it. A range that is moved, nudged or repeated onto notes takes
+  those that start in it at its new place too, as a pasted one does. A
+  click in the ruler moves the playhead and ends the range;
   so do selecting notes another way, showing or hiding an instrument, and
   Undo. Escape while dragging a new range brings the earlier selection
   back. **Loop** (Ctrl+L) repeats the range, and **Select Loop Range**

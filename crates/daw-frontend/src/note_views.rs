@@ -7,7 +7,8 @@
 //! closed. Changing it is no undo step and leaves the project unmodified.
 //!
 //! The file is written only when the settings changed, so a project that
-//! was only looked at keeps its file dates. Closing a project with unsaved
+//! was only looked at keeps its file dates. Selecting another instrument
+//! is such a change: the current instrument is one of the settings. Closing a project with unsaved
 //! edits writes nothing: the settings may name tracks that the saved
 //! project does not have.
 
@@ -40,10 +41,16 @@ impl AppState {
     /// reported: nothing of the song is lost with them, and the next save
     /// tries again.
     pub(crate) fn save_note_views(&mut self) {
-        let settings = self.piano.view_settings();
-        if *settings == self.note_views_saved {
-            return;
+        if *self.piano.view_settings() != self.note_views_saved {
+            self.write_note_views();
         }
+    }
+
+    /// Writes the view settings into the project's bundle whether or not
+    /// they changed: the project was saved to another folder, which has
+    /// none of them yet, or another project's.
+    pub(crate) fn write_note_views(&mut self) {
+        let settings = self.piano.view_settings();
         if let Some(bundle) = self.doc.bundle()
             && bundle.save_view(settings).is_ok()
         {
@@ -109,9 +116,11 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    use daw_arrange::Pointer;
     use daw_core::time::{PPQ, TickTime};
     use daw_model::commands::AddTrack;
     use daw_model::{Document, Note, NoteView, Project, Track, TrackId, TrackKind};
+    use daw_pianoroll::PianoRoll;
 
     use crate::engine::StubEngine;
     use crate::page::Page;
@@ -184,6 +193,59 @@ mod tests {
         let saved = bundle.load_view();
         assert_eq!(saved.view(bass), NoteView::Shown);
         assert_eq!(saved.current, Some(bass));
+    }
+
+    #[test]
+    fn a_copy_saved_under_another_name_shows_the_instruments_as_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, copy) = (dir.path().join("song"), dir.path().join("copy"));
+        let mut s = state();
+        let (_, bass) = two_instruments(&mut s);
+        s.save_as(&first).unwrap();
+        s.set_note_view(bass, NoteView::Hidden);
+        s.save().unwrap();
+        s.new_document();
+        s.open(&first).unwrap();
+
+        // Nothing about the views changed since the project was opened:
+        // the copy's folder still has to be told.
+        s.save_as(&copy).unwrap();
+        s.new_document();
+        s.open(&copy).unwrap();
+        assert_eq!(s.piano.note_view(bass), NoteView::Hidden);
+    }
+
+    #[test]
+    fn a_command_from_a_key_ends_the_drag_of_a_new_note() {
+        let mut s = state();
+        let (keys, _) = two_instruments(&mut s);
+        s.piano.resize(800.0, 600.0);
+        s.piano.view.scroll_x = 0.0;
+        s.sync_piano();
+        // An empty place on the grid.
+        let (x, y) = (s.piano.keyboard_width + 300.0, s.piano.ruler_height + 100.0);
+        let notes = |s: &AppState| s.doc.project().track(keys).unwrap().notes.len();
+        let steps = s.doc.history().undo_len();
+
+        // A double click adds a note; the button stays down and sizes it.
+        let at = Pointer::left(x, y);
+        s.with_view(|piano: &mut PianoRoll, doc, env| {
+            piano.press(doc, env, at);
+            piano.double_click(doc, at);
+            piano.motion(doc, Pointer::left(at.x + 60.0, y));
+        });
+        assert_eq!(notes(&s), 2);
+
+        // Delete, then the pointer moves on: the note stays deleted, as
+        // two undo steps.
+        s.note_command(|piano, doc| piano.delete_selection(doc));
+        assert_eq!(notes(&s), 1);
+        s.with_view(|piano: &mut PianoRoll, doc, _| {
+            piano.motion(doc, Pointer::left(at.x + 120.0, y));
+            piano.release(doc, Pointer::left(at.x + 120.0, y));
+        });
+        assert_eq!(notes(&s), 1);
+        assert_eq!(s.doc.history().undo_len(), steps + 2);
     }
 
     #[test]

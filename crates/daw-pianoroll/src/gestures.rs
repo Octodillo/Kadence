@@ -601,7 +601,7 @@ impl PianoRoll {
                 self.sync_own(doc.project());
                 // A refused move left the notes where they were.
                 let moved = if out.error.is_none() { dt } else { 0 };
-                self.follow_time_range(Some(range), moved);
+                self.follow_time_range(doc.project(), Some(range), moved);
                 self.gesture = Some(Gesture::RangeMove {
                     grab,
                     range,
@@ -754,8 +754,11 @@ impl PianoRoll {
                 | Gesture::Drawn { step, .. },
             ) => step.cancel(doc),
             Some(Gesture::RangeMove { range, step, .. }) => {
-                self.range = Some(range);
-                step.cancel(doc)
+                let out = step.cancel(doc);
+                // Back where it was, without the notes of the places the
+                // drag went over.
+                self.follow_time_range(doc.project(), Some(range), 0);
+                out
             }
             Some(Gesture::Range { before, .. }) => {
                 (self.selection, self.range) = before;
