@@ -433,7 +433,6 @@ impl qobject::PianoRoll {
             s.share_position();
             let p = &s.piano;
             let project = s.doc.project();
-            let track = p.track(project);
             let row = p.track_row(project);
             let lanes_at = (s.view_revision, row);
             Shown {
