@@ -124,6 +124,19 @@ impl Rig {
     }
 }
 
+/// The master has no row in the timeline, so there is nothing to show
+/// under it: asking changes nothing and reports nothing to draw.
+#[test]
+fn only_a_track_of_the_timeline_expands() {
+    let mut r = Rig::new();
+    let project = r.doc.project().clone();
+    for id in [project.master.id, daw_model::TrackId::new()] {
+        let out = r.arrange.set_expanded(&project, id, true);
+        assert_eq!(out, daw_arrange::Outcome::default());
+        assert!(r.arrange.expanded.is_empty());
+    }
+}
+
 #[test]
 fn expanded_tracks_grow_by_their_rows() {
     let mut r = Rig::new();

@@ -447,8 +447,10 @@ impl qobject::PianoRoll {
                 lanes_height: p.lanes_height(),
                 track_index: row.map_or(-1, |i| i as i32),
                 lane_count: p.lane_count() as i32,
-                lanes: (lanes_seen != Some(lanes_at))
-                    .then(|| row.map(|row| s.lane_rows(row)).unwrap_or_default()),
+                lanes: (lanes_seen != Some(lanes_at)).then(|| {
+                    let track = p.track(project);
+                    track.map(|t| s.lane_rows(t)).unwrap_or_default()
+                }),
                 lanes_at,
             }
         });
