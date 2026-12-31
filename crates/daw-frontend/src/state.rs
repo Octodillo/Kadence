@@ -153,7 +153,15 @@ fn canonical(path: &Path) -> PathBuf {
 /// `--scan`; see [`run_plugin_child`](crate::run_plugin_child)), with the
 /// results cached between runs. It is the only thing that looks for
 /// plugins: playback and exports load what it lists.
+///
+/// A state made in a unit test has no scanner and no cache: the test
+/// binary does not answer `--scan`, so a test that starts a scan would
+/// record every plugin installed on the machine as crashed, in the cache
+/// the real app reads.
 fn plugin_catalog() -> PluginCatalog {
+    if cfg!(test) {
+        return PluginCatalog::new(Scanner::unavailable("a unit test"));
+    }
     let catalog = PluginCatalog::new(Scanner::current_exe());
     match plugin_cache_file() {
         Some(file) => catalog.with_cache_file(file),
@@ -747,6 +755,15 @@ impl AppState {
         self.resync();
     }
 
+    /// What a front end starts once its window is up: the session (see
+    /// [`start_session`](Self::start_session)) and then the scan for
+    /// plugins, in the folders `store` adds to the usual ones.
+    pub fn start(&mut self, store: Box<dyn SettingsStore>, recovery_base: Option<&Path>) {
+        self.start_session(store, recovery_base);
+        let extra = settings::load_plugin_folders(self.settings.as_ref());
+        self.start_plugin_scan(extra);
+    }
+
     /// Opens unsaved work `index` in place of the current project. It stays
     /// on offer if that fails, to try again, unless another Kadence has
     /// taken it meanwhile.
@@ -990,6 +1007,12 @@ impl AppState {
                 self.touch();
             }
         }
+    }
+
+    /// [`start_plugin_scan`](Self::start_plugin_scan) with the extra
+    /// folders saved in `store`.
+    pub fn start_plugin_scan_saved(&mut self, store: &dyn SettingsStore) {
+        self.start_plugin_scan(settings::load_plugin_folders(store));
     }
 
     /// Starts looking for the installed plugins, in the formats' folders
@@ -1531,6 +1554,19 @@ impl AppState {
         self.doc.seal();
         self.sync();
         Ok(n)
+    }
+
+    /// [`import_audio`](Self::import_audio) for a file the user picked or
+    /// dropped: one that cannot be imported says why in the status line.
+    /// Returns whether it was imported.
+    pub fn import_audio_or_report(
+        &mut self,
+        file: &Path,
+        track: Option<daw_model::TrackId>,
+        at: TickTime,
+    ) -> bool {
+        let imported = self.import_audio(file, track, at);
+        imported.map_err(|m| self.report(m)).is_ok()
     }
 
     /// Adds `file` as a clip, copying it into the project bundle first when

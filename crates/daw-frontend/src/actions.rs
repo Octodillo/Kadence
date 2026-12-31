@@ -1,17 +1,17 @@
 //! What the window's own commands do, where that is more than one call on
 //! the state: Undo and Redo, Zoom In and Out, importing audio, opening a
-//! recent project, and what starts with the window.
+//! recent project.
 
 use std::path::Path;
 
 use crate::message::Message;
 use crate::page::Page;
-use crate::settings::{self, SettingsStore};
 use crate::state::AppState;
 
 impl AppState {
-    /// Takes back the last edit; one that cannot be taken back says why
-    /// in the status line.
+    /// Takes back the last edit. Should the document fail to (its
+    /// commands undo what they did, so none is known to), the status line
+    /// says why.
     pub fn undo(&mut self) {
         if let Err(e) = self.doc.undo() {
             self.report(e.into());
@@ -48,13 +48,13 @@ impl AppState {
         }
     }
 
-    /// Imports `file` as a clip at the playhead, on the selected track
-    /// when `onto_selected` and on a new one otherwise. A file that cannot
-    /// be imported says why in the status line. Returns whether it was.
-    pub fn import_audio_at_playhead(&mut self, file: &Path, onto_selected: bool) -> bool {
-        let track = self.arrange.selected_track.filter(|_| onto_selected);
-        let imported = self.import_audio(file, track, self.playhead());
-        imported.map_err(|m| self.report(m)).is_ok()
+    /// Imports `file`, the `nth` of the files picked to import (from 0),
+    /// as a clip at the playhead: the first on the selected track, the
+    /// rest on new tracks of their own. A file that cannot be imported
+    /// says why in the status line. Returns whether it was.
+    pub fn import_picked_audio(&mut self, file: &Path, nth: usize) -> bool {
+        let track = self.arrange.selected_track.filter(|_| nth == 0);
+        self.import_audio_or_report(file, track, self.playhead())
     }
 
     /// Opens the bundle at `path` from the list of recent projects, as
@@ -65,15 +65,6 @@ impl AppState {
             self.forget_recent(path);
         }
         opened
-    }
-
-    /// What a front end starts once its window is up: the session (see
-    /// [`start_session`](Self::start_session)) and then the scan for
-    /// plugins, in the folders `store` adds to the usual ones.
-    pub fn start(&mut self, store: Box<dyn SettingsStore>, recovery_base: Option<&Path>) {
-        let extra = settings::load_plugin_folders(store.as_ref());
-        self.start_session(store, recovery_base);
-        self.start_plugin_scan(extra);
     }
 }
 
@@ -100,7 +91,9 @@ mod tests {
     #[test]
     fn undo_and_redo_step_through_the_edits() {
         let mut s = state();
-        // Nothing to take back is not an error.
+        // Nothing to take back is not an error. (No command the document
+        // has fails to undo, so the report in `undo` cannot be reached
+        // from here.)
         s.undo();
         s.redo();
         assert_eq!(s.status, None);
@@ -144,13 +137,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("not-audio.wav");
         std::fs::write(&file, b"text").unwrap();
-        assert!(!s.import_audio_at_playhead(&file, false));
+        assert!(!s.import_picked_audio(&file, 0));
         assert!(s.status.is_some());
         assert!(s.doc.project().tracks.is_empty());
     }
 
     #[test]
-    fn an_import_goes_to_the_selected_track_only_when_asked() {
+    fn the_first_file_picked_goes_on_the_selected_track_the_rest_on_new_ones() {
         let mut s = state();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("tone.wav");
@@ -161,14 +154,16 @@ mod tests {
         s.arrange.selected_track = Some(guitar);
         s.locate(TickTime(PPQ));
 
-        assert!(s.import_audio_at_playhead(&file, true), "{:?}", s.status);
+        assert!(s.import_picked_audio(&file, 0), "{:?}", s.status);
         let project = s.doc.project();
         assert_eq!(project.tracks.len(), 1);
         assert_eq!(project.tracks[0].clips[0].start, TickTime(PPQ));
 
-        assert!(s.import_audio_at_playhead(&file, false), "{:?}", s.status);
+        for nth in 1..3 {
+            assert!(s.import_picked_audio(&file, nth), "{:?}", s.status);
+        }
         let project = s.doc.project();
-        assert_eq!(project.tracks.len(), 2, "a track of its own");
+        assert_eq!(project.tracks.len(), 3, "a track of its own each");
         assert_eq!(project.track(guitar).unwrap().clips.len(), 1);
     }
 
@@ -184,6 +179,21 @@ mod tests {
         assert_eq!(s.recent, recent);
         assert_eq!(s.plugins.extra_folders(), extra);
         assert!(s.plugins.is_scanning() || s.plugins.has_scanned());
+    }
+
+    #[test]
+    fn a_row_selects_its_track_and_no_row_selects_none() {
+        let mut s = state();
+        add_track(&mut s, "Guitar");
+        add_track(&mut s, "Bass");
+        let ids: Vec<_> = s.doc.project().tracks.iter().map(|t| t.id).collect();
+        s.select_track(Some(1));
+        assert_eq!(s.arrange.selected_track, Some(ids[1]));
+        s.select_track(Some(2));
+        assert_eq!(s.arrange.selected_track, None, "past the last row");
+        s.select_track(Some(0));
+        s.select_track(None);
+        assert_eq!(s.arrange.selected_track, None);
     }
 
     #[test]

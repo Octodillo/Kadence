@@ -255,10 +255,13 @@ fn split_falls_back_to_the_selected_track_when_the_selection_is_gone() {
     r.doc.undo().unwrap();
     assert!(!r.arrange.selection.contains(&a));
     assert!(!r.arrange.clips_selected(r.doc.project()));
+    assert!(!r.arrange.has_selection(r.doc.project()));
 
     // The selection is kept, not pruned, so that redo selects the copy again.
     r.doc.redo().unwrap();
     assert!(r.arrange.clips_selected(r.doc.project()));
+    // A clip alone is a selection for the edit commands.
+    assert!(r.arrange.has_selection(r.doc.project()));
     let copy = r.doc.project().tracks[0].clips[1].id;
     assert!(r.arrange.selection.contains(&copy));
     r.doc.undo().unwrap();

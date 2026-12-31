@@ -666,8 +666,11 @@ fn undo_and_cancel_drop_a_point_selection_they_made_stale() {
     // Delete must not then remove the point at 4 bars in its place.
     r.click(r.x(2 * BAR), r.y(0, 0, 0.75));
     assert!(r.arrange.lanes.points_selected(r.doc.project()));
+    // A point alone is a selection for the edit commands.
+    assert!(r.arrange.has_selection(r.doc.project()));
     r.doc.undo().unwrap();
     assert!(!r.arrange.lanes.points_selected(r.doc.project()));
+    assert!(!r.arrange.has_selection(r.doc.project()));
     r.arrange.delete_selection(&mut r.doc);
     assert_eq!(r.points(lane).len(), 2);
     assert_eq!(r.points(lane)[1].tick, TickTime(4 * BAR));

@@ -207,8 +207,7 @@ impl qobject::Arrangement {
                 return;
             };
             let path = std::path::PathBuf::from(path.to_string());
-            // The dialog's first choice is the selected track.
-            ok = s.import_audio_at_playhead(&path, index == 0);
+            ok = s.import_picked_audio(&path, usize::try_from(index).unwrap_or(0));
         });
         ok
     }

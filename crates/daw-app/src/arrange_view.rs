@@ -513,13 +513,7 @@ impl qobject::ArrangeView {
             let project = s.doc.project();
             let track = s.arrange.drop_track(project, y);
             let at = s.arrange.drop_tick(project, x);
-            match s.import_audio(&path, track, at) {
-                Ok(()) => true,
-                Err(m) => {
-                    s.report(m);
-                    false
-                }
-            }
+            s.import_audio_or_report(&path, track, at)
         });
         self.as_mut().refresh();
         ok

@@ -186,12 +186,13 @@ come back with new features. Those moved so far:
     `AppState::choose_bpm` and `choose_meter`, as a tapped one is.*
 11. **What the window's commands do** (`arrangement_bridge.rs`,
     `project.rs`, `piano_roll.rs`). The bridges chose what Zoom In and Out
-    keep in place, read "the first choice of the import dialog" as the
-    selected track and put the clip at the playhead, selected a track by
+    keep in place, put the first file picked to import on the selected
+    track and the rest on new ones, at the playhead, selected a track by
     writing the view's field, dropped a recent project that is gone,
     ordered the session's start and the plugin scan, and reported a
     failed Undo or Redo. *Done: `actions.rs` (`AppState::zoom`,
-    `import_audio_at_playhead`, `open_recent`, `start`, `undo`, `redo`),
+    `import_picked_audio`, `open_recent`, `undo`, `redo`),
+    `AppState::start`,
     `AppState::select_track` beside `select_track_by`, and
     `Arrange::has_selection`.*
 
