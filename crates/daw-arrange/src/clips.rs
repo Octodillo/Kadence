@@ -9,7 +9,43 @@ use daw_model::{Clip, Track};
 use crate::scene::{Palette, Prim, Rect, Rgba, Scene};
 use crate::{Arrange, Env, Peaks};
 
-const CLIP_RADIUS: f64 = 3.0;
+/// The colours of a clip's frame, the same wherever a clip is drawn. What
+/// a view adds (a selected clip's outline, the band behind the name) is
+/// the view's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipFrame {
+    /// The clip's colour: its track's, or grey when it is muted.
+    pub tint: Rgba,
+    /// The fill of a clip that covers what is behind it.
+    pub fill: Rgba,
+    /// The line around it.
+    pub stroke: Rgba,
+}
+
+impl ClipFrame {
+    /// How round the frame's corners are.
+    pub const RADIUS: f64 = 3.0;
+    /// The space between the frame's left edge and the clip's name.
+    pub const NAME_INSET: f64 = 4.0;
+
+    /// The frame of a clip on a track of `color`.
+    pub fn of(pal: &Palette, color: Rgba, muted: bool) -> Self {
+        let tint = if muted { pal.disabled_text } else { color };
+        Self {
+            tint,
+            fill: pal.background.mix(tint, 0.30),
+            stroke: pal.background.mix(tint, 0.85),
+        }
+    }
+
+    /// Where the name starts in a frame from `left` on, in a view that
+    /// starts at `view_left`: it stays in sight when the clip starts off
+    /// the left edge.
+    pub fn name_x(left: f64, view_left: f64) -> f64 {
+        left.max(view_left) + Self::NAME_INSET
+    }
+}
+
 /// Segments a fade curve is drawn with.
 const FADE_SEGMENTS: usize = 24;
 /// Clips shorter than this get no name header.
@@ -30,17 +66,17 @@ pub(crate) fn draw_clip(
     let pal = a.palette;
     let r = a.clip_rect(row, clip);
     let selected = a.selection.contains(&clip.id);
-    let tint = if clip.muted { pal.disabled_text } else { color };
-    let fill = pal.background.mix(tint, 0.30);
+    let frame = ClipFrame::of(&pal, color, clip.muted);
+    let tint = frame.tint;
     let stroke = if selected {
         pal.highlight
     } else {
-        pal.background.mix(tint, 0.85)
+        frame.stroke
     };
     s.push(Prim::RoundRect {
         r,
-        radius: CLIP_RADIUS,
-        fill,
+        radius: ClipFrame::RADIUS,
+        fill: frame.fill,
         stroke,
         stroke_width: if selected { 2.0 } else { 1.0 },
     });
@@ -65,7 +101,7 @@ pub(crate) fn draw_clip(
         } else {
             0.0
         };
-        let tx = header.x.max(0.0) + 4.0 + handle;
+        let tx = ClipFrame::name_x(header.x, 0.0) + handle;
         s.text(
             Rect::new(tx, header.y, header.right() - tx - 2.0, header.h),
             &clip.name,
@@ -148,10 +184,10 @@ pub(crate) fn note_picture(s: &mut Scene, a: &Arrange, row: usize, track: &Track
         if end <= range.start {
             continue;
         }
-        let (x0, x1) = (a.view.tick_to_x(n.start), a.view.tick_to_x(end));
+        let (x0, w) = a.view.x_span(n.start, n.length);
         let y = body.bottom() - (f64::from(n.key) - lo + 1.0) * nh;
         let fill = if n.muted { faint } else { ink };
-        s.rect(Rect::new(x0, y, (x1 - x0).max(1.0), nh.max(1.0)), fill);
+        s.rect(Rect::new(x0, y, w, nh.max(1.0)), fill);
     }
 }
 
@@ -275,5 +311,25 @@ fn waveform(
             columns: std::mem::take(&mut columns),
             color: ink,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_muted_clip_loses_its_colour_and_a_name_stays_in_sight() {
+        let pal = Palette::default();
+        let red = Rgba::rgb(0xda, 0x44, 0x53);
+        let plain = ClipFrame::of(&pal, red, false);
+        let muted = ClipFrame::of(&pal, red, true);
+        assert_eq!(plain.tint, red);
+        assert_eq!(muted.tint, pal.disabled_text);
+        assert_ne!(plain.stroke, muted.stroke);
+        assert_ne!(plain.fill, muted.fill);
+        assert_eq!(ClipFrame::name_x(40.0, 0.0), 40.0 + ClipFrame::NAME_INSET);
+        assert_eq!(ClipFrame::name_x(-300.0, 0.0), ClipFrame::NAME_INSET);
+        assert_eq!(ClipFrame::name_x(10.0, 48.0), 48.0 + ClipFrame::NAME_INSET);
     }
 }

@@ -45,6 +45,7 @@ use daw_model::{
 
 pub use automation::{LaneScale, ParamCatalog, PointShape};
 pub use clipboard::{Cut, PasteRefusal};
+pub use clips::ClipFrame;
 pub use colors::{track_color, track_colors};
 use commands::TrimClip;
 pub use gesture::DragStep;
@@ -751,14 +752,8 @@ impl Arrange {
     }
 
     pub fn clip_rect(&self, row: usize, clip: &Clip) -> Rect {
-        let x0 = self.view.tick_to_x(clip.start);
-        let x1 = self.view.tick_to_x(TickTime(clip.start.0 + clip.length.0));
-        Rect::new(
-            x0,
-            self.row_y(row) + 1.0,
-            (x1 - x0).max(1.0),
-            self.track_height - 2.0,
-        )
+        let (x, w) = self.view.x_span(clip.start, clip.length);
+        Rect::new(x, self.row_y(row) + 1.0, w, self.track_height - 2.0)
     }
 
     /// What a press at `(x, y)` takes hold of: what is under it or, as far
