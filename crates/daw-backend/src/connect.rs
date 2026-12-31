@@ -30,16 +30,31 @@ fn list(
 }
 
 /// Which playback port each of our audio outputs belongs on, as (ours,
-/// theirs) full names: in order, onto the physical ports as the server lists
-/// them. PipeWire lists the default device's first, so this changes when
-/// the default does.
+/// theirs) full names: in order, onto the ports of the first playback device
+/// the server lists. PipeWire lists the default device first, so this
+/// changes when the default does. Only that device's ports are used: an
+/// output it has no port for goes onto its last one, so a mono headset
+/// plays both sides and none of the sound is left on another device.
 pub fn default_outputs(backend: &dyn AudioBackend) -> Vec<(String, String)> {
     let ours = list(backend, PortKind::Audio, PortDirection::Output, true);
     let theirs = list(backend, PortKind::Audio, PortDirection::Input, false);
+    let Some(first) = theirs.first() else {
+        return Vec::new();
+    };
+    let device = device_of(&first.name).to_owned();
+    let device: Vec<PortInfo> = theirs
+        .into_iter()
+        .take_while(|p| device_of(&p.name) == device)
+        .collect();
     ours.into_iter()
-        .zip(theirs)
-        .map(|(a, b)| (a.name, b.name))
+        .enumerate()
+        .map(|(i, ours)| (ours.name, device[i.min(device.len() - 1)].name.clone()))
         .collect()
+}
+
+/// The device (the client) part of a port's full name.
+fn device_of(port: &str) -> &str {
+    port.split_once(':').map_or(port, |(device, _)| device)
 }
 
 /// Connects our ports to the system's physical ones: our audio outputs to the

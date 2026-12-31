@@ -168,6 +168,15 @@ struct MidiLink {
     refused: bool,
 }
 
+/// Where one of our audio outputs plays.
+#[derive(Debug)]
+enum Placed {
+    /// On this playback port, where we connected it.
+    At(String),
+    /// Wherever the user moved it: no longer ours to move.
+    ByUser,
+}
+
 /// A backend with a session running on it.
 pub struct AudioHost {
     /// What [`restart`](Self::restart) tries first.
@@ -177,9 +186,9 @@ pub struct AudioHost {
     session: Session,
     config: HostConfig,
     last_error: Option<String>,
-    /// Where we last put each audio output, as (ours, theirs); see
+    /// Where each audio output plays, by our port's name; see
     /// [`follow_default_output`](Self::follow_default_output).
-    outputs: Vec<(String, String)>,
+    outputs: Vec<(String, Placed)>,
     /// The MIDI sources the user picked, in order.
     midi_wanted: Vec<String>,
     midi: Vec<MidiLink>,
@@ -293,7 +302,10 @@ impl AudioHost {
             // Audio only: MIDI sources get ports of their own, not all the
             // main input.
             daw_backend::connect_physical(backend.as_mut(), false);
-            outputs = daw_backend::default_outputs(backend.as_ref());
+            outputs = daw_backend::default_outputs(backend.as_ref())
+                .into_iter()
+                .map(|(ours, to)| (ours, Placed::At(to)))
+                .collect();
         }
         Ok(Self {
             server,
@@ -336,8 +348,9 @@ impl AudioHost {
 
     /// Moves our audio outputs when the default device changes, as when
     /// headphones are plugged in, or when the device they play on goes away.
-    /// An output the user has taken off the port we put it on stays where
-    /// they left it. Does nothing without
+    /// An output the user has taken off the port we put it on is theirs from
+    /// then on: it stays where they left it, also when that device goes
+    /// away later. Does nothing without
     /// [`auto_connect`](HostConfig::auto_connect). Call now and then (a
     /// second is fine).
     pub fn follow_default_output(&mut self) {
@@ -350,18 +363,24 @@ impl AudioHost {
             physical_only: true,
         };
         let present = self.backend.list_ports(&playback).unwrap_or_default();
+        // Every look notes what the user unhooked, whether or not the
+        // default changed: once its device is gone there is no telling.
+        for (ours, placed) in &mut self.outputs {
+            if let Placed::At(at) = placed
+                && present.iter().any(|p| p.name == *at)
+                && !self.backend.is_connected(ours, at)
+            {
+                *placed = Placed::ByUser;
+            }
+        }
         for (ours, to) in daw_backend::default_outputs(self.backend.as_ref()) {
             let i = self.outputs.iter().position(|(o, _)| *o == ours);
-            let old = i.map(|i| self.outputs[i].1.clone());
-            if old.as_ref() == Some(&to) {
-                continue;
-            }
-            let old = old.filter(|old| present.iter().any(|p| p.name == *old));
-            if let Some(old) = &old
-                && !self.backend.is_connected(&ours, old)
-            {
-                continue;
-            }
+            let old = match i.map(|i| &self.outputs[i].1) {
+                Some(Placed::ByUser) => continue,
+                Some(Placed::At(at)) if *at == to => continue,
+                Some(Placed::At(at)) => Some(at.clone()),
+                None => None,
+            };
             // Connected before it is disconnected, so a refusal leaves the
             // sound where it was, to be tried again next time.
             if !self.backend.is_connected(&ours, &to)
@@ -370,14 +389,15 @@ impl AudioHost {
                 log::debug!("moving {ours} to {to}: {e}");
                 continue;
             }
-            if let Some(old) = &old
-                && let Err(e) = self.backend.disconnect(&ours, old)
+            // A device that went away took its connection with it.
+            if let Some(old) = old.filter(|old| present.iter().any(|p| p.name == *old))
+                && let Err(e) = self.backend.disconnect(&ours, &old)
             {
                 log::debug!("moving {ours} off {old}: {e}");
             }
             match i {
-                Some(i) => self.outputs[i].1 = to,
-                None => self.outputs.push((ours, to)),
+                Some(i) => self.outputs[i].1 = Placed::At(to),
+                None => self.outputs.push((ours, Placed::At(to))),
             }
         }
     }

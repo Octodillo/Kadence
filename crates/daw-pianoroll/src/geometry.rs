@@ -17,10 +17,7 @@ fn pinch_axes(scale: f64, dx: f64, dy: f64) -> (f64, f64) {
     }
     let angle = dy.abs().atan2(dx.abs()).to_degrees();
     let share = |from_axis: f64| ((65.0 - from_axis) / 20.0).clamp(0.0, 1.0);
-    (
-        scale.powf(share(angle)),
-        scale.powf(share(90.0 - angle)),
-    )
+    (scale.powf(share(angle)), scale.powf(share(90.0 - angle)))
 }
 
 /// Space above the tallest velocity stem.

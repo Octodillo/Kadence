@@ -358,6 +358,45 @@ fn an_output_the_user_rewired_stays_put() {
 }
 
 #[test]
+fn an_output_the_user_unhooked_stays_theirs_when_its_device_goes() {
+    let (mut host, system) = host();
+    system.rewire(
+        "Kadence:audio_out_1",
+        "system:playback_1",
+        "system:playback_2",
+    );
+    // Seen before anything else changes.
+    host.follow_default_output();
+    headphones_become_default(&system);
+    system.remove_port("system:playback_1");
+    host.follow_default_output();
+    assert!(linked(&system, "Kadence:audio_out_1", "system:playback_2"));
+    assert!(!linked(
+        &system,
+        "Kadence:audio_out_1",
+        "headphones:playback_1"
+    ));
+}
+
+#[test]
+fn a_mono_default_device_plays_both_sides_and_no_other_device_does() {
+    let (mut host, system) = host();
+    system.add_port(
+        "headset:playback_MONO",
+        PortKind::Audio,
+        PortDirection::Input,
+        true,
+    );
+    system.prefer("headset");
+    host.follow_default_output();
+    for n in [1, 2] {
+        let out = format!("Kadence:audio_out_{n}");
+        assert!(linked(&system, &out, "headset:playback_MONO"));
+        assert!(!linked(&system, &out, &format!("system:playback_{n}")));
+    }
+}
+
+#[test]
 fn a_host_that_connects_nothing_follows_nothing() {
     let dummy = DummyBackend::new(Pacing::RealTime);
     let system = dummy.system();

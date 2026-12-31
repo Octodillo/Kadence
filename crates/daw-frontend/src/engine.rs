@@ -186,6 +186,10 @@ pub trait EngineHandle {
         false
     }
 
+    /// Moves the sound to the default output device when that changed (see
+    /// [`AudioHost::follow_default_output`]). Call every second or so.
+    fn follow_default_output(&mut self) {}
+
     /// Restarts audio on whatever the audio system runs at now, keeping the
     /// rest of the configuration. Like
     /// [`apply_audio_config`](Self::apply_audio_config) it may replace the
@@ -249,7 +253,8 @@ pub trait EngineHandle {
     }
 }
 
-/// The MIDI calls of [`EngineHandle`], for engines built on an [`AudioHost`].
+/// The calls of [`EngineHandle`] that an [`AudioHost`] answers as it is: MIDI
+/// sources, and where the sound goes.
 macro_rules! host_midi {
     () => {
         fn midi_sources(&self) -> Vec<MidiSource> {
@@ -269,9 +274,11 @@ macro_rules! host_midi {
         }
 
         fn refresh_midi(&mut self) -> bool {
-            // The same once-a-second look at what was plugged in or out.
-            self.host.follow_default_output();
             self.host.refresh_midi()
+        }
+
+        fn follow_default_output(&mut self) {
+            self.host.follow_default_output();
         }
     };
 }
