@@ -121,8 +121,8 @@ as found, each with a note on where the logic is now.
    `SettingsStore` trait already separates them: `KConfigStore` moves to
    the Qt side, and a GNOME front end would implement `SettingsStore` over
    GSettings or a key file. *Done: `kconfig.rs`. The front end also
-   tells the state where the saved audio settings are
-   (`state::start_audio_at`), so `state.rs` names no store.*
+   tells the state where the saved settings are
+   (`state::start_at_settings`), so `state.rs` names no store.*
 5. **Plugin browser folders** (`plugins_bridge.rs`). `display_folder`,
    `shown_folders`, `home_folder`, `same_rows`, `format_at` and the filter
    construction (`filter_for`) are decisions inside the bridge.
@@ -164,6 +164,22 @@ as found, each with a note on where the logic is now.
    it are view code and stay.
    *Done: `AppState::has_unsaved_work`, which `Project.hasUnsavedWork`
    calls and shows the result of.*
+
+A later review (issue #325) found decisions that had stayed in bridges or
+come back with new features. Those moved so far:
+
+10. **How saved settings reach the state** (`settings_bridge.rs`,
+    `transport_bridge.rs`). Two bridges loaded the MIDI, general and click
+    settings in their own start-up code, and `AppSettings` decided what a
+    general setting does (the autosave interval, the note preview, return
+    on stop, follow) and held the longest autosave interval to a rule of
+    its own. *Done: `saved_settings.rs`. The state takes every saved
+    setting when it is created (`AppState::load_settings`),
+    `AppState::change_general` brings a change into range
+    (`GeneralSettings::in_range`, which loading uses too), saves it and
+    puts it in effect, and the bridges show `AppState::general`. A chosen
+    tempo or time signature that cannot be set is reported by
+    `AppState::choose_bpm` and `choose_meter`, as a tapped one is.*
 
 ## Leaks in the other direction
 

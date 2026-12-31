@@ -6,7 +6,7 @@
 //! It brings three things of its own:
 //!
 //! - a [`settings::SettingsStore`] for [`state::AppState::start_session`],
-//!   and [`state::start_audio_at`] to say where the saved audio settings
+//!   and [`state::start_at_settings`] to say where the saved settings
 //!   are;
 //! - a `main` that calls [`run_plugin_child`] before anything else;
 //! - the words: [`message::Fields`] is a message as data.
@@ -34,6 +34,7 @@ pub mod plugin_editors;
 mod recording;
 pub mod recovery;
 pub mod sampler;
+mod saved_settings;
 pub mod session_mixer;
 pub mod settings;
 pub mod state;

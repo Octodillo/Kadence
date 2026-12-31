@@ -27,7 +27,7 @@ use daw_session::catalog::PluginCatalog;
 use crate::engine::{AudioConfig, EngineHandle, default_engine};
 use crate::message::{Context, Fields, Message};
 use crate::recovery::{self, Candidate, DirLock, Scratch, TempFolder};
-use crate::settings::{self, MemoryStore, MidiSettings, SettingsStore};
+use crate::settings::{self, GeneralSettings, MemoryStore, MidiSettings, SettingsStore};
 
 pub struct AppState {
     pub doc: Document,
@@ -62,10 +62,9 @@ pub struct AppState {
     /// The document revision whose autosave failed and when it was last
     /// tried, so the timer reports it once and retries only now and then.
     autosave_failed: Option<(u64, Instant)>,
-    /// Scroll to keep the playhead in view while playing.
-    pub follow_playhead: bool,
-    /// Stopping puts the playhead back where playback started.
-    pub return_on_stop: bool,
+    /// The settings that are not about audio or MIDI, as in effect: see
+    /// [`AppState::change_general`].
+    pub(crate) general: GeneralSettings,
     /// Where the playback now running started, or where the user moved the
     /// playhead since. Only means something while playing: a stop takes
     /// it, and whatever is left of a play that never started is ignored.
@@ -95,10 +94,6 @@ pub struct AppState {
     pub plugin_values_epoch: u64,
     /// Which MIDI sources get ports of their own.
     pub midi: MidiSettings,
-    /// How often a changed project is autosaved; `None` turns it off.
-    pub autosave_every: Option<Duration>,
-    /// Whether the piano roll plays the notes and keys pressed in it.
-    pub preview_notes: bool,
     /// The note the piano roll is sounding, and on which track's player.
     auditioning: Option<(TrackId, Preview)>,
     /// When the last autosave was tried.
@@ -171,27 +166,29 @@ fn plugin_cache_file() -> Option<PathBuf> {
     crate::paths::cache_dir().map(|dir| dir.join("plugins.json"))
 }
 
-/// Reads the audio settings saved by an earlier run, if any.
-type SavedAudio = Box<dyn FnOnce() -> Option<AudioConfig>>;
+/// Opens the settings saved by earlier runs.
+type OpenSettings = Box<dyn FnOnce() -> Box<dyn SettingsStore>>;
 
 thread_local! {
     static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
-    static SAVED_AUDIO: RefCell<Option<SavedAudio>> = const { RefCell::new(None) };
+    static SAVED: RefCell<Option<OpenSettings>> = const { RefCell::new(None) };
 }
 
-/// Tells [`with`] where the saved audio settings are, so the state it
-/// creates starts audio at them. A front end calls this on the GUI thread
-/// before anything uses the state; `saved` runs once, when the state is
-/// created (by then the front end's settings can be read). Without it
-/// audio starts at what the engine picks.
+/// Tells [`with`] where the saved settings are, so the state it creates
+/// starts audio at the saved ones and then
+/// [takes the rest](AppState::load_settings). A front end calls this on
+/// the GUI thread before anything uses the state; `open` runs once, when
+/// the state is created (by then the front end's settings can be read).
+/// Without it audio starts at what the engine picks and every setting is
+/// at its default.
 ///
 /// # Panics
 ///
 /// If this thread's state exists already: audio has started, and the
 /// saved settings would be ignored without a word.
-pub fn start_audio_at(saved: impl FnOnce() -> Option<AudioConfig> + 'static) {
+pub fn start_at_settings(open: impl FnOnce() -> Box<dyn SettingsStore> + 'static) {
     assert!(!exists(), "the state has already started audio");
-    SAVED_AUDIO.set(Some(Box::new(saved)));
+    SAVED.set(Some(Box::new(open)));
 }
 
 /// Whether this thread's state has been created.
@@ -205,8 +202,13 @@ pub fn with<R>(f: impl FnOnce(&mut AppState) -> R) -> R {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         let state = s.get_or_insert_with(|| {
-            let saved = SAVED_AUDIO.take().and_then(|saved| saved());
-            AppState::new(saved.as_ref())
+            let saved = SAVED.take().map(|open| open());
+            let audio = saved.as_deref().and_then(settings::load_audio_config);
+            let mut state = AppState::new(audio.as_ref());
+            if let Some(saved) = saved {
+                state.load_settings(saved.as_ref());
+            }
+            state
         });
         f(state)
     })
@@ -284,8 +286,7 @@ impl AppState {
             view_revision: 0,
             status: None,
             autosave_failed: None,
-            follow_playhead: true,
-            return_on_stop: true,
+            general: GeneralSettings::default(),
             play_from: None,
             fallback_tempo: SegmentTempoMap::default(),
             doc_serial: 0,
@@ -295,8 +296,6 @@ impl AppState {
             editor_title_format: "%1 — %2".into(),
             master_name: "Master".into(),
             midi: MidiSettings::default(),
-            autosave_every: Some(Duration::from_secs(60)),
-            preview_notes: true,
             auditioning: None,
             last_autosave: None,
             midi_tried: None,
@@ -608,7 +607,7 @@ impl AppState {
         if self.shut_down {
             return;
         }
-        let Some(every) = self.autosave_every else {
+        let Some(every) = self.general.autosave_every() else {
             return;
         };
         if self.last_autosave.is_some_and(|at| at.elapsed() < every) {
@@ -929,7 +928,7 @@ impl AppState {
         if let Some(session) = self.engine.session_mut() {
             session.set_input_focus(focus);
         }
-        if self.engine.is_playing() && self.follow_playhead {
+        if self.engine.is_playing() && self.general.follow_playhead {
             let at = self.playhead();
             if self.follow_in_views(at) {
                 self.touch();
@@ -1207,7 +1206,7 @@ impl AppState {
         let want = self
             .piano
             .audition()
-            .filter(|_| self.preview_notes)
+            .filter(|_| self.general.preview_notes)
             .and_then(|a| Some((self.piano.audition_track(project)?, a)));
         if want == self.auditioning {
             return;

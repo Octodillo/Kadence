@@ -31,7 +31,7 @@ mod test_helper;
 pub mod tracks_bridge;
 pub mod transport_bridge;
 
-use daw_frontend::{settings, state};
+use daw_frontend::state;
 
 /// Run the application with the process arguments. Returns the exit code.
 pub fn run() -> i32 {
@@ -48,7 +48,7 @@ pub fn run() -> i32 {
     }
     // Read when a bridge object first uses the state, by when the
     // application object exists and KConfig knows whose settings to open.
-    state::start_audio_at(|| settings::load_audio_config(&kconfig::KConfigStore));
+    state::start_at_settings(|| Box::new(kconfig::KConfigStore));
     let code = ffi::run_application(&args, env!("CARGO_PKG_VERSION"));
     // `main` exits without running thread-local destructors, so stop a
     // running export here: dropping it removes its temporary file. There

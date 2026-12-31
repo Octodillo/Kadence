@@ -668,24 +668,34 @@ fn the_sample_a_lane_plays_is_the_one_its_row_replaces_and_removes() {
 }
 
 /// The thread's own state, as a front end has it: nothing exists until the
-/// first `with`, which starts audio at the settings `start_audio_at` gave.
+/// first `with`, which starts audio at the settings `start_at_settings`
+/// gave and takes the others.
 #[test]
-fn the_shared_state_starts_audio_at_the_saved_settings_on_first_use() {
+fn the_shared_state_starts_at_the_saved_settings_on_first_use() {
     // On its own thread, so on a state no other test has made.
     std::thread::spawn(|| {
         assert_eq!(with_existing(|_| ()), None, "nothing made it yet");
         assert!(!exists(), "and asking did not make it");
-        start_audio_at(|| {
-            Some(AudioConfig {
+        start_at_settings(|| {
+            let mut store = MemoryStore::default();
+            let audio = AudioConfig {
                 buffer_size: 512,
                 ..AudioConfig::default()
-            })
+            };
+            settings::save_audio_config(&mut store, &audio);
+            let general = GeneralSettings {
+                follow_playhead: false,
+                ..GeneralSettings::default()
+            };
+            settings::save_general_settings(&mut store, &general);
+            Box::new(store)
         });
         let (backend, config) = with(|s| (s.engine.backend_kind(), s.engine.audio_config()));
         // An audio server keeps its own buffer size.
         if backend != crate::engine::BackendKind::Jack {
             assert_eq!(config.buffer_size, 512);
         }
+        assert!(!with(|s| s.general().follow_playhead));
         assert_eq!(with_existing(|_| ()), Some(()));
     })
     .join()
@@ -697,7 +707,7 @@ fn the_shared_state_starts_audio_at_the_saved_settings_on_first_use() {
 fn saved_settings_named_after_audio_started_are_refused() {
     std::thread::spawn(|| {
         with(|_| ());
-        start_audio_at(|| None);
+        start_at_settings(|| Box::new(MemoryStore::default()));
     })
     .join()
     .map_err(std::panic::resume_unwind)
