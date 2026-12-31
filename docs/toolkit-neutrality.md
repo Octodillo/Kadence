@@ -243,6 +243,18 @@ come back with new features. Those moved so far:
     are still there, as invisible): both views take a track's row in
     `Tracks` as their own.*
 
+16. **What a finger means** (`CanvasPointer.qml`). Whether a finger
+    scrolls or edits, when its slide stops being a tap, when holding it
+    becomes a right click and the click a tap on empty space is replayed
+    as were a state machine in JavaScript, which no test without Qt
+    could drive. *Done: `daw_arrange::TouchSequence` follows one finger
+    from press to lift and answers the `Input`s the view gets; the views
+    hold one each and pass QML's `touchPress`, `touchMove`,
+    `touchRelease`, `touchHeld`, `touchDoubleTap` and `touchCancel` to
+    it. QML keeps what is Qt's: telling a finger from a mouse, the
+    long-press timer (it runs while the view's `touchHolding` says so),
+    the drag distance, and the middle button's drag of the view.*
+
 ## Leaks in the other direction
 
 No Qt type appears in an engine API. A few names were shaped for Qt and are
@@ -283,8 +295,8 @@ move below keeps `Fields` exactly as it is, so either choice stays open.
   events and cursors into `daw_arrange`'s, and the views get double-clicks
   from Qt through their `double_click` invokables.
 - **Timers**: QML's `UiClock` is the only clock that polls app state (other
-  QML timers are view details: the long-press menu, a debounce before
-  saving a layout). GTK would use a frame clock tick callback. Once the
+  QML timers are view details: the long press, whose meaning is
+  `TouchSequence`'s, a debounce before saving a layout). GTK would use a frame clock tick callback. Once the
   beat's schedule is neutral (items 1 and 2, both done), a front end
   only calls it.
 - **Plugin editors** open in their own X11 windows through

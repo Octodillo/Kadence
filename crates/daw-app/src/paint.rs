@@ -9,7 +9,8 @@ use std::pin::Pin;
 
 use cxx_qt_lib::QColor;
 use daw_arrange::{
-    Button, Cursor, Input, Outcome, Pointer, Prim, Reach, Rgba, Scene, Surface, scene::Align,
+    Button, Cursor, Input, Outcome, Pointer, Prim, Reach, Rgba, Scene, Slack, Surface,
+    TouchSequence, scene::Align,
 };
 
 use daw_frontend::state::{self, View};
@@ -251,6 +252,31 @@ pub fn touch_pans<S: Surface + View>(x: f64, y: f64) -> bool {
         let project = s.doc.project();
         S::of(&mut s.arrange, &mut s.piano).touch_pans(project, x, y)
     })
+}
+
+/// A finger came down at `p` on the state's surface `S`: starts `touch`
+/// with what the surface says of that place, and gives the inputs the
+/// surface gets for it. The slack is the toolkit's `drag_distance` for a
+/// held finger and a tap's on a screen with `pixels_per_millimetre`.
+pub fn touch_press<S: Surface + View>(
+    touch: &mut TouchSequence,
+    p: Pointer,
+    drag_distance: f64,
+    pixels_per_millimetre: f64,
+) -> Vec<Input> {
+    let (pans, menu) = state::with(|s| {
+        let project = s.doc.project();
+        let surface = S::of(&mut s.arrange, &mut s.piano);
+        (
+            surface.touch_pans(project, p.x, p.y),
+            surface.has_menu_at(p.x, p.y),
+        )
+    });
+    let slack = Slack {
+        hold: drag_distance,
+        tap: Reach::tap_slide(pixels_per_millimetre),
+    };
+    touch.press(p, pans, menu, slack)
 }
 
 /// Says whether a finger or a mouse is pointing at the state's surface `S`:

@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QUrl};
-use daw_arrange::{Arrange, Input, Menu, Reach};
+use daw_arrange::{Arrange, Input, Menu, Reach, TouchSequence};
 
 use crate::automation_bridge::shape_index;
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
@@ -64,6 +64,9 @@ pub mod qobject {
         /// clip's gain in dB, for QML to show by the pointer.
         #[qproperty(bool, gain_dragging)]
         #[qproperty(f64, dragged_gain)]
+        /// A finger is down and held still where there is a context
+        /// menu: QML's long-press timer runs, and calls `touchHeld`.
+        #[qproperty(bool, touch_holding)]
         type ArrangeView = super::ArrangeViewRust;
 
         #[cxx_override]
@@ -91,6 +94,47 @@ pub mod qobject {
         fn double_click(self: Pin<&mut ArrangeView>, x: f64, y: f64, modifiers: i32);
         #[qinvokable]
         fn cancel_drag(self: Pin<&mut ArrangeView>);
+        /// One finger on the view, from its press to its lift (see
+        /// `daw_arrange::TouchSequence`, which says what each of these
+        /// means for the view): it came down,
+        /// where `drag_distance` is how far the toolkit lets a held
+        /// finger slide, in pixels, on a screen with this many pixels to
+        /// the millimetre,
+        #[qinvokable]
+        fn touch_press(
+            self: Pin<&mut ArrangeView>,
+            x: f64,
+            y: f64,
+            button: i32,
+            modifiers: i32,
+            drag_distance: f64,
+            pixels_per_millimetre: f64,
+        );
+        /// slid to (x, y), while the finger the touch began with is at
+        /// (finger_x, finger_y) if it is `tracked`,
+        #[qinvokable]
+        fn touch_move(
+            self: Pin<&mut ArrangeView>,
+            x: f64,
+            y: f64,
+            modifiers: i32,
+            tracked: bool,
+            finger_x: f64,
+            finger_y: f64,
+        );
+        /// lifted,
+        #[qinvokable]
+        fn touch_release(self: Pin<&mut ArrangeView>, x: f64, y: f64, modifiers: i32);
+        /// stayed put for a long press (while `touchHolding`),
+        #[qinvokable]
+        fn touch_held(self: Pin<&mut ArrangeView>);
+        /// made the second press of a double tap,
+        #[qinvokable]
+        fn touch_double_tap(self: Pin<&mut ArrangeView>);
+        /// or was taken away, as by a second finger. This also calls off
+        /// a mouse's drag.
+        #[qinvokable]
+        fn touch_cancel(self: Pin<&mut ArrangeView>);
         /// The name for audio from a file without a name, in the user's
         /// language.
         #[qinvokable]
@@ -126,7 +170,8 @@ pub mod qobject {
         #[qinvokable]
         fn scroll_to(self: Pin<&mut ArrangeView>, x: f64, y: f64);
         /// Whether a one-finger touch drag from (x, y) scrolls the view
-        /// instead of editing (see `Arrange::touch_pans`).
+        /// instead of editing (see `Arrange::touch_pans`), for the touch
+        /// test to choose its spots by.
         #[qinvokable]
         fn touch_pans(self: &ArrangeView, x: f64, y: f64) -> bool;
         /// What building the picture (`refresh`) and painting it cost since
@@ -214,6 +259,9 @@ pub struct ArrangeViewRust {
     scene: DisplayList,
     /// Where the last press was, for placing a context menu.
     last_press: (f64, f64),
+    /// The finger that is down, if one is.
+    touch: TouchSequence,
+    touch_holding: bool,
     /// What refreshes and paints cost since `take_costs`.
     costs: Costs,
 }
@@ -250,6 +298,8 @@ impl Default for ArrangeViewRust {
             dragged_gain: 0.0,
             scene: DisplayList::default(),
             last_press: (0.0, 0.0),
+            touch: TouchSequence::default(),
+            touch_holding: false,
             costs: Costs::default(),
         }
     }
@@ -427,6 +477,72 @@ impl qobject::ArrangeView {
 
     fn cancel_drag(self: Pin<&mut Self>) {
         self.input(Input::Cancel);
+    }
+
+    /// Lets the touch under way answer what the toolkit saw, hands the
+    /// view the inputs it gives, and tells QML whether the long-press
+    /// timer runs.
+    fn touch(mut self: Pin<&mut Self>, f: impl FnOnce(&mut TouchSequence) -> Vec<Input>) {
+        let inputs = f(&mut self.as_mut().rust_mut().touch);
+        for input in inputs {
+            if let Input::Press(p) = input {
+                // A menu it asks for opens there.
+                self.as_mut().rust_mut().last_press = (p.x, p.y);
+            }
+            self.as_mut().input(input);
+        }
+        let holding = self.rust().touch.awaits_hold();
+        self.set_touch_holding(holding);
+    }
+
+    fn touch_press(
+        mut self: Pin<&mut Self>,
+        x: f64,
+        y: f64,
+        button: i32,
+        modifiers: i32,
+        drag_distance: f64,
+        pixels_per_millimetre: f64,
+    ) {
+        // A new press waits its own time, whatever became of the last.
+        self.as_mut().set_touch_holding(false);
+        let p = pointer(x, y, button, modifiers);
+        self.touch(|touch| {
+            paint::touch_press::<Arrange>(touch, p, drag_distance, pixels_per_millimetre)
+        });
+    }
+
+    fn touch_move(
+        self: Pin<&mut Self>,
+        x: f64,
+        y: f64,
+        modifiers: i32,
+        tracked: bool,
+        finger_x: f64,
+        finger_y: f64,
+    ) {
+        let p = pointer(x, y, 1, modifiers);
+        let finger = tracked.then_some((finger_x, finger_y));
+        self.touch(|touch| touch.slide(p, finger));
+    }
+
+    fn touch_release(self: Pin<&mut Self>, x: f64, y: f64, modifiers: i32) {
+        self.touch(|touch| touch.lift(pointer(x, y, 1, modifiers)));
+    }
+
+    fn touch_held(self: Pin<&mut Self>) {
+        self.touch(TouchSequence::held);
+    }
+
+    fn touch_double_tap(self: Pin<&mut Self>) {
+        self.touch(|touch| {
+            touch.double_tap();
+            vec![]
+        });
+    }
+
+    fn touch_cancel(self: Pin<&mut Self>) {
+        self.touch(TouchSequence::cancel);
     }
 
     fn hover(mut self: Pin<&mut Self>, x: f64, y: f64) {

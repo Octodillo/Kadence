@@ -50,6 +50,10 @@ pub trait Surface {
     /// view rather than edit.
     fn touch_pans(&self, project: &Project, x: f64, y: f64) -> bool;
 
+    /// Whether a right click at (`x`, `y`) asks for a context menu, so
+    /// that a finger held there should.
+    fn has_menu_at(&self, x: f64, y: f64) -> bool;
+
     /// Says how far the pointer in use reaches (a mouse or a finger), for
     /// the input that follows.
     fn set_reach(&mut self, reach: Reach);
@@ -75,6 +79,11 @@ impl Surface for Arrange {
 
     fn touch_pans(&self, project: &Project, x: f64, y: f64) -> bool {
         Arrange::touch_pans(self, project, x, y)
+    }
+
+    /// Anywhere: where there is nothing to offer, the press opens none.
+    fn has_menu_at(&self, _: f64, _: f64) -> bool {
+        true
     }
 
     fn set_reach(&mut self, reach: Reach) {
