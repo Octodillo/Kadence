@@ -36,6 +36,15 @@ impl TimelineView {
         t.0 as f64 * self.px_per_tick() - self.scroll_x
     }
 
+    /// Where a stretch of time lies: its left edge and its width, which
+    /// is at least a pixel so that a short clip still shows when zoomed
+    /// out.
+    pub fn x_span(&self, start: TickTime, length: TickTime) -> (f64, f64) {
+        let x0 = self.tick_to_x(start);
+        let x1 = self.tick_to_x(TickTime(start.0 + length.0));
+        (x0, (x1 - x0).max(1.0))
+    }
+
     /// The tick under `x`, rounded down.
     pub fn x_to_tick(&self, x: f64) -> TickTime {
         TickTime(((x + self.scroll_x) / self.px_per_tick()).floor() as i64)
@@ -107,6 +116,16 @@ mod tests {
         v.zoom_at(1e-9, 500.0);
         assert_eq!(v.px_per_beat, MIN_PX_PER_BEAT);
         assert!(v.scroll_x >= 0.0);
+    }
+
+    #[test]
+    fn a_stretch_of_time_is_never_narrower_than_a_pixel() {
+        let v = TimelineView {
+            px_per_beat: 32.0,
+            scroll_x: 16.0,
+        };
+        assert_eq!(v.x_span(TickTime(PPQ), TickTime(2 * PPQ)), (16.0, 64.0));
+        assert_eq!(v.x_span(TickTime(PPQ), TickTime(1)).1, 1.0);
     }
 
     #[test]

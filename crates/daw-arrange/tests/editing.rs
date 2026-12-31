@@ -810,6 +810,76 @@ fn an_instrument_row_pictures_its_notes() {
     assert_eq!(shown.len(), 1, "{shown:?}");
 }
 
+/// A clip's frame: its track's colour mixed into the background, grey
+/// when muted, the highlight around a selected one, and its name inside
+/// the left edge.
+#[test]
+fn a_clip_is_framed_in_its_tracks_colour_grey_when_muted_and_outlined_when_selected() {
+    let mut r = Rig::new();
+    let plain = r.audio(0, 0, BAR, 0);
+    let selected = r.audio(0, 2 * BAR, BAR, 0);
+    let mut c = Clip::new(
+        "m",
+        TickTime(4 * BAR),
+        TickTime(BAR),
+        "missing.wav",
+        SampleTime(0),
+    );
+    c.muted = true;
+    let muted = c.id;
+    r.doc.execute(AddClip::new(r.tracks[0], c)).unwrap();
+    r.arrange.selection.insert(selected);
+
+    let project = r.doc.project().clone();
+    let tempo = r.tempo.clone();
+    let env = Env {
+        tempo: &tempo,
+        sample_rate: 48_000.0,
+        root: None,
+        playhead: TickTime(0),
+        loop_range: None,
+    };
+    let scene = r.arrange.scene(&project, &env);
+    let pal = r.arrange.palette;
+    let color = daw_arrange::track_colors(&project).next().unwrap().1;
+    let frame = |id: ClipId| {
+        let clip = project.tracks[0].clips.iter().find(|c| c.id == id).unwrap();
+        let rect = r.arrange.clip_rect(0, clip);
+        let found = scene.prims.iter().find_map(|p| match p {
+            Prim::RoundRect {
+                r,
+                radius,
+                fill,
+                stroke,
+                stroke_width,
+            } if *r == rect => Some((*radius, *fill, *stroke, *stroke_width)),
+            _ => None,
+        });
+        found.expect("the clip is drawn")
+    };
+    let bg = pal.background;
+    assert_eq!(
+        frame(plain),
+        (3.0, bg.mix(color, 0.30), bg.mix(color, 0.85), 1.0)
+    );
+    assert_eq!(
+        frame(selected),
+        (3.0, bg.mix(color, 0.30), pal.highlight, 2.0)
+    );
+    let grey = pal.disabled_text;
+    assert_eq!(
+        frame(muted),
+        (3.0, bg.mix(grey, 0.30), bg.mix(grey, 0.85), 1.0)
+    );
+    let name_x = scene.prims.iter().find_map(|p| match p {
+        Prim::Text { r, text, .. } if text == "audio" => Some(r.x),
+        _ => None,
+    });
+    // A pixel of frame, the inset, and the room of the fade handle.
+    let handle = r.arrange.handle_px + 2.0;
+    assert_eq!(name_x, Some(r.x(0) + 1.0 + 4.0 + handle));
+}
+
 /// A finger on the timeline, as a front end drives it: each thing the
 /// toolkit sees goes to the [`TouchSequence`], and what that answers to
 /// the view.
