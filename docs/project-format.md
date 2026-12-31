@@ -89,7 +89,9 @@ plays. It is not part of the project file, has no version, and changing it
 is neither an undo step nor an unsaved change. The app reads it when it
 opens the bundle and writes it (atomically, as the project file) when the
 project is saved and when it is closed, and only if the settings changed
-since: a project that was only looked at is not written to. Closing a
+since: a project that was only looked at is not written to (selecting
+another instrument changes them: the current instrument is one of them).
+Save As writes it into the new folder in any case. Closing a
 project whose unsaved changes are dropped does not write it either, since
 the settings may name tracks the saved project does not have. A missing or
 unreadable file means the defaults, and unknown fields are ignored.

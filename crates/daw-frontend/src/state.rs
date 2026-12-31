@@ -131,8 +131,8 @@ pub struct AppState {
     /// What Copy or Cut took last (see `clipboard.rs`).
     pub(crate) clipboard: Option<crate::clipboard::Held>,
     /// The note editor's view settings as the project's bundle holds them
-    /// (see `note_views.rs`).
-    pub(crate) note_views_saved: daw_model::ViewSettings,
+    /// (see `note_views.rs`); `None` where that is not known.
+    pub(crate) note_views_saved: Option<daw_model::ViewSettings>,
     /// Held on the open bundle so other Kadence windows know it is in use.
     bundle_lock: Option<DirLock>,
     /// Unsaved work earlier sessions left, newest first, to offer.
@@ -310,7 +310,7 @@ impl AppState {
             scratch_base: None,
             scratch_saved: None,
             clipboard: None,
-            note_views_saved: Default::default(),
+            note_views_saved: None,
             bundle_lock: None,
             recovery: Vec::new(),
             shut_down: false,
@@ -1365,7 +1365,7 @@ impl AppState {
         }
         self.relock();
         self.remember();
-        self.save_note_views();
+        self.write_note_views();
         // Relative audio paths are inside the new bundle now.
         self.resync();
         self.rehome_clipboard(&old_root);

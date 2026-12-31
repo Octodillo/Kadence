@@ -754,3 +754,69 @@ fn a_note_that_goes_during_a_rubber_band_leaves_the_selection() {
     r.pr.sync(r.doc.project(), None);
     assert!(r.pr.selection.is_empty());
 }
+
+#[test]
+fn a_time_range_moved_onto_notes_stays_and_leaves_them() {
+    // Keys' C4 and bass' C3 on beat 2, dragged two beats on: onto keys'
+    // E4 on beat 4, which is not taken along.
+    let moved = || {
+        let mut r = Rig::new();
+        r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(2 * Q));
+        r.drag((r.x(Q + Q / 2), 5.0), (r.x(3 * Q + Q / 2), 5.0));
+        assert_eq!(r.pr.time_range(), Some((TickTime(3 * Q), TickTime(4 * Q))));
+        assert_eq!(r.pr.selection.len(), 2);
+        r
+    };
+
+    // An edit of the notes that came along keeps the stretch, so that
+    // Duplicate still repeats the stretch and not the notes' own span.
+    let mut r = moved();
+    r.pr.transpose(&mut r.doc, 1);
+    assert_eq!(r.pr.time_range(), Some((TickTime(3 * Q), TickTime(4 * Q))));
+    r.pr.duplicate(&mut r.doc);
+    assert_eq!(r.starts(r.keys), [3 * Q, 3 * Q, 4 * Q]);
+    assert_eq!(r.starts(r.bass), [3 * Q, 4 * Q, 5 * Q]);
+
+    // Moved again, it leaves the note it lay on where it is.
+    let mut r = moved();
+    r.drag((r.x(3 * Q + Q / 2), 5.0), (r.x(5 * Q + Q / 2), 5.0));
+    assert_eq!(r.starts(r.keys), [3 * Q, 5 * Q]);
+    // So does a nudge, however often.
+    let mut r = moved();
+    for _ in 0..8 {
+        r.pr.nudge(&mut r.doc, -1);
+    }
+    assert_eq!(r.starts(r.keys), [Q, 3 * Q]);
+    assert_eq!(r.pr.time_range(), Some((TickTime(Q), TickTime(2 * Q))));
+    assert_eq!(r.pr.selection.len(), 2);
+
+    // Delete removes the notes that came along, and the stretch stays.
+    let mut r = moved();
+    r.pr.delete_selection(&mut r.doc);
+    assert_eq!(r.starts(r.keys), [3 * Q]);
+    assert_eq!(r.starts(r.bass), [5 * Q]);
+    assert_eq!(r.pr.time_range(), Some((TickTime(3 * Q), TickTime(4 * Q))));
+}
+
+#[test]
+fn a_command_from_a_key_ends_the_drag_of_a_new_note() {
+    let mut r = Rig::new();
+    let (notes, steps) = (r.starts(r.keys).len(), r.undo_steps());
+    // A double click adds a note; the button stays down and sizes it.
+    let at = Pointer::left(r.x(6 * Q) + 2.0, r.y(62));
+    r.press(at);
+    r.pr.double_click(&mut r.doc, at);
+    let on = Pointer::left(r.x(7 * Q) + 5.0, at.y);
+    r.pr.motion(&mut r.doc, on);
+    assert_eq!(r.starts(r.keys).len(), notes + 1);
+
+    // Delete, and the pointer moves on: the note stays deleted, and the
+    // history holds the adding and the deleting.
+    r.pr.delete_selection(&mut r.doc);
+    assert_eq!(r.starts(r.keys).len(), notes);
+    let on = Pointer::left(r.x(8 * Q) + 5.0, at.y);
+    r.pr.motion(&mut r.doc, on);
+    r.pr.release(&mut r.doc, on);
+    assert_eq!(r.starts(r.keys).len(), notes);
+    assert_eq!(r.undo_steps(), steps + 2);
+}

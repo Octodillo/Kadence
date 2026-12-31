@@ -7,9 +7,10 @@
 //! closed. Changing it is no undo step and leaves the project unmodified.
 //!
 //! The file is written only when the settings changed, so a project that
-//! was only looked at keeps its file dates. Closing a project with unsaved
-//! edits writes nothing: the settings may name tracks that the saved
-//! project does not have.
+//! was only looked at keeps its file dates. Selecting another instrument
+//! is such a change: the current instrument is one of the settings.
+//! Closing a project with unsaved edits writes nothing: the settings may
+//! name tracks that the saved project does not have.
 
 use daw_model::{NoteView, TrackId};
 
@@ -32,7 +33,7 @@ impl AppState {
         // As the roll took them: with a current instrument, and without
         // the tracks that are gone. Until they differ from this, there is
         // nothing to write.
-        self.note_views_saved = self.piano.view_settings().clone();
+        self.note_views_saved = Some(self.piano.view_settings().clone());
     }
 
     /// Writes the view settings into the project's bundle, if it has one
@@ -40,14 +41,20 @@ impl AppState {
     /// reported: nothing of the song is lost with them, and the next save
     /// tries again.
     pub(crate) fn save_note_views(&mut self) {
-        let settings = self.piano.view_settings();
-        if *settings == self.note_views_saved {
-            return;
+        if Some(self.piano.view_settings()) != self.note_views_saved.as_ref() {
+            self.write_note_views();
         }
-        if let Some(bundle) = self.doc.bundle()
-            && bundle.save_view(settings).is_ok()
-        {
-            self.note_views_saved = settings.clone();
+    }
+
+    /// Writes the view settings into the project's bundle whether or not
+    /// they changed: the project was saved to another folder, which has
+    /// none of them yet, or another project's. After a failure nothing is
+    /// known of what the folder has, so the next save writes too.
+    pub(crate) fn write_note_views(&mut self) {
+        let settings = self.piano.view_settings();
+        if let Some(bundle) = self.doc.bundle() {
+            let written = bundle.save_view(settings).is_ok();
+            self.note_views_saved = written.then(|| settings.clone());
         }
     }
 
@@ -184,6 +191,26 @@ mod tests {
         let saved = bundle.load_view();
         assert_eq!(saved.view(bass), NoteView::Shown);
         assert_eq!(saved.current, Some(bass));
+    }
+
+    #[test]
+    fn a_copy_saved_under_another_name_shows_the_instruments_as_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, copy) = (dir.path().join("song"), dir.path().join("copy"));
+        let mut s = state();
+        let (_, bass) = two_instruments(&mut s);
+        s.save_as(&first).unwrap();
+        s.set_note_view(bass, NoteView::Hidden);
+        s.save().unwrap();
+        s.new_document();
+        s.open(&first).unwrap();
+
+        // Nothing about the views changed since the project was opened:
+        // the copy's folder still has to be told.
+        s.save_as(&copy).unwrap();
+        s.new_document();
+        s.open(&copy).unwrap();
+        assert_eq!(s.piano.note_view(bass), NoteView::Hidden);
     }
 
     #[test]
