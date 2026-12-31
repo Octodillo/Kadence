@@ -276,7 +276,7 @@ impl Singer {
 
         let source = self.glottis.tick(self.step, self.voicing, direction.breath);
         let voiced = self.tilt.process(source, self.tilt_coef);
-        let sample = self.tube.step(voiced);
+        let sample = self.tube.step(voiced, 0.0);
         let envelope = self.envelope.tick();
         if !self.envelope.is_active() {
             return None;

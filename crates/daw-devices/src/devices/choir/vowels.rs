@@ -18,6 +18,14 @@ pub(crate) struct Mouth {
     pub lips: f32,
     /// From the voice box to the lips, in cm.
     pub length: f32,
+    /// Where the tongue goes up to the roof of the mouth for a consonant,
+    /// with its tip or its back, on the same scale as `tongue`.
+    pub touch: f32,
+    /// How far it shuts the tube there: 0 for a vowel, 1 for a stop.
+    pub shut: f32,
+    /// How far the way to the nose is open: 0 for every sound but m, n
+    /// and ŋ.
+    pub nose: f32,
 }
 
 impl Default for Mouth {
@@ -37,6 +45,9 @@ impl Mouth {
             front: mix(self.front, to.front),
             lips: mix(self.lips, to.lips),
             length: mix(self.length, to.length),
+            touch: mix(self.touch, to.touch),
+            shut: mix(self.shut, to.shut),
+            nose: mix(self.nose, to.nose),
         }
     }
 
@@ -50,6 +61,9 @@ impl Mouth {
             && near(self.front, to.front)
             && near(self.lips, to.lips)
             && near(self.length, to.length)
+            && near(self.touch, to.touch)
+            && near(self.shut, to.shut)
+            && near(self.nose, to.nose)
     }
 
     /// The same position in the mouth of another singer, who is `build`
@@ -70,6 +84,10 @@ impl Mouth {
         self
     }
 }
+
+/// Where the tongue would touch the roof of the mouth while a vowel is
+/// sung, which it does not.
+pub(crate) const TOUCH_AT_REST: f32 = 0.9;
 
 /// How near its goal a gliding mouth is taken to have reached it, as a
 /// share of each of its measures.
@@ -114,6 +132,9 @@ impl Sung {
             front,
             lips,
             length,
+            touch: TOUCH_AT_REST,
+            shut: 0.0,
+            nose: 0.0,
         };
         Self {
             ipa,
