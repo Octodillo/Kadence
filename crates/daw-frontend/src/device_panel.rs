@@ -768,10 +768,11 @@ struct PluginSnapshot {
 /// changes (an undo, its editor's state stored) or the plugin is down.
 pub(crate) const PLUGIN_REREAD: Duration = Duration::from_millis(500);
 
-/// Plugins with more parameters than this don't have their own values
-/// read: each read is a round trip to the sandbox, and the plugin plays
-/// silence while it runs.
-const MAX_PLUGIN_READS: usize = 256;
+/// How many of a plugin's own values are read at most: each is a round
+/// trip to its sandbox that the thread of the user interface waits for.
+/// The panel reads none of a plugin with more parameters; the rows read
+/// this many of those in sight (see `AppState::read_plugin_values`).
+pub(crate) const MAX_PLUGIN_READS: usize = 256;
 
 fn read_plugin_values(
     session: &daw_session::Session,
