@@ -358,23 +358,64 @@ fn an_output_the_user_rewired_stays_put() {
 }
 
 #[test]
-fn an_output_the_user_unhooked_stays_theirs_when_its_device_goes() {
+fn an_output_the_user_moved_stays_theirs_when_its_old_device_goes() {
     let (mut host, system) = host();
-    system.rewire(
-        "Kadence:audio_out_1",
-        "system:playback_1",
-        "system:playback_2",
-    );
+    system.add_port("rec:in", PortKind::Audio, PortDirection::Input, false);
+    system.rewire("Kadence:audio_out_1", "system:playback_1", "rec:in");
     // Seen before anything else changes.
     host.follow_default_output();
     headphones_become_default(&system);
     system.remove_port("system:playback_1");
     host.follow_default_output();
-    assert!(linked(&system, "Kadence:audio_out_1", "system:playback_2"));
+    assert!(linked(&system, "Kadence:audio_out_1", "rec:in"));
     assert!(!linked(
         &system,
         "Kadence:audio_out_1",
         "headphones:playback_1"
+    ));
+}
+
+/// The only playback device is unplugged and plugged back in: its ports
+/// come back under their names, without their connections.
+#[test]
+fn the_only_device_coming_back_gets_the_sound_again() {
+    let (mut host, system) = host();
+    host.follow_default_output();
+    let ports = ["system:playback_1", "system:playback_2"];
+    for port in ports {
+        system.remove_port(port);
+    }
+    host.follow_default_output();
+    host.follow_default_output();
+    for port in ports {
+        system.add_port(port, PortKind::Audio, PortDirection::Input, true);
+    }
+    host.follow_default_output();
+    assert!(linked(&system, "Kadence:audio_out_1", "system:playback_1"));
+    assert!(linked(&system, "Kadence:audio_out_2", "system:playback_2"));
+}
+
+/// As above between two looks (the audio server restarted, the machine
+/// slept): all there is to see is a device with nothing connected to it.
+#[test]
+fn a_device_that_dropped_out_between_two_looks_gets_the_sound_again() {
+    let (mut host, system) = host();
+    headphones_become_default(&system);
+    host.follow_default_output();
+    for port in ["headphones:playback_1", "headphones:playback_2"] {
+        system.remove_port(port);
+    }
+    headphones_become_default(&system);
+    host.follow_default_output();
+    assert!(linked(
+        &system,
+        "Kadence:audio_out_1",
+        "headphones:playback_1"
+    ));
+    assert!(linked(
+        &system,
+        "Kadence:audio_out_2",
+        "headphones:playback_2"
     ));
 }
 
