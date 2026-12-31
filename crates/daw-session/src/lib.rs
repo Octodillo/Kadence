@@ -702,7 +702,7 @@ impl Session {
         // A parameter the engine would not take must not keep the notes
         // and clips from being sent.
         let params = self.send_params(snapshot);
-        self.send_notes(snapshot, self.retime);
+        self.send_sequences(snapshot, self.retime);
         self.send_clips(snapshot, self.retime);
         self.retime = false;
         self.apply_inputs(snapshot);
@@ -1364,9 +1364,10 @@ impl Session {
         Ok(())
     }
 
-    /// Compiles and sends the notes of the instrument tracks whose notes
-    /// changed, or of `all` (after a change of tempo).
-    fn send_notes(&mut self, snapshot: &ProjectSnapshot, all: bool) {
+    /// Compiles and sends the note sequences of the instrument tracks whose
+    /// heard notes may have changed (their own or a linked region's), or
+    /// of `all` (after a change of tempo).
+    fn send_sequences(&mut self, snapshot: &ProjectSnapshot, all: bool) {
         let mut built = self.built.take().expect("built before notes");
         let sources = snapshot.note_sources();
         for track in snapshot.all_tracks() {

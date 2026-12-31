@@ -1,7 +1,7 @@
 //! Notes compiled to sample time for the player.
 //!
-//! Compiling happens off the audio thread whenever a track's notes or the
-//! tempo change. The [`MidiPlayer`](crate::player::MidiPlayer) then only compares
+//! Compiling happens off the audio thread whenever the notes a track plays or
+//! the tempo change. The [`MidiPlayer`](crate::player::MidiPlayer) then only compares
 //! sample positions.
 
 use daw_core::time::{SampleTime, TempoMap};

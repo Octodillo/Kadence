@@ -175,7 +175,7 @@ impl Track {
 
 impl Project {
     /// Every note `track` plays, at song positions, sorted by start, then
-    /// key: its own notes and the linked notes of every region instance,
+    /// key, then id: its own notes and the linked notes of every region instance,
     /// without muted notes, muted instances and what an instance leaves
     /// out. Track mute and solo are not looked at; they silence the
     /// track's sound, not its notes. Empty for a track that is not there.
