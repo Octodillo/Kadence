@@ -10,7 +10,10 @@
 //! process (see `daw-plugin-host`), so a plugin that crashes is reported and bypassed instead
 //! of taking the application down. Without a loader, plugin devices are bypassed.
 //!
-//! Everything here runs on the thread that created the session, as the handles require.
+//! Everything here runs on the thread that created the session, as the handles require,
+//! but for the loads a loader asks to have run [in the background](PluginLoader::background):
+//! those plugins are made on a worker thread, and one nobody waits for any more is freed
+//! there.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
@@ -63,7 +66,9 @@ pub trait PluginLoader {
     /// The same load as a job for another thread, for a loader that is meant to keep the
     /// session's thread free: the device is bypassed ([`PluginStatus::Loading`]) until the
     /// plugin arrives, and the next tick builds the graph again with it. `None` loads on the
-    /// session's thread, as an export (which needs the plugin at once) does.
+    /// session's thread, as an export (which needs the plugin at once) does; so does a loader
+    /// that can tell without loading that it will fail, since what it knows may change
+    /// before a queued job runs.
     fn background(
         &self,
         _format: &PluginFormatKind,
@@ -118,32 +123,30 @@ impl SandboxLoader {
     }
 
     /// The load of one plugin, in a sandbox host of its own, for whichever thread is to run
-    /// it. The plugin is looked up here, so the job takes only its own descriptor along.
+    /// it. The plugin is looked up here, so the job takes only its own descriptor along, and
+    /// one that is not installed is known at once.
     fn job(
         &self,
         format: &PluginFormatKind,
         id: &str,
         sample_rate: f64,
         max_frames: u32,
-    ) -> LoadJob {
-        let found = match &self.known {
-            None => Err(LoadError::NotKnownYet),
-            Some(known) => known
-                .iter()
-                .find(|d| d.is(format, id))
-                .cloned()
-                .ok_or(LoadError::NotFound),
-        };
+    ) -> Result<LoadJob, LoadError> {
+        let known = self.known.as_ref().ok_or(LoadError::NotKnownYet)?;
+        let d = known
+            .iter()
+            .find(|d| d.is(format, id))
+            .cloned()
+            .ok_or(LoadError::NotFound)?;
         let config = self.config.clone();
-        Box::new(move || {
-            let d = found?;
+        Ok(Box::new(move || {
             let sandbox = SandboxFormat::new(d.format.clone(), Vec::new(), config);
             let instance = sandbox.instantiate_sandboxed(&d, sample_rate, max_frames)?;
             Ok(LoadedPlugin {
                 monitor: Some(instance.monitor()),
                 instance: Box::new(instance),
             })
-        })
+        }))
     }
 }
 
@@ -155,7 +158,7 @@ impl PluginLoader for SandboxLoader {
         sample_rate: f64,
         max_frames: u32,
     ) -> Result<LoadedPlugin, LoadError> {
-        self.job(format, id, sample_rate, max_frames)()
+        self.job(format, id, sample_rate, max_frames)?()
     }
 
     fn background(
@@ -165,8 +168,10 @@ impl PluginLoader for SandboxLoader {
         sample_rate: f64,
         max_frames: u32,
     ) -> Option<LoadJob> {
-        self.in_background
-            .then(|| self.job(format, id, sample_rate, max_frames))
+        if !self.in_background {
+            return None;
+        }
+        self.job(format, id, sample_rate, max_frames).ok()
     }
 
     fn set_known(&mut self, plugins: &[PluginDescriptor]) {
@@ -227,7 +232,8 @@ pub struct Plugins {
 
 /// A few threads that run [`LoadJob`]s, so that a project with many plugins starts a few
 /// plugin hosts at a time and not all at once. They start with the first job and end when
-/// the [`Plugins`] they belong to goes, after the load each is busy with.
+/// the [`Plugins`] they belong to goes, each after the load it is busy with: a job nobody
+/// waits for any more (its device went, the project closed, audio restarted) is not started.
 #[derive(Default)]
 struct LoadWorkers {
     jobs: Option<Sender<Task>>,
@@ -240,21 +246,41 @@ pub const LOADS_AT_ONCE: usize = 4;
 /// A [`LoadJob`] with where its result goes.
 type Task = Box<dyn FnOnce() + Send>;
 
+/// What a load gave.
+type Loaded = Result<LoadedPlugin, LoadError>;
+
+/// The result of a load whose job ended without one: it panicked.
+fn load_stopped() -> Loaded {
+    Err(LoadError::Failed(PluginError::Load("stopped".into())))
+}
+
 impl LoadWorkers {
-    /// Queues `job`; its result arrives at the receiver. Hands the job back when there is
-    /// no thread to run it.
-    fn run(&mut self, job: LoadJob) -> Result<Receiver<Result<LoadedPlugin, LoadError>>, LoadJob> {
+    /// Queues `job`; its result arrives at the receiver, and dropping the receiver calls a
+    /// job off that has not started. Hands the job back when there is no thread to run it.
+    fn run(&mut self, job: LoadJob) -> Result<LoadReceiver, LoadJob> {
         let Some(jobs) = self.started() else {
             return Err(job);
         };
-        let (send, done) = std::sync::mpsc::channel();
+        let (send, done) = std::sync::mpsc::sync_channel(1);
+        // Tells the worker whether the receiver is still there, which a sender cannot ask.
+        let wanted = Arc::new(());
+        let still_wanted = Arc::downgrade(&wanted);
         let task: Task = Box::new(move || {
-            // The session may have lost interest by now: the plugin is then freed here.
-            let _ = send.send(job());
+            if still_wanted.upgrade().is_none() {
+                return;
+            }
+            let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                .unwrap_or_else(|_| load_stopped());
+            // Not wanted any more by now: the plugin is freed here.
+            let _ = send.send(loaded);
         });
-        // The workers hold the other end for as long as this one lives.
+        // The workers hold the queue's other end for as long as they live, and no task
+        // unwinds through one.
         jobs.send(task).expect("the load workers are waiting");
-        Ok(done)
+        Ok(LoadReceiver {
+            done,
+            _wanted: wanted,
+        })
     }
 
     /// The queue the workers take from, starting them the first time. `None` when not one
@@ -289,6 +315,13 @@ impl LoadWorkers {
         }
         self.jobs.as_ref()
     }
+}
+
+/// Where a queued load's result arrives. Dropped, it calls the load off if it has not
+/// started.
+pub(crate) struct LoadReceiver {
+    done: Receiver<Loaded>,
+    _wanted: Arc<()>,
 }
 
 /// A freed plugin's state, with the plugin it is of: a device that comes back naming another
@@ -386,7 +419,7 @@ pub(crate) struct Loading {
     want: Wanted,
     sample_rate: f64,
     max_frames: u32,
-    done: Receiver<Result<LoadedPlugin, LoadError>>,
+    done: LoadReceiver,
 }
 
 /// What a load is for: the device, as it was when the plugin was asked for.
@@ -607,7 +640,7 @@ impl Plugins {
             let Slot::Loading(l) = slot else {
                 continue;
             };
-            match l.done.try_recv() {
+            match l.done.done.try_recv() {
                 Ok(result) => ready.push((id, Some(result))),
                 Err(TryRecvError::Empty) => {}
                 // The thread ended without an answer: it panicked.
@@ -619,11 +652,7 @@ impl Plugins {
             let Some(Slot::Loading(l)) = self.slots.remove(&id) else {
                 continue;
             };
-            let result = result.unwrap_or_else(|| {
-                Err(LoadError::Failed(PluginError::Load(
-                    "the plugin's loader stopped".into(),
-                )))
-            });
+            let result = result.unwrap_or_else(load_stopped);
             let mut said = Vec::new();
             let slot = self.finish(&l.want, result, l.sample_rate, l.max_frames, &mut said);
             self.owed.append(&mut said);
@@ -640,8 +669,9 @@ impl Plugins {
             return;
         };
         loader.set_known(plugins);
-        self.slots
-            .retain(|_, s| matches!(s, Slot::Live(_) | Slot::Loading(_)));
+        // A load on its way was looked up in the old list, where the plugin may have been
+        // somewhere else: it starts again too.
+        self.slots.retain(|_, s| matches!(s, Slot::Live(_)));
     }
 
     pub(crate) fn live(&self, device: DeviceId) -> Option<&Live> {

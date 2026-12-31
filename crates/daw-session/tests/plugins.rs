@@ -17,7 +17,7 @@ use daw_core::time::{PPQ, SampleTime, TickTime};
 use daw_engine::{EngineConfig, EngineProcessor};
 use daw_media::{AudioData, WavFormat, write_wav};
 use daw_model::commands::{
-    AddClip, AddDevice, AddLane, DeviceField, RemoveDevice, SetDevice, SetParam,
+    AddClip, AddDevice, AddLane, DeviceField, RemoveDevice, RemoveTrack, SetDevice, SetParam,
 };
 use daw_model::{
     AutomationLane, AutomationPoint, AutomationTarget, Clip, Device, DeviceId, DeviceSource,
@@ -380,6 +380,16 @@ impl Rig {
         }
     }
 
+    /// Runs audio and ticks, as the app does, until `done` says so, within a generous time.
+    fn run_until(&mut self, done: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        while !done(self) {
+            assert!(start.elapsed() < Duration::from_secs(60), "{:?}", self.news);
+            self.run(BLOCK);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn status(&self) -> Option<PluginStatus> {
         self.session.plugin_status(self.device)
     }
@@ -544,6 +554,8 @@ fn gated_rig() -> (Rig, Arc<Gate>) {
 fn a_device_removed_while_its_plugin_loads_does_not_get_it() {
     let (mut rig, gate) = gated_rig();
     assert_eq!(rig.status(), Some(PluginStatus::Loading));
+    // Under way, so it is not called off.
+    gate.wait_for(|reached, _| reached == 1);
     rig.doc.execute(RemoveDevice::new(rig.device)).unwrap();
     rig.sync();
     assert_eq!(rig.status(), None, "the session waits for it no longer");
@@ -577,8 +589,6 @@ fn only_a_few_plugins_load_at_once() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(gate.reached(), daw_session::LOADS_AT_ONCE);
     gate.open();
-    gate.wait_for(|_, over| over == more);
-    wait_until_running(&mut rig);
     let devices: Vec<_> = rig
         .doc
         .project()
@@ -589,12 +599,162 @@ fn only_a_few_plugins_load_at_once() {
         .map(|d| d.id)
         .collect();
     assert_eq!(devices.len(), more);
-    for device in devices {
-        assert_eq!(
-            rig.session.plugin_status(device),
-            Some(PluginStatus::Running)
-        );
+    rig.run_until(|rig| {
+        let running = |d: &DeviceId| rig.session.plugin_status(*d) == Some(PluginStatus::Running);
+        devices.iter().all(running)
+    });
+}
+
+/// Loads still in the queue when nobody waits for them are not started: a project closed
+/// while its plugins load does not hold up the next one's.
+#[test]
+fn a_queued_load_that_is_no_longer_wanted_is_not_started() {
+    let (mut rig, gate) = gated_rig();
+    for index in 1..daw_session::LOADS_AT_ONCE + 2 {
+        rig.doc
+            .execute(AddDevice {
+                track: rig.track,
+                index,
+                device: gain_plugin(),
+            })
+            .unwrap();
     }
+    rig.sync();
+    gate.wait_for(|reached, _| reached == daw_session::LOADS_AT_ONCE);
+    rig.doc.execute(RemoveTrack::new(rig.track)).unwrap();
+    rig.sync();
+    gate.open();
+    gate.wait_for(|_, over| over == daw_session::LOADS_AT_ONCE);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(gate.reached(), daw_session::LOADS_AT_ONCE);
+}
+
+/// Audio restarts while a plugin loads: the new session asks again and gets it.
+#[test]
+fn a_plugin_still_loading_when_audio_restarts_loads_for_the_new_session() {
+    let (mut rig, gate) = gated_rig();
+    rig.restart_audio();
+    assert_eq!(rig.status(), Some(PluginStatus::Loading));
+    gate.open();
+    wait_until_running(&mut rig);
+    rig.settles_at(LEVEL);
+    assert!(rig.news.is_empty(), "{:?}", rig.news);
+}
+
+/// The scan's result arrives while the plugin is asked for: it loads all the same.
+#[test]
+fn a_background_loader_told_of_the_plugins_later_loads_them() {
+    let mut rig = Rig::loading_with(Box::new(blind_loader_with(|c| c).in_background()));
+    assert_eq!(rig.status(), Some(PluginStatus::Waiting));
+    rig.session.set_known_plugins(&known_plugins());
+    rig.sync();
+    wait_until_running(&mut rig);
+}
+
+/// A scan that ends while a plugin loads may have found it somewhere else: it is loaded
+/// again from what is known now.
+#[test]
+fn a_scan_that_ends_during_a_load_starts_the_load_again() {
+    let (mut rig, gate) = gated_rig();
+    gate.wait_for(|reached, _| reached == 1);
+    rig.session.set_known_plugins(&known_plugins());
+    rig.sync();
+    gate.open();
+    gate.wait_for(|reached, _| reached == 2);
+    wait_until_running(&mut rig);
+}
+
+/// What a sync found in the rest of the project is not said again when a plugin arrives.
+#[test]
+fn a_plugin_that_arrives_does_not_repeat_the_projects_other_warnings() {
+    let (mut rig, gate) = gated_rig();
+    let missing = rig.dir.path().join("gone.wav");
+    let clip = Clip::new("gone", TickTime(0), TickTime(PPQ), missing, SampleTime(0));
+    rig.doc.execute(AddClip::new(rig.track, clip)).unwrap();
+    rig.sync();
+    assert_eq!(rig.session.warnings().len(), 1, "the missing file");
+    gate.open();
+    rig.run_until(|rig| rig.status() == Some(PluginStatus::Running));
+    assert!(rig.news.is_empty(), "{:?}", rig.news);
+}
+
+/// A background loader whose loads panic while the switch is on.
+struct PanickingLoader(SandboxLoader, Arc<AtomicBool>);
+
+impl PluginLoader for PanickingLoader {
+    fn load(
+        &mut self,
+        format: &PluginFormatKind,
+        id: &str,
+        sample_rate: f64,
+        max_frames: u32,
+    ) -> Result<LoadedPlugin, daw_session::LoadError> {
+        self.0.load(format, id, sample_rate, max_frames)
+    }
+
+    fn background(
+        &self,
+        format: &PluginFormatKind,
+        id: &str,
+        sample_rate: f64,
+        max_frames: u32,
+    ) -> Option<daw_session::LoadJob> {
+        let (job, panics) = (
+            self.0.background(format, id, sample_rate, max_frames)?,
+            self.1.clone(),
+        );
+        Some(Box::new(move || {
+            assert!(!panics.load(Ordering::Relaxed), "the test's loader panics");
+            job()
+        }))
+    }
+}
+
+/// A background load that fails is reported by the tick that finds out, and the threads
+/// are there for the next load whatever a load did.
+#[test]
+fn a_background_load_that_fails_is_reported_and_others_still_load() {
+    let panics = Arc::new(AtomicBool::new(true));
+    let loader = PanickingLoader(loader().in_background(), panics.clone());
+    let mut rig = Rig::loading_with(Box::new(loader));
+    for index in 1..2 * daw_session::LOADS_AT_ONCE {
+        rig.doc
+            .execute(AddDevice {
+                track: rig.track,
+                index,
+                device: gain_plugin(),
+            })
+            .unwrap();
+    }
+    rig.sync();
+    let failed = |rig: &Rig| {
+        let failed = |d: &Device| {
+            matches!(
+                rig.session.plugin_status(d.id),
+                Some(PluginStatus::Failed(_))
+            )
+        };
+        rig.doc
+            .project()
+            .track(rig.track)
+            .unwrap()
+            .devices
+            .iter()
+            .all(failed)
+    };
+    rig.run_until(failed);
+    let reports = rig
+        .news
+        .iter()
+        .filter(|w| matches!(w, Warning::PluginLoadFailed { .. }))
+        .count();
+    assert_eq!(reports, 2 * daw_session::LOADS_AT_ONCE, "{:?}", rig.news);
+
+    panics.store(false, Ordering::Relaxed);
+    // Failed loads are tried again when a scan ends.
+    rig.session.set_known_plugins(&known_plugins());
+    rig.sync();
+    wait_until_running(&mut rig);
 }
 
 #[test]

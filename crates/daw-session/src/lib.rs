@@ -731,9 +731,7 @@ impl Session {
         let mut state_changed = Vec::new();
         // Plugins that arrived from loading on another thread join the graph.
         let plugins_loaded = self.plugins.poll_loading();
-        if plugins_loaded {
-            rebuild = true;
-        }
+        rebuild |= plugins_loaded;
         for (&device, slot) in &mut self.plugins.slots {
             let plugins::Slot::Live(l) = slot else {
                 continue;
