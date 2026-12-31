@@ -255,6 +255,7 @@ ScriptedTest {
             act: () => {
                 const x = noteEnd + 30;
                 const slid = Qt.styleHints.startDragDistance + 2;
+                check(roll.touchPans(x, note.y), "the space after the note is empty for a finger too");
                 events.touchEvent(roll).press(0, roll, x, note.y).commit();
                 check(roll.touchHolding, "a finger on empty space is waited on too");
                 events.touchEvent(roll).move(0, roll, x, note.y + slid).commit();
@@ -275,8 +276,10 @@ ScriptedTest {
                 check(!window.pageStack.currentItem.noteMenu.visible, "a finger that slid opens no menu by staying");
                 const x = noteEnd + 30;
                 const slid = Qt.styleHints.startDragDistance + 2;
+                // Slid less than a tap may, the lift is a tap on empty
+                // space, which deselects. The slide scrolled the rows a
+                // little.
                 events.touchEvent(roll).release(0, roll, x, note.y + slid).commit();
-                // The slide scrolled the rows a little.
                 roll.refresh();
                 check(findNote(), "find the note after the long presses");
             }
