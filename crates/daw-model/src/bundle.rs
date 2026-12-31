@@ -503,8 +503,39 @@ impl Bundle {
         }
         // The project is saved even if the autosave cannot be removed, which
         // only means an offer to recover it later.
-        let _ = self.discard_autosave();
+        let _ = self.retire_autosave();
         Ok(())
+    }
+
+    /// Removes the autosave now that its project is saved, here or in
+    /// another bundle. One from before schema [`LOSSY_SINCE`] is
+    /// [kept](Self::keep_unmigrated_autosave) first, and stays if that
+    /// fails.
+    pub(crate) fn retire_autosave(&self) -> Result<(), FormatError> {
+        self.keep_unmigrated_autosave()?;
+        self.discard_autosave()
+    }
+
+    /// Copies an autosave of a schema older than [`LOSSY_SINCE`] to
+    /// [`recovered_unmigrated_file`](Self::recovered_unmigrated_file),
+    /// unless that is there already: the autosave or save about to replace
+    /// it cannot hold everything it does, and no other file has that work.
+    /// Only a plain file is looked at: a link or anything else at the
+    /// autosave's name is not Kadence's autosave.
+    fn keep_unmigrated_autosave(&self) -> Result<(), FormatError> {
+        let autosave = self.autosave_file();
+        let plain = |file: &Path| fs::symlink_metadata(file).is_ok_and(|m| m.is_file());
+        if !plain(&autosave) || !is_unmigrated(fs::read(&autosave).ok().as_deref()) {
+            return Ok(());
+        }
+        self.ensure_dir(self.backups_dir())?;
+        let copy = self.recovered_unmigrated_file();
+        if keep_first(copy_new(&autosave, &copy))? || plain(&copy) {
+            return Ok(());
+        }
+        // Something else has the name: the autosave stays the only copy.
+        let taken = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+        Err(FormatError::io(&copy)(taken))
     }
 
     /// Keeps `file`, which holds `saved`, as `backups/<stem>-before-v<N>`
@@ -517,25 +548,12 @@ impl Bundle {
         file: &Path,
         saved: Option<&[u8]>,
     ) -> Result<Option<PathBuf>, FormatError> {
-        #[derive(Deserialize)]
-        struct Version {
-            version: u64,
-        }
-        let saved = saved.and_then(|json| serde_json::from_slice::<Version>(json).ok());
-        if saved.is_none_or(|v| v.version >= LOSSY_SINCE) {
+        if !is_unmigrated(saved) {
             return Ok(None);
         }
         self.ensure_dir(self.backups_dir())?;
         let copy = self.unmigrated_file();
-        match copy_new(file, &copy) {
-            Ok(()) => Ok(Some(copy)),
-            Err(FormatError::Io { source, .. })
-                if source.kind() == std::io::ErrorKind::AlreadyExists =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
-        }
+        Ok(keep_first(copy_new(file, &copy))?.then_some(copy))
     }
 
     /// Where the project file from before the migration to schema
@@ -543,6 +561,15 @@ impl Bundle {
     pub fn unmigrated_file(&self) -> PathBuf {
         self.backups_dir()
             .join(format!("{}-before-v{LOSSY_SINCE}.{EXTENSION}", self.stem))
+    }
+
+    /// Where a recovered autosave from before the migration to schema
+    /// [`LOSSY_SINCE`] is kept, once the recovered project is saved.
+    pub fn recovered_unmigrated_file(&self) -> PathBuf {
+        // Ends unlike `unmigrated_file`, which another project file in
+        // the bundle names after itself.
+        let name = format!("{}-before-v{LOSSY_SINCE}-recovered.{EXTENSION}", self.stem);
+        self.backups_dir().join(name)
     }
 
     /// Copies `file` into `backups/` under the next name. Returns this
@@ -617,8 +644,11 @@ impl Bundle {
     }
 
     /// Writes the autosave file atomically. The project file is untouched.
+    /// An autosave from before schema [`LOSSY_SINCE`] that it replaces is
+    /// [kept](Self::keep_unmigrated_autosave) first.
     pub fn write_autosave(&self, project: &Project) -> Result<(), FormatError> {
         self.check_root()?;
+        self.keep_unmigrated_autosave()?;
         // The autosave holds the same data, so it gets the same permissions.
         write_atomic(
             &self.autosave_file(),
@@ -802,6 +832,31 @@ pub fn write_project(path: &Path, project: &Project) -> Result<(), FormatError> 
 
 /// The largest time stamp a backup's 16-digit name holds.
 const MAX_STAMP: u64 = 9_999_999_999_999_999;
+
+/// Whether `json` is a project file of a schema older than
+/// [`LOSSY_SINCE`]. One that does not say its version is not.
+fn is_unmigrated(json: Option<&[u8]>) -> bool {
+    #[derive(Deserialize)]
+    struct Version {
+        version: u64,
+    }
+    let saved = json.and_then(|json| serde_json::from_slice::<Version>(json).ok());
+    saved.is_some_and(|v| v.version < LOSSY_SINCE)
+}
+
+/// What came of a [`copy_new`] that keeps a file once: whether this call
+/// made the copy, where finding one already there is no error.
+fn keep_first(copied: Result<(), FormatError>) -> Result<bool, FormatError> {
+    match copied {
+        Ok(()) => Ok(true),
+        Err(FormatError::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::AlreadyExists =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
 
 /// Copies the file `src` to `dest`, which must not exist yet: a link put at
 /// `dest` beforehand is refused, not written through. A failed copy leaves

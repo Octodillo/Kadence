@@ -284,7 +284,7 @@ impl Document {
         if let Some(old) = self.bundle.replace(new) {
             // The unsaved edits it held now live in the new bundle. Failing
             // to delete it only means a stale recovery offer later.
-            let _ = old.discard_autosave();
+            let _ = old.retire_autosave();
         }
         self.mark_saved();
         Ok(())

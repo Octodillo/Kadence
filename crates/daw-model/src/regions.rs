@@ -293,6 +293,18 @@ impl Instance {
 /// reached through, outermost first, and the stored note's ID. It is the
 /// same on every run, and differs between two outer instances that share
 /// a nested one.
+///
+/// A sounding that becomes a plain note ([`unlink`], [`resize_region`])
+/// keeps this ID, so that a held note goes on sounding. Heard notes
+/// therefore have IDs of their own only as long as new instances, nested
+/// instances and notes get new IDs, which is what every caller does:
+/// nothing checks a file or a command for a stored note under an ID that
+/// a linked note also sounds under, as that takes unfolding every
+/// instance. Two such notes play, but a note-off or a held voice may go
+/// to the wrong one.
+///
+/// [`unlink`]: crate::commands::linking::unlink
+/// [`resize_region`]: crate::commands::linking::resize_region
 pub fn sounding_id(instance: InstanceId, path: &[NestedId], note: NoteUid) -> NoteUid {
     // FNV-1a over the IDs' bytes. The inputs are random IDs, so any mixing
     // that reads every byte in order keeps soundings apart.
@@ -612,14 +624,24 @@ impl<'a> Linking<'a> {
     fn source(&self, track: TrackId) -> LinkedSource {
         let mut regions: Vec<&Arc<Region>> = Vec::new();
         let mut instances = Vec::new();
+        // The IDs of the notes each region has for the track, for the
+        // regions a removed note was looked up in.
+        let mut ids = HashMap::new();
         for instance in self.instances {
             let family = self.family(instance.region, track);
             if family.is_empty() {
                 continue;
             }
             let covers = |e: &&Exception| e.tracks.contains(&track);
+            let mut reaches = |r: &&RemovedNote| self.removes_from(instance, r, track, &mut ids);
             instances.push(Instance {
                 exceptions: instance.exceptions.iter().filter(covers).cloned().collect(),
+                removed: instance
+                    .removed
+                    .iter()
+                    .filter(&mut reaches)
+                    .cloned()
+                    .collect(),
                 ..instance.clone()
             });
             for region in family {
@@ -628,16 +650,42 @@ impl<'a> Linking<'a> {
                 }
             }
         }
+        // A nested region without the track has nothing for it.
+        let plays = |n: &&NestedInstance| self.region(n.region).is_some_and(|r| r.has_track(track));
         let part = |r: &&Arc<Region>| {
             Some(PartSource {
                 notes: r.part(track)?.notes.clone(),
-                nested: r.nested.clone(),
+                nested: r.nested.iter().filter(plays).cloned().collect(),
             })
         };
         LinkedSource {
             parts: regions.iter().filter_map(part).collect(),
             instances,
         }
+    }
+
+    /// Whether `removed`, of `instance`, takes a note away from `track`:
+    /// its path leads to a region that has the note for that track. `ids`
+    /// keeps what each region has for the track between calls.
+    fn removes_from(
+        &self,
+        instance: &Instance,
+        removed: &RemovedNote,
+        track: TrackId,
+        ids: &mut HashMap<RegionId, HashSet<NoteUid>>,
+    ) -> bool {
+        let mut region = self.region(instance.region);
+        for step in &removed.path {
+            let nested = region.and_then(|r| r.nested.iter().find(|n| n.id == *step));
+            region = nested.and_then(|n| self.region(n.region));
+        }
+        let Some((region, part)) = region.and_then(|r| Some((r, r.part(track)?))) else {
+            return false;
+        };
+        let of_part = || part.notes.iter().map(|n| n.id).collect();
+        ids.entry(region.id)
+            .or_insert_with(of_part)
+            .contains(&removed.note)
     }
 
     fn instance_notes(&self, instance: &Instance, track: TrackId) -> Vec<HeardNote> {
@@ -729,8 +777,6 @@ impl<'a> Linking<'a> {
             return Err(invalid("region instances are not sorted"));
         }
         let mut boxes = Vec::new();
-        let mut sizes = HashMap::new();
-        let mut size: u64 = 0;
         for instance in self.instances {
             let region = self.find(instance.region)?;
             check_tick(instance.start, "instance start")?;
@@ -744,14 +790,9 @@ impl<'a> Linking<'a> {
                 return Err(invalid("a removed note's path is too long"));
             }
             boxes.extend(region.tracks().map(|t| (t, instance.start, region.length)));
-            size = size.saturating_add(self.size(region, &mut sizes));
         }
         check_apart(boxes)?;
-        if size > MAX_LINKED_ITEMS {
-            return Err(invalid(format!(
-                "the region instances come to more than {MAX_LINKED_ITEMS} boxes and notes"
-            )));
-        }
+        check_items(self.items())?;
         if self.used().len() != self.regions.len() {
             return Err(invalid("a region has no instance"));
         }
@@ -787,6 +828,47 @@ impl<'a> Linking<'a> {
         }
     }
 
+    /// How many boxes and notes all instances come to, nested ones too.
+    /// Only for regions whose [depth is checked](Self::check_depth).
+    fn items(&self) -> u64 {
+        let mut sizes = HashMap::new();
+        let regions = self.instances.iter().filter_map(|i| self.region(i.region));
+        regions.fold(0, |sum: u64, r| {
+            sum.saturating_add(self.size(r, &mut sizes))
+        })
+    }
+
+    /// How many boxes of the region `of` all instances come to: how often
+    /// a note of it sounds. Only for regions whose depth is checked.
+    fn boxes_of(&self, of: RegionId) -> u64 {
+        let mut counts = HashMap::new();
+        let regions = self.instances.iter().filter_map(|i| self.region(i.region));
+        regions.fold(0, |sum: u64, r| {
+            sum.saturating_add(self.count(r, of, &mut counts))
+        })
+    }
+
+    /// How many boxes of the region `of` one instance of `region` comes
+    /// to. Worked out once per region, in `counts`.
+    fn count(&self, region: &Region, of: RegionId, counts: &mut HashMap<RegionId, u64>) -> u64 {
+        if let Some(count) = counts.get(&region.id) {
+            return *count;
+        }
+        let inner = region.nested.iter().filter_map(|n| self.region(n.region));
+        let count = inner.fold(u64::from(region.id == of), |sum, r| {
+            sum.saturating_add(self.count(r, of, counts))
+        });
+        counts.insert(region.id, count);
+        count
+    }
+
+    /// Checks that `added` more notes in `region` leave the project within
+    /// [`MAX_LINKED_ITEMS`]: each sounds in every box of the region.
+    pub(crate) fn check_room(&self, region: RegionId, added: usize) -> Result<(), ModelError> {
+        let more = (added as u64).saturating_mul(self.boxes_of(region));
+        check_items(self.items().saturating_add(more))
+    }
+
     /// How many boxes and notes one instance of `region` comes to, with
     /// everything nested in it. Worked out once per region, in `sizes`.
     /// Only for regions whose [depth is checked](Self::check_depth).
@@ -804,6 +886,17 @@ impl<'a> Linking<'a> {
         sizes.insert(region.id, size);
         size
     }
+}
+
+/// Checks that `items` boxes and linked notes are no more than a project
+/// may hold.
+fn check_items(items: u64) -> Result<(), ModelError> {
+    if items > MAX_LINKED_ITEMS {
+        return Err(invalid(format!(
+            "the region instances come to more than {MAX_LINKED_ITEMS} boxes and notes"
+        )));
+    }
+    Ok(())
 }
 
 /// Checks that on each track the boxes `(track, start, length)` are apart.
