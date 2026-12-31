@@ -1192,6 +1192,13 @@ impl AppState {
         arrange || piano
     }
 
+    /// Puts the arrange view and the piano roll at the start of the song.
+    pub(crate) fn scroll_views_to_start(&mut self) {
+        self.arrange.view.scroll_x = 0.0;
+        self.piano.view.scroll_x = 0.0;
+        self.left_edges = Self::left_edges_of(&self.arrange.view, &self.piano.view);
+    }
+
     /// Plays the note the piano roll is auditioning, if any, through the
     /// instrument that owns it (its MIDI player, so the track's instrument and
     /// effects), ending the one played before. Call after piano roll input.

@@ -86,7 +86,7 @@ fn position_text(bar: i64, beat: i64) -> String {
 /// A time in seconds as "m:ss.s".
 fn time_text(seconds: f64) -> String {
     // Rounded before the minutes are split off, or 59.97 reads "0:60.0".
-    let tenths = (seconds * 10.0).round() as i64;
+    let tenths = (seconds.max(0.0) * 10.0).round() as i64;
     format!("{}:{:02}.{}", tenths / 600, tenths % 600 / 10, tenths % 10)
 }
 
@@ -217,16 +217,18 @@ impl AppState {
     }
 
     /// Moves the playhead to `t` and scrolls each view that doesn't show
-    /// it there, the Edit page's as well as the Arrange page's.
+    /// it there, the Edit page's as well as the Arrange page's. The views
+    /// stay while the pointer is held down in one; the front ends end a
+    /// drag before a command ([`AppState::edit`]).
     fn go_to(&mut self, t: TickTime) {
         self.locate(t);
         self.follow_in_views(t);
     }
 
-    /// Moves the playhead, and the arrange view, to the start.
+    /// Moves the playhead, and both views, to the start.
     pub fn go_to_start(&mut self) {
         self.locate(TickTime(0));
-        self.arrange.view.scroll_x = 0.0;
+        self.scroll_views_to_start();
     }
 
     /// Moves the playhead to the end of the song: of its last clip or note.
@@ -495,6 +497,7 @@ mod tests {
         assert_eq!(time_text(59.94), "0:59.9");
         assert_eq!(time_text(59.97), "1:00.0");
         assert_eq!(time_text(119.99), "2:00.0");
+        assert_eq!(time_text(-0.5), "0:00.0");
     }
 
     /// A project with one instrument whose only note ends at `beat`.
@@ -512,39 +515,41 @@ mod tests {
     /// shows without scrolling can be far outside it.
     #[test]
     fn a_key_that_moves_the_playhead_shows_it_on_the_edit_page_too() {
-        let mut s = state();
-        with_a_note_ending_at(&mut s, 32);
-        s.arrange.resize(s.doc.project(), 800.0, 400.0);
-        s.piano.resize(800.0, 400.0);
-        s.arrange.view.px_per_beat = 20.0;
-        s.piano.view.px_per_beat = 80.0;
-        s.share_position();
-        s.sync_piano();
-        let shown = |s: &mut AppState| {
-            // What a front end does before it draws either view.
+        // Zoomed in further on the one page, then on the other.
+        for (arrange, piano) in [(20.0, 80.0), (80.0, 20.0)] {
+            let mut s = state();
+            with_a_note_ending_at(&mut s, 32);
+            s.arrange.resize(s.doc.project(), 800.0, 400.0);
+            s.piano.resize(800.0, 400.0);
+            s.arrange.view.px_per_beat = arrange;
+            s.piano.view.px_per_beat = piano;
             s.share_position();
-            let at = s.playhead();
-            let x = |view: &daw_arrange::TimelineView| view.tick_to_x(at);
-            (x(&s.arrange.view), x(&s.piano.view))
-        };
-        let in_view = |(arrange, piano): (f64, f64)| {
-            (0.0..=800.0).contains(&arrange) && (0.0..=800.0).contains(&piano)
-        };
+            s.sync_piano();
+            let shown = |s: &mut AppState, after: &str| {
+                // What a front end does before it draws either view.
+                s.share_position();
+                let at = s.playhead();
+                let x = |view: &daw_arrange::TimelineView| view.tick_to_x(at);
+                let at = (x(&s.arrange.view), x(&s.piano.view));
+                let in_view = |x: f64| (0.0..=800.0).contains(&x);
+                assert!(in_view(at.0) && in_view(at.1), "after {after}: {at:?}");
+            };
 
-        s.go_to_end();
-        assert_eq!(s.playhead(), TickTime(32 * PPQ));
-        let at = shown(&mut s);
-        assert!(in_view(at), "after Go to End: {at:?}");
-        for _ in 0..6 {
-            s.previous_bar();
+            s.go_to_end();
+            assert_eq!(s.playhead(), TickTime(32 * PPQ));
+            shown(&mut s, "Go to End");
+            for _ in 0..6 {
+                s.previous_bar();
+            }
+            shown(&mut s, "Previous Bar");
+            for _ in 0..6 {
+                s.next_bar();
+            }
+            shown(&mut s, "Next Bar");
+            s.go_to_start();
+            shown(&mut s, "Go to Start");
+            assert_eq!((s.arrange.view.scroll_x, s.piano.view.scroll_x), (0.0, 0.0));
         }
-        let at = shown(&mut s);
-        assert!(in_view(at), "after Previous Bar: {at:?}");
-        for _ in 0..6 {
-            s.next_bar();
-        }
-        let at = shown(&mut s);
-        assert!(in_view(at), "after Next Bar: {at:?}");
     }
 
     /// The guide: "The playhead returns to where the take started".
