@@ -6,8 +6,9 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 use daw_core::event::NoteId;
 
 use super::glottis::{Glottis, Voicing};
+use super::lyrics::Sound;
 use super::tube::{TUBE_RATE, Tube};
-use super::vowels::{Mouth, Voices, Vowel};
+use super::vowels::{Mouth, Voices};
 use crate::dsp::{Adsr, OnePole, key_to_hz, one_pole_coef, one_pole_lowpass_coef};
 use crate::voices::Stealable;
 
@@ -46,7 +47,7 @@ const EVENING_RANGE: (f32, f32) = (0.5, 1.3);
 pub(crate) struct Direction {
     pub pace: Pace,
     pub voices: Voices,
-    pub vowel: Vowel,
+    pub vowel: Sound,
     /// Pitch bend, in semitones.
     pub bend: f32,
     /// Vibrato depth of a full-voiced singer, in cents.
@@ -417,7 +418,7 @@ mod singing_tests {
         Direction {
             pace: Pace::at(48000.0),
             voices: Voices::Sopranos,
-            vowel: Vowel::Oo,
+            vowel: Sound::U,
             bend: 0.0,
             vibrato_cents,
             brightness: 0.5,
@@ -464,7 +465,7 @@ mod singing_tests {
             singer.tick(&d);
         }
         let before = singer.mouth;
-        d.vowel = Vowel::Ee;
+        d.vowel = Sound::I;
         for _ in 0..480 {
             singer.tick(&d);
         }

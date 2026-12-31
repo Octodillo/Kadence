@@ -305,7 +305,7 @@ impl Segmented for Choir {
         let direction = Direction {
             pace: self.pace,
             voices: Voices::from_index(p.get_index(SECTION)),
-            vowel: Vowel::from_index(p.get_index(VOWEL)),
+            vowel: Vowel::from_index(p.get_index(VOWEL)).sound(),
             bend: self.bend * p.get_f32(BEND_RANGE),
             vibrato_cents: p.get_f32(VIBRATO) * VIBRATO_CENTS,
             brightness: p.get_f32(BRIGHTNESS),
