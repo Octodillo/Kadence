@@ -44,15 +44,21 @@ fn strength(x: &[f32], hz: f64, sample_rate: f64) -> f64 {
     (s1 * s1 + s2 * s2 - coef * s1 * s2).sqrt() / x.len() as f64
 }
 
-/// The strength of the overtones of a note of `f0` between two frequencies.
-fn band(x: &[f32], f0: f64, from: f64, to: f64) -> f64 {
+/// The strength of the overtones of a note of `f0` between two
+/// frequencies, in a recording at `sample_rate`.
+fn band_at(x: &[f32], f0: f64, (from, to): (f64, f64), sample_rate: f64) -> f64 {
     (1..)
         .map(|n| f64::from(n) * f0)
         .skip_while(|&hz| hz < from)
         .take_while(|&hz| hz <= to)
-        .map(|hz| strength(x, hz, 48000.0).powi(2))
+        .map(|hz| strength(x, hz, sample_rate).powi(2))
         .sum::<f64>()
         .sqrt()
+}
+
+/// [`band_at`] 48 kHz.
+fn band(x: &[f32], f0: f64, from: f64, to: f64) -> f64 {
+    band_at(x, f0, (from, to), 48000.0)
 }
 
 /// Seconds to frames at the listening rate.
@@ -272,6 +278,35 @@ fn no_voice_vowel_or_pitch_blares_or_is_lost() {
         loudest.0 < 10.0 * quietest.0,
         "(level, section, vowel, key): {quietest:?} to {loudest:?}"
     );
+}
+
+/// What singers were measured to have on every vowel: little above
+/// 5 kHz. At 48 kHz, where the voice was set against them, under a
+/// hundredth of what is below 1 kHz; a mouth's high resonances fall
+/// elsewhere at another rate, where it is up to twice that.
+#[test]
+fn a_held_vowel_has_little_at_the_top_at_every_sample_rate() {
+    for sample_rate in [22050.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0] {
+        let most = if sample_rate == 48000.0 { 0.009 } else { 0.025 };
+        for section in [0.0, 1.0, 2.0, 3.0, 4.0] {
+            for vowel in [0.0, 1.0, 2.0, 3.0, 4.0] {
+                let mut solo = soloist();
+                solo.set_param(SECTION, section);
+                solo.set_param(VOWEL, vowel);
+                let setup = Setup {
+                    sample_rate,
+                    ..Setup::default()
+                };
+                let x = held(&mut solo, 48, 0.8, setup);
+                let of = |from: f64, to: f64| band_at(&x, 130.81, (from, to), sample_rate);
+                let (top, low) = (of(5000.0, 8000.0), of(100.0, 1000.0));
+                assert!(
+                    top < most * low,
+                    "{sample_rate}, section {section}, vowel {vowel}: {top} over {low}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

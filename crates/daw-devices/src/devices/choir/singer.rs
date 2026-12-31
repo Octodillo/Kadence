@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 use daw_core::event::NoteId;
 
 use super::consonants::{Pose, glides_from};
-use super::glottis::{Air, Glottis, Voicing};
+use super::glottis::{Air, Glottis, Ring, Voicing};
 use super::lyrics::Sound;
 use super::mouthing::{pose_at, still_until};
 use super::phrase::{MAX_LEAD, MAX_TAIL, Plan, Sung};
@@ -170,6 +170,9 @@ pub(crate) struct Singer {
     /// Where vibrato and the two slow wanderings start in their cycles.
     wobble: [f32; 3],
     tilt: OnePole,
+    ring: Ring,
+    /// The length of mouth and the rate the ring is tuned for.
+    ring_for: (f32, f32),
     tilt_coef: f32,
     /// The brightness and effort the tilt was worked out for.
     tilt_for: (f32, f32),
@@ -271,6 +274,7 @@ impl Singer {
             (self.voice, self.hiss, self.puff) = (1.0, 0.0, 0.0);
             self.tube.silence();
             self.tilt.reset();
+            self.ring.reset();
             self.stepped = [0.0; 2];
             self.stride_left = 0;
             // A singer comes in late by the clock, whatever its own rate.
@@ -363,7 +367,7 @@ impl Singer {
         self.age = self.age.saturating_add(1);
 
         let source = self.glottis.tick(self.step, self.voicing, direction.breath);
-        let voiced = self.tilt.process(source, self.tilt_coef) * self.voice;
+        let voiced = self.ring.tick(self.tilt.process(source, self.tilt_coef)) * self.voice;
         let air = if self.hiss > 0.0 || self.puff > 0.0 {
             self.air.tick()
         } else {
@@ -428,6 +432,12 @@ impl Singer {
         if self.wanted_for != asked {
             self.wanted_for = asked;
             self.wanted = worked_out(d.vowel);
+            // Every vowel of a voice has the same length of mouth.
+            let size = (self.wanted.length, rate);
+            if self.ring_for != size {
+                self.ring_for = size;
+                self.ring.tune(size.0, rate);
+            }
             self.known = [None; 4];
             self.still_until = f64::NEG_INFINITY;
             // The vowels of the lyric, and those its j and w are made from.
@@ -761,5 +771,52 @@ mod singing_tests {
             sung(&mut again, key, seat);
             assert!(again.mouth.reached(&fresh.mouth), "{key}");
         }
+    }
+
+    /// The first singer of `voices`, who has just begun `key`.
+    fn begun(voices: Voices, key: u8) -> Singer {
+        let direction = Direction {
+            voices,
+            ..direction(0.0)
+        };
+        let mut singer = Singer::default();
+        singer.set_envelope(10.0, 10.0, 48000.0);
+        let seat = Seat::new(0, 1, 0.0, 0.0);
+        singer.sing((key, 1, 0.8), None, seat, 7, (48000.0, 48000.0));
+        singer.tick(&direction);
+        singer
+    }
+
+    #[test]
+    fn the_ring_above_the_folds_is_tuned_to_the_size_of_the_voice() {
+        let (bass, soprano) = (begun(Voices::Basses, 60), begun(Voices::Sopranos, 60));
+        assert!(
+            (2800.0..3300.0).contains(&bass.ring.hz()),
+            "{}",
+            bass.ring.hz()
+        );
+        assert!(
+            soprano.ring.hz() > 1.1 * bass.ring.hz(),
+            "{}",
+            soprano.ring.hz()
+        );
+        assert_eq!(bass.ring_for, (bass.wanted.length, 48000.0));
+    }
+
+    #[test]
+    fn a_singer_that_sings_again_after_its_note_died_away_starts_as_a_new_one() {
+        let direction = direction(0.0);
+        let sung = |singer: &mut Singer| -> Vec<(f32, f32)> {
+            let seat = Seat::new(0, 1, 0.0, 0.0);
+            singer.sing((60, 1, 0.8), None, seat, 7, (48000.0, 48000.0));
+            (0..2000).map_while(|_| singer.tick(&direction)).collect()
+        };
+        let mut singer = Singer::default();
+        singer.set_envelope(10.0, 10.0, 48000.0);
+        let first = sung(&mut singer);
+        assert_eq!(first.len(), 2000);
+        singer.release();
+        while singer.tick(&direction).is_some() {}
+        assert_eq!(sung(&mut singer), first);
     }
 }

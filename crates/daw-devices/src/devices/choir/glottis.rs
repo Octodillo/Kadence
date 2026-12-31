@@ -1,7 +1,7 @@
 //! The voice box: the folds that let air through in pulses, once for every
 //! cycle of the note, and the breath that slips past them.
 
-use crate::dsp::{OnePole, next_random, one_pole_lowpass_coef, poly_blep};
+use crate::dsp::{Biquad, BiquadCoefs, OnePole, next_random, one_pole_lowpass_coef, poly_blep};
 
 /// The share of each cycle the folds are open, at no effort and at full
 /// effort. Folds pressed together harder stay shut for longer.
@@ -160,6 +160,51 @@ impl Air {
     }
 }
 
+/// Where the narrow tube right above the folds rings: this over the length
+/// of the mouth in cm, in Hz, which is 3400 Hz in a mouth of 17.2 cm. And
+/// how sharply. It is what a trained voice carries by: the overtones near
+/// it stand out on every vowel, and those above it fall away twice as fast
+/// as they would. Both were set against recordings of singers holding the
+/// five vowels, by the power in bands of their overtones up to 12 kHz.
+const RING_HZ_CM: f64 = 58_480.0;
+const RING_SHARPNESS: f64 = 1.6;
+
+/// The ring of the tube above the folds, which every pulse passes on its
+/// way into the mouth. The mouth's tube has that stretch too
+/// (`VOICE_BOX_CM` in [`super::tube`]), but as the same few sections for
+/// every voice, which shape the vowels and are too coarse to ring this
+/// sharply at a pitch that goes by the voice: that is added here.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Ring {
+    /// Where it rings, in Hz.
+    hz: f64,
+    coefs: BiquadCoefs,
+    state: Biquad,
+}
+
+impl Ring {
+    /// Tunes it for a voice whose mouth is `length_cm` long, at `rate`: a
+    /// smaller voice rings higher.
+    pub fn tune(&mut self, length_cm: f32, rate: f32) {
+        self.hz = RING_HZ_CM / f64::from(length_cm);
+        self.coefs = BiquadCoefs::low_pass(f64::from(rate), self.hz, RING_SHARPNESS);
+    }
+
+    #[cfg(test)]
+    pub fn hz(&self) -> f64 {
+        self.hz
+    }
+
+    #[inline]
+    pub fn tick(&mut self, pulse: f32) -> f32 {
+        self.state.process(&self.coefs, pulse)
+    }
+
+    pub fn reset(&mut self) {
+        self.state.reset();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +307,56 @@ mod uneven_tests {
         let cycles = lengths.len() as f32;
         let mean = (shuts[shuts.len() - 1] - shuts[0]) as f32 / cycles;
         assert!((mean - 100.0).abs() < 0.1, "{mean}");
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    /// How much of a steady tone of `hz` a ring tuned for a mouth of
+    /// `length_cm` lets through, at `rate`.
+    fn rung(length_cm: f32, hz: f32, rate: f32) -> f32 {
+        let mut ring = Ring::default();
+        ring.tune(length_cm, rate);
+        let tone = |i: usize| (std::f32::consts::TAU * hz * i as f32 / rate).sin();
+        let out: Vec<f32> = (0..9600).map(|i| ring.tick(tone(i))).collect();
+        out[4800..].iter().fold(0.0, |peak, v| v.abs().max(peak))
+    }
+
+    #[test]
+    fn the_ring_lifts_what_is_near_it_and_dulls_what_is_above_at_every_rate() {
+        for rate in [44100.0, 48000.0, 96000.0] {
+            let rung = |hz: f32| rung(17.2, hz, rate);
+            let (low, at, octave_up, two_up) =
+                (rung(300.0), rung(3400.0), rung(6800.0), rung(13600.0));
+            let told = format!("at {rate}: {low}, {at}, {octave_up}, {two_up}");
+            assert!((0.98..1.03).contains(&low), "low sound passes: {told}");
+            assert!((1.5..1.7).contains(&at), "lifted by its sharpness: {told}");
+            // Twice as fast as a voice without it: to a quarter for every
+            // doubling, where the pulse alone falls to a half. Near half
+            // the rate it falls faster still.
+            assert!((0.25..0.4).contains(&octave_up), "{told}");
+            assert!(two_up < 0.3 * octave_up, "{told}");
+        }
+    }
+
+    #[test]
+    fn a_smaller_voice_rings_higher() {
+        // A mouth four fifths as long rings at five fourths the pitch.
+        let (small, hz) = (17.2 * 0.8, 3400.0 * 1.25);
+        let lifted = rung(small, hz, 48000.0);
+        assert!((1.5..1.7).contains(&lifted), "{lifted}");
+        assert!(rung(17.2, hz, 48000.0) < 1.1);
+    }
+
+    #[test]
+    fn a_ring_that_is_reset_is_silent() {
+        let mut ring = Ring::default();
+        ring.tune(17.0, 48000.0);
+        ring.tick(1.0);
+        assert!(ring.tick(0.0) != 0.0);
+        ring.reset();
+        assert_eq!(ring.tick(0.0), 0.0);
     }
 }
