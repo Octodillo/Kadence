@@ -1,6 +1,9 @@
 //! An open project: the model, its history and where it is saved.
 
 use std::path::Path;
+use std::sync::OnceLock;
+
+use daw_core::time::TickTime;
 
 use crate::bundle::{Bundle, Link, Target};
 use crate::carry;
@@ -28,6 +31,8 @@ pub struct Document {
     saved_at: Option<u64>,
     autosaved_revision: u64,
     snapshot: Option<ProjectSnapshot>,
+    /// Where the content ends, once asked for since the last change.
+    content_end: OnceLock<TickTime>,
 }
 
 impl Default for Document {
@@ -48,6 +53,7 @@ impl Document {
             saved_at: Some(0),
             autosaved_revision: 0,
             snapshot: None,
+            content_end: OnceLock::new(),
         }
     }
 
@@ -199,6 +205,14 @@ impl Document {
     fn touch(&mut self) {
         self.revision += 1;
         self.snapshot = None;
+        self.content_end = OnceLock::new();
+    }
+
+    /// Where the song's content ends ([`Project::content_end`]). Finding
+    /// it visits every note, so it is kept until the next change: a view
+    /// asks for it on every frame.
+    pub fn content_end(&self) -> TickTime {
+        *self.content_end.get_or_init(|| self.project.content_end())
     }
 
     /// Whether there are changes since the last save (or since creation).

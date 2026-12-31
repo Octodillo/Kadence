@@ -242,7 +242,7 @@ impl AppState {
 
     /// Moves the playhead to the end of the song: of its last clip or note.
     pub fn go_to_end(&mut self) {
-        self.go_to(self.doc.project().content_end());
+        self.go_to(self.doc.content_end());
     }
 
     /// Moves the playhead to the next bar line. While playing, a second

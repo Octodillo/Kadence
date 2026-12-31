@@ -906,6 +906,11 @@ fn a_note_source_tells_when_a_tracks_notes_may_have_changed() {
     let (keys, bass, voice) = (source(&r, r.keys), source(&r, r.bass), source(&r, r.voice));
     assert!(keys.same(&source(&r, r.keys)));
     assert!(r.project().note_source(TrackId::new()).is_none());
+    // Asked of all tracks at once, the answers are the same.
+    let sources = r.project().note_sources();
+    assert!(keys.same(&sources.of(r.keys).unwrap()));
+    assert!(bass.same(&sources.of(r.bass).unwrap()));
+    assert!(sources.of(TrackId::new()).is_none());
 
     // A note for the bass: only the bass plays differently.
     r.run(AddNotes {

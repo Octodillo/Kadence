@@ -476,6 +476,22 @@ impl NoteSource {
     }
 }
 
+/// Where the [`NoteSource`] of each track of a project comes from.
+pub struct NoteSources<'a> {
+    project: &'a Project,
+    linking: Linking<'a>,
+}
+
+impl NoteSources<'_> {
+    /// What the heard notes of `track` come from; `None` for a track that
+    /// is not there.
+    pub fn of(&self, track: TrackId) -> Option<NoteSource> {
+        let notes = self.project.track(track)?.notes.clone();
+        let linked = self.linking.source(track);
+        Some(NoteSource { notes, linked })
+    }
+}
+
 /// What a track's linked notes were worked out from.
 #[derive(Clone, Debug)]
 struct LinkedSource {
@@ -525,9 +541,16 @@ impl Project {
     /// What `track`'s [heard notes](Self::heard_notes) come from; `None`
     /// for a track that is not there.
     pub fn note_source(&self, track: TrackId) -> Option<NoteSource> {
-        let notes = self.track(track)?.notes.clone();
-        let linked = self.linking().source(track);
-        Some(NoteSource { notes, linked })
+        self.note_sources().of(track)
+    }
+
+    /// The [note sources](Self::note_source) of the project's tracks, for
+    /// asking after several of them: the regions are put in order once.
+    pub fn note_sources(&self) -> NoteSources<'_> {
+        NoteSources {
+            project: self,
+            linking: self.linking(),
+        }
     }
 
     /// Every linked note `instance` puts on `track`, at song positions,
@@ -627,8 +650,12 @@ impl<'a> Linking<'a> {
         // The IDs of the notes each region has for the track, for the
         // regions a removed note was looked up in.
         let mut ids = HashMap::new();
+        // The family of each region, found once for all its instances.
+        let mut families: HashMap<RegionId, Vec<&Arc<Region>>> = HashMap::new();
         for instance in self.instances {
-            let family = self.family(instance.region, track);
+            let family = families
+                .entry(instance.region)
+                .or_insert_with(|| self.family(instance.region, track));
             if family.is_empty() {
                 continue;
             }
@@ -644,7 +671,7 @@ impl<'a> Linking<'a> {
                     .collect(),
                 ..instance.clone()
             });
-            for region in family {
+            for region in family.iter() {
                 if !regions.iter().any(|r| r.id == region.id) {
                     regions.push(region);
                 }

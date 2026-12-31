@@ -9,8 +9,8 @@ use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
 use daw_midi::NoteData;
 use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
-use daw_model::commands::AddTrack;
-use daw_model::{Document, Note, NoteView, Project, Track, TrackId, TrackKind};
+use daw_model::commands::{AddNotes, AddTrack};
+use daw_model::{Document, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind};
 use daw_pianoroll::PianoRoll;
 
 const Q: i64 = PPQ;
@@ -662,13 +662,26 @@ fn a_long_song_costs_no_more_to_draw_or_to_point_at_than_what_is_in_view() {
         std::hint::black_box(r.pr.cursor(r.doc.project(), x, y));
     }
     let per_move = start.elapsed() / 600;
-    eprintln!("{prims} primitives, {per_frame:?} per frame, {per_move:?} per pointer move");
+    // The front end brings the roll in line with the project once a
+    // frame, also with notes selected.
+    let selected = r.doc.project().tracks[0].notes[0].id;
+    r.pr.selection.insert(selected);
+    let start = Instant::now();
+    for _ in 0..60 {
+        r.pr.sync(r.doc.project(), None);
+    }
+    let per_sync = start.elapsed() / 60;
+    assert!(r.pr.selection.contains(&selected));
+    eprintln!(
+        "{prims} primitives, {per_frame:?} per frame, {per_move:?} per pointer move, {per_sync:?} per sync"
+    );
     // About 26 notes a row of beats for each of seven instruments.
     assert!(prims < 2_500, "{prims} primitives for one screen");
     // Generous for debug builds on slow CI (some forty times what it
     // takes), and still less than visiting all 200 000 notes would.
     assert!(per_frame.as_millis() < 3, "{per_frame:?} per frame");
     assert!(per_move.as_micros() < 500, "{per_move:?} per pointer move");
+    assert!(per_sync.as_micros() < 500, "{per_sync:?} per sync");
 }
 
 #[test]
@@ -694,4 +707,50 @@ fn a_pressed_note_sounds_on_the_instrument_that_owns_it() {
     let p = at(&r, 3 * Q, 64);
     r.press(p);
     assert_eq!(heard(&r), Some(r.keys));
+}
+
+#[test]
+fn a_note_that_goes_during_a_rubber_band_leaves_the_selection() {
+    let mut r = Rig::new();
+    let added = n(4 * Q, Q, 67);
+    let (home, id) = (NoteHome::Track(r.keys), added.id);
+    let notes = vec![added];
+    r.doc.execute(AddNotes { home, notes }).unwrap();
+    r.pr.sync(r.doc.project(), None);
+    r.click(r.x(4 * Q + Q / 2), r.y(67));
+    assert_eq!(r.pr.selection.iter().collect::<Vec<_>>(), [&id]);
+
+    // A band that adds to the selection, over nothing, and an undo while
+    // the button is held: the band puts back what was selected when it
+    // began, and the note is no longer there.
+    let shift = |x, y| Pointer {
+        shift: true,
+        ..Pointer::left(x, y)
+    };
+    r.press(shift(r.x(5 * Q + Q / 2), r.y(70)));
+    let on = shift(r.x(6 * Q), r.y(69));
+    r.pr.motion(&mut r.doc, on);
+    r.pr.motion(&mut r.doc, on);
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    let to = shift(r.x(6 * Q + Q / 2), r.y(69));
+    r.pr.motion(&mut r.doc, to);
+    r.pr.release(&mut r.doc, to);
+    r.pr.sync(r.doc.project(), None);
+    assert!(r.pr.selection.is_empty());
+
+    // The same for a stretch of time dragged out in the ruler and taken
+    // back with Escape.
+    r.doc.redo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    r.click(r.x(4 * Q + Q / 2), r.y(67));
+    assert_eq!(r.pr.selection.iter().collect::<Vec<_>>(), [&id]);
+    r.press(Pointer::left(r.x(Q), 5.0));
+    let on = Pointer::left(r.x(2 * Q), 5.0);
+    r.pr.motion(&mut r.doc, on);
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    r.pr.cancel(&mut r.doc);
+    r.pr.sync(r.doc.project(), None);
+    assert!(r.pr.selection.is_empty());
 }
