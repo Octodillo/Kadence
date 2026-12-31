@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2026-12-31 10:12+0000\n"
+"POT-Creation-Date: 2026-12-31 12:57+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2416,6 +2416,21 @@ msgid "Redo"
 msgstr ""
 
 #: crates/daw-app/qml/Main.qml
+msgctxt "@action:inmenu"
+msgid "Configure Kadence…"
+msgstr ""
+
+#: crates/daw-app/qml/Main.qml
+msgctxt "@action:inmenu"
+msgid "About Kadence"
+msgstr ""
+
+#: crates/daw-app/qml/Main.qml
+msgctxt "@action:inmenu"
+msgid "Quit"
+msgstr ""
+
+#: crates/daw-app/qml/Main.qml
 msgctxt "@title:window"
 msgid "Open Project"
 msgstr ""
@@ -2476,21 +2491,6 @@ msgid_plural "Found %1 files."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/daw-app/qml/Main.qml
-msgctxt "@action:inmenu"
-msgid "Configure Kadence…"
-msgstr ""
-
-#: crates/daw-app/qml/Main.qml
-msgctxt "@action:inmenu"
-msgid "About Kadence"
-msgstr ""
-
-#: crates/daw-app/qml/Main.qml
-msgctxt "@action:inmenu"
-msgid "Quit"
-msgstr ""
-
 #: crates/daw-app/qml/Main.qml crates/daw-app/src/cpp/kadence.cpp
 #, kde-format
 msgctxt "@title"
@@ -2520,6 +2520,21 @@ msgstr ""
 #: crates/daw-app/qml/Main.qml
 msgctxt "@title:window"
 msgid "Configure — Kadence"
+msgstr ""
+
+#: crates/daw-app/qml/MasterHeader.qml
+msgctxt "@title the track every sound goes through"
+msgid "Master"
+msgstr ""
+
+#: crates/daw-app/qml/MasterHeader.qml
+msgctxt "@info:whatsthis"
+msgid "Hides the master's controls"
+msgstr ""
+
+#: crates/daw-app/qml/MasterHeader.qml
+msgctxt "@info:whatsthis"
+msgid "Shows the master's controls"
 msgstr ""
 
 #: crates/daw-app/qml/MetronomeLevel.qml

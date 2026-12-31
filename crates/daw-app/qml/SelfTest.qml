@@ -781,6 +781,30 @@ Item {
             check(!edit.instrumentsShown && !edit.instrumentList.visible && roll.width > rollWidth, "hide the list of instruments");
             listToggle.trigger();
             check(edit.instrumentsShown && edit.instrumentList.visible && roll.width === rollWidth, "show the list of instruments again");
+            // Below the instruments: the master, which opens to rows like
+            // a track's, named by its ID.
+            const master = edit.instrumentList.master;
+            const masterId = Tracks.master.trackId;
+            check(master.visible && !master.expanded && master.rows.length === 0
+                  && masterId !== "" && Tracks.master.strip === Tracks.count,
+                  "the master is listed below the instruments, closed");
+            master.header.click();
+            check(master.expanded && master.rows.length >= 2
+                  && master.rows[0].kind === Automation.VolumeLane
+                  && master.rows.every(r => r.kind !== Automation.PanLane && r.kind !== Automation.SendsGroup)
+                  && master.rows.some(r => r.kind === Automation.EffectsGroup),
+                  "the master shows its fader and its effects, and no pan or sends");
+            const masterFader = master.rowHeader(0);
+            const masterLevel = Automation.rowControl(masterId, 0).value;
+            Automation.setRowValue(masterId, 0, -3);
+            masterFader.readValue();
+            check(Automation.rowControl(masterId, 0).value === -3 && masterFader.clearButton.enabled,
+                  "the master's row moves its fader");
+            Project.undo();
+            masterFader.readValue();
+            check(Automation.rowControl(masterId, 0).value === masterLevel, "as one undo step");
+            master.header.click();
+            check(!master.expanded && master.rows.length === 0, "the master closes again");
             // Under the velocity lane: the instrument's automation lanes,
             // named beside them, toggled from the toolbar.
             const lanes = roll.laneCount;

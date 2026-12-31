@@ -63,6 +63,9 @@ QQC2.Pane {
         rows.forceLayout();
         return rows.itemAtIndex(row) as TrackHeader;
     }
+    // The master's header below the instruments.
+    readonly property MasterHeader master: masterHeader
+
     // What a screen reader says of how the instrument in a row shows.
     function viewText(view: int, focused: bool): string {
         return focused
@@ -138,6 +141,15 @@ QQC2.Pane {
             }
         }
 
+        Kirigami.Separator {
+            Layout.fillWidth: true
+        }
+        MasterHeader {
+            id: masterHeader
+            Layout.fillWidth: true
+            // The instruments keep at least half of the list.
+            maximumRowsHeight: list.height / 2
+        }
         Kirigami.Separator {
             Layout.fillWidth: true
         }

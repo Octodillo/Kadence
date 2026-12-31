@@ -158,6 +158,21 @@ pub struct TrackRow {
     pub rows: Vec<HeaderRow>,
 }
 
+/// The master, as a view shows it beside the list of tracks: it is not
+/// one of them, but every sound goes through it, and it has rows like a
+/// track's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MasterRow {
+    /// Names it for its rows and controls.
+    pub id: TrackId,
+    /// Its strip among the Mixer's rows.
+    pub strip: Option<usize>,
+    /// Whether it shows its rows.
+    pub expanded: bool,
+    /// Its rows while it is expanded.
+    pub rows: Vec<HeaderRow>,
+}
+
 /// A switch on a track that a key flips for the selected one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackSwitch {
@@ -204,6 +219,23 @@ impl AppState {
                 })
             })
             .collect()
+    }
+
+    /// The master, for a view that shows it beside the list.
+    pub fn master_row(&self) -> MasterRow {
+        let project = self.doc.project();
+        let id = project.master.id;
+        let expanded = self.lanes.master_expanded;
+        MasterRow {
+            id,
+            strip: session_mixer::strip_row(project, id),
+            expanded,
+            rows: if expanded {
+                self.header_rows(id)
+            } else {
+                Vec::new()
+            },
+        }
     }
 
     /// The rows the track `track` shows under it when expanded, as the

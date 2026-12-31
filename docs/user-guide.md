@@ -378,6 +378,11 @@ screen:
   is for.
 - With the pointer on a note, the line under the list names its instrument.
 
+Below the instruments is the **Master**, which every sound goes through.
+Click it to show its rows: its volume and its effects, with the same
+controls as a track's rows. It has no pan and no sends, and its rows scroll
+when they would take more than half of the list.
+
 How the instruments show is remembered with the project. It is not an
 edit: it cannot be undone and does not ask to be saved.
 

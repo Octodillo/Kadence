@@ -395,6 +395,10 @@ pub struct Lanes {
     /// Lanes in write mode. Not saved with the project: writing is armed
     /// for this session only, like a record button.
     pub write: HashSet<LaneId>,
+    /// Whether the master shows its rows, where a view lists it (see
+    /// [`MasterRow`](crate::tracks::MasterRow)). Like a track's, not
+    /// saved.
+    pub master_expanded: bool,
     pub params: Arc<LaneParams>,
     /// When the plugins' own values were last read for the lanes.
     values_read: Option<Instant>,
@@ -848,13 +852,21 @@ impl AppState {
         self.apply(out);
     }
 
-    /// Shows or hides the rows under the track in the timeline. Nothing
-    /// for the master, which has no row there to show them under.
+    /// Shows or hides the rows under the track: in the timeline for a
+    /// track of the list, and for the master, which has no row there,
+    /// where a view lists it ([`master_row`](Self::master_row)).
     pub fn set_lanes_expanded(&mut self, track: TrackId, on: bool) {
         let Some(id) = self.track(track).map(|t| t.id) else {
             return;
         };
         let project = self.doc.project().clone();
+        if id == project.master.id {
+            if self.lanes.master_expanded != on {
+                self.lanes.master_expanded = on;
+                self.touch();
+            }
+            return;
+        }
         let out = self.arrange.set_expanded(&project, id, on);
         self.apply(out);
     }
@@ -1587,7 +1599,8 @@ mod tests {
 
     /// The Mix page can record the master's fader into a lane, so a row
     /// of the master can arm, switch off and remove one as well. The
-    /// timeline has no row for the master: it has nothing to expand.
+    /// timeline has no row for the master: its rows open where a view lists
+    /// it.
     #[test]
     fn a_row_of_the_master_arms_and_removes_its_lane() {
         let (mut s, master) = state_with_master_eq();
@@ -1605,8 +1618,15 @@ mod tests {
         assert_eq!(lanes(&s), 0);
         assert_eq!(s.lane_mode(master, 0), LaneMode::Read);
 
+        // Its rows open where a view lists it, not in the timeline.
+        assert!(!s.master_row().expanded && s.master_row().rows.is_empty());
         s.set_lanes_expanded(master, true);
         assert!(!s.arrange.expanded.contains(&master));
+        let row = s.master_row();
+        assert_eq!((row.id, row.expanded, row.strip), (master, true, Some(0)));
+        assert_eq!(row.rows, s.header_rows(master));
+        s.set_lanes_expanded(master, false);
+        assert!(!s.master_row().expanded);
     }
 
     /// The model lets a lane name any track's pan, but the master has no
