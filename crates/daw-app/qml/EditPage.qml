@@ -44,16 +44,6 @@ Kirigami.Page {
     // transpose, and a combo box the letters (see KeyFocus).
     readonly property KeyFocus keys: applicationWindow().keyFocus
     readonly property bool arrowKeysFree: !keys.arrows
-    // The rows in Tracks of the instrument tracks.
-    function instrumentRows(): list<int> {
-        const found = [];
-        for (let row = 0; row < Tracks.count; row++) {
-            if (Tracks.get(row).kind === Tracks.InstrumentTrack) {
-                found.push(row);
-            }
-        }
-        return found;
-    }
     readonly property alias instrumentList: instrumentList
     readonly property alias noteMenu: noteMenu
     readonly property alias pointMenu: pointMenu

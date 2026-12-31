@@ -86,6 +86,18 @@ Item {
         return Tracks.get(row).trackId;
     }
 
+    // The rows in Tracks of the tracks that hold notes: the ones the
+    // Edit page lists.
+    function noteRows(): list<int> {
+        const found = [];
+        for (let row = 0; row < Tracks.count; row++) {
+            if (Tracks.get(row).takesNotes) {
+                found.push(row);
+            }
+        }
+        return found;
+    }
+
     function addTrackInFront(name: string): void {
         Tracks.add(Tracks.InstrumentTrack, name);
         for (let i = 0; i < Tracks.count; i++) {
@@ -200,7 +212,7 @@ Item {
             check(Tracks.count === 4, "demo has three tracks and a bus");
             // Show an armed instrument track listening to one channel.
             for (let i = 0; i < Tracks.count; i++) {
-                if (Tracks.get(i).kind === Tracks.InstrumentTrack) {
+                if (Tracks.get(i).takesNotes) {
                     Tracks.setArmed(i, true);
                     Tracks.setMidiInput(i, "", 0);
                     break;
@@ -964,12 +976,17 @@ Item {
             // one; the list beside the notes makes the demo's current again.
             roll.refresh();
             check(roll.trackIndex === 0 && roll.instrumentName === "Strip Test", "a new instrument is the current one");
-            const instruments = edit.instrumentRows();
+            const instruments = test.noteRows();
             check(instruments.length === 2 && instruments[1] === test.stripRow + 1,
-                  "the Edit page lists the instruments");
+                  "Tracks says which tracks hold notes");
             // Its notes fade and come back, and are shown again when it
             // becomes the current instrument.
             const list = edit.instrumentList;
+            const without = [...Array(Tracks.count).keys()].find(row => !instruments.includes(row));
+            const listed = list.header(instruments[1]);
+            const unlisted = list.header(without);
+            check(listed !== null && listed.visible && listed.height > 0, "the Edit page lists an instrument");
+            check(unlisted !== null && !unlisted.visible && unlisted.height === 0, "and no track without notes");
             list.setView(instruments[1], PianoRoll.NotesFaded);
             check(roll.noteView(instruments[1]) === PianoRoll.NotesFaded, "fade an instrument's notes");
             // A number that names no view changes nothing.
@@ -1022,7 +1039,7 @@ Item {
             const edit = window.pageStack.currentItem;
             const roll = edit.roll;
             const list = edit.instrumentList;
-            const instruments = edit.instrumentRows();
+            const instruments = test.noteRows();
             // No frame is drawn between two steps, so the layout is asked.
             list.contentItem.ensurePolished();
             const strip = list.strip;

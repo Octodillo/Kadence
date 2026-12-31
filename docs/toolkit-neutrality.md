@@ -231,6 +231,18 @@ come back with new features. Those moved so far:
     per menu. A right click beside the clips now deselects them, so the
     shared Delete is right there without a second rule.*
 
+15. **Which tracks the note editor lists** (`InstrumentList.qml`,
+    `InstrumentStrip.qml`, `EditPage.qml`). The list, its strip and a
+    function of the page each compared the track's kind with the
+    instrument kind. *Done: the `takesNotes` role of `Tracks`, from
+    `TrackKind::takes_notes`, is the one answer; the list and the strip
+    show the rows that have it, the track header shows its MIDI input by
+    it, and the page's function, which only the self test called, is the
+    self test's. The rows of other tracks are still made and kept out of
+    sight, and of assistive tools by `Accessible.ignored` (their contents
+    are still there, as invisible): both views take a track's row in
+    `Tracks` as their own.*
+
 ## Leaks in the other direction
 
 No Qt type appears in an engine API. A few names were shaped for Qt and are
