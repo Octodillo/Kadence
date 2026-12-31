@@ -138,7 +138,7 @@ QtObject {
         case Project.ExportCancelled:
             return i18nc("@info", "The export was stopped, so no file was written.");
         case Project.EmptySong:
-            return i18nc("@info", "The song has no clips yet.");
+            return i18nc("@info", "The song has no clips or notes yet.");
         case Project.NoLoop:
             return i18nc("@info", "No loop is set; choose another range or set a loop first.");
         case Project.EmptyRange:

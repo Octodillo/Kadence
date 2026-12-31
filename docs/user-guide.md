@@ -152,7 +152,7 @@ page:
 | | Key | |
 | --- | --- | --- |
 | **Go to Start** | Home | |
-| **Go to End** | End | The end of the last clip. |
+| **Go to End** | End | The end of the last clip or note. |
 | **Previous Bar** | , | Back to the start of the bar, then a bar at a time. |
 | **Next Bar** | . | |
 | **Stop All Sound** | Shift+Space | **Stop** lets reverb and delay tails ring out; this cuts them off. |

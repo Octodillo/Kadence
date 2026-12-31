@@ -47,7 +47,7 @@ QtObject {
             text: i18nc("@action:inmenu", "Go to End")
             icon.name: "media-skip-forward"
             shortcut: actions.keys.homeAndEnd ? "" : "End"
-            tooltip: i18nc("@info:tooltip", "Move the playhead to the end of the last clip")
+            tooltip: i18nc("@info:tooltip", "Move the playhead to the end of the last clip or note")
             onTriggered: Transport.goToEnd()
         }
         Kirigami.Action {

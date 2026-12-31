@@ -77,7 +77,7 @@ pub mod qobject {
         fn toggle_record(self: Pin<&mut Transport>);
         #[qinvokable]
         fn go_to_start(self: Pin<&mut Transport>);
-        /// Moves the playhead to the end of the last clip.
+        /// Moves the playhead to the end of the song: of its last clip or note.
         #[qinvokable]
         fn go_to_end(self: Pin<&mut Transport>);
         /// Moves the playhead back to the start of its bar, or from there
