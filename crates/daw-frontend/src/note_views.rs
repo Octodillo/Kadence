@@ -91,6 +91,25 @@ impl AppState {
 
     /// Brings the notes of the instrument `track` back in full, however
     /// they came to be faded: set so, or by another instrument's focus.
+    /// Brings the note editor up to date before it is shown or painted,
+    /// once its size is set: it follows the project and the selected
+    /// track, fits the notes if a newly shown instrument asked for that,
+    /// and then keeps its place in the song with the arrangement's.
+    pub fn prepare_notes_view(&mut self) {
+        self.sync_piano();
+        self.piano.fit_if_pending(self.doc.project());
+        self.share_position();
+    }
+
+    /// Humanize for the selected notes, differently each time it is
+    /// asked for (redo replays the same notes: the edit stores them).
+    pub fn humanize_notes(&mut self) -> daw_arrange::Outcome {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+        self.piano.humanize(&mut self.doc, seed)
+    }
+
     pub fn show_notes_of(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
             self.piano.show_notes_of(self.doc.project(), track);
@@ -141,6 +160,40 @@ mod tests {
         s.sync();
         s.sync_piano();
         (ids[0], ids[1])
+    }
+
+    #[test]
+    fn preparing_the_notes_view_follows_the_selected_track_and_the_arrangement() {
+        let mut s = state();
+        let (_, bass) = two_instruments(&mut s);
+        s.piano.resize(800.0, 400.0);
+        s.prepare_notes_view();
+        s.arrange.selected_track = Some(bass);
+        s.arrange.view.scroll_x = 700.0;
+        s.prepare_notes_view();
+        assert_eq!(s.piano.track(s.doc.project()), Some(bass));
+        let left = |v: &daw_arrange::TimelineView| v.x_to_tick(0.0).0;
+        assert!(left(&s.arrange.view) > 0);
+        let apart = left(&s.piano.view) - left(&s.arrange.view);
+        assert!(apart.abs() <= 1, "{apart} ticks apart");
+    }
+
+    #[test]
+    fn humanize_moves_the_selected_notes_as_one_edit() {
+        let mut s = state();
+        two_instruments(&mut s);
+        let notes = |s: &AppState| -> Vec<Note> {
+            let tracks = s.doc.project().tracks.iter();
+            tracks.flat_map(|t| t.notes.iter().cloned()).collect()
+        };
+        let before = notes(&s);
+        assert!(!s.humanize_notes().document, "nothing is selected");
+        assert_eq!(notes(&s), before);
+        s.piano.select_all(s.doc.project());
+        assert!(s.humanize_notes().document);
+        assert_ne!(notes(&s), before);
+        s.doc.undo().unwrap();
+        assert_eq!(notes(&s), before);
     }
 
     #[test]

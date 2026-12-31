@@ -21,7 +21,7 @@ use crate::clipboard;
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
 use crate::tracks_bridge::row_list;
 use daw_frontend::page::Page;
-use daw_frontend::state;
+use daw_frontend::state::{self, AppState};
 use daw_frontend::tracks::HeaderRow;
 use daw_model::NoteView;
 
@@ -38,6 +38,14 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+    }
+
+    /// How the notes of an instrument show in the editor.
+    #[qenum(PianoRoll)]
+    enum NoteView {
+        NotesShown,
+        NotesFaded,
+        NotesHidden,
     }
 
     #[auto_cxx_name]
@@ -209,12 +217,12 @@ pub mod qobject {
         fn select_all(self: Pin<&mut PianoRoll>);
         #[qinvokable]
         fn zoom(self: Pin<&mut PianoRoll>, factor: f64);
-        /// How the notes of the instrument track in row `row` show: 0
-        /// shown, 1 faded, 2 hidden.
+        /// How the notes of the instrument track in row `row` show, a
+        /// `NoteView`.
         #[qinvokable]
         fn note_view(self: &PianoRoll, row: i32) -> i32;
         #[qinvokable]
-        fn set_note_view(self: Pin<&mut PianoRoll>, row: i32, view: i32);
+        fn set_note_view(self: Pin<&mut PianoRoll>, row: i32, view: NoteView);
         /// How the instrument in row `row` is set to show, whatever is in
         /// focus; as `note_view`.
         #[qinvokable]
@@ -428,9 +436,7 @@ impl qobject::PianoRoll {
             s.piano.lane_height = lh;
             s.piano.accidentals = accidentals;
             s.piano.resize(w, h);
-            s.sync_piano();
-            s.piano.fit_if_pending(s.doc.project());
-            s.share_position();
+            s.prepare_notes_view();
             let p = &s.piano;
             let project = s.doc.project();
             let row = p.track_row(project);
@@ -579,11 +585,9 @@ impl qobject::PianoRoll {
         })
     }
 
-    fn set_note_view(self: Pin<&mut Self>, row: i32, view: i32) {
-        let view = match view {
-            1 => NoteView::Faded,
-            2 => NoteView::Hidden,
-            _ => NoteView::Shown,
+    fn set_note_view(self: Pin<&mut Self>, row: i32, view: qobject::NoteView) {
+        let Some(view) = note_view(view) else {
+            return;
         };
         state::with(|s| {
             if let Some(track) = s.track_in_row(row) {
@@ -728,12 +732,7 @@ impl qobject::PianoRoll {
     }
 
     fn humanize(self: Pin<&mut Self>) {
-        // A new seed each time, so repeating it varies; redo replays the
-        // same notes because the command stores them.
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        self.act(|s| s.piano.humanize(&mut s.doc, seed));
+        self.act(AppState::humanize_notes);
     }
 
     fn reverse(self: Pin<&mut Self>) {
@@ -822,11 +821,24 @@ fn on_item(x: f64, y: f64) -> Option<(f64, f64)> {
     (x >= 0.0 && y >= 0.0).then_some((x, y))
 }
 
-/// The number QML knows a view by: 0 shown, 1 faded, 2 hidden.
+/// A view as QML's `PianoRoll.NoteView` value.
 fn view_number(view: NoteView) -> i32 {
+    use qobject::NoteView as Qml;
     match view {
-        NoteView::Shown => 0,
-        NoteView::Faded => 1,
-        NoteView::Hidden => 2,
+        NoteView::Shown => Qml::NotesShown,
+        NoteView::Faded => Qml::NotesFaded,
+        NoteView::Hidden => Qml::NotesHidden,
+    }
+    .repr
+}
+
+/// The view QML's `PianoRoll.NoteView` names, if it names one.
+fn note_view(view: qobject::NoteView) -> Option<NoteView> {
+    use qobject::NoteView as Qml;
+    match view {
+        Qml::NotesShown => Some(NoteView::Shown),
+        Qml::NotesFaded => Some(NoteView::Faded),
+        Qml::NotesHidden => Some(NoteView::Hidden),
+        _ => None,
     }
 }

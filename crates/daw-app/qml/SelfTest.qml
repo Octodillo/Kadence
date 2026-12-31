@@ -875,13 +875,13 @@ Item {
             // Its notes fade and come back, and are shown again when it
             // becomes the current instrument.
             const list = edit.instrumentList;
-            list.setView(instruments[1], InstrumentList.Faded);
-            check(roll.noteView(instruments[1]) === InstrumentList.Faded, "fade an instrument's notes");
-            list.setView(0, InstrumentList.Hidden);
-            check(roll.noteView(0) === InstrumentList.Shown && roll.noteSetting(0) === InstrumentList.Hidden,
+            list.setView(instruments[1], PianoRoll.NotesFaded);
+            check(roll.noteView(instruments[1]) === PianoRoll.NotesFaded, "fade an instrument's notes");
+            list.setView(0, PianoRoll.NotesHidden);
+            check(roll.noteView(0) === PianoRoll.NotesShown && roll.noteSetting(0) === PianoRoll.NotesHidden,
                   "the current instrument shows in full, however it is set");
-            list.setView(0, InstrumentList.Shown);
-            list.setView(instruments[1], InstrumentList.Shown);
+            list.setView(0, PianoRoll.NotesShown);
+            list.setView(instruments[1], PianoRoll.NotesShown);
             // Each header is the Arrange page's, with an eye that goes
             // round shown, faded and in focus.
             const entry = list.header(instruments[1]);
@@ -889,28 +889,28 @@ Item {
                   && entry.muteButton.visible && entry.soloButton.visible,
                   "an instrument's header: the eye, record with its MIDI input, mute and solo");
             entry.eyeButton.click();
-            check(roll.noteSetting(instruments[1]) === InstrumentList.Faded && entry.noteSetting === InstrumentList.Faded
+            check(roll.noteSetting(instruments[1]) === PianoRoll.NotesFaded && entry.noteSetting === PianoRoll.NotesFaded
                   && !entry.focused, "the eye fades the notes");
             entry.eyeButton.click();
-            check(roll.isFocused(instruments[1]) && entry.focused && entry.noteSetting === InstrumentList.Shown,
+            check(roll.isFocused(instruments[1]) && entry.focused && entry.noteSetting === PianoRoll.NotesShown,
                   "then puts the instrument in focus");
             entry.eyeButton.click();
-            check(!roll.isFocused(instruments[1]) && !entry.focused && roll.noteView(instruments[1]) === InstrumentList.Shown,
+            check(!roll.isFocused(instruments[1]) && !entry.focused && roll.noteView(instruments[1]) === PianoRoll.NotesShown,
                   "then shows them as before");
             list.toggleFocus(0);
-            check(roll.isFocused(0) && roll.noteView(instruments[1]) === InstrumentList.Faded
-                  && roll.noteSetting(instruments[1]) === InstrumentList.Shown, "focus fades the others without setting them");
+            check(roll.isFocused(0) && roll.noteView(instruments[1]) === PianoRoll.NotesFaded
+                  && roll.noteSetting(instruments[1]) === PianoRoll.NotesShown, "focus fades the others without setting them");
             // Show Notes of…, on a note faded by another's focus: its
             // instrument joins the focus.
             list.showNotes(instruments[1]);
-            check(roll.noteView(instruments[1]) === InstrumentList.Shown && roll.isFocused(instruments[1]) && roll.isFocused(0),
+            check(roll.noteView(instruments[1]) === PianoRoll.NotesShown && roll.isFocused(instruments[1]) && roll.isFocused(0),
                   "showing notes that another's focus faded joins the focus");
-            list.setView(instruments[1], InstrumentList.Faded);
+            list.setView(instruments[1], PianoRoll.NotesFaded);
             list.showNotes(instruments[1]);
-            check(roll.noteView(instruments[1]) === InstrumentList.Shown, "and ends a fade set while another is in focus");
+            check(roll.noteView(instruments[1]) === PianoRoll.NotesShown, "and ends a fade set while another is in focus");
             list.toggleFocus(instruments[1]);
             list.toggleFocus(0);
-            check(!roll.isFocused(0) && roll.noteView(instruments[1]) === InstrumentList.Shown, "and the others again");
+            check(!roll.isFocused(0) && roll.noteView(instruments[1]) === PianoRoll.NotesShown, "and the others again");
             // Collapsed, the list is a strip of each instrument's
             // switches, which act as the header's do.
             const fullWidth = list.width;
@@ -936,12 +936,12 @@ Item {
                   "the strip has an instrument's name in short, its eye, record, mute and solo");
             check(other !== null && !other.visible && other.height === 0, "a track without notes has no place in the strip");
             slim.eyeButton.click();
-            check(roll.noteSetting(instruments[1]) === InstrumentList.Faded && slim.eyeButton.setting === InstrumentList.Faded,
+            check(roll.noteSetting(instruments[1]) === PianoRoll.NotesFaded && slim.eyeButton.setting === PianoRoll.NotesFaded,
                   "the strip's eye fades the notes");
             slim.eyeButton.click();
             check(roll.isFocused(instruments[1]) && slim.eyeButton.inFocus, "then puts the instrument in focus");
             slim.eyeButton.click();
-            check(!roll.isFocused(instruments[1]) && roll.noteView(instruments[1]) === InstrumentList.Shown,
+            check(!roll.isFocused(instruments[1]) && roll.noteView(instruments[1]) === PianoRoll.NotesShown,
                   "then shows them as before");
             slim.muteButton.click();
             check(Tracks.get(instruments[1]).muted && slim.muteButton.checked, "the strip mutes its instrument");
