@@ -17,6 +17,11 @@ together, because the number of sections changes with the rate, and stays
 near the shape it starts from. Tenors start from a rough guess per vowel;
 basses and altos from the tenors' shape and sopranos from the altos', so
 that neighbouring voices get like shapes that can be blended.
+
+Five vowels were measured on singers. The other vowels of speech are placed
+among them (PLACED): each has resonances part of the way from one measured
+vowel to another, or is one of them with rounded lips, and its mouth is
+searched for like theirs, starting from the same blend of their mouths.
 """
 
 import numpy as np
@@ -41,6 +46,24 @@ MEASURED = {
     "Soprano": {"oo": (325, 700, 2700), "oh": (450, 800, 2830), "ah": (800, 1150, 2900),
                 "eh": (350, 2000, 2800), "ee": (270, 2140, 2950)},
 }
+# The other vowels, by where they lie among the measured ones: blends are
+# (vowel, vowel, how far from the first to the second), in pitch.
+#
+# "front" is the open front corner of the vowel space, which the measured
+# five lack (their "ah" is the Italian one, in the middle): "ah" with its
+# second resonance raised as far as from "ɑ" toward "a" in speech.
+# "middle" is the middle of the vowel space, where the mouth is at rest:
+# half way from "eh" to "ah". Rounding the lips lowers the upper resonances
+# and leaves the first.
+RAISED = {"front": ("ah", (1.05, 1.35, 1.0))}
+ROUNDED = {"y": ("ee", (1.0, 0.85, 0.85)), "ø": ("eh", (1.0, 0.85, 0.9))}
+BLENDS = {"middle": ("eh", "ah", 0.5), "ɪ": ("ee", "eh", 0.5), "ɛ": ("eh", "front", 0.45), "æ": ("eh", "front", 0.75),
+          "a": ("front", "front", 0.0), "ɜ": ("middle", "ɛ", 0.4), "ʌ": ("ah", "middle", 0.5),
+          "ə": ("middle", "middle", 0.0), "ɔ": ("oh", "ah", 0.5), "ʊ": ("oo", "middle", 0.25)}
+# The rows of the table in vowels.rs: the vowels of lyrics.rs, in its order.
+ROWS = {"i": "ee", "ɪ": None, "y": None, "e": "eh", "ɛ": None, "ø": None, "æ": None, "a": None,
+        "ə": None, "ɜ": None, "ʌ": None, "ɑ": "ah", "ɔ": None, "o": "oh", "ʊ": None, "u": "oo"}
+
 LENGTH_CM = {"Bass": 18.2, "Tenor": 17.2, "Alto": 15.4, "Soprano": 14.6}
 
 # A mouth is (tongue, gap, throat, front, lips), as in vowels.rs.
@@ -134,9 +157,30 @@ def search(cost, start, rounds=500):
     return np.clip(points[int(np.argmin(costs))], LOWEST, HIGHEST)
 
 
-def fit(section, starts, stay_near):
+def placed(section, known):
+    """Resonances and a first mouth for every vowel that was not measured.
+
+    `known` has the mouths of the measured vowels of this section.
+    """
+    rings = dict(MEASURED[section])
+    mouths = dict(known)
+    for name, (vowel, ratios) in RAISED.items():
+        rings[name] = tuple(f * r for f, r in zip(rings[vowel], ratios))
+        mouths[name] = np.array(known[vowel]) * (1, 1, 1.5, 1, 1)
+    # A blend may be placed from an earlier one, so they go as written.
+    for name, (a, b, t) in BLENDS.items():
+        rings[name] = tuple(fa * (fb / fa) ** t for fa, fb in zip(rings[a], rings[b]))
+        mouths[name] = np.exp((1 - t) * np.log(mouths[a]) + t * np.log(mouths[b]))
+    for name, (vowel, ratios) in ROUNDED.items():
+        rings[name] = tuple(f * r for f, r in zip(rings[vowel], ratios))
+        mouths[name] = np.array(known[vowel]) * (1, 1, 1, 1, 0.5)
+    wanted = [name for name, measured in ROWS.items() if measured is None]
+    return {name: rings[name] for name in wanted}, {name: mouths[name] for name in wanted}
+
+
+def fit(section, starts, stay_near, rings=None):
     shapes = {}
-    for vowel, measured in MEASURED[section].items():
+    for vowel, measured in (rings or MEASURED[section]).items():
         start = np.array(starts[vowel], float)
 
         def cost(mouth):
@@ -149,16 +193,28 @@ def fit(section, starts, stay_near):
 
 
 def main():
-    tenor = fit("Tenor", GUESS, 0.002)
-    alto = fit("Alto", tenor, 0.01)
-    fitted = {"Bass": fit("Bass", tenor, 0.01), "Tenor": tenor, "Alto": alto,
-              "Soprano": fit("Soprano", alto, 0.01)}
-    for section, shapes in fitted.items():
+    measured = {"Tenor": fit("Tenor", GUESS, 0.002)}
+    measured["Alto"] = fit("Alto", measured["Tenor"], 0.01)
+    measured["Bass"] = fit("Bass", measured["Tenor"], 0.01)
+    measured["Soprano"] = fit("Soprano", measured["Alto"], 0.01)
+    # The placed vowels go the same way: tenors from the blend of the
+    # mouths they lie between, every other voice from its neighbour.
+    others, rings_of = {}, {}
+    for section, neighbour in (("Tenor", None), ("Alto", "Tenor"), ("Bass", "Tenor"), ("Soprano", "Alto")):
+        rings_of[section], blended = placed(section, measured[section])
+        starts = others[neighbour] if neighbour else blended
+        others[section] = fit(section, starts, 0.002 if neighbour is None else 0.01, rings_of[section])
+    for section in ("Bass", "Tenor", "Alto", "Soprano"):
+        shapes = {**measured[section], **others[section]}
+        rings = {**MEASURED[section], **rings_of[section]}
         print(f"    // {section}\n    [")
-        for vowel, mouth in shapes.items():
-            first, second, _ = MEASURED[section][vowel]
+        for letter, known_as in ROWS.items():
+            vowel = known_as or letter
+            mouth = shapes[vowel]
+            first, second, _ = rings[vowel]
             numbers = ", ".join(str(v) for v in mouth.tolist())
-            print(f"        Sung::new([{numbers}], {LENGTH_CM[section]}, ({first}.0, {second}.0)),")
+            print(f"        // {letter}")
+            print(f"        Sung::new([{numbers}], {LENGTH_CM[section]}, ({first:.0f}.0, {second:.0f}.0)),")
             for _, rate in RATES:
                 found = resonances(mouth, LENGTH_CM[section], rate)[:2]
                 print(f"        // {rate} Hz: {found[0]:.0f} and {found[1]:.0f} Hz")
