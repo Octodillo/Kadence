@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use daw_core::event::EventList;
@@ -430,6 +430,171 @@ fn a_plugin_device_loads_plays_and_takes_params() {
     );
     let value = rig.session.with_plugin(rig.device, |p| p.param_value(GAIN));
     assert_eq!(value, Some(0.5));
+}
+
+/// Ticks as the app's timer would until the plugin has loaded, within a generous time.
+fn wait_until_running(rig: &mut Rig) {
+    let mut loaded = false;
+    let start = Instant::now();
+    while rig.status() != Some(PluginStatus::Running) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "the plugin did not arrive: {:?}",
+            rig.status()
+        );
+        loaded |= rig.session.tick().plugins_loaded;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(loaded, "the tick that took the plugin said so");
+}
+
+#[test]
+fn a_plugin_loaded_in_the_background_joins_when_it_arrives() {
+    let mut rig = Rig::loading_with(Box::new(loader().in_background()));
+    // The sync did not wait for it: the device is bypassed meanwhile.
+    assert_eq!(rig.status(), Some(PluginStatus::Loading));
+    assert!(rig.session.plugin_params(rig.device).is_none());
+    wait_until_running(&mut rig);
+    let params = rig.session.plugin_params(rig.device).unwrap();
+    assert!(params.iter().any(|p| p.id == GAIN && p.name == "Gain"));
+    rig.settles_at(LEVEL);
+    assert!(
+        rig.session.warnings().is_empty(),
+        "{:?}",
+        rig.session.warnings()
+    );
+}
+
+/// Holds background loads at a gate, and counts them, so a test decides when a plugin
+/// arrives.
+#[derive(Default)]
+struct Gate {
+    /// (the gate is open, loads that reached it, loads that are over)
+    state: Mutex<(bool, usize, usize)>,
+    moved: Condvar,
+}
+
+impl Gate {
+    fn open(&self) {
+        self.state.lock().unwrap().0 = true;
+        self.moved.notify_all();
+    }
+
+    /// Waits until `enough` says so of (loads that reached the gate, loads that are over).
+    fn wait_for(&self, enough: impl Fn(usize, usize) -> bool) {
+        let state = self.state.lock().unwrap();
+        let (state, timeout) = self
+            .moved
+            .wait_timeout_while(state, Duration::from_secs(60), |s| !enough(s.1, s.2))
+            .unwrap();
+        assert!(!timeout.timed_out(), "{:?}", *state);
+    }
+
+    fn reached(&self) -> usize {
+        self.state.lock().unwrap().1
+    }
+}
+
+/// A background loader whose loads wait at a [`Gate`].
+struct GatedLoader(SandboxLoader, Arc<Gate>);
+
+impl PluginLoader for GatedLoader {
+    fn load(
+        &mut self,
+        format: &PluginFormatKind,
+        id: &str,
+        sample_rate: f64,
+        max_frames: u32,
+    ) -> Result<LoadedPlugin, daw_session::LoadError> {
+        self.0.load(format, id, sample_rate, max_frames)
+    }
+
+    fn background(
+        &self,
+        format: &PluginFormatKind,
+        id: &str,
+        sample_rate: f64,
+        max_frames: u32,
+    ) -> Option<daw_session::LoadJob> {
+        let (job, gate) = (
+            self.0.background(format, id, sample_rate, max_frames)?,
+            self.1.clone(),
+        );
+        Some(Box::new(move || {
+            let mut state = gate.state.lock().unwrap();
+            state.1 += 1;
+            gate.moved.notify_all();
+            drop(gate.moved.wait_while(state, |s| !s.0).unwrap());
+            let loaded = job();
+            gate.state.lock().unwrap().2 += 1;
+            gate.moved.notify_all();
+            loaded
+        }))
+    }
+}
+
+fn gated_rig() -> (Rig, Arc<Gate>) {
+    let gate = Arc::new(Gate::default());
+    let loader = GatedLoader(loader().in_background(), gate.clone());
+    let rig = Rig::loading_with(Box::new(loader));
+    (rig, gate)
+}
+
+#[test]
+fn a_device_removed_while_its_plugin_loads_does_not_get_it() {
+    let (mut rig, gate) = gated_rig();
+    assert_eq!(rig.status(), Some(PluginStatus::Loading));
+    rig.doc.execute(RemoveDevice::new(rig.device)).unwrap();
+    rig.sync();
+    assert_eq!(rig.status(), None, "the session waits for it no longer");
+    gate.open();
+    gate.wait_for(|_, over| over == 1);
+    assert!(!rig.session.tick().plugins_loaded);
+    assert_eq!(rig.status(), None);
+    assert!(
+        rig.session.warnings().is_empty(),
+        "{:?}",
+        rig.session.warnings()
+    );
+}
+
+/// A project with many plugins starts a few hosts at a time.
+#[test]
+fn only_a_few_plugins_load_at_once() {
+    let (mut rig, gate) = gated_rig();
+    let more = daw_session::LOADS_AT_ONCE + 2;
+    for index in 1..more {
+        rig.doc
+            .execute(AddDevice {
+                track: rig.track,
+                index,
+                device: gain_plugin(),
+            })
+            .unwrap();
+    }
+    rig.sync();
+    gate.wait_for(|reached, _| reached == daw_session::LOADS_AT_ONCE);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(gate.reached(), daw_session::LOADS_AT_ONCE);
+    gate.open();
+    gate.wait_for(|_, over| over == more);
+    wait_until_running(&mut rig);
+    let devices: Vec<_> = rig
+        .doc
+        .project()
+        .track(rig.track)
+        .unwrap()
+        .devices
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(devices.len(), more);
+    for device in devices {
+        assert_eq!(
+            rig.session.plugin_status(device),
+            Some(PluginStatus::Running)
+        );
+    }
 }
 
 #[test]

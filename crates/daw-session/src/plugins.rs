@@ -13,7 +13,8 @@
 //! Everything here runs on the thread that created the session, as the handles require.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use daw_core::plugin::{ParamInfo, PluginDescriptor, PluginError, PluginFormatKind};
@@ -21,7 +22,7 @@ use daw_engine::PluginHandle;
 use daw_model::{Device, DeviceId, DeviceSource, StateBlob};
 use daw_plugin_host::{Realtime, SandboxConfig, SandboxFormat, SandboxMonitor};
 
-use crate::Warning;
+use crate::{Warning, plugin_id};
 
 /// A plugin fresh from a [`PluginLoader`].
 pub struct LoadedPlugin {
@@ -44,8 +45,12 @@ pub enum LoadError {
     Failed(#[from] PluginError),
 }
 
+/// A load to run on another thread: the same as [`PluginLoader::load`] with the arguments it
+/// was asked for.
+pub type LoadJob = Box<dyn FnOnce() -> Result<LoadedPlugin, LoadError> + Send>;
+
 /// Instantiates the plugins that devices name. Called on the session's thread, while a graph
-/// is built.
+/// is built, unless the loader [loads in the background](Self::background).
 pub trait PluginLoader {
     fn load(
         &mut self,
@@ -54,6 +59,20 @@ pub trait PluginLoader {
         sample_rate: f64,
         max_frames: u32,
     ) -> Result<LoadedPlugin, LoadError>;
+
+    /// The same load as a job for another thread, for a loader that is meant to keep the
+    /// session's thread free: the device is bypassed ([`PluginStatus::Loading`]) until the
+    /// plugin arrives, and the next tick builds the graph again with it. `None` loads on the
+    /// session's thread, as an export (which needs the plugin at once) does.
+    fn background(
+        &self,
+        _format: &PluginFormatKind,
+        _id: &str,
+        _sample_rate: f64,
+        _max_frames: u32,
+    ) -> Option<LoadJob> {
+        None
+    }
 
     /// The installed plugins, as a scan found them (the app's plugin catalog). Replaces what
     /// the loader knew. A loader that depends on being told answers
@@ -72,6 +91,8 @@ pub struct SandboxLoader {
     config: SandboxConfig,
     /// `None` until a scan's result arrives.
     known: Option<Vec<PluginDescriptor>>,
+    /// Loads on another thread (see [`PluginLoader::background`]).
+    in_background: bool,
 }
 
 impl SandboxLoader {
@@ -80,13 +101,49 @@ impl SandboxLoader {
         Self {
             config,
             known: None,
+            in_background: false,
         }
+    }
+
+    /// Has plugins load on another thread, leaving the session's free while they do.
+    pub fn in_background(mut self) -> Self {
+        self.in_background = true;
+        self
     }
 
     /// Starts out knowing `plugins`, for a loader made once the scan is over (an export's).
     pub fn with_known(mut self, plugins: Vec<PluginDescriptor>) -> Self {
         self.known = Some(plugins);
         self
+    }
+
+    /// The load of one plugin, in a sandbox host of its own, for whichever thread is to run
+    /// it. The plugin is looked up here, so the job takes only its own descriptor along.
+    fn job(
+        &self,
+        format: &PluginFormatKind,
+        id: &str,
+        sample_rate: f64,
+        max_frames: u32,
+    ) -> LoadJob {
+        let found = match &self.known {
+            None => Err(LoadError::NotKnownYet),
+            Some(known) => known
+                .iter()
+                .find(|d| d.is(format, id))
+                .cloned()
+                .ok_or(LoadError::NotFound),
+        };
+        let config = self.config.clone();
+        Box::new(move || {
+            let d = found?;
+            let sandbox = SandboxFormat::new(d.format.clone(), Vec::new(), config);
+            let instance = sandbox.instantiate_sandboxed(&d, sample_rate, max_frames)?;
+            Ok(LoadedPlugin {
+                monitor: Some(instance.monitor()),
+                instance: Box::new(instance),
+            })
+        })
     }
 }
 
@@ -98,17 +155,18 @@ impl PluginLoader for SandboxLoader {
         sample_rate: f64,
         max_frames: u32,
     ) -> Result<LoadedPlugin, LoadError> {
-        let known = self.known.as_ref().ok_or(LoadError::NotKnownYet)?;
-        let d = known
-            .iter()
-            .find(|d| d.is(format, id))
-            .ok_or(LoadError::NotFound)?;
-        let sandbox = SandboxFormat::new(d.format.clone(), Vec::new(), self.config.clone());
-        let instance = sandbox.instantiate_sandboxed(d, sample_rate, max_frames)?;
-        Ok(LoadedPlugin {
-            monitor: Some(instance.monitor()),
-            instance: Box::new(instance),
-        })
+        self.job(format, id, sample_rate, max_frames)()
+    }
+
+    fn background(
+        &self,
+        format: &PluginFormatKind,
+        id: &str,
+        sample_rate: f64,
+        max_frames: u32,
+    ) -> Option<LoadJob> {
+        self.in_background
+            .then(|| self.job(format, id, sample_rate, max_frames))
     }
 
     fn set_known(&mut self, plugins: &[PluginDescriptor]) {
@@ -136,6 +194,8 @@ pub enum PluginStatus {
     Failed(String),
     /// The session has no [`PluginLoader`]; the device is bypassed.
     NoLoader,
+    /// The plugin is loading on another thread; the device is bypassed until it arrives.
+    Loading,
 }
 
 /// The plugins a session has loaded, and how to load more. Moves from one session to the next
@@ -161,6 +221,74 @@ pub struct Plugins {
     /// [`Warning::PluginsNotRealtime`] was given: it is about the system, not one plugin, so
     /// it is said once.
     realtime_warned: bool,
+    /// The threads that run a loader's [background](PluginLoader::background) loads.
+    workers: LoadWorkers,
+}
+
+/// A few threads that run [`LoadJob`]s, so that a project with many plugins starts a few
+/// plugin hosts at a time and not all at once. They start with the first job and end when
+/// the [`Plugins`] they belong to goes, after the load each is busy with.
+#[derive(Default)]
+struct LoadWorkers {
+    jobs: Option<Sender<Task>>,
+}
+
+/// How many plugins load at once on the threads for [background](PluginLoader::background)
+/// loads.
+pub const LOADS_AT_ONCE: usize = 4;
+
+/// A [`LoadJob`] with where its result goes.
+type Task = Box<dyn FnOnce() + Send>;
+
+impl LoadWorkers {
+    /// Queues `job`; its result arrives at the receiver. Hands the job back when there is
+    /// no thread to run it.
+    fn run(&mut self, job: LoadJob) -> Result<Receiver<Result<LoadedPlugin, LoadError>>, LoadJob> {
+        let Some(jobs) = self.started() else {
+            return Err(job);
+        };
+        let (send, done) = std::sync::mpsc::channel();
+        let task: Task = Box::new(move || {
+            // The session may have lost interest by now: the plugin is then freed here.
+            let _ = send.send(job());
+        });
+        // The workers hold the other end for as long as this one lives.
+        jobs.send(task).expect("the load workers are waiting");
+        Ok(done)
+    }
+
+    /// The queue the workers take from, starting them the first time. `None` when not one
+    /// thread would start.
+    fn started(&mut self) -> Option<&Sender<Task>> {
+        if self.jobs.is_none() {
+            let (jobs, queue) = std::sync::mpsc::channel::<Task>();
+            let queue = Arc::new(Mutex::new(queue));
+            let started = (0..LOADS_AT_ONCE)
+                .filter(|_| {
+                    let queue = queue.clone();
+                    std::thread::Builder::new()
+                        .name("plugin-load".into())
+                        .spawn(move || {
+                            // One worker waits at the queue at a time; the lock is free
+                            // again before the task runs.
+                            loop {
+                                let task = queue.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                                match task {
+                                    Ok(task) => task(),
+                                    Err(_) => break,
+                                }
+                            }
+                        })
+                        .is_ok()
+                })
+                .count();
+            if started == 0 {
+                return None;
+            }
+            self.jobs = Some(jobs);
+        }
+        self.jobs.as_ref()
+    }
 }
 
 /// A freed plugin's state, with the plugin it is of: a device that comes back naming another
@@ -248,6 +376,25 @@ pub(crate) enum Slot {
         source: DeviceSource,
         status: PluginStatus,
     },
+    /// Loading on another thread (see [`PluginLoader::background`]). The device is bypassed
+    /// until [`Plugins::poll_loading`] finds it done.
+    Loading(Box<Loading>),
+}
+
+/// A plugin on its way from another thread, with what the device was when it was asked for.
+pub(crate) struct Loading {
+    want: Wanted,
+    sample_rate: f64,
+    max_frames: u32,
+    done: Receiver<Result<LoadedPlugin, LoadError>>,
+}
+
+/// What a load is for: the device, as it was when the plugin was asked for.
+struct Wanted {
+    id: DeviceId,
+    name: String,
+    source: DeviceSource,
+    state: Option<StateBlob>,
 }
 
 pub(crate) struct Live {
@@ -299,6 +446,7 @@ impl Plugins {
         let stale = match self.slots.get(&d.id) {
             Some(Slot::Live(l)) => l.source != d.source,
             Some(Slot::Failed { source, .. }) => *source != d.source,
+            Some(Slot::Loading(l)) => l.want.source != d.source,
             None => true,
         };
         if stale {
@@ -325,19 +473,55 @@ impl Plugins {
         max_frames: u32,
         warnings: &mut Vec<Warning>,
     ) -> Slot {
-        let plugin = || id.to_owned();
+        let Some(loader) = &mut self.loader else {
+            warnings.push(Warning::PluginNotLoaded {
+                device: d.name.clone(),
+                plugin: id.to_owned(),
+            });
+            return Slot::Failed {
+                source: d.source.clone(),
+                status: PluginStatus::NoLoader,
+            };
+        };
+        let want = Wanted {
+            id: d.id,
+            name: d.name.clone(),
+            source: d.source.clone(),
+            state: d.state.clone(),
+        };
+        let loaded = match loader.background(format, id, sample_rate, max_frames) {
+            Some(job) => match self.workers.run(job) {
+                Ok(done) => {
+                    return Slot::Loading(Box::new(Loading {
+                        want,
+                        sample_rate,
+                        max_frames,
+                        done,
+                    }));
+                }
+                // No thread to load on: on this one, then.
+                Err(job) => job(),
+            },
+            None => loader.load(format, id, sample_rate, max_frames),
+        };
+        self.finish(&want, loaded, sample_rate, max_frames, warnings)
+    }
+
+    /// Takes what a load found: a failure, or the plugin made ready for its device.
+    fn finish(
+        &mut self,
+        d: &Wanted,
+        loaded: Result<LoadedPlugin, LoadError>,
+        sample_rate: f64,
+        max_frames: u32,
+        warnings: &mut Vec<Warning>,
+    ) -> Slot {
+        let plugin = || plugin_id(&d.source);
         let failed = |status| Slot::Failed {
             source: d.source.clone(),
             status,
         };
-        let Some(loader) = &mut self.loader else {
-            warnings.push(Warning::PluginNotLoaded {
-                device: d.name.clone(),
-                plugin: plugin(),
-            });
-            return failed(PluginStatus::NoLoader);
-        };
-        let loaded = match loader.load(format, id, sample_rate, max_frames) {
+        let loaded = match loaded {
             Ok(l) => l,
             Err(LoadError::NotFound) => {
                 warnings.push(Warning::PluginMissing {
@@ -415,6 +599,39 @@ impl Plugins {
         Slot::Live(Box::new(live))
     }
 
+    /// Takes the plugins that finished loading on another thread. Whether any did, so the
+    /// graph is built again with them.
+    pub(crate) fn poll_loading(&mut self) -> bool {
+        let mut ready = Vec::new();
+        for (&id, slot) in &self.slots {
+            let Slot::Loading(l) = slot else {
+                continue;
+            };
+            match l.done.try_recv() {
+                Ok(result) => ready.push((id, Some(result))),
+                Err(TryRecvError::Empty) => {}
+                // The thread ended without an answer: it panicked.
+                Err(TryRecvError::Disconnected) => ready.push((id, None)),
+            }
+        }
+        let any = !ready.is_empty();
+        for (id, result) in ready {
+            let Some(Slot::Loading(l)) = self.slots.remove(&id) else {
+                continue;
+            };
+            let result = result.unwrap_or_else(|| {
+                Err(LoadError::Failed(PluginError::Load(
+                    "the plugin's loader stopped".into(),
+                )))
+            });
+            let mut said = Vec::new();
+            let slot = self.finish(&l.want, result, l.sample_rate, l.max_frames, &mut said);
+            self.owed.append(&mut said);
+            self.slots.insert(id, slot);
+        }
+        any
+    }
+
     /// Hands the loader the plugins a scan found. Devices whose plugin did not load are tried
     /// again on the next build: the scan may have found a plugin that was missing or waited
     /// for, or a new place for one whose bundle had moved.
@@ -423,20 +640,21 @@ impl Plugins {
             return;
         };
         loader.set_known(plugins);
-        self.slots.retain(|_, s| matches!(s, Slot::Live(_)));
+        self.slots
+            .retain(|_, s| matches!(s, Slot::Live(_) | Slot::Loading(_)));
     }
 
     pub(crate) fn live(&self, device: DeviceId) -> Option<&Live> {
         match self.slots.get(&device)? {
             Slot::Live(l) => Some(l),
-            Slot::Failed { .. } => None,
+            Slot::Failed { .. } | Slot::Loading(_) => None,
         }
     }
 
     pub(crate) fn live_mut(&mut self, device: DeviceId) -> Option<&mut Live> {
         match self.slots.get_mut(&device)? {
             Slot::Live(l) => Some(l),
-            Slot::Failed { .. } => None,
+            Slot::Failed { .. } | Slot::Loading(_) => None,
         }
     }
 
@@ -445,6 +663,7 @@ impl Plugins {
             Slot::Live(l) if l.crashed => PluginStatus::Crashed,
             Slot::Live(_) => PluginStatus::Running,
             Slot::Failed { status, .. } => status.clone(),
+            Slot::Loading(_) => PluginStatus::Loading,
         })
     }
 
@@ -516,6 +735,7 @@ impl Plugins {
             reopen,
             owed,
             realtime_warned: self.realtime_warned,
+            workers: std::mem::take(&mut self.workers),
         }
     }
 }

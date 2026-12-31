@@ -341,6 +341,7 @@ impl qobject::DevicePanel {
             Some(PluginStatus::Waiting) => ("waiting", ""),
             Some(PluginStatus::Failed(e)) => ("failed", e.as_str()),
             Some(PluginStatus::NoLoader) => ("unavailable", ""),
+            Some(PluginStatus::Loading) => ("loading", ""),
         };
         let (status, error) = (QString::from(status), QString::from(error));
         if self.plugin_error != error {

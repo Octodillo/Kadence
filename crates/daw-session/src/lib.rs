@@ -56,7 +56,8 @@ pub use build::effective_mutes;
 pub use media::{MEMORY_LIMIT_SECONDS, MediaPool};
 use player::{LoopPoints, PlayerHandle};
 pub use plugins::{
-    LoadError, LoadedPlugin, PluginLoader, PluginState, PluginStatus, Plugins, SandboxLoader,
+    LOADS_AT_ONCE, LoadError, LoadJob, LoadedPlugin, PluginLoader, PluginState, PluginStatus,
+    Plugins, SandboxLoader,
 };
 pub use state_files::{BuiltinStateFiles, is_sampler};
 pub use tempo::tempo_map;
@@ -417,6 +418,9 @@ pub struct TickReport {
     /// the plugin noticed as its editor closed included), since the last tick. The app can record their new state
     /// ([`plugin_state`](Session::plugin_state)) as an edit.
     pub state_changed: Vec<DeviceId>,
+    /// A plugin loaded on another thread arrived since the last tick: what the app knows of
+    /// its parameters and status is out of date.
+    pub plugins_loaded: bool,
 }
 
 impl Session {
@@ -725,6 +729,11 @@ impl Session {
             .retry
             .is_some_and(|(_, at)| std::time::Instant::now() >= at);
         let mut state_changed = Vec::new();
+        // Plugins that arrived from loading on another thread join the graph.
+        let plugins_loaded = self.plugins.poll_loading();
+        if plugins_loaded {
+            rebuild = true;
+        }
         for (&device, slot) in &mut self.plugins.slots {
             let plugins::Slot::Live(l) = slot else {
                 continue;
@@ -773,7 +782,7 @@ impl Session {
             .iter()
             .filter_map(|(&device, slot)| match slot {
                 plugins::Slot::Live(l) => Some((device, l.due()?)),
-                plugins::Slot::Failed { .. } => None,
+                plugins::Slot::Failed { .. } | plugins::Slot::Loading(_) => None,
             })
             .collect();
         for (device, state) in due {
@@ -797,6 +806,7 @@ impl Session {
             warnings: news,
             error,
             state_changed,
+            plugins_loaded,
         }
     }
 
@@ -999,7 +1009,7 @@ impl Session {
                     }
                     Some(PluginState { device, state })
                 }
-                plugins::Slot::Failed { .. } => None,
+                plugins::Slot::Failed { .. } | plugins::Slot::Loading(_) => None,
             })
             .collect();
         out.sort_by_key(|s| s.device.0);

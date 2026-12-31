@@ -65,6 +65,11 @@ another folder, which is searched after these for all three formats, and
 runs in a process of its own, so a plugin that crashes is switched off and
 reported instead of closing Kadence.
 
+Plugins load in the background, a few at a time, so a project with large
+instruments opens at once and you can work while they arrive. Until its
+plugin is ready a device is bypassed, and its device panel says that it is
+loading.
+
 That process asks for real-time priority, directly or through RealtimeKit
 (`rtkit`) or the desktop portal, so the plugin's audio keeps up while the
 computer is busy. A plugin that did not get it still plays, but its sound
