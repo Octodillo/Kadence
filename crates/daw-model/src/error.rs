@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use crate::id::{ClipId, DeviceId, InstanceId, LaneId, NoteUid, RegionId, SendId, TrackId};
+use crate::id::{
+    ClipId, DeviceId, ExceptionId, InstanceId, LaneId, NoteUid, RegionId, SendId, TrackId,
+};
 
 /// A command could not be applied. The model is left unchanged.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -21,6 +23,8 @@ pub enum ModelError {
     RegionNotFound(RegionId),
     #[error("region instance {0} not found")]
     InstanceNotFound(InstanceId),
+    #[error("region exception {0} not found")]
+    ExceptionNotFound(ExceptionId),
     #[error("invalid edit: {0}")]
     Invalid(String),
     /// A command failed and so did undoing its partial work. The project is

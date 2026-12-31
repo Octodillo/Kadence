@@ -122,3 +122,36 @@ fn a_lyric_is_edited_like_any_other_value_of_a_note() {
     assert!(refused.is_err());
     assert_eq!(notes_of(&doc, home), before);
 }
+
+/// What a file may say: notes in the order they are kept in, by start,
+/// then key, then id.
+#[test]
+fn stored_notes_out_of_order_are_refused() {
+    let project_of = |notes: Vec<Note>| {
+        let mut project = Project::new("N");
+        project.tracks.push(track(notes).into());
+        project
+    };
+    // Two ids in their order: in each pair the note that comes first has
+    // the larger one where something before the id decides.
+    let mut ids = [note(0, 1, 0).id, note(0, 1, 0).id];
+    ids.sort();
+    let [small, large] = ids;
+    let with = |id, start, key| Note {
+        id,
+        ..note(start, 10, key)
+    };
+    for (sorted, why) in [
+        ([with(large, 0, 60), with(small, 5, 60)], "by start"),
+        (
+            [with(large, 0, 62), with(small, 5, 60)],
+            "by start before key",
+        ),
+        ([with(large, 0, 60), with(small, 0, 62)], "then by key"),
+        ([with(small, 0, 60), with(large, 0, 60)], "then by id"),
+    ] {
+        assert_eq!(project_of(sorted.to_vec()).validate(), Ok(()), "{why}");
+        let [a, b] = sorted;
+        assert!(project_of(vec![b, a]).validate().is_err(), "{why}");
+    }
+}
