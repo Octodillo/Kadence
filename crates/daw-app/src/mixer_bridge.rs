@@ -122,10 +122,6 @@ pub mod qobject {
         ) -> bool;
         #[qinvokable]
         fn remove_insert(self: Pin<&mut Mixer>, row: i32, insert: i32);
-        /// Moves an insert to place `to` among the strip's inserts; a
-        /// place past the end is the last.
-        #[qinvokable]
-        fn move_insert(self: Pin<&mut Mixer>, row: i32, insert: i32, to: i32);
         /// The id of an insert's device, for `DevicePanel.open`; empty if
         /// there is none.
         #[qinvokable]
@@ -452,17 +448,6 @@ impl qobject::Mixer {
     fn remove_insert(mut self: Pin<&mut Self>, row: i32, insert: i32) {
         if let (Some(id), Ok(insert)) = (self.strip_id(row), usize::try_from(insert)) {
             self.as_mut().rust_mut().mixer.remove_insert(id, insert);
-            self.reload();
-        }
-    }
-
-    fn move_insert(mut self: Pin<&mut Self>, row: i32, insert: i32, to: i32) {
-        if let (Some(id), Ok(insert), Ok(to)) = (
-            self.strip_id(row),
-            usize::try_from(insert),
-            usize::try_from(to),
-        ) {
-            self.as_mut().rust_mut().mixer.move_insert(id, insert, to);
             self.reload();
         }
     }

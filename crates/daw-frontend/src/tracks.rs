@@ -9,7 +9,7 @@
 
 use daw_arrange::Rgba;
 use daw_arrange::rows::{Group, LaneRow, RowKind};
-use daw_model::commands::{MoveTrack, RemoveTrack, SetTrack, TrackField};
+use daw_model::commands::{MoveDevice, MoveTrack, RemoveTrack, SetTrack, TrackField};
 use daw_model::{
     AudioInput, AutomationTarget, InputChannels, MidiInput, Monitoring, Track, TrackId,
     TrackKind as ModelKind,
@@ -18,7 +18,7 @@ use daw_plugin_host::Realtime;
 use daw_session::PluginStatus;
 
 use crate::device_panel::ParamDesc;
-use crate::instrument::{self, InstrumentChoice};
+use crate::instrument::{self, EffectMove, InstrumentChoice, effect_target};
 use crate::lanes::{LaneKind, LaneMode, TargetName, group_name, target_name};
 use crate::session_mixer;
 use crate::state::AppState;
@@ -115,6 +115,10 @@ pub struct DeviceHead {
     pub status: Option<PluginStatus>,
     /// Its plugin got no real-time priority, so it may drop out.
     pub not_realtime: bool,
+    /// It is an effect with another before it, so it can move earlier.
+    pub earlier: bool,
+    /// It is an effect with another after it, so it can move later.
+    pub later: bool,
 }
 
 /// A plugin's status as QML tells them apart; empty for a built-in device.
@@ -272,6 +276,8 @@ impl AppState {
                             status: session.and_then(|s| s.plugin_status(d.id)),
                             not_realtime: session.and_then(|s| s.plugin_realtime(d.id))
                                 == Some(Realtime::Refused),
+                            earlier: effect_target(t, d.id, EffectMove::Earlier).is_some(),
+                            later: effect_target(t, d.id, EffectMove::Later).is_some(),
                         }
                     }),
                     count: match g {
@@ -367,6 +373,26 @@ impl AppState {
     pub fn set_device_enabled(&mut self, id: daw_model::DeviceId, on: bool) {
         if let Err(e) = crate::device_panel::set_device_enabled(&mut self.doc, id, on) {
             self.report(e);
+        }
+        self.sync();
+    }
+
+    /// Moves an effect among its track's effects, as one undo step.
+    /// Nothing happens where it cannot go (see [`effect_target`]).
+    pub fn move_effect(&mut self, id: daw_model::DeviceId, to: EffectMove) {
+        let project = self.doc.project();
+        let target = project
+            .device_location(id)
+            .and_then(|(track, _)| project.track(track))
+            .and_then(|t| effect_target(t, id, to));
+        let Some(target) = target else {
+            return;
+        };
+        self.doc.seal();
+        let moved = self.doc.execute(MoveDevice::new(id, target));
+        self.doc.seal();
+        if let Err(e) = moved {
+            self.report(e.into());
         }
         self.sync();
     }
@@ -859,6 +885,68 @@ mod tests {
             .find(|r| r.name.kind == LaneKind::Instrument)
             .unwrap();
         assert!(instrument.device.is_none());
+    }
+
+    #[test]
+    fn an_effect_moves_by_its_heading_and_the_headings_say_where_it_can_go() {
+        let mut s = state();
+        let mut t = daw_model::Track::new(daw_model::TrackKind::Instrument, "Keys");
+        for kind in ["daw.synth", "daw.eq", "daw.delay", "daw.compressor"] {
+            let source = daw_model::DeviceSource::Builtin { kind: kind.into() };
+            t.devices.push(daw_model::Device::new(kind, source));
+        }
+        let ids: Vec<_> = t.devices.iter().map(|d| d.id).collect();
+        let (synth, eq, delay, comp) = (ids[0], ids[1], ids[2], ids[3]);
+        s.doc
+            .execute(daw_model::commands::AddTrack::new(0, t))
+            .unwrap();
+        s.sync();
+        s.set_lanes_expanded(s.listed(0), true);
+        let keys = s.doc.project().tracks[0].id;
+        s.arrange.open.insert((keys, Group::Effects));
+        let order = |s: &AppState| -> Vec<daw_model::DeviceId> {
+            let devices = &s.doc.project().tracks[0].devices;
+            devices.iter().map(|d| d.id).collect()
+        };
+        // Each device heading: its device, can it move earlier, later.
+        let moves = |s: &AppState| -> Vec<(daw_model::DeviceId, bool, bool)> {
+            let rows = s.header_rows(s.listed(0));
+            let heads = rows.iter().filter_map(|r| r.device.as_ref());
+            heads.map(|d| (d.id, d.earlier, d.later)).collect()
+        };
+        assert_eq!(
+            moves(&s),
+            [
+                (synth, false, false),
+                (eq, false, true),
+                (delay, true, true),
+                (comp, true, false)
+            ]
+        );
+
+        let steps = s.doc.history().undo_len();
+        s.move_effect(comp, EffectMove::Onto(eq));
+        assert_eq!(order(&s), [synth, comp, eq, delay]);
+        assert_eq!(s.doc.history().undo_len(), steps + 1, "one undo step");
+        assert_eq!(s.doc.history().undo_label().as_deref(), Some("Move Device"));
+        assert_eq!(moves(&s)[1], (comp, false, true));
+
+        s.move_effect(comp, EffectMove::Later);
+        assert_eq!(order(&s), [synth, eq, comp, delay]);
+        s.move_effect(delay, EffectMove::Earlier);
+        assert_eq!(order(&s), [synth, eq, delay, comp]);
+
+        // Where it cannot go there is no step and no message.
+        let steps = s.doc.history().undo_len();
+        s.move_effect(eq, EffectMove::Earlier);
+        s.move_effect(comp, EffectMove::Later);
+        s.move_effect(eq, EffectMove::Onto(synth));
+        s.move_effect(synth, EffectMove::Later);
+        s.move_effect(eq, EffectMove::Onto(eq));
+        s.move_effect(daw_model::DeviceId::new(), EffectMove::Later);
+        assert_eq!(order(&s), [synth, eq, delay, comp]);
+        assert_eq!(s.doc.history().undo_len(), steps);
+        assert!(s.status.is_none());
     }
 
     #[test]

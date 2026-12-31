@@ -24,6 +24,7 @@ use crate::automation_bridge::{lane_kind_value, lane_mode_value};
 use crate::model_roles;
 use crate::paint::to_qcolor;
 use crate::qt_lists::{ModelRole, list, role_map, row, string_list};
+use daw_frontend::instrument::EffectMove;
 use daw_frontend::sampler::Slot;
 use daw_frontend::state::{self, AppState};
 use daw_frontend::tracks::status_name;
@@ -144,6 +145,15 @@ pub mod qobject {
         /// Switches a device on, or off (bypassed), by its id.
         #[qinvokable]
         fn set_device_enabled(self: Pin<&mut Tracks>, id: &QString, on: bool);
+        /// Moves the effect `id` one place among its track's effects:
+        /// earlier for a negative `step`, later for a positive one. One
+        /// undo step; nothing where it cannot go.
+        #[qinvokable]
+        fn move_effect(self: Pin<&mut Tracks>, id: &QString, step: i32);
+        /// Moves the effect `id` to the place of `onto`, another effect of
+        /// its track. One undo step; nothing if `onto` is no such effect.
+        #[qinvokable]
+        fn move_effect_onto(self: Pin<&mut Tracks>, id: &QString, onto: &QString);
         /// Restarts a device's crashed plugin.
         #[qinvokable]
         fn reload_plugin(self: Pin<&mut Tracks>, id: &QString);
@@ -333,6 +343,11 @@ fn row_map(lane: &HeaderRow) -> QVariant {
         text(&device.map_or_else(String::new, |d| d.id.to_string())),
     );
     put("enabled", QVariant::from(&device.is_none_or(|d| d.enabled)));
+    put(
+        "earlier",
+        QVariant::from(&device.is_some_and(|d| d.earlier)),
+    );
+    put("later", QVariant::from(&device.is_some_and(|d| d.later)));
     let status = device.and_then(|d| d.status.as_ref());
     put("status", text(status_name(status)));
     let error = match status {
@@ -542,6 +557,29 @@ impl qobject::Tracks {
         self.edit_all(|s| {
             if let Some(id) = s.device_by_id(&id) {
                 s.set_device_enabled(id, on);
+            }
+        });
+    }
+
+    fn move_effect(self: Pin<&mut Self>, id: &QString, step: i32) {
+        let to = match step.signum() {
+            -1 => EffectMove::Earlier,
+            1 => EffectMove::Later,
+            _ => return,
+        };
+        let id = id.to_string();
+        self.edit_all(|s| {
+            if let Some(id) = s.device_by_id(&id) {
+                s.move_effect(id, to);
+            }
+        });
+    }
+
+    fn move_effect_onto(self: Pin<&mut Self>, id: &QString, onto: &QString) {
+        let (id, onto) = (id.to_string(), onto.to_string());
+        self.edit_all(|s| {
+            if let (Some(id), Some(onto)) = (s.device_by_id(&id), s.device_by_id(&onto)) {
+                s.move_effect(id, EffectMove::Onto(onto));
             }
         });
     }

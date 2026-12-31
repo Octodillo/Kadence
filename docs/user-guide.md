@@ -515,10 +515,12 @@ page does:
   (**Reload Plugin** after a crash). A plugin that is still loading shows a
   spinner. An effect's heading also removes the effect; the **Instrument**
   heading has the instrument button, which picks another instrument.
-- Drag an effect by the handle at the start of its heading onto another
-  effect of the track to take its place in the chain, or use **Move Effect
-  Up** and **Move Effect Down** in its menu (right-click the heading).
   Right-click a heading for the device's settings.
+- Drag an effect by the handle at the start of its heading onto another
+  effect's heading to take that one's place in the chain; a frame shows
+  where it would land. Let go anywhere else and nothing moves. **Move
+  Effect Up** and **Move Effect Down** in the heading's menu (right-click,
+  or hold a finger on it) do the same one place at a time.
 - The **Effects** heading says how many of its effects are on, and
   **Sends** how many sends there are.
 - A device's rows list every parameter it has. One that the plugin does

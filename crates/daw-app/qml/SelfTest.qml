@@ -831,16 +831,27 @@ Item {
             check(Mixer.addInsert(Tracks.master.strip, 1), "a second effect");
             Tracks.sync();
             const order = added();
-            check(order.length === 2 && order[0] !== order[1] && mover().effects === masterInserts + 2
+            check(order.length === 2 && order[0] !== order[1]
                   && mover().moveDownAction.enabled && mover().moveUpAction.enabled === (masterInserts > 0),
                   "the first of two effects can move down");
             mover().moveDownAction.trigger();
             Tracks.sync();
             check(added()[0] === order[1] && added()[1] === order[0] && Project.undoText === "Move Device",
                   "Move Effect Down moves it past the next");
+            // The row is the other effect's now, which is first.
+            check(mover().moveUpAction.enabled === (masterInserts > 0) && mover().moveDownAction.enabled,
+                  "the rows say where each can go after the move");
+            const second = master.rowHeader(masterEffect + 1);
+            check(second.isEffect && second.moveUpAction.enabled && !second.moveDownAction.enabled, "the last effect moves up only");
+            second.moveUpAction.trigger();
+            Tracks.sync();
+            check(added()[0] === order[0] && added()[1] === order[1], "Move Effect Up moves it back");
             Project.undo();
             Tracks.sync();
-            check(added()[0] === order[0] && added()[1] === order[1], "which undo takes back");
+            check(added()[0] === order[1] && added()[1] === order[0], "one undo takes one move back");
+            Project.undo();
+            Tracks.sync();
+            check(added()[0] === order[0] && added()[1] === order[1], "and the next the other");
             Project.undo();
             Tracks.sync();
             check(added().length === 1, "and the second effect with the next undo");

@@ -29,8 +29,8 @@ use crate::message::Message;
 use daw_core::level::{self, FADER_FLOOR_DB};
 use daw_core::plugin::PluginFormatKind;
 use daw_model::commands::{
-    AddDevice, AddSend, MoveDevice, RemoveDevice, RemoveSend, SendField, SetParam, SetSend,
-    SetTrack, TrackField,
+    AddDevice, AddSend, RemoveDevice, RemoveSend, SendField, SetParam, SetSend, SetTrack,
+    TrackField,
 };
 use daw_model::{
     Command, Device, DeviceSource, Document, LaneId, Project, Send, SendId, Track, TrackId,
@@ -451,36 +451,6 @@ impl SessionMixer {
         r.map(|_| ()).map_err(Message::from)
     }
 
-    /// Moves the effect at `index` to place `to` among the strip's
-    /// effects, as one undo step. Both count effects, as
-    /// [`remove_insert`](Self::remove_insert) does; a place past the end
-    /// is the last one.
-    pub fn move_insert(
-        &mut self,
-        doc: &mut Document,
-        id: StripId,
-        index: usize,
-        to: usize,
-    ) -> Result<(), Message> {
-        let Some(track) = find(doc.project(), id) else {
-            return Ok(());
-        };
-        let start = effects_start(track);
-        let Some(device) = track.devices.get(start + index) else {
-            return Ok(());
-        };
-        let last = track.devices.len() - 1 - start;
-        let to = to.min(last);
-        if to == index {
-            return Ok(());
-        }
-        let device = device.id;
-        doc.seal();
-        let r = doc.execute(MoveDevice::new(device, start + to));
-        doc.seal();
-        r.map(|_| ()).map_err(Message::from)
-    }
-
     pub fn effects(&self) -> Vec<EffectChoice> {
         self.effects.clone()
     }
@@ -634,12 +604,6 @@ impl AppMixer {
     /// Removes the effect at `index` in [`StripInfo::inserts`].
     pub fn remove_insert(&mut self, id: StripId, index: usize) {
         self.report(|m, d, _| m.remove_insert(d, id, index));
-    }
-
-    /// Moves the effect at `index` in [`StripInfo::inserts`] to place
-    /// `to` there.
-    pub fn move_insert(&mut self, id: StripId, index: usize, to: usize) {
-        self.report(|m, d, _| m.move_insert(d, id, index, to));
     }
 
     pub fn effects(&self) -> Vec<EffectChoice> {
@@ -871,59 +835,6 @@ mod tests {
         assert_eq!(r.mixer.levels(r.doc.project(), Some(&r.session)).len(), 4);
         r.mixer.remove_insert(&mut r.doc, keys, 0).unwrap();
         assert!(r.track("Keys").devices.is_empty());
-    }
-
-    #[test]
-    fn an_effect_moves_among_the_effects_and_the_instrument_stays() {
-        let mut r = rig();
-        let lead = r.id("Keys");
-        let choices = crate::instrument::InstrumentChoices::builtin();
-        let synth = choices.default_choice().unwrap();
-        r.mixer.set_instrument(&mut r.doc, lead, synth).unwrap();
-        for kind in ["daw.eq", "daw.delay", "daw.compressor"] {
-            assert!(r.mixer.add_insert(&mut r.doc, lead, kind));
-        }
-        let kinds = |r: &Rig| -> Vec<String> {
-            r.track("Keys")
-                .devices
-                .iter()
-                .map(|d| match &d.source {
-                    DeviceSource::Builtin { kind } => kind.clone(),
-                    DeviceSource::Plugin { id, .. } => id.clone(),
-                })
-                .collect()
-        };
-        let before = kinds(&r);
-        let instrument = before[0].clone();
-        assert_eq!(before[1..], ["daw.eq", "daw.delay", "daw.compressor"]);
-        assert_eq!(
-            effects_start(&r.track("Keys")),
-            1,
-            "the track has an instrument"
-        );
-
-        // Places count the effects alone.
-        r.mixer.move_insert(&mut r.doc, lead, 2, 0).unwrap();
-        assert_eq!(
-            kinds(&r),
-            [instrument.as_str(), "daw.compressor", "daw.eq", "daw.delay"]
-        );
-        assert_eq!(r.doc.history().undo_label().as_deref(), Some("Move Device"));
-        r.doc.undo().unwrap();
-        assert_eq!(kinds(&r), before, "one undo step");
-
-        r.mixer.move_insert(&mut r.doc, lead, 0, 9).unwrap();
-        assert_eq!(
-            kinds(&r),
-            [instrument.as_str(), "daw.delay", "daw.compressor", "daw.eq"],
-            "a place past the end is the last"
-        );
-
-        // Nothing to do is no undo step, and no effect there is no error.
-        let steps = r.doc.history().undo_len();
-        r.mixer.move_insert(&mut r.doc, lead, 1, 1).unwrap();
-        r.mixer.move_insert(&mut r.doc, lead, 7, 0).unwrap();
-        assert_eq!(r.doc.history().undo_len(), steps);
     }
 
     #[test]
