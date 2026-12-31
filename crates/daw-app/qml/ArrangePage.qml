@@ -661,6 +661,20 @@ Kirigami.Page {
         }
     }
 
+    // Scrolls row `heading` of those under the track at `row` into view,
+    // with the row after it, if they are not: to the top, so that what is
+    // under the heading shows as far as there is room.
+    function revealRow(row: int, heading: int): void {
+        let top = view.trackHeight + heading * view.laneHeight;
+        for (let i = 0; i < row; ++i) {
+            top += view.rowHeight(i);
+        }
+        const shown = view.height - view.rulerHeight;
+        if (top < view.scrollY || top + 2 * view.laneHeight > view.scrollY + shown) {
+            view.scrollTo(view.scrollX, top);
+        }
+    }
+
     function forwardWheel(event, x, y): void {
         const by = Wheel.pixels(event);
         view.wheel(x, y, by.x, by.y, event.modifiers);

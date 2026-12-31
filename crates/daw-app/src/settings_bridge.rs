@@ -95,6 +95,10 @@ pub mod qobject {
         fn choose_edit_instruments_shown(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
         fn choose_edit_instruments_collapsed(self: Pin<&mut AppSettings>, on: bool);
+        /// Shows the Edit page's list of instruments with their rows:
+        /// not hidden, and not collapsed to a strip.
+        #[qinvokable]
+        fn show_edit_instrument_rows(self: Pin<&mut AppSettings>);
         #[qinvokable]
         fn choose_edit_lanes_shown(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
@@ -232,6 +236,10 @@ impl qobject::AppSettings {
 
     fn choose_edit_instruments_collapsed(self: Pin<&mut Self>, on: bool) {
         self.change_general(|g| g.edit_instruments_collapsed = on);
+    }
+
+    fn show_edit_instrument_rows(self: Pin<&mut Self>) {
+        self.change_general(GeneralSettings::show_instrument_rows);
     }
 
     fn choose_edit_lanes_shown(self: Pin<&mut Self>, on: bool) {

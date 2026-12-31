@@ -28,9 +28,10 @@ use crate::state::AppState;
 /// them into sight.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Revealed {
-    pub track: TrackId,
     /// The track's row in the track list; `None` for the master.
     pub row: Option<usize>,
+    /// The row of the device's heading among the rows under the track.
+    pub heading: usize,
     /// The page that lists the track with its rows. An instrument's are
     /// beside its notes, and the master's below the instruments there;
     /// every other track's are in the arrangement.
@@ -423,8 +424,11 @@ impl AppState {
         if row.is_some() {
             self.arrange.selected_track = Some(track);
         }
-        self.touch();
-        Some(Revealed { track, row, page })
+        let rows = self.rows_under(track);
+        let heading = rows
+            .iter()
+            .position(|r| r.group() == groups.last().copied())?;
+        Some(Revealed { row, heading, page })
     }
 
     /// Switches a device on, or off (bypassed), as an undo step.
@@ -932,36 +936,52 @@ mod tests {
                 && s.arrange.expanded.contains(&track)
         };
         let steps = s.doc.history().undo_len();
-        let revealed = |track, row, page| Some(Revealed { track, row, page });
+        let heading = |s: &AppState, track, id| {
+            let rows = s.header_rows(track);
+            let device = |r: &HeaderRow| r.device.as_ref().is_some_and(|d| d.id == id);
+            rows.iter().position(device).unwrap()
+        };
 
         assert!(!opened(&s, voice, on_voice));
         let seen = s.view_revision;
+        let at = s.reveal_device(on_voice).unwrap();
+        assert_ne!(s.view_revision, seen, "the views draw again");
         assert_eq!(
-            s.reveal_device(on_voice),
-            revealed(voice, Some(1), Page::Arrange),
+            (at.row, at.page),
+            (Some(1), Page::Arrange),
             "an audio track's rows are in the arrangement"
         );
         assert!(opened(&s, voice, on_voice));
+        assert_eq!(at.heading, heading(&s, voice, on_voice));
         assert_eq!(s.arrange.selected_track, Some(voice));
-        assert_ne!(s.view_revision, seen, "the views draw again");
 
+        let at = s.reveal_device(on_keys).unwrap();
         assert_eq!(
-            s.reveal_device(on_keys),
-            revealed(keys, Some(0), Page::Notes),
+            (at.row, at.page),
+            (Some(0), Page::Notes),
             "an instrument's are beside its notes"
         );
         assert!(opened(&s, keys, on_keys), "inside the Effects");
+        assert_eq!(at.heading, heading(&s, keys, on_keys));
         assert!(!opened(&s, keys, synth), "the others stay as they were");
-        assert_eq!(s.reveal_device(synth), revealed(keys, Some(0), Page::Notes));
+        let at = s.reveal_device(synth).unwrap();
+        assert_eq!((at.row, at.page), (Some(0), Page::Notes));
+        assert_eq!(at.heading, heading(&s, keys, synth));
+        assert!(
+            at.heading < heading(&s, keys, on_keys),
+            "the instrument's heading is above the effects, which moved down"
+        );
         assert!(opened(&s, keys, synth) && opened(&s, keys, on_keys));
         assert_eq!(s.arrange.selected_track, Some(keys));
 
+        let at = s.reveal_device(on_master).unwrap();
         assert_eq!(
-            s.reveal_device(on_master),
-            revealed(master, None, Page::Notes),
+            (at.row, at.page),
+            (None, Page::Notes),
             "the master's are below the instruments"
         );
         assert!(opened(&s, master, on_master));
+        assert_eq!(at.heading, heading(&s, master, on_master));
         assert_eq!(s.arrange.selected_track, Some(keys), "it is not selected");
 
         assert_eq!(s.reveal_device(daw_model::DeviceId::new()), None);

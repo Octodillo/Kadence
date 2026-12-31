@@ -58,6 +58,13 @@ StripFrame {
     // the value back where the second click landed; a double-click's reset
     // runs after that. `control` (a Mixer.StripControl) and `send` as for
     // Mixer.touch.
+    // For the self test: the instrument's button, and the entry of the
+    // effect at `index`.
+    readonly property alias instrumentButton: instrumentButton
+    function insertEntry(index: int): QQC2.ItemDelegate {
+        return insertRows.itemAt(index)?.entry ?? null;
+    }
+
     function reset(control: int, send: int): void {
         const row = strip.index;
         Qt.callLater(() => Mixer.reset(row, control, send));
@@ -82,6 +89,7 @@ StripFrame {
                 visible: strip.hasInstrument
             }
             InstrumentButton {
+                id: instrumentButton
                 Layout.fillWidth: true
                 visible: strip.hasInstrument
                 instrument: strip.instrument
@@ -98,16 +106,19 @@ StripFrame {
                 text: i18nc("@title:group effect slots", "Effects")
             }
             Repeater {
+                id: insertRows
                 model: strip.inserts
                 delegate: RowLayout {
                     id: insertRow
                     required property int index
                     required property string modelData
                     readonly property string label: DeviceNames.name(modelData)
+                    readonly property alias entry: entry
                     Layout.fillWidth: true
                     spacing: 0
                     // Goes to the effect's rows; dimmed while bypassed.
                     QQC2.ItemDelegate {
+                        id: entry
                         Layout.fillWidth: true
                         text: insertRow.label
                         opacity: strip.insertsEnabled[insertRow.index] === false ? 0.5 : 1

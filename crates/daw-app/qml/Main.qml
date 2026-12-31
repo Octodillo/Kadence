@@ -623,12 +623,25 @@ Kirigami.ApplicationWindow {
     // Tracks.revealDevice), scrolled into view.
     function revealDevice(id: string): void {
         const at = Tracks.revealDevice(id);
-        if (at.page === "notes") {
+        if (at.besideNotes === undefined) {
+            return;
+        }
+        if (at.besideNotes) {
             showPage(editPage, editAction);
-            editPage.revealRows(at.row);
-        } else if (at.page === "arrange") {
+            editPage.revealRow(at.row, at.heading);
+        } else {
             showPage(arrangePage, arrangeAction);
-            arrangePage.revealTrack(at.row);
+            arrangePage.revealRow(at.row, at.heading);
+        }
+    }
+
+    // The plugin windows the user closed themselves, and plugins that
+    // came or went: a device's heading shows its window's button on
+    // whichever page lists it, so they are asked about all the time.
+    Connections {
+        target: UiClock
+        function onSlow(): void {
+            PluginEditors.refresh();
         }
     }
 

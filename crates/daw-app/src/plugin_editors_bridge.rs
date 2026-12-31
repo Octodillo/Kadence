@@ -54,8 +54,8 @@ pub mod qobject {
         #[qinvokable]
         fn set_titles(self: Pin<&mut PluginEditors>, format: &QString, master: &QString);
 
-        /// Picks up editors the user closed. Call it from a timer while a
-        /// view shows editor state.
+        /// Picks up editors the user closed, and plugins that came or
+        /// went. The main window calls it on the slow clock.
         #[qinvokable]
         fn refresh(self: Pin<&mut PluginEditors>);
     }

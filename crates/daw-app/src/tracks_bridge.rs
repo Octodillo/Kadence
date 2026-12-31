@@ -143,18 +143,16 @@ pub mod qobject {
         /// at its `revision`.
         #[qinvokable]
         fn set_instrument(self: Pin<&mut Tracks>, row: i32, choice: i32, revision: i32);
-        /// The id of the track's instrument device, for `revealDevice`;
-        /// empty when it has none.
-        #[qinvokable]
-        fn instrument_device(self: &Tracks, row: i32) -> QString;
         /// Switches a device on, or off (bypassed), by its id.
         #[qinvokable]
         fn set_device_enabled(self: Pin<&mut Tracks>, id: &QString, on: bool);
         /// Brings the rows of device `id` into sight: its track shows its
         /// rows, open down to the device's parameters, and is selected.
-        /// Answers where they are: `page` ("notes" or "arrange", the page
-        /// that lists the track with its rows) and `row` (the track's, -1
-        /// for the master); empty for no such device.
+        /// Answers where they are: `besideNotes` (whether the page that
+        /// lists the track with its rows is the one with the notes, not
+        /// the arrangement), `row` (the track's, -1 for the master) and
+        /// `heading` (the row of the device's heading among the rows
+        /// under the track); empty for no such device.
         #[qinvokable]
         fn reveal_device(self: Pin<&mut Tracks>, id: &QString) -> QMap_QString_QVariant;
         /// Moves the effect `id` one place among its track's effects:
@@ -601,13 +599,12 @@ impl qobject::Tracks {
         self.edit_all(|s| revealed = s.device_by_id(&id).and_then(|id| s.reveal_device(id)));
         let mut map = QMap::<QMapPair_QString_QVariant>::default();
         if let Some(r) = revealed {
-            let page = match r.page {
-                Page::Notes => "notes",
-                Page::Arrange => "arrange",
-            };
-            map.insert(QString::from("page"), text(page));
+            let beside_notes = QVariant::from(&(r.page == Page::Notes));
+            map.insert(QString::from("besideNotes"), beside_notes);
             let row = QVariant::from(&index_or_none(r.row));
             map.insert(QString::from("row"), row);
+            let heading = QVariant::from(&index_or_none(Some(r.heading)));
+            map.insert(QString::from("heading"), heading);
         }
         map
     }
@@ -701,12 +698,6 @@ impl qobject::Tracks {
         if let Some(choice) = crate::instruments_bridge::choice_at(choice, revision) {
             self.edit(row, |s, row| s.set_track_instrument(row, &choice));
         }
-    }
-
-    fn instrument_device(&self, row: i32) -> QString {
-        let track = usize::try_from(row).ok().and_then(|r| self.rows.get(r));
-        let device = track.and_then(|t| t.instrument.as_ref());
-        QString::from(device.map_or("", |i| i.device.as_str()))
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {

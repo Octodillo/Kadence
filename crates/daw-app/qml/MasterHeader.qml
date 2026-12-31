@@ -39,6 +39,21 @@ Column {
         return rowHeaders.itemAt(i) as RowHeader;
     }
 
+    // Scrolls row `i` into view, with the row after it, if they are not:
+    // to the top, so that what is under a heading shows as far as there
+    // is room.
+    function revealRow(i: int): void {
+        // From the rows, not from the view: rows that have just come are
+        // laid out later.
+        const flick = scroll.contentItem as Flickable;
+        const all = master.rows.length * master.rowHeight;
+        const shown = Math.min(all, master.maximumRowsHeight);
+        const top = i * master.rowHeight;
+        if (top < flick.contentY || top + 2 * master.rowHeight > flick.contentY + shown) {
+            flick.contentY = Math.max(0, Math.min(top, all - shown));
+        }
+    }
+
     // Closes what the rows have open (see TrackHeader.dismiss).
     function dismiss(): void {
         for (let i = 0; i < rowHeaders.count; ++i) {

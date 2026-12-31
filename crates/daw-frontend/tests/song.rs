@@ -208,7 +208,8 @@ fn make_song(bundle: &Path, source: &Path) -> Song {
     let plugin_id = added[1].id;
     // The plugin starts out at a quarter gain (from its saved state),
     // which is what the plugin itself says once it is loaded, not the
-    // parameter's default of 1: what its row shows until Kadence sets it.
+    // parameter's default of 1. (The rows ask the session the same way;
+    // that they show the answer is tested in `lanes.rs`.)
     doc.store_plugin_state(plugin_id, Some(gain_state(0.25).into()))
         .unwrap();
     {

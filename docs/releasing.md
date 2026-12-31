@@ -31,7 +31,10 @@ done
 
 Then copy `arrange-automation` (as `arrange`), `edit`, `mix`
 and `export` from each
-folder to `data/screenshots/NAME-light.png` and `NAME-dark.png`.
+folder to `data/screenshots/NAME-light.png` and `NAME-dark.png`. The
+captions are in `data/io.github.octodillo.daw.metainfo.xml`: see that each
+still says what its picture shows (the Mix picture of 0.1.0 had a device
+panel open, which is gone).
 
 ## Trying a release
 

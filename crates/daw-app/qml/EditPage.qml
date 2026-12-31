@@ -340,16 +340,14 @@ Kirigami.Page {
         instrumentList.revision++;
     }
     onInstrumentsShownChanged: page.refresh()
-    // Brings the rows under the track in `row` into view, in the list of
-    // instruments; the master's (-1) are below it. The track is the
-    // selected one by now, so the roll makes it the current instrument.
-    function revealRows(row: int): void {
-        AppSettings.chooseEditInstrumentsShown(true);
-        AppSettings.chooseEditInstrumentsCollapsed(false);
+    // Brings row `heading` of those under the track in `row` into view,
+    // in the list of instruments; the master's (`row` -1) are below it.
+    // The track is the selected one by now, so the roll makes it the
+    // current instrument.
+    function revealRow(row: int, heading: int): void {
+        AppSettings.showEditInstrumentRows();
         page.refresh();
-        if (row >= 0) {
-            instrumentList.header(row);
-        }
+        instrumentList.revealRow(row, heading);
     }
     Connections {
         target: UiClock

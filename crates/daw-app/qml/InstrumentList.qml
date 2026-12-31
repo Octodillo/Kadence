@@ -82,6 +82,25 @@ QQC2.Pane {
         rows.forceLayout();
         return rows.itemAtIndex(row) as TrackHeader;
     }
+    // Scrolls row `heading` of those under the track in `row` (-1: the
+    // master) into view, with the row after it, if they are not: to the
+    // top, so that what is under the heading shows as far as there is
+    // room.
+    function revealRow(row: int, heading: int): void {
+        if (row < 0) {
+            masterHeader.revealRow(heading);
+            return;
+        }
+        const item = list.header(row)?.rowHeader(heading) ?? null;
+        if (item === null) {
+            return;
+        }
+        const top = item.mapToItem(rows.contentItem, 0, 0).y;
+        if (top < rows.contentY || top + 2 * item.height > rows.contentY + rows.height) {
+            rows.contentY = top;
+            rows.returnToBounds();
+        }
+    }
     // The heights of a header and of a row under it: there is no timeline
     // here to set them.
     readonly property real trackHeight: Math.round(Kirigami.Units.gridUnit * 2.4)

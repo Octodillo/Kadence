@@ -362,7 +362,9 @@ with the start of the instrument's name (its tooltip has all of it) that
 makes it the current one, then the eye, record, mute and solo. With the
 pointer on a note, the strip frames that note's instrument. The names, a
 track's menu, its rows and the Master are the list's: the same button
-opens it again. Kadence remembers which of the two you left.
+opens it again. Kadence remembers which of the two you left. The list is
+there in a project without an instrument too, for the Master's rows, and
+going to a device's settings from the Mix page opens it.
 In the list:
 
 - Click a row to make its instrument the **current** one: it takes the
