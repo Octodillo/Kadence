@@ -155,7 +155,7 @@ impl qobject::Arrangement {
                         .map_or(-1, |i| i32::try_from(i).unwrap_or(i32::MAX));
                     (
                         s.view_revision,
-                        a.clips_selected(p) || a.lanes.points_selected(p),
+                        a.has_selection(p),
                         a.time_range().is_some(),
                         s.holds_clipboard(),
                         selected,
@@ -190,13 +190,7 @@ impl qobject::Arrangement {
     }
 
     fn select_track(self: Pin<&mut Self>, index: i32) {
-        self.edit(|s| {
-            let track = usize::try_from(index)
-                .ok()
-                .and_then(|i| s.doc.project().tracks.get(i))
-                .map(|t| t.id);
-            s.arrange.selected_track = track;
-        });
+        self.edit(|s| s.select_track(usize::try_from(index).ok()));
     }
 
     fn select_track_by(self: Pin<&mut Self>, rows: i32) -> i32 {
@@ -213,16 +207,8 @@ impl qobject::Arrangement {
                 return;
             };
             let path = std::path::PathBuf::from(path.to_string());
-            let track = if index == 0 {
-                s.arrange.selected_track
-            } else {
-                None
-            };
-            let at = s.playhead();
-            match s.import_audio(&path, track, at) {
-                Ok(()) => ok = true,
-                Err(m) => s.report(m),
-            }
+            // No position is the first's: a number QML cannot send.
+            ok = s.import_picked_audio(&path, usize::try_from(index).unwrap_or(usize::MAX));
         });
         ok
     }
@@ -277,12 +263,7 @@ impl qobject::Arrangement {
     }
 
     fn zoom(self: Pin<&mut Self>, factor: f64) {
-        self.edit(|s| {
-            let w = s.arrange.width;
-            let x = s.arrange.view.tick_to_x(s.playhead());
-            let anchor = if (0.0..=w).contains(&x) { x } else { w / 2.0 };
-            s.arrange.view.zoom_at(factor, anchor);
-        });
+        self.edit(|s| s.zoom(Page::Arrange, factor));
     }
 
     fn zoom_to_fit(self: Pin<&mut Self>) {

@@ -16,7 +16,6 @@ use crate::kconfig::KConfigStore;
 use crate::qt_lists::string_list;
 use daw_frontend::message::{Context, Fields, Message, Reason};
 use daw_frontend::recovery::Candidate;
-use daw_frontend::settings;
 use daw_frontend::state::{self, AppState};
 
 #[cxx_qt::bridge]
@@ -597,16 +596,12 @@ impl qobject::Project {
         })
     }
 
-    fn open_recent(mut self: Pin<&mut Self>, url: &QUrl) -> QMap<QMapPair_QString_QVariant> {
+    fn open_recent(self: Pin<&mut Self>, url: &QUrl) -> QMap<QMapPair_QString_QVariant> {
         let path = match Self::local_path(url, Context::Open) {
             Ok(p) => p,
             Err(f) => return message_map(&f),
         };
-        let result = self.as_mut().open_with(&path, AppState::open);
-        if !path.exists() {
-            self.edit(|s| s.forget_recent(&path));
-        }
-        result
+        self.open_with(&path, AppState::open_recent)
     }
 
     fn recent_url(&self, index: i32) -> QUrl {
@@ -624,11 +619,10 @@ impl qobject::Project {
 
     fn start_session(self: Pin<&mut Self>) {
         self.edit(|s| {
-            s.start_session(
+            s.start(
                 Box::new(KConfigStore),
                 daw_frontend::recovery::default_base().as_deref(),
             );
-            s.start_plugin_scan(settings::load_plugin_folders(&KConfigStore));
         });
     }
 
@@ -764,19 +758,11 @@ impl qobject::Project {
     }
 
     fn undo(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            if let Err(e) = s.doc.undo() {
-                s.report(e.into());
-            }
-        });
+        self.edit(AppState::undo);
     }
 
     fn redo(self: Pin<&mut Self>) {
-        self.edit(|s| {
-            if let Err(e) = s.doc.redo() {
-                s.report(e.into());
-            }
-        });
+        self.edit(AppState::redo);
     }
 
     fn clear_status(self: Pin<&mut Self>) {

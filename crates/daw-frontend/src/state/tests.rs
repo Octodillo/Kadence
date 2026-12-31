@@ -739,6 +739,31 @@ fn saved_settings_named_after_audio_started_are_refused() {
 }
 
 #[test]
+fn starting_brings_the_recent_list_and_scans_the_saved_folders_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = MemoryStore::default();
+    let extra = vec![dir.path().join("plugins")];
+    settings::save_plugin_folders(&mut store, &extra);
+    let recent = settings::add_recent(&mut store, &dir.path().join("Song"));
+    let mut s = state();
+    s.start(Box::new(store), None);
+    assert_eq!(s.recent, recent);
+    assert_eq!(s.plugins.extra_folders(), extra);
+    assert!(s.plugins.is_scanning() || s.plugins.has_scanned());
+}
+
+#[test]
+fn the_plugin_browser_alone_scans_the_saved_folders_too() {
+    let mut store = MemoryStore::default();
+    let extra = vec![PathBuf::from("/somewhere/plugins")];
+    settings::save_plugin_folders(&mut store, &extra);
+    let mut s = state();
+    s.start_plugin_scan_saved(&store);
+    assert_eq!(s.plugins.extra_folders(), extra);
+    assert!(s.plugins.is_scanning() || s.plugins.has_scanned());
+}
+
+#[test]
 fn the_shown_name_falls_back_to_the_bundles() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = state();

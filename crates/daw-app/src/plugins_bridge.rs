@@ -20,7 +20,6 @@ use crate::kconfig::KConfigStore;
 use crate::model_roles;
 use crate::qt_lists::{ModelRole, row, string_list};
 use daw_frontend::plugin_browser::{self, same_rows};
-use daw_frontend::settings;
 use daw_frontend::state;
 
 #[cxx_qt::bridge]
@@ -198,8 +197,7 @@ impl cxx_qt::Initialize for qobject::Plugins {
     fn initialize(mut self: Pin<&mut Self>) {
         // The app starts the scan as its session starts; this is for a
         // browser shown without one (the self test).
-        let folders = settings::load_plugin_folders(&KConfigStore);
-        state::with(|s| s.start_plugin_scan(folders));
+        state::with(|s| s.start_plugin_scan_saved(&KConfigStore));
         self.as_mut().reload();
     }
 }

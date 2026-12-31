@@ -488,6 +488,12 @@ impl AppState {
         self.set_track_field(row, field);
     }
 
+    /// Selects the track at `row`; none, when there is no such row.
+    pub fn select_track(&mut self, row: Option<usize>) {
+        let track = row.and_then(|row| self.doc.project().tracks.get(row));
+        self.arrange.selected_track = track.map(|t| t.id);
+    }
+
     /// Selects the track `rows` below the selected one (above, when
     /// negative), stopping at the first and the last. With none selected,
     /// that is the first track going down and the last going up. Returns
@@ -593,6 +599,21 @@ mod tests {
 
     fn state() -> AppState {
         AppState::with_engine(Box::new(StubEngine::default()))
+    }
+
+    #[test]
+    fn a_row_selects_its_track_and_no_row_selects_none() {
+        let mut s = state();
+        s.add_track(TrackKind::Audio, String::new());
+        s.add_track(TrackKind::Audio, String::new());
+        let ids: Vec<_> = s.doc.project().tracks.iter().map(|t| t.id).collect();
+        s.select_track(Some(1));
+        assert_eq!(s.arrange.selected_track, Some(ids[1]));
+        s.select_track(Some(2));
+        assert_eq!(s.arrange.selected_track, None, "past the last row");
+        s.select_track(Some(0));
+        s.select_track(None);
+        assert_eq!(s.arrange.selected_track, None);
     }
 
     fn names(s: &AppState) -> Vec<String> {

@@ -807,8 +807,7 @@ impl qobject::PianoRoll {
 
     fn zoom(self: Pin<&mut Self>, factor: f64) {
         self.act(|s| {
-            let x = (s.piano.width - s.piano.keyboard_width) / 2.0;
-            s.piano.view.zoom_at(factor, x);
+            s.zoom(Page::Notes, factor);
             daw_arrange::Outcome {
                 view: true,
                 ..Default::default()
