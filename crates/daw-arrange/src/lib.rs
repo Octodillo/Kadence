@@ -1715,6 +1715,12 @@ impl Arrange {
             .collect()
     }
 
+    /// Whether anything the edit commands work on is selected: a clip or
+    /// an automation point.
+    pub fn has_selection(&self, project: &Project) -> bool {
+        self.clips_selected(project) || self.lanes.points_selected(project)
+    }
+
     /// Whether any clip is selected. [`selection`](Self::selection) can
     /// also hold clips that are gone (an undone duplicate, say, which
     /// redo selects again), so its being empty doesn't tell.

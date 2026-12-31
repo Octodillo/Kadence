@@ -456,6 +456,12 @@ impl AppState {
         self.set_track_field(row, field);
     }
 
+    /// Selects the track at `row`; none, when there is no such row.
+    pub fn select_track(&mut self, row: Option<usize>) {
+        let track = row.and_then(|row| self.doc.project().tracks.get(row));
+        self.arrange.selected_track = track.map(|t| t.id);
+    }
+
     /// Selects the track `rows` below the selected one (above, when
     /// negative), stopping at the first and the last. With none selected,
     /// that is the first track going down and the last going up. Returns

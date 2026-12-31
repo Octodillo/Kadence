@@ -13,6 +13,7 @@
 //!
 //! `docs/toolkit-neutrality.md` says what belongs on which side.
 
+mod actions;
 pub mod audio;
 pub mod clipboard;
 pub mod clock;
