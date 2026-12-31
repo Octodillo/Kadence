@@ -497,6 +497,66 @@ fn automation_outside_the_range_plays_as_it_did() {
     );
 }
 
+/// A parameter that takes steps holds each point's value: its lane gets
+/// no points for lines it does not play.
+#[test]
+fn a_stepped_parameters_lane_gets_no_edge_points() {
+    use daw_arrange::{LaneScale, ParamCatalog};
+    use daw_core::event::ParamId;
+    use daw_core::plugin::Steps;
+    use daw_model::{Device, DeviceSource};
+
+    #[derive(Debug)]
+    struct Switches;
+    impl ParamCatalog for Switches {
+        fn automatable(&self, _: &Device) -> Vec<ParamId> {
+            vec![0]
+        }
+        fn scale(&self, _: &Device, _: ParamId) -> Option<LaneScale> {
+            let steps = Some(Steps(3));
+            Some(LaneScale::Range {
+                min: 0.0,
+                max: 2.0,
+                log: false,
+                steps,
+            })
+        }
+        fn default_value(&self, _: &Device, _: ParamId) -> Option<f64> {
+            Some(0.0)
+        }
+        fn is_instrument(&self, _: &Device) -> bool {
+            false
+        }
+    }
+
+    let mut r = Rig::new();
+    let kind = "daw.eq".into();
+    let device = Device::new("EQ", DeviceSource::Builtin { kind });
+    let mut lane = AutomationLane::new(AutomationTarget::DeviceParam {
+        device: device.id,
+        param: 0,
+    });
+    let point = |bar: i64, value| AutomationPoint::new(TickTime(bar * BAR), value);
+    lane.points = vec![point(0, 0.0), point(4, 2.0)];
+    let (track, id) = (r.audio, lane.id);
+    let add = daw_model::commands::AddDevice {
+        track,
+        index: 0,
+        device,
+    };
+    r.doc.execute(add).unwrap();
+    r.doc.execute(AddLane { track, lane }).unwrap();
+    r.doc.seal();
+    r.arrange.params = Some(Arc::new(Switches));
+
+    r.select(BAR, 2 * BAR);
+    r.run(|a, doc, env| a.insert_time(doc, env));
+    let lanes = &r.doc.project().track(track).unwrap().automation;
+    let lane = lanes.iter().find(|l| l.id == id).unwrap();
+    let ticks: Vec<_> = lane.points.iter().map(|p| p.tick.0).collect();
+    assert_eq!(ticks, [0, 5 * BAR]);
+}
+
 /// #319: a piece without a fade forgot which shape the clip fades with.
 #[test]
 fn the_pieces_of_a_cut_clip_keep_its_fade_shapes() {

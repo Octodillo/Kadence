@@ -131,8 +131,11 @@ impl Arrange {
     fn retime(&mut self, doc: &mut Document, env: &Env, edit: Retime, label: &str) -> Outcome {
         self.end_drag(doc);
         // Asked only for the clips that are cut: it may open the file.
+        // (A copy, as asking for a rate borrows the view whole.)
         let params = self.params.clone();
         let rate = |clip: &daw_model::Clip| self.file_rate(env, &clip.source);
+        // A parameter nobody knows yet (its plugin is not loaded) counts
+        // as one that ramps.
         let held = |track: &daw_model::Track, lane: &daw_model::AutomationLane| {
             crate::automation::lane_scale(params.as_ref(), track, lane.target).is_stepped()
         };

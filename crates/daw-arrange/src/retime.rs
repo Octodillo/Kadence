@@ -261,12 +261,14 @@ impl Retime {
             tick: self.moved(p.tick),
             ..p.clone()
         }));
-        for edge in edges {
-            if let Ok(at) = points.binary_search_by_key(&edge, |p| p.tick)
-                && changes_nothing(&points, at, held, lane.target.ramp_floor())
-            {
-                points.remove(at);
-            }
+        // One edge point going can leave the other with nothing to do.
+        let floor = lane.target.ramp_floor();
+        while let Some(at) = edges.iter().find_map(|edge| {
+            let at = points.binary_search_by_key(edge, |p| p.tick).ok()?;
+            changes_nothing(&points, at, held, floor).then_some(at)
+        }) {
+            edges.retain(|edge| *edge != points[at].tick);
+            points.remove(at);
         }
         points
     }
@@ -331,7 +333,12 @@ fn changes_nothing(points: &[AutomationPoint], at: usize, held: bool, floor: f64
         // and beyond it either way.
         (None, Some(next)) => next.value == point.value,
         (Some(before), None) => before.value == point.value,
-        (Some(before), Some(_)) if holds(before) => before.value == point.value && holds(point),
+        // Held at its value up to it: it changes nothing if that value
+        // goes on to the next point, held or as a level line.
+        (Some(before), Some(next)) if holds(before) => {
+            before.value == point.value
+                && (holds(point) || (straight(point) && next.value == point.value))
+        }
         (Some(before), Some(next)) => {
             // A point that holds for its own tick alone plays as one of a
             // straight line does.
@@ -347,7 +354,8 @@ fn changes_nothing(points: &[AutomationPoint], at: usize, held: bool, floor: f64
 }
 
 /// Whether two values of a lane are one, give or take the rounding of
-/// working a line out from two different pairs of points.
+/// working a line out from two different pairs of points: a billionth of
+/// the larger one, and of 1 for values smaller than that.
 fn same_value(a: f64, b: f64) -> bool {
     a == b || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
 }
@@ -417,6 +425,11 @@ mod tests {
             curve,
             ..point(tick, value)
         }
+    }
+
+    fn lane_from(points: &[(i64, f64)]) -> AutomationLane {
+        let points = points.iter().map(|&(tick, value)| point(tick, value));
+        lane(AutomationTarget::Volume, points.collect())
     }
 
     fn lane(target: AutomationTarget, points: Vec<AutomationPoint>) -> AutomationLane {
@@ -521,9 +534,8 @@ mod tests {
             point(21, -90.0),
             held(24, 0.0),
             held(27, -50.0),
+            point(33, 0.0),
         ];
-        let mut points = points;
-        points.push(point(33, 0.0));
         let lane = lane(AutomationTarget::Volume, points);
         for edit in edits(22, 28) {
             edited(edit, &lane, false, 1e-9);
@@ -532,11 +544,6 @@ mod tests {
         for edit in edits(10, 20) {
             edited(edit, &silent, false, 1e-9);
         }
-    }
-
-    fn lane_from(points: &[(i64, f64)]) -> AutomationLane {
-        let points = points.iter().map(|&(tick, value)| point(tick, value));
-        lane(AutomationTarget::Volume, points.collect())
     }
 
     #[test]
@@ -555,6 +562,19 @@ mod tests {
         let closed = edited(close, &ramp, false, 1e-9);
         assert_eq!(ticks(&closed), [0, 9, 10, 20]);
         assert!(closed.points[1].step);
+
+        // Nor does a held line get points that hold what it holds anyway.
+        let steps = lane(AutomationTarget::Pan, vec![held(10, 0.1), point(21, 0.9)]);
+        let opened = edited(Retime::open(TickTime(18), TickTime(1)), &steps, false, 0.0);
+        assert_eq!(ticks(&opened), [10, 22]);
+        let level = lane(AutomationTarget::Pan, vec![held(16, 0.3), point(26, 0.3)]);
+        let cleared = edited(
+            Retime::clear(TickTime(21), TickTime(29)),
+            &level,
+            false,
+            0.0,
+        );
+        assert_eq!(ticks(&cleared), [16]);
 
         // Level lines need none, and a lane the edit does not reach gives
         // no command at all.
