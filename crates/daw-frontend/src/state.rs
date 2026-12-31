@@ -1543,26 +1543,21 @@ impl AppState {
         Ok(())
     }
 
-    /// Gives the sampler `device` the audio file `file` to play, in place
-    /// of its current sample or as another one on its list (`slot`), as
-    /// one undo step. The file is brought into the project as
+    /// Gives the sampler `device` the audio file `file`, in place of one
+    /// of its samples or as another one on its list (`slot`), as one undo
+    /// step. The file is brought into the project as
     /// [`import_audio`](Self::import_audio) brings in a clip's file.
-    /// Nothing happens for a device that is no sampler.
+    /// Nothing happens when nothing takes the file (see
+    /// [`sampler::takes`](crate::sampler::takes)).
     pub fn load_sample(
         &mut self,
         device: DeviceId,
         file: &Path,
         slot: crate::sampler::Slot,
     ) -> Result<(), Message> {
-        let Some(d) = self.doc.project().device(device) else {
+        // Before the file is decoded and copied in.
+        if !crate::sampler::takes(self.doc.project(), device, slot, file)? {
             return Ok(());
-        };
-        if !daw_session::is_sampler(d) {
-            return Ok(());
-        }
-        // Before the file is copied in: a full list takes no other.
-        if slot == crate::sampler::Slot::New && !crate::sampler::has_room(d) {
-            return Err(Message::SampleListFull(file.to_path_buf()));
         }
         // Decoded whole, as the sampler holds it: a header that opens says
         // nothing true of the rest of the file, nor of how long it is.
@@ -1586,10 +1581,10 @@ impl AppState {
         r
     }
 
-    /// Takes the sample the sampler `device` plays off its list (see
-    /// [`sampler::remove`](crate::sampler::remove)).
-    pub fn remove_sample(&mut self, device: DeviceId) {
-        if let Err(e) = crate::sampler::remove(&mut self.doc, device) {
+    /// Takes the sample at place `at` off the list of the sampler
+    /// `device` (see [`sampler::remove`](crate::sampler::remove)).
+    pub fn remove_sample(&mut self, device: DeviceId, at: usize) {
+        if let Err(e) = crate::sampler::remove(&mut self.doc, device, at) {
             self.report(e);
         }
         self.sync();

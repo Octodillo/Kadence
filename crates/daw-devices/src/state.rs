@@ -7,7 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DeviceInfo, ParamSpec};
 
-const VERSION: u32 = 2;
+/// The newest version this build reads.
+const VERSION: u32 = VERSION_SAMPLE_LIST;
+/// Version written with extra data, such as a sampler's zone map.
+const VERSION_EXTRA: u32 = 2;
+/// Version written by a sampler that lists samples to choose from: a
+/// build from before the list would play its first sample for every
+/// note and drop the rest, so it must refuse the state instead.
+pub(crate) const VERSION_SAMPLE_LIST: u32 = 3;
 /// Version written when there is no extra data, so state from devices that
 /// don't use it still loads in builds from before it existed.
 const VERSION_PARAMS_ONLY: u32 = 1;
@@ -50,13 +57,26 @@ pub(crate) fn save_with(
     value: impl Fn(ParamId) -> f64,
     extra: Option<serde_json::Value>,
 ) -> Vec<u8> {
+    let version = if extra.is_some() {
+        VERSION_EXTRA
+    } else {
+        VERSION_PARAMS_ONLY
+    };
+    save_as_version(info, specs, value, extra, version)
+}
+
+/// Like [`save_with`], for extra data that only builds from `version` on
+/// read correctly.
+pub(crate) fn save_as_version(
+    info: &DeviceInfo,
+    specs: &[ParamSpec],
+    value: impl Fn(ParamId) -> f64,
+    extra: Option<serde_json::Value>,
+    version: u32,
+) -> Vec<u8> {
     let saved = Saved {
         device: info.id.to_owned(),
-        version: if extra.is_some() {
-            VERSION
-        } else {
-            VERSION_PARAMS_ONLY
-        },
+        version,
         params: specs
             .iter()
             .map(|s| (s.key.to_owned(), value(s.id)))

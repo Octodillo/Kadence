@@ -100,6 +100,33 @@ Rectangle {
     readonly property Kirigami.Action windowAction: PluginWindowAction {
         device: rowHeader.device
     }
+    // What a sampler's Sample row does with files. Replace and Remove
+    // are about the sample the row shows (`choice`), which while its
+    // automation plays is the one the automation chose.
+    readonly property bool hasSample: sampler !== "" && choice >= 0 && choice < paramChoices.length
+    readonly property Kirigami.Action addSampleAction: Kirigami.Action {
+        visible: rowHeader.sampler !== ""
+        icon.name: "list-add"
+        text: i18nc("@action:inmenu pick a file as another sample of the sampler", "Add Sample…")
+        onTriggered: applicationWindow().pickSample(rowHeader.sampler, -1)
+    }
+    readonly property Kirigami.Action replaceSampleAction: Kirigami.Action {
+        visible: rowHeader.sampler !== ""
+        enabled: rowHeader.hasSample
+        icon.name: "document-open"
+        text: i18nc("@action:inmenu pick a file to play in place of the sample the row shows", "Replace Sample…")
+        onTriggered: applicationWindow().pickSample(rowHeader.sampler, rowHeader.choice)
+    }
+    readonly property Kirigami.Action removeSampleAction: Kirigami.Action {
+        visible: rowHeader.sampler !== ""
+        enabled: rowHeader.hasSample
+        icon.name: "edit-delete-remove"
+        text: i18nc("@action:inmenu take the sample the row shows off the sampler's list", "Remove Sample")
+        onTriggered: {
+            Tracks.removeSample(rowHeader.sampler, rowHeader.choice);
+            rowHeader.readValue();
+        }
+    }
     readonly property Kirigami.Action removeAction: Kirigami.Action {
         visible: rowHeader.isEffect || rowHeader.isSend
         icon.name: "edit-delete-remove"
@@ -142,6 +169,7 @@ Rectangle {
     // The instrument button and the options' box, for the self test.
     readonly property alias instrumentButton: instrumentButton
     readonly property alias choiceBox: choiceBox
+    readonly property alias addSampleButton: addSampleButton
     readonly property alias toggleSwitch: toggleSwitch
     readonly property alias numberBox: numberBox
     readonly property alias clearButton: clearButton
@@ -178,11 +206,13 @@ Rectangle {
     // A heading whose plugin is still loading.
     readonly property bool loading: status === "loading"
     // A sampler's Sample row: the sampler's ID, empty for other rows. Its
-    // options are the samples the sampler lists, and it takes files.
+    // options are the samples the sampler lists, by their files' names.
     readonly property string sampler: info ? info.sampler : ""
+    // The sample the row shows is not where the project says it is.
+    readonly property bool sampleMissing: sampler !== "" && (info?.sampleMissing ?? []).includes(choice)
     // An option parameter is chosen from a list, not slid along.
-    readonly property bool isChoice: isControl && paramControl === "choice"
-        && (paramChoices.length > 0 || sampler !== "")
+    readonly property bool isChoice: isControl && (paramControl === "choice" && paramChoices.length > 0
+                                                   || paramControl === "named")
 
     function readValue(): void {
         if (!isControl) {
@@ -537,17 +567,17 @@ Rectangle {
             Accessible.name: rowHeader.name
         }
 
-        // The sampler is silent: its sample is not where the project
-        // says. A tap or press shows it too, for touch.
+        // Notes that play this sample are silent: it is not where the
+        // project says. A tap or press shows it too, for touch.
         Loader {
-            active: rowHeader.sampler !== "" && rowHeader.info.sampleMissing
+            active: rowHeader.sampleMissing
             visible: active
             Layout.alignment: Qt.AlignVCenter
             sourceComponent: Kirigami.Icon {
                 implicitWidth: Kirigami.Units.iconSizes.small
                 implicitHeight: Kirigami.Units.iconSizes.small
                 source: "dialog-warning"
-                readonly property string why: i18nc("@info:tooltip", "The sample cannot be found, so the sampler is silent. Load it again.")
+                readonly property string why: i18nc("@info:tooltip", "This sample cannot be found, so notes that play it are silent. Replace it, or choose Find Missing Audio Files from the menu.")
                 HoverHandler { id: missingHover }
                 TapHandler { id: missingTap }
                 QQC2.ToolTip.text: why
@@ -559,61 +589,41 @@ Rectangle {
         }
 
         // An option parameter: its choices, by name. Choosing one is one
-        // undo step. A sampler's samples are its options, by file name,
-        // and after them the box offers to bring in a file: in place of
-        // the sample that plays, or as another one to switch to.
+        // undo step. A sampler's samples are its options, by file name.
         QQC2.ComboBox {
             id: choiceBox
             visible: rowHeader.isChoice
-            enabled: rowHeader.movable
+            enabled: rowHeader.movable && count > 0
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Kirigami.Units.gridUnit * 7.5
             font: Kirigami.Theme.smallFont
-            readonly property int options: rowHeader.paramChoices.length
-            readonly property list<string> fileEntries: rowHeader.sampler === "" ? []
-                : options === 0 ? [i18nc("@item:inlistbox pick a sample file for a sampler that has none", "Load…")]
-                : [i18nc("@item:inlistbox pick a file to play instead of the sampler's current sample", "Replace…"),
-                   i18nc("@item:inlistbox pick a file as another sample of the sampler", "Add Another…")]
-            model: (rowHeader.sampler === "" ? rowHeader.paramChoices.map(c => DeviceNames.name(c)) : rowHeader.paramChoices)
-                .concat(fileEntries)
+            model: ValueText.labels(rowHeader.paramControl, rowHeader.paramChoices)
             currentIndex: rowHeader.choice
             // A new model puts the box back on its first entry: a
             // sampler's list changes while its choice may stay.
             onModelChanged: currentIndex = Qt.binding(() => rowHeader.choice)
-            displayText: rowHeader.sampler !== "" && options === 0
+            displayText: rowHeader.sampler !== "" && count === 0
                 ? i18nc("@item:inlistbox a sampler without a sample", "No Sample") : currentText
             onActivated: (i) => {
-                if (i < options) {
-                    Automation.chooseRowOption(rowHeader.track, rowHeader.index, i);
-                } else {
-                    // The second entry adds; the first (or only) one sets
-                    // the sample that plays.
-                    sampleDialog.add = i > options;
-                    sampleDialog.active = true;
-                }
+                Automation.chooseRowOption(rowHeader.track, rowHeader.index, i);
                 rowHeader.readValue();
-                // Keep following the control, as it may refuse the choice,
-                // and a file is not chosen yet.
+                // Keep following the control, as it may refuse the choice.
                 currentIndex = Qt.binding(() => rowHeader.choice);
             }
             Accessible.name: rowHeader.name
             Accessible.description: rowHeader.valueText
         }
-        // Made when a file is to be picked; one sampler row in many.
-        Loader {
-            id: sampleDialog
-            property bool add: false
-            active: false
-            visible: false
-            sourceComponent: AudioFileDialog {
-                title: sampleDialog.add ? i18nc("@title:window", "Add Sample") : i18nc("@title:window", "Load Sample")
-                onAccepted: {
-                    Tracks.loadSample(rowHeader.sampler, selectedFile, sampleDialog.add);
-                    sampleDialog.active = false;
-                }
-                onRejected: sampleDialog.active = false
-                Component.onCompleted: open()
-            }
+        // A sampler takes files: this adds one to its list; the row's
+        // menu also replaces and removes the sample the row shows.
+        QQC2.ToolButton {
+            id: addSampleButton
+            visible: rowHeader.sampler !== ""
+            Layout.alignment: Qt.AlignVCenter
+            action: rowHeader.addSampleAction
+            display: QQC2.AbstractButton.IconOnly
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
 
         // A parameter its plugin lets no host automate has no mode to
@@ -746,16 +756,9 @@ Rectangle {
                 icon.name: "list-remove"
                 onTriggered: Automation.removeLane(rowHeader.track, rowHeader.lane)
             }
-            QQC2.MenuItem {
-                visible: rowHeader.sampler !== ""
-                height: visible ? implicitHeight : 0
-                enabled: rowHeader.info?.sampleRemovable === true
-                text: i18nc("@action:inmenu take the sample that plays off the sampler's list", "Remove Sample")
-                icon.name: "edit-delete-remove"
-                onTriggered: Tracks.removeSample(rowHeader.sampler)
-            }
             Repeater {
-                model: [rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
+                model: [rowHeader.addSampleAction, rowHeader.replaceSampleAction, rowHeader.removeSampleAction,
+                        rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction, rowHeader.removeAction]
                 delegate: QQC2.MenuItem {
                     required property Kirigami.Action modelData
                     action: modelData

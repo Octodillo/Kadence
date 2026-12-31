@@ -394,11 +394,7 @@ impl Sampler {
             return;
         };
         let zone = &self.zones[zone_index];
-        let choice = self
-            .choices
-            .len()
-            .checked_sub(1)
-            .map(|last| (self.params.get(SAMPLE) as usize).min(last));
+        let choice = chosen_sample(self.params.get(SAMPLE), self.choices.len());
         let sample = choice.map_or(&zone.sample, |i| &self.choices[i].1);
         // A rate of 0 or NaN would leave a voice stuck on one sample forever.
         let source_rate = sample.sample_rate;
@@ -521,15 +517,14 @@ impl Sampler {
         Ok(())
     }
 
-    fn saved_zones(&self) -> serde_json::Value {
+    fn saved_zones(&self) -> SavedZones {
         let zones = self.zones.iter().map(SavedZone::from).collect();
         let choices = self
             .choices
             .iter()
             .map(|(path, _)| path.to_string_lossy().into_owned())
             .collect();
-        serde_json::to_value(SavedZones { zones, choices })
-            .expect("serializing plain data cannot fail")
+        SavedZones { zones, choices }
     }
 
     /// Saved state for a sampler that plays one file over every key and
@@ -542,9 +537,10 @@ impl Sampler {
     }
 
     /// `data` (or a new sampler's state, for `None`) with `choices` as the
-    /// samples [`SAMPLE`] picks from, each played over every key and
-    /// velocity; the parameters keep their values. No choices leave a
-    /// sampler without a sample. Those past [`MAX_CHOICES`] are left out.
+    /// samples [`SAMPLE`] picks from. The parameters keep their values,
+    /// and so does a single zone's mapping (its keys, root key and gain);
+    /// otherwise the samples play over every key and velocity. No choices
+    /// leave a sampler without a sample. Those past [`MAX_CHOICES`] are left out.
     /// Paths are saved as given (see [`state_with_sample`](Self::state_with_sample)),
     /// and nothing is read from disk.
     ///
@@ -554,22 +550,27 @@ impl Sampler {
         data: Option<&[u8]>,
         choices: &[PathBuf],
     ) -> Result<Vec<u8>, StateError> {
-        let values: Vec<f64> = match data {
-            Some(data) => load_saved(data)?.0,
-            None => PARAMS.iter().map(|p| p.default).collect(),
+        let (values, old) = match data {
+            Some(data) => load_saved(data)?,
+            None => (PARAMS.iter().map(|p| p.default).collect(), None),
         };
         let choices: Vec<String> = choices
             .iter()
             .take(MAX_CHOICES)
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        // The zone says how a sample is played (every key, at its own
-        // pitch on the root key); with a list, which sample is the list's.
+        // The zone says how a sample is played: over which keys, at its
+        // own pitch on which key, how loud. One zone keeps saying so;
+        // without one (or with a map of several) it is every key.
+        let zone = match old.map(|s| s.zones) {
+            Some(mut zones) if zones.len() == 1 => zones.remove(0),
+            _ => SavedZone::from(&Zone::full(Arc::default())),
+        };
         let zones = choices
             .first()
             .map(|first| SavedZone {
                 sample: Some(first.clone()),
-                ..SavedZone::from(&Zone::full(Arc::default()))
+                ..zone
             })
             .into_iter()
             .collect();
@@ -581,19 +582,13 @@ impl Sampler {
                 Vec::new()
             },
         };
-        let extra = serde_json::to_value(saved).expect("serializing plain data cannot fail");
-        Ok(state::save_with(
-            &INFO,
-            PARAMS,
-            |id| param_value(&values, id),
-            Some(extra),
-        ))
+        Ok(saved.save(|id| param_value(&values, id)))
     }
 
     /// The samples [`SAMPLE`] picks from, as saved, in index order: the
     /// list, or the one sample of a sampler that plays one file over its
     /// keys. Empty for a sampler without a sample, and for a map of
-    /// several zones, where the key picks the sample.
+    /// several zones without a list, where the key picks the sample.
     pub fn saved_choices(data: &[u8]) -> Result<Vec<PathBuf>, StateError> {
         let (_, saved) = load_saved(data)?;
         let choices = match saved {
@@ -647,13 +642,7 @@ impl Sampler {
         if !changed {
             return Ok(None);
         }
-        let extra = serde_json::to_value(saved).expect("serializing plain data cannot fail");
-        Ok(Some(state::save_with(
-            &INFO,
-            PARAMS,
-            |id| param_value(&values, id),
-            Some(extra),
-        )))
+        Ok(Some(saved.save(|id| param_value(&values, id))))
     }
 }
 
@@ -695,6 +684,33 @@ struct SavedZone {
     gain_db: f32,
 }
 
+impl SavedZones {
+    /// The sampler's saved state with these zones and the parameter
+    /// values `value` gives. A list of samples raises the state's
+    /// version, so a build from before the list refuses it.
+    fn save(self, value: impl Fn(ParamId) -> f64) -> Vec<u8> {
+        let version = if self.choices.is_empty() {
+            None
+        } else {
+            Some(state::VERSION_SAMPLE_LIST)
+        };
+        let extra = serde_json::to_value(self).expect("serializing plain data cannot fail");
+        match version {
+            Some(v) => state::save_as_version(&INFO, PARAMS, value, Some(extra), v),
+            None => state::save_with(&INFO, PARAMS, value, Some(extra)),
+        }
+    }
+}
+
+/// Which of `count` listed samples a value of [`SAMPLE`] chooses: the
+/// nearest whole number, as the parameter itself takes it, and the last
+/// sample when that is past the list. `None` without a list.
+pub fn chosen_sample(value: f64, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    // `as` saturates: negative and NaN are the first sample.
+    Some((value.round() as usize).min(last))
+}
+
 impl From<&Zone> for SavedZone {
     fn from(z: &Zone) -> Self {
         Self {
@@ -720,12 +736,7 @@ impl_device!(Sampler, INFO, PARAMS, {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        state::save_with(
-            &INFO,
-            PARAMS,
-            |id| self.params.get(id),
-            Some(self.saved_zones()),
-        )
+        self.saved_zones().save(|id| self.params.get(id))
     }
 
     /// Decodes each zone's sample from its saved path; see

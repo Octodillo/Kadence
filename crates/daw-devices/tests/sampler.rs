@@ -692,6 +692,61 @@ fn a_list_of_samples_is_saved_and_read_back_in_its_order() {
     );
 }
 
+/// A list is something a build from before it would get wrong (it would
+/// play the first sample for every note), so its state has a version that
+/// build refuses. One sample alone is saved as it always was.
+#[test]
+fn a_list_of_samples_raises_the_state_version() {
+    let version = |state: &[u8]| {
+        let json: serde_json::Value = serde_json::from_slice(state).unwrap();
+        json["version"].clone()
+    };
+    let one = Sampler::state_with_choices(None, &paths(&["a"])).unwrap();
+    assert_eq!(version(&one), 2);
+    let two = Sampler::state_with_choices(Some(&one), &paths(&["a", "b"])).unwrap();
+    assert_eq!(version(&two), 3);
+    // Through the device, and through relinking, too.
+    let mut sampler = Sampler::new();
+    sampler.load_state_with(&two, |_| None).unwrap();
+    assert_eq!(version(&sampler.save_state()), 3);
+    let moved = Sampler::relinked_state(&two, |_| Some("z".into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(version(&moved), 3);
+    let back = Sampler::state_with_choices(Some(&two), &paths(&["b"])).unwrap();
+    assert_eq!(version(&back), 2);
+}
+
+/// A single zone's own mapping (as an older project or another program
+/// may have saved it) stays when its sample is replaced or joined.
+#[test]
+fn changing_the_list_keeps_a_single_zones_mapping() {
+    let mut sampler = Sampler::new();
+    let mut zone = Zone::full(Arc::new(SampleBuffer::missing("a"))).keys(36, 48, 40);
+    zone.gain_db = -3.0;
+    sampler.set_zones(vec![zone]);
+    let listed =
+        Sampler::state_with_choices(Some(&sampler.save_state()), &paths(&["b", "c"])).unwrap();
+    let mut back = Sampler::new();
+    back.load_state_with(&listed, |_| None).unwrap();
+    let z = &back.zones()[0];
+    assert_eq!(
+        (z.key_lo, z.key_hi, z.root_key, z.gain_db),
+        (36, 48, 40, -3.0)
+    );
+    assert_eq!(z.source.as_deref(), Some(std::path::Path::new("b")));
+}
+
+#[test]
+fn a_value_of_the_sample_parameter_chooses_the_nearest_sample() {
+    assert_eq!(chosen_sample(0.0, 0), None);
+    assert_eq!(chosen_sample(0.4, 3), Some(0));
+    assert_eq!(chosen_sample(0.6, 3), Some(1));
+    assert_eq!(chosen_sample(40.0, 3), Some(2), "past the list: the last");
+    assert_eq!(chosen_sample(-2.0, 3), Some(0));
+    assert_eq!(chosen_sample(f64::NAN, 3), Some(0));
+}
+
 /// The parameters (how the sample is played) stay when the list changes.
 #[test]
 fn changing_the_list_keeps_the_parameters() {

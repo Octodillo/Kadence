@@ -79,6 +79,24 @@ mod tests {
     }
 
     #[test]
+    fn a_sampler_names_every_sample_it_lists() {
+        let list = ["audio/a.wav", "/far/b.wav"].map(PathBuf::from);
+        let state = Sampler::state_with_choices(None, &list).unwrap();
+        let d = sampler(Some(state));
+        assert_eq!(BuiltinStateFiles.files(&d), list);
+        // Only the one that moved is renamed, in its place on the list.
+        let moved = BuiltinStateFiles
+            .relinked(&d, &|p| {
+                p.is_absolute().then(|| PathBuf::from("audio/b.wav"))
+            })
+            .unwrap();
+        assert_eq!(
+            Sampler::saved_choices(&moved.0).unwrap(),
+            ["audio/a.wav", "audio/b.wav"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
     fn other_devices_and_empty_samplers_name_nothing() {
         assert!(BuiltinStateFiles.files(&sampler(None)).is_empty());
         let mut eq = sampler(Some(Sampler::state_with_sample("a.wav")));

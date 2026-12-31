@@ -20,7 +20,7 @@ use daw_model::commands::TrackField;
 use crate::automation_bridge::{lane_kind_value, lane_mode_value};
 use crate::model_roles;
 use crate::paint::to_qcolor;
-use crate::qt_lists::{ModelRole, role_map, row, string_list};
+use crate::qt_lists::{ModelRole, list, role_map, row, string_list};
 use daw_frontend::sampler::Slot;
 use daw_frontend::state::{self, AppState};
 use daw_frontend::tracks::status_name;
@@ -140,16 +140,19 @@ pub mod qobject {
         /// Restarts a device's crashed plugin.
         #[qinvokable]
         fn reload_plugin(self: Pin<&mut Tracks>, id: &QString);
-        /// Brings the audio file at `url` into the project for the
-        /// sampler `id` to play: as another sample on its list (`add`),
-        /// or in place of the one it plays. One undo step; a problem goes
-        /// to `Project.status`.
+        /// Brings the audio file at `url` into the project as another
+        /// sample on the list of the sampler `id`, which new notes then
+        /// play. One undo step; a problem goes to `Project.status`.
         #[qinvokable]
-        fn load_sample(self: Pin<&mut Tracks>, id: &QString, url: &QUrl, add: bool);
-        /// Takes the sample the sampler `id` plays off its list, as one
-        /// undo step.
+        fn add_sample(self: Pin<&mut Tracks>, id: &QString, url: &QUrl);
+        /// Like `addSample`, in place of the sample at place `at` on the
+        /// list, counted from 0.
         #[qinvokable]
-        fn remove_sample(self: Pin<&mut Tracks>, id: &QString);
+        fn replace_sample(self: Pin<&mut Tracks>, id: &QString, at: i32, url: &QUrl);
+        /// Takes the sample at place `at` off the list of the sampler
+        /// `id`, as one undo step.
+        #[qinvokable]
+        fn remove_sample(self: Pin<&mut Tracks>, id: &QString, at: i32);
     }
 
     extern "RustQt" {
@@ -325,14 +328,12 @@ fn row_map(lane: &HeaderRow) -> QVariant {
         "sampler",
         text(&sample.map_or_else(String::new, |s| s.device.to_string())),
     );
-    put(
-        "sampleMissing",
-        QVariant::from(&sample.is_some_and(|s| s.missing)),
-    );
-    put(
-        "sampleRemovable",
-        QVariant::from(&sample.is_some_and(|s| s.removable)),
-    );
+    // The places on its list of the samples that cannot be found.
+    let missing = sample.map_or(&[][..], |s| &s.missing);
+    let missing = missing
+        .iter()
+        .map(|at| QVariant::from(&index_or_none(Some(*at))));
+    put("sampleMissing", QVariant::from(&list(missing)));
     put("count", QVariant::from(&index_or_none(lane.count)));
     put("on", QVariant::from(&index_or_none(lane.on)));
     put("lane", QVariant::from(&index_or_none(lane.lane)));
@@ -528,9 +529,18 @@ impl qobject::Tracks {
         });
     }
 
-    fn load_sample(self: Pin<&mut Self>, id: &QString, url: &QUrl, add: bool) {
+    fn add_sample(self: Pin<&mut Self>, id: &QString, url: &QUrl) {
+        self.load_sample(id, url, Slot::New);
+    }
+
+    fn replace_sample(self: Pin<&mut Self>, id: &QString, at: i32, url: &QUrl) {
+        if let Ok(at) = usize::try_from(at) {
+            self.load_sample(id, url, Slot::At(at));
+        }
+    }
+
+    fn load_sample(self: Pin<&mut Self>, id: &QString, url: &QUrl, slot: Slot) {
         let id = id.to_string();
-        let slot = if add { Slot::New } else { Slot::Current };
         // Read before `edit_all`, which holds the state.
         match crate::project::local_file(url, daw_frontend::message::Context::Import) {
             Ok(path) => self.edit_all(|s| {
@@ -545,11 +555,11 @@ impl qobject::Tracks {
         }
     }
 
-    fn remove_sample(self: Pin<&mut Self>, id: &QString) {
+    fn remove_sample(self: Pin<&mut Self>, id: &QString, at: i32) {
         let id = id.to_string();
         self.edit_all(|s| {
-            if let Some(id) = s.device_by_id(&id) {
-                s.remove_sample(id);
+            if let (Some(id), Ok(at)) = (s.device_by_id(&id), usize::try_from(at)) {
+                s.remove_sample(id, at);
             }
         });
     }

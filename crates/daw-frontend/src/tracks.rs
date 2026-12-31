@@ -100,10 +100,9 @@ pub struct HeaderRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampleRow {
     pub device: daw_model::DeviceId,
-    /// The sample it plays is not where the project says, so it is silent.
-    pub missing: bool,
-    /// It lists a sample that the row can take off its list.
-    pub removable: bool,
+    /// Which of its samples, by their places on its list, are not where
+    /// the project says: notes that play one are silent.
+    pub missing: Vec<usize>,
 }
 
 /// What a device's heading shows and switches.
@@ -328,13 +327,15 @@ impl AppState {
             return None;
         }
         let d = t.devices.iter().find(|d| d.id == device)?;
-        let mut view = crate::device_panel::SamplerView::of(d)?;
-        view.look_for_sample(self.doc.bundle());
-        Some(SampleRow {
-            device,
-            missing: view.missing,
-            removable: view.count > 0,
-        })
+        if !daw_session::is_sampler(d) {
+            return None;
+        }
+        let bundle = self.doc.bundle();
+        let samples = crate::sampler::samples(d);
+        let missing = (0..samples.len())
+            .filter(|&at| crate::device_panel::sample_is_missing(&samples[at], bundle))
+            .collect();
+        Some(SampleRow { device, missing })
     }
 
     /// Switches a device on, or off (bypassed), as an undo step.

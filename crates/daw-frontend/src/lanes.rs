@@ -610,9 +610,7 @@ impl AppState {
             AutomationTarget::Volume
             | AutomationTarget::Pan
             | AutomationTarget::SendLevel { .. } => Some(CONTROL_DEFAULT),
-            AutomationTarget::DeviceParam { .. } => {
-                self.target_param(track, target).map(|p| p.default)
-            }
+            AutomationTarget::DeviceParam { .. } => self.target_param(track, target)?.reset_value(),
         }
     }
 

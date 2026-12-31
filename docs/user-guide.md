@@ -186,7 +186,8 @@ text field never starts playback or mutes a track.
   the instrument button and click **Load Sample…** in its device panel, or
   use the **Sample** row under its track (see
   [Controls and automation](#controls-and-automation-in-the-arrange-page)),
-  which can also hold several samples to switch between.
+  which can also hold several samples to switch between. (The device
+  panel shows and loads the one sample the sampler is set to.)
   It plays the file (WAV, FLAC, Ogg Vorbis, MP3 or AIFF) over every key,
   at its recorded pitch on middle C. The file is copied into the project
   like imported audio, and **Undo** brings back the sample before. Files
@@ -504,13 +505,20 @@ page does:
   at each of them. Each change is one undo step. While the row's
   automation plays, the automation decides and the control only shows it.
 - A sampler's first row is **Sample**. Its box lists the samples the
-  sampler has, by file name, and the one chosen is the one new notes play.
-  **Replace…** loads a file in place of that one; **Add Another…** adds a
-  file to the list (a sampler lists up to 64). With more than one sample,
-  the choice can be automated like any option, so a track can switch
-  samples as it plays; a note that sounds keeps its sample. Right-click the
-  row and choose **Remove Sample** to take the chosen one off the list:
-  automation keeps choosing the samples it chose.
+  sampler has, by file name (it says **No Sample** until there is one),
+  and the one chosen is the one new notes play. The **Add Sample…** button
+  beside it adds a file to the list (a sampler lists up to 64) and
+  switches to it. Right-click the row (or hold a finger on it) for
+  **Replace Sample…**, which loads a file in place of the sample the row
+  shows, and **Remove Sample**, which takes that one off the list. With
+  more than one sample, the choice can be automated like any option, so a
+  track can switch samples as it plays; a note that sounds keeps its
+  sample. While automation plays, the row shows the sample the automation
+  chose, and that is the one Replace and Remove are about. After a
+  removal, automation keeps choosing the samples it chose; where it chose
+  the removed one, it plays the next on the list. The row has no **Reset
+  to Default**: no sample is the default one. A warning sign on the row
+  means the file of the sample it shows cannot be found.
 - A control that has no automation and is not at its default has a button
   at the end of its row that puts it back (**Reset to Default**); on a row
   with automation the same place removes the automation.

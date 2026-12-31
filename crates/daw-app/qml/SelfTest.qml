@@ -1024,37 +1024,61 @@ Item {
             }
             const at = sampleRow();
             const instrument = rows().findIndex(r => r.kind === Automation.InstrumentGroup);
-            check(at === instrument + 1 && rows()[at].choices.length === 0 && !rows()[at].sampleRemovable,
+            check(at === instrument + 1 && rows()[at].control === "named" && rows()[at].choices.length === 0,
                   "a sampler's Sample row comes first, without a sample (row " + at + ")");
             const sampler = rows()[at].sampler;
-            const file = exportUrl + ".wav";
-            Tracks.loadSample(sampler, file, false);
-            check(rows()[at].choices.length === 1 && rows()[at].choices[0] === "demo-export" && rows()[at].sampleRemovable
-                  && !rows()[at].sampleMissing && !rows()[at].automatable,
-                  "a loaded sample is the row's one option: " + rows()[at].choices);
-            Tracks.loadSample(sampler, file, false);
-            check(rows()[at].choices.length === 1 && rows()[at].choices[0].startsWith("demo-export"),
-                  "loading in its place does not lengthen the list");
-            Tracks.loadSample(sampler, "file://" + TestHelper.makeFilesTest() + "/found/snare.wav", true);
-            check(rows()[at].choices.length === 2 && rows()[at].choices[1] === "snare" && rows()[at].automatable
-                  && Automation.rowControl(row, at).choice === 1,
-                  "an added sample goes last and plays: " + rows()[at].choices);
-            // The box: the samples, then the two entries that take a file.
             const arrange = window.pageStack.currentItem;
             arrange.trackHeaders?.forceLayout();
             const sampleHeader = arrange.trackHeaders?.itemAtIndex(row)?.rowHeader(at) ?? null;
-            sampleHeader?.readValue();
             const box = sampleHeader?.choiceBox ?? null;
-            check(box !== null && box.visible && box.count === 4 && box.currentIndex === 1 && box.displayText === "snare",
-                  "the Sample row's box lists the samples and offers a file ("
-                  + [box?.visible, box?.count, box?.currentIndex, box?.displayText] + ")");
+            const shown = () => {
+                sampleHeader?.readValue();
+                return [box?.visible, box?.enabled, box?.count, box?.currentIndex, box?.displayText].join();
+            };
+            check(shown() === "true,false,0,-1,No Sample" && sampleHeader.addSampleButton.visible
+                  && !sampleHeader.replaceSampleAction.enabled && !sampleHeader.removeSampleAction.enabled,
+                  "an empty sampler's row says so and offers to add a sample (" + shown() + ")");
+            // The row asks the window for a file: its button adds one.
+            const file = exportUrl + ".wav";
+            sampleHeader?.addSampleButton.clicked();
+            const dialog = window.pickSample(sampler, -1);
+            check(dialog.visible && dialog.title === "Add Sample", "the Add Sample button opens the window's file dialog");
+            dialog.take(file);
+            dialog.close();
+            check(rows()[at].choices.length === 1 && rows()[at].choices[0] === "demo-export"
+                  && rows()[at].sampleMissing.length === 0 && !rows()[at].automatable,
+                  "a first sample is the row's one option: " + rows()[at].choices);
+            check(shown() === "true,true,1,0,demo-export" && !sampleHeader.canReset,
+                  "which the box shows, with nothing to reset to (" + shown() + ")");
+            // Another one goes last and plays.
+            Tracks.addSample(sampler, "file://" + TestHelper.makeFilesTest() + "/found/snare.wav");
+            check(rows()[at].choices.length === 2 && rows()[at].choices[1] === "snare" && rows()[at].automatable
+                  && Automation.rowControl(row, at).choice === 1,
+                  "an added sample goes last and plays: " + rows()[at].choices);
+            check(shown() === "true,true,2,1,snare", "the box lists the samples and nothing else (" + shown() + ")");
             box?.activated(0);
-            sampleHeader?.readValue();
-            check(Automation.rowControl(row, at).choice === 0 && box.currentIndex === 0, "choosing a sample in the box switches to it");
-            Tracks.removeSample(sampler);
-            check(rows()[at].choices.length === 1 && rows()[at].choices[0] === "snare", "removing takes the one that plays off the list");
+            check(Automation.rowControl(row, at).choice === 0 && shown() === "true,true,2,0,demo-export",
+                  "choosing a sample in the box switches to it");
+            // Replace is about the sample the row shows, in its place.
+            sampleHeader?.replaceSampleAction.trigger();
+            check(dialog.visible && dialog.title === "Replace Sample" && dialog.at === 0, "Replace Sample asks for a file for that place");
+            dialog.take("file://" + TestHelper.makeFilesTest() + "/found/snare.wav");
+            dialog.close();
+            check(rows()[at].choices.length === 2 && rows()[at].choices[0].startsWith("snare")
+                  && Automation.rowControl(row, at).choice === 0 && Project.undoText === "Replace Sample",
+                  "a replaced sample keeps its place: " + rows()[at].choices);
             Project.undo();
-            check(rows()[at].choices.length === 2 && Automation.rowControl(row, at).choice === 0, "as one undo step");
+            // A sample whose file has gone shows on its row while the
+            // row shows that sample.
+            box?.activated(1);
+            sampleHeader?.readValue();
+            check(!sampleHeader.sampleMissing, "the samples are where the project says");
+            // So is Remove.
+            sampleHeader?.removeSampleAction.trigger();
+            check(rows()[at].choices.length === 1 && rows()[at].choices[0] === "demo-export" && shown() === "true,true,1,0,demo-export",
+                  "removing takes the one the row shows off the list: " + rows()[at].choices);
+            Project.undo();
+            check(rows()[at].choices.length === 2 && Automation.rowControl(row, at).choice === 1, "as one undo step");
         },
         () => {
             // A project with a file outside it and a missing one.

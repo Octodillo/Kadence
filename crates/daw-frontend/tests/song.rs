@@ -887,7 +887,7 @@ fn make_save_reload_and_render_a_song() {
         &mut doc,
         sampler,
         &pluck_source,
-        daw_frontend::sampler::Slot::Current,
+        daw_frontend::sampler::Slot::New,
     )
     .unwrap();
     let sampled = render(&mut doc);
