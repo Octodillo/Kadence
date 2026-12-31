@@ -87,14 +87,15 @@ impl Project {
     /// Checks that `notes` may be stored in `home`: each one is sound by
     /// itself, and a region's note starts inside the region.
     pub(crate) fn check_fit(&self, home: NoteHome, notes: &[Note]) -> Result<(), ModelError> {
-        notes.iter().try_for_each(Note::check)?;
-        if let NoteHome::Region(id, _) = home {
-            let region = self.region(id).ok_or(ModelError::RegionNotFound(id))?;
-            if notes.iter().any(|n| n.start >= region.length) {
-                return Err(invalid("a linked note must start inside its region"));
-            }
-        }
-        Ok(())
+        let length = match home {
+            NoteHome::Track(_) => None,
+            NoteHome::Region(id, _) => Some(
+                self.region(id)
+                    .ok_or(ModelError::RegionNotFound(id))?
+                    .length,
+            ),
+        };
+        check_each(notes, length)
     }
 }
 
@@ -114,6 +115,33 @@ fn not_in_region() -> ModelError {
 /// another order is refused.
 pub(crate) fn sort_key(n: &Note) -> (TickTime, u8, NoteUid) {
     (n.start, n.key, n.id)
+}
+
+/// Checks notes for a home that is `length` long (a region; a track has
+/// no end): each one is sound by itself and starts inside its home.
+pub(crate) fn check_each(notes: &[Note], length: Option<TickTime>) -> Result<(), ModelError> {
+    for n in notes {
+        n.check()?;
+        if length.is_some_and(|length| n.start >= length) {
+            return Err(invalid("a linked note must start inside its region"));
+        }
+    }
+    Ok(())
+}
+
+/// Checks notes as a home keeps them: what [`check_each`] asks of each,
+/// in the order of [`sort_key`]. `whose` says where they are, for the
+/// error: "on track …", "of region …".
+pub(crate) fn check_stored(
+    notes: &[Note],
+    length: Option<TickTime>,
+    whose: impl std::fmt::Display,
+) -> Result<(), ModelError> {
+    check_each(notes, length)?;
+    if !notes.is_sorted_by_key(sort_key) {
+        return Err(invalid(format!("notes {whose} are not sorted")));
+    }
+    Ok(())
 }
 
 pub(crate) fn sort(notes: &mut [Note]) {
