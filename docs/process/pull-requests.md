@@ -66,8 +66,10 @@ Things learned doing this:
   them, and retry after a few minutes.
 - Fixes for findings go through the same checks as the rest; a large fix
   deserves a second look by a reviewer.
-- A review can run on a branch before its PR opens. Say in the review
-  body which commit it read.
+- The review runs on the branch before its PR opens (see
+  [How often CI runs](#how-often-ci-runs)). Say in the review body which
+  commit it read; a finding that is already fixed is posted on the line as
+  it is now, and answered with the commit that fixed it.
 
 ## Required checks
 
@@ -85,12 +87,38 @@ These names are in the branch ruleset. Renaming a job in
 `.github/workflows/ci.yml` without the maintainer updating the ruleset in
 the same change leaves every PR waiting forever on the old name.
 
-The packaging, VST3 and Loom workflows run only when their paths change
-and are not required, but a red one on your PR is yours to fix: packaging
-has caught real failures the required checks missed.
+The Install, Packaging, VST3 and Loom workflows run only when their paths
+change and are not required, but a red one on your PR is yours to fix.
 
 A new push to a PR cancels the run it outdates, so a cancelled run on an
 old head is expected. Never skip, disable or loosen a test to get green.
+
+## How often CI runs
+
+A push to a PR usually starts five to seven jobs and about 45 minutes of
+runner time, and the merge is then some 15 minutes away at the earliest
+(the Arch check). Measured over one day of 32 merged PRs, more than half of all PR
+runs were for a head that never merged, because the PR was opened first
+and the review's fixes were pushed after. So:
+
+- **Open the PR once the review's fixes are in.** Run the commands of
+  [CLAUDE.md](../../CLAUDE.md) and the independent review on the local
+  branch, fix what it found, then push, open the PR and post the review on
+  it. One push, one CI run. A push to a branch without a PR starts no CI,
+  so pushing early to keep work safe costs nothing.
+- **Push fixes together.** If a PR does need another push, put every fix
+  in it. Each push restarts the 15 minutes.
+- **Package builds are for `main`.** The Arch, Fedora and Flatpak package
+  jobs (`packaging.yml`) are uncached release builds, more than half of
+  all runner time when every PR ran them. A PR runs them only when it touches
+  `packaging/`, `data/`, `ci/`, CMake, a `Cargo.toml`, `Cargo.lock` or a
+  `build.rs`; other changes are packaged once they are on `main`. The
+  from-source installs on KDE neon and Debian 13 (`install.yml`, cached)
+  also run for any change to `crates/daw-app`: Debian has the oldest Qt
+  and has refused QML that newer ones load.
+- On `main`, a package run that is waiting is replaced by the one for the
+  next merge, so a cancelled Packaging run on `main` is expected, and a
+  red one covers every merge since the last green one.
 
 ## Merging
 
@@ -103,8 +131,10 @@ old head is expected. Never skip, disable or loosen a test to get green.
    needed a fix, or you could not run it locally: a push restarts CI, and
    the checks are not required to be up to date.
 4. Squash merge.
-5. Watch the CI run on `main` that the merge starts. If it goes red, fix
-   it at once, ahead of other work: everyone else builds on it.
+5. Watch the runs on `main` that the merge starts: CI, and Packaging when
+   the PR did not run it. If one goes red, fix it at once, ahead of other
+   work: everyone else builds on it. A red Packaging run may be for
+   several merges; whoever sees it first finds the one and fixes it.
 
 `Cargo.lock` conflicts are common; regenerate the file instead of
 resolving it by hand.
@@ -119,9 +149,10 @@ resolving it by hand.
   another.
 - After a wave of merges, check `main` as a whole, and tell whoever has
   open work what merged underneath them.
-- CI runners are shared and limited (about 20 jobs at once, and a push starts 5 to 12
-  depending on the paths it touches). More open PRs than the queue can serve makes everything slower;
-  push when a change is ready, not after every edit.
+- CI runners are shared and limited (about 20 jobs at once, and a push
+  starts 5 to 12 depending on the paths it touches). More pushes than the
+  queue can serve makes everything slower: see
+  [How often CI runs](#how-often-ci-runs).
 - Follow-ups you decide not to do in a PR become issues, so they are not
   lost.
 

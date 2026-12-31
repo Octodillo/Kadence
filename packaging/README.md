@@ -8,7 +8,7 @@ There is no separate plugin host to install: each plugin runs in its own
 `kadence --plugin-host <socket>` process, and plugin scans run as
 `kadence --scan <format> <bundle>`. The binary answers both before Qt starts.
 
-| Where | Recipe | Tested in CI (`.github/workflows/packaging.yml`) |
+| Where | Recipe | Tested in CI (`.github/workflows/packaging.yml`, from source `install.yml`) |
 |---|---|---|
 | Arch Linux, SteamOS (distrobox), Manjaro | `arch/PKGBUILD` (`kadence-git`); `arch/release-pkgbuild.sh` writes the release one (`kadence`) | makepkg, namcap, install, smoke test |
 | Fedora KDE | `fedora/kadence.spec` | offline rpmbuild, rpmlint, install, smoke test |
@@ -24,9 +24,11 @@ home directory outside `~/Music`, and checks that libjack is visible there.
 
 The Packaging and Release workflows run the same scripts (`ci/arch-package.sh`,
 `ci/fedora-package.sh`, `ci/flatpak-package.sh`), so a release is built the
-way every pull request was tested. One part runs only for a release: the Arch
-package built from the release tarball (pull requests build `kadence-git`
-and only lint the generated release PKGBUILD).
+way `main` was tested. The package jobs run for `main` and for pull requests
+that change what a package is made from, not for every pull request (see
+[How often CI runs](../docs/process/pull-requests.md#how-often-ci-runs)). One
+part runs only for a release: the Arch package built from the release tarball
+(CI builds `kadence-git` and only lints the generated release PKGBUILD).
 
 ## Runtime requirements
 

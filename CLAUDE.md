@@ -78,6 +78,9 @@ they are installed. Without them, build it in an Arch container:
 
 ## Before you open a PR
 
+- The independent review has run on the branch and its fixes are in, so
+  the PR needs one push and one CI run
+  ([How often CI runs](docs/process/pull-requests.md#how-often-ci-runs)).
 - The commands above pass, for every crate you touched.
 - A file format change follows
   [the versioning rules](docs/project-format.md#versioning-and-migration):
