@@ -91,14 +91,18 @@ const WIDE_AT: f32 = 1.5;
 /// A vowel as one kind of voice sings it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sung {
+    /// The vowel, as [`Sound::ipa`] spells it.
+    ipa: &'static str,
     mouth: Mouth,
-    /// The two lowest resonances measured on singers, in Hz: what the
-    /// mouth was shaped to give, and what a vowel is heard by.
+    /// The two lowest resonances the mouth was shaped to give, in Hz:
+    /// what a vowel is heard by. Measured on singers for five vowels and
+    /// placed among those for the others ([`SECTIONS`]).
     resonances: (f32, f32),
 }
 
 impl Sung {
     const fn new(
+        ipa: &'static str,
         [tongue, gap, throat, front, lips]: [f32; 5],
         length: f32,
         resonances: (f32, f32),
@@ -111,12 +115,17 @@ impl Sung {
             lips,
             length,
         };
-        Self { mouth, resonances }
+        Self {
+            ipa,
+            mouth,
+            resonances,
+        }
     }
 
     fn toward(&self, to: &Self, t: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * t;
         Self {
+            ipa: self.ipa,
             mouth: self.mouth.toward(&to.mouth, t),
             resonances: (
                 mix(self.resonances.0, to.resonances.0),
@@ -231,23 +240,30 @@ impl Voices {
     ///
     /// A voice has little strength above its lowest resonance, so singers
     /// open the mouth once a note passes it: the vowel turns toward "ah",
-    /// whose resonance is the highest, and above that the mouth opens as
-    /// wide as it goes. It is why the words of a high soprano
-    /// line are hard to make out.
+    /// the most open of the vowels measured on singers, and above that
+    /// the mouth opens as wide as it goes. It is why the words of a high
+    /// soprano line are hard to make out. A vowel that is more open than
+    /// "ah" already (a) only widens.
     pub fn mouth(self, vowel: Sound, key: f32, hz: f32) -> Mouth {
         let sung = self.sung(vowel, key);
         let ah = self.sung(Sound::Ah, key);
         let share = |from: f32, to: f32| ((hz - from) / (to - from).max(1.0)).clamp(0.0, 1.0);
         let (lowest, top) = (sung.resonances.0, ah.resonances.0);
-        // Only as far as the note asks: the resonance stays just above it.
-        let opened = sung.mouth.toward(&ah.mouth, share(lowest, top));
-        opened.toward(&ah.mouth.wide(), share(top, top * WIDE_AT))
+        let opened = if lowest < top {
+            // Only as far as the note asks: the resonance stays just
+            // above it.
+            sung.mouth.toward(&ah.mouth, share(lowest, top))
+        } else {
+            sung.mouth
+        };
+        let widens_from = lowest.max(top);
+        opened.toward(&ah.mouth.wide(), share(widens_from, widens_from * WIDE_AT))
     }
 }
 
 /// How many vowels there are: the sounds of [`Sound::ALL`] up to its
 /// first consonant.
-const VOWELS: usize = 16;
+const VOWELS: usize = Sound::J as usize;
 
 /// The row of a vowel in [`SECTIONS`]. Any other sound has the row of the
 /// mouth at rest.
@@ -266,154 +282,97 @@ fn row(vowel: Sound) -> usize {
 /// Five of them (i, e, ɑ, o, u) have resonances measured on trained
 /// singers: the long-published table that most voice synthesizers start
 /// from (the one in the Csound manual, among others). The other vowels of
-/// speech are placed among those five: part of the way from one to
-/// another, or one of them with rounded lips. Each mouth was found by a
-/// search for the shape whose tube ([`super::tube`]) rings at its
-/// frequencies at 44.1, 48 and 96 kHz, starting from the shape of the
-/// next lower voice, or of the vowels it lies between, so that neighbours
-/// stay alike and blend ([`Voices::Auto`]). `tools/fit_choir_mouths.py`
-/// does the placing and the search and prints this table; the tests of
-/// this module hold the shapes to the frequencies.
+/// speech were not measured. They are placed among those five: part of
+/// the way, in pitch, from one to another, or one of them with rounded
+/// lips. Two helper points fill what the five lack: the open front
+/// corner of the vowels (ɑ with its second resonance raised), which is a
+/// and bounds ɛ and æ, and their middle (half way from e to ɑ), which is
+/// ə. Where they lie is a first choice, to be tuned by ear.
+///
+/// Each mouth was found by a search for the shape whose tube
+/// ([`super::tube`]) rings at its frequencies at 44.1, 48 and 96 kHz,
+/// near the shape of the next lower voice or of the vowels it lies
+/// between, so that neighbours stay alike and blend ([`Voices::Auto`]).
+/// `tools/fit_choir_mouths.py` does the placing and the search and prints
+/// the rows below as they stand; the tests of this module hold the shapes
+/// to the frequencies.
+#[rustfmt::skip]
 static SECTIONS: [[Sung; VOWELS]; 4] = [
     // Bass
     [
-        // i
-        Sung::new([0.77, 0.292, 6.238, 2.617, 1.462], 18.2, (250.0, 1750.0)),
-        // ɪ
-        Sung::new([0.783, 0.733, 5.511, 3.721, 1.276], 18.2, (316.0, 1684.0)),
-        // y
-        Sung::new([0.661, 0.28, 6.561, 2.536, 0.797], 18.2, (250.0, 1488.0)),
-        // e
-        Sung::new([0.766, 1.782, 4.771, 4.216, 1.519], 18.2, (400.0, 1620.0)),
-        // ɛ
-        Sung::new([0.621, 0.989, 2.935, 4.581, 2.73], 18.2, (491.0, 1519.0)),
-        // ø
-        Sung::new([0.694, 1.642, 4.136, 4.91, 0.843], 18.2, (400.0, 1377.0)),
-        // æ
-        Sung::new([0.607, 0.718, 1.879, 5.658, 3.585], 18.2, (562.0, 1455.0)),
-        // a
-        Sung::new([0.589, 0.573, 1.282, 6.607, 4.745], 18.2, (630.0, 1404.0)),
-        // ə
-        Sung::new([0.613, 0.768, 2.817, 6.167, 2.022], 18.2, (490.0, 1298.0)),
-        // ɜ
-        Sung::new([0.616, 0.851, 2.877, 5.493, 2.246], 18.2, (490.0, 1382.0)),
-        // ʌ
-        Sung::new([0.6, 0.515, 1.934, 8.145, 2.208], 18.2, (542.0, 1162.0)),
-        // ɑ
-        Sung::new([0.33, 0.355, 2.241, 6.632, 2.521], 18.2, (600.0, 1040.0)),
-        // ɔ
-        Sung::new([0.373, 0.329, 3.902, 5.825, 1.358], 18.2, (490.0, 883.0)),
-        // o
-        Sung::new([0.412, 0.309, 4.66, 7.141, 0.731], 18.2, (400.0, 750.0)),
-        // ʊ
-        Sung::new([0.403, 0.143, 4.669, 5.432, 0.73], 18.2, (381.0, 728.0)),
-        // u
-        Sung::new([0.422, 0.082, 3.695, 7.322, 0.523], 18.2, (350.0, 600.0)),
+        Sung::new("i", [0.77, 0.292, 6.238, 2.617, 1.462], 18.2, (250.0, 1750.0)),
+        Sung::new("ɪ", [0.783, 0.733, 5.511, 3.721, 1.276], 18.2, (316.0, 1684.0)),
+        Sung::new("y", [0.661, 0.28, 6.561, 2.536, 0.797], 18.2, (250.0, 1488.0)),
+        Sung::new("e", [0.766, 1.782, 4.771, 4.216, 1.519], 18.2, (400.0, 1620.0)),
+        Sung::new("ɛ", [0.621, 0.989, 2.935, 4.581, 2.73], 18.2, (491.0, 1519.0)),
+        Sung::new("ø", [0.694, 1.642, 4.136, 4.91, 0.843], 18.2, (400.0, 1377.0)),
+        Sung::new("æ", [0.607, 0.718, 1.879, 5.658, 3.585], 18.2, (562.0, 1455.0)),
+        Sung::new("a", [0.589, 0.573, 1.282, 6.607, 4.745], 18.2, (630.0, 1404.0)),
+        Sung::new("ə", [0.613, 0.768, 2.817, 6.167, 2.022], 18.2, (490.0, 1298.0)),
+        Sung::new("ɜ", [0.608, 0.674, 2.148, 6.361, 2.631], 18.2, (535.0, 1334.0)),
+        Sung::new("ʌ", [0.6, 0.515, 1.934, 8.145, 2.208], 18.2, (542.0, 1162.0)),
+        Sung::new("ɑ", [0.33, 0.355, 2.241, 6.632, 2.521], 18.2, (600.0, 1040.0)),
+        Sung::new("ɔ", [0.373, 0.329, 3.902, 5.825, 1.358], 18.2, (490.0, 883.0)),
+        Sung::new("o", [0.412, 0.309, 4.66, 7.141, 0.731], 18.2, (400.0, 750.0)),
+        Sung::new("ʊ", [0.599, 0.195, 3.019, 8.545, 0.865], 18.2, (381.0, 849.0)),
+        Sung::new("u", [0.422, 0.082, 3.695, 7.322, 0.523], 18.2, (350.0, 600.0)),
     ],
     // Tenor
     [
-        // i
-        Sung::new([0.764, 0.324, 5.109, 2.484, 1.717], 17.2, (290.0, 1870.0)),
-        // ɪ
-        Sung::new([0.783, 0.741, 5.204, 3.577, 1.404], 17.2, (341.0, 1783.0)),
-        // y
-        Sung::new([0.653, 0.311, 5.414, 2.439, 0.905], 17.2, (290.0, 1590.0)),
-        // e
-        Sung::new([0.783, 1.701, 5.165, 4.141, 1.496], 17.2, (400.0, 1700.0)),
-        // ɛ
-        Sung::new([0.59, 0.992, 3.161, 3.937, 3.016], 17.2, (509.0, 1586.0)),
-        // ø
-        Sung::new([0.678, 1.655, 4.617, 4.495, 0.826], 17.2, (400.0, 1445.0)),
-        // æ
-        Sung::new([0.563, 0.747, 2.007, 4.599, 4.223], 17.2, (597.0, 1515.0)),
-        // a
-        Sung::new([0.534, 0.625, 1.369, 5.158, 5.851], 17.2, (682.0, 1458.0)),
-        // ə
-        Sung::new([0.582, 0.77, 3.041, 5.318, 2.205], 17.2, (510.0, 1355.0)),
-        // ɜ
-        Sung::new([0.584, 0.853, 3.103, 4.726, 2.464], 17.2, (509.0, 1443.0)),
-        // ʌ
-        Sung::new([0.557, 0.526, 2.069, 6.844, 2.474], 17.2, (576.0, 1210.0)),
-        // ɑ
-        Sung::new([0.383, 0.359, 2.005, 5.895, 3.159], 17.2, (650.0, 1080.0)),
-        // ɔ
-        Sung::new([0.408, 0.327, 3.587, 5.986, 1.452], 17.2, (510.0, 930.0)),
-        // o
-        Sung::new([0.422, 0.343, 4.974, 6.64, 0.66], 17.2, (400.0, 800.0)),
-        // ʊ
-        Sung::new([0.44, 0.138, 4.298, 6.236, 0.721], 17.2, (385.0, 736.0)),
-        // u
-        Sung::new([0.441, 0.08, 3.723, 8.137, 0.48], 17.2, (350.0, 600.0)),
+        Sung::new("i", [0.764, 0.324, 5.109, 2.484, 1.717], 17.2, (290.0, 1870.0)),
+        Sung::new("ɪ", [0.783, 0.741, 5.204, 3.577, 1.404], 17.2, (341.0, 1783.0)),
+        Sung::new("y", [0.653, 0.311, 5.414, 2.439, 0.905], 17.2, (290.0, 1590.0)),
+        Sung::new("e", [0.783, 1.701, 5.165, 4.141, 1.496], 17.2, (400.0, 1700.0)),
+        Sung::new("ɛ", [0.59, 0.992, 3.161, 3.937, 3.016], 17.2, (509.0, 1586.0)),
+        Sung::new("ø", [0.678, 1.655, 4.617, 4.495, 0.826], 17.2, (400.0, 1445.0)),
+        Sung::new("æ", [0.563, 0.747, 2.007, 4.599, 4.223], 17.2, (597.0, 1515.0)),
+        Sung::new("a", [0.534, 0.625, 1.369, 5.158, 5.851], 17.2, (682.0, 1458.0)),
+        Sung::new("ə", [0.582, 0.77, 3.041, 5.318, 2.205], 17.2, (510.0, 1355.0)),
+        Sung::new("ɜ", [0.568, 0.688, 2.303, 5.304, 2.986], 17.2, (565.0, 1390.0)),
+        Sung::new("ʌ", [0.557, 0.526, 2.069, 6.844, 2.474], 17.2, (576.0, 1210.0)),
+        Sung::new("ɑ", [0.383, 0.359, 2.005, 5.895, 3.159], 17.2, (650.0, 1080.0)),
+        Sung::new("ɔ", [0.408, 0.327, 3.587, 5.986, 1.452], 17.2, (510.0, 930.0)),
+        Sung::new("o", [0.422, 0.343, 4.974, 6.64, 0.66], 17.2, (400.0, 800.0)),
+        Sung::new("ʊ", [0.577, 0.182, 3.406, 7.968, 0.861], 17.2, (385.0, 866.0)),
+        Sung::new("u", [0.441, 0.08, 3.723, 8.137, 0.48], 17.2, (350.0, 600.0)),
     ],
     // Alto
     [
-        // i
-        Sung::new([0.656, 0.285, 5.572, 3.617, 1.206], 15.4, (350.0, 1700.0)),
-        // ɪ
-        Sung::new([0.85, 2.03, 4.143, 4.138, 0.392], 15.4, (374.0, 1649.0)),
-        // y
-        Sung::new([0.713, 0.267, 4.162, 5.132, 0.542], 15.4, (350.0, 1445.0)),
-        // e
-        Sung::new([0.672, 1.392, 7.221, 5.464, 0.978], 15.4, (400.0, 1600.0)),
-        // ɛ
-        Sung::new([0.632, 0.85, 3.332, 6.071, 1.982], 15.4, (559.0, 1578.0)),
-        // ø
-        Sung::new([0.707, 1.212, 4.862, 7.888, 0.54], 15.4, (400.0, 1360.0)),
-        // æ
-        Sung::new([0.594, 0.689, 1.832, 6.448, 3.184], 15.4, (698.0, 1564.0)),
-        // a
-        Sung::new([0.548, 0.637, 1.089, 6.65, 5.153], 15.4, (840.0, 1552.0)),
-        // ə
-        Sung::new([0.625, 0.687, 2.988, 7.751, 1.597], 15.4, (566.0, 1356.0)),
-        // ɜ
-        Sung::new([0.628, 0.751, 3.126, 7.03, 1.724], 15.4, (563.0, 1441.0)),
-        // ʌ
-        Sung::new([0.587, 0.502, 1.778, 9.0, 2.005], 15.4, (673.0, 1249.0)),
-        // ɑ
-        Sung::new([0.352, 0.208, 1.849, 7.607, 4.378], 15.4, (800.0, 1150.0)),
-        // ɔ
-        Sung::new([0.395, 0.225, 3.401, 8.2, 1.603], 15.4, (600.0, 959.0)),
-        // o
-        Sung::new([0.401, 0.193, 5.62, 8.492, 0.777], 15.4, (450.0, 800.0)),
-        // ʊ
-        Sung::new([0.35, 0.136, 5.177, 8.557, 0.443], 15.4, (373.0, 826.0)),
-        // u
-        Sung::new([0.397, 0.087, 4.222, 9.0, 0.313], 15.4, (325.0, 700.0)),
+        Sung::new("i", [0.656, 0.285, 5.572, 3.617, 1.206], 15.4, (350.0, 1700.0)),
+        Sung::new("ɪ", [0.671, 0.618, 6.529, 4.569, 1.043], 15.4, (374.0, 1649.0)),
+        Sung::new("y", [0.713, 0.267, 4.162, 5.132, 0.542], 15.4, (350.0, 1445.0)),
+        Sung::new("e", [0.672, 1.392, 7.221, 5.464, 0.978], 15.4, (400.0, 1600.0)),
+        Sung::new("ɛ", [0.632, 0.85, 3.332, 6.071, 1.982], 15.4, (559.0, 1578.0)),
+        Sung::new("ø", [0.707, 1.212, 4.862, 7.888, 0.54], 15.4, (400.0, 1360.0)),
+        Sung::new("æ", [0.594, 0.689, 1.832, 6.448, 3.184], 15.4, (698.0, 1564.0)),
+        Sung::new("a", [0.548, 0.637, 1.089, 6.65, 5.153], 15.4, (840.0, 1552.0)),
+        Sung::new("ə", [0.625, 0.687, 2.988, 7.751, 1.597], 15.4, (566.0, 1356.0)),
+        Sung::new("ɜ", [0.603, 0.634, 2.13, 7.429, 2.281], 15.4, (650.0, 1422.0)),
+        Sung::new("ʌ", [0.349, 0.412, 2.573, 8.036, 2.287], 15.4, (673.0, 1249.0)),
+        Sung::new("ɑ", [0.352, 0.208, 1.849, 7.607, 4.378], 15.4, (800.0, 1150.0)),
+        Sung::new("ɔ", [0.395, 0.225, 3.401, 8.2, 1.603], 15.4, (600.0, 959.0)),
+        Sung::new("o", [0.401, 0.193, 5.62, 8.492, 0.777], 15.4, (450.0, 800.0)),
+        Sung::new("ʊ", [0.653, 0.155, 3.616, 9.0, 0.56], 15.4, (373.0, 943.0)),
+        Sung::new("u", [0.397, 0.087, 4.222, 9.0, 0.313], 15.4, (325.0, 700.0)),
     ],
     // Soprano
     [
-        // i
-        Sung::new([0.802, 0.249, 8.49, 4.212, 0.737], 14.6, (270.0, 2140.0)),
-        // ɪ
-        Sung::new([0.85, 1.501, 6.819, 4.122, 0.352], 14.6, (307.0, 2069.0)),
-        // y
-        Sung::new([0.753, 0.234, 7.321, 4.351, 0.427], 14.6, (270.0, 1819.0)),
-        // e
-        Sung::new([0.769, 1.521, 9.0, 5.43, 0.734], 14.6, (350.0, 2000.0)),
-        // ɛ
-        Sung::new([0.668, 0.773, 4.162, 5.917, 1.782], 14.6, (519.0, 1785.0)),
-        // ø
-        Sung::new([0.762, 1.05, 6.402, 8.078, 0.457], 14.6, (350.0, 1700.0)),
-        // æ
-        Sung::new([0.623, 0.622, 2.135, 6.893, 2.726], 14.6, (675.0, 1654.0)),
-        // a
-        Sung::new([0.568, 0.566, 1.196, 7.696, 4.169], 14.6, (840.0, 1552.0)),
-        // ə
-        Sung::new([0.656, 0.632, 3.697, 7.438, 1.45], 14.6, (529.0, 1517.0)),
-        // ɜ
-        Sung::new([0.661, 0.689, 3.882, 6.779, 1.561], 14.6, (525.0, 1619.0)),
-        // ʌ
-        Sung::new([0.614, 0.469, 2.052, 9.0, 1.724], 14.6, (651.0, 1321.0)),
-        // ɑ
-        Sung::new([0.364, 0.164, 1.921, 9.0, 4.169], 14.6, (800.0, 1150.0)),
-        // ɔ
-        Sung::new([0.369, 0.159, 4.185, 9.0, 1.599], 14.6, (600.0, 959.0)),
-        // o
-        Sung::new([0.369, 0.125, 7.485, 9.0, 0.786], 14.6, (450.0, 800.0)),
-        // ʊ
-        Sung::new([0.367, 0.144, 5.408, 9.0, 0.401], 14.6, (367.0, 849.0)),
-        // u
-        Sung::new([0.416, 0.088, 5.156, 8.169, 0.281], 14.6, (325.0, 700.0)),
+        Sung::new("i", [0.802, 0.249, 8.49, 4.212, 0.737], 14.6, (270.0, 2140.0)),
+        Sung::new("ɪ", [0.804, 0.66, 8.375, 5.512, 0.598], 14.6, (307.0, 2069.0)),
+        Sung::new("y", [0.753, 0.234, 7.321, 4.351, 0.427], 14.6, (270.0, 1819.0)),
+        Sung::new("e", [0.769, 1.521, 9.0, 5.43, 0.734], 14.6, (350.0, 2000.0)),
+        Sung::new("ɛ", [0.668, 0.773, 4.162, 5.917, 1.782], 14.6, (519.0, 1785.0)),
+        Sung::new("ø", [0.762, 1.05, 6.402, 8.078, 0.457], 14.6, (350.0, 1700.0)),
+        Sung::new("æ", [0.623, 0.622, 2.135, 6.893, 2.726], 14.6, (675.0, 1654.0)),
+        Sung::new("a", [0.568, 0.566, 1.196, 7.696, 4.169], 14.6, (840.0, 1552.0)),
+        Sung::new("ə", [0.656, 0.632, 3.697, 7.438, 1.45], 14.6, (529.0, 1517.0)),
+        Sung::new("ɜ", [0.634, 0.579, 2.522, 7.62, 2.022], 14.6, (622.0, 1529.0)),
+        Sung::new("ʌ", [0.357, 0.459, 2.543, 9.0, 1.791], 14.6, (651.0, 1321.0)),
+        Sung::new("ɑ", [0.364, 0.164, 1.921, 9.0, 4.169], 14.6, (800.0, 1150.0)),
+        Sung::new("ɔ", [0.369, 0.159, 4.185, 9.0, 1.599], 14.6, (600.0, 959.0)),
+        Sung::new("o", [0.369, 0.125, 7.485, 9.0, 0.786], 14.6, (450.0, 800.0)),
+        Sung::new("ʊ", [0.66, 0.159, 4.218, 9.0, 0.481], 14.6, (367.0, 991.0)),
+        Sung::new("u", [0.416, 0.088, 5.156, 8.169, 0.281], 14.6, (325.0, 700.0)),
     ],
 ];
 
@@ -431,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn every_mouth_rings_where_its_vowel_was_measured() {
+    fn every_mouth_rings_where_its_vowel_belongs() {
         for rate in [44100.0, 48000.0, 96000.0] {
             for section in &SECTIONS {
                 for sung in section {
@@ -515,12 +474,22 @@ mod tests {
     }
 
     #[test]
-    fn the_table_has_a_row_for_every_vowel_and_no_other_sound() {
+    fn the_table_has_the_row_of_every_vowel_and_no_other_sound() {
+        assert_eq!(
+            VOWELS,
+            Sound::ALL.iter().filter(|sound| sound.is_vowel()).count()
+        );
         for (i, &sound) in Sound::ALL.iter().enumerate() {
             assert_eq!(sound as usize, i);
             assert_eq!(sound.is_vowel(), i < VOWELS, "{sound:?}");
             let own_row = row(sound) == i;
             assert_eq!(own_row, sound.is_vowel(), "{sound:?}");
+        }
+        // Each row is the mouth of the vowel that leads to it.
+        for section in &SECTIONS {
+            for (sung, sound) in section.iter().zip(Sound::ALL) {
+                assert_eq!(sung.ipa, sound.ipa());
+            }
         }
         // A consonant is sung on as the mouth at rest.
         assert_eq!(
@@ -529,55 +498,178 @@ mod tests {
         );
     }
 
-    /// Among the vowels of one voice, the tongue is highest and furthest
-    /// forward on i and the mouth most open on a and ɑ: what the placed
-    /// vowels must keep to be heard as themselves between the measured.
+    /// Whether `pick` of each sound is below that of the next.
+    fn rising(
+        of: impl Fn(Sound) -> (f32, f32),
+        sounds: &[Sound],
+        pick: fn((f32, f32)) -> f32,
+    ) -> bool {
+        sounds
+            .windows(2)
+            .all(|pair| pick(of(pair[0])) < pick(of(pair[1])))
+    }
+
+    const OPENING_FRONT: [Sound; 6] = [
+        Sound::I,
+        Sound::Ih,
+        Sound::E,
+        Sound::Eh,
+        Sound::Ae,
+        Sound::A,
+    ];
+    const OPENING_BACK: [Sound; 5] = [Sound::U, Sound::Uu, Sound::O, Sound::Aw, Sound::Ah];
+    const BACK_TO_FRONT: [Sound; 8] = [
+        Sound::U,
+        Sound::O,
+        Sound::Aw,
+        Sound::Ah,
+        Sound::Uh,
+        Sound::Schwa,
+        Sound::Eh,
+        Sound::Ih,
+    ];
+
+    /// Where the vowels that were not measured are placed: in the order
+    /// of the mouth's movements between the measured ones.
     #[test]
     fn placed_vowels_lie_between_the_measured_ones() {
         for section in &SECTIONS {
-            let rings = |sound: Sound| section[row(sound)].resonances;
-            let rising = |sounds: &[Sound], pick: fn((f32, f32)) -> f32| {
-                sounds
-                    .windows(2)
-                    .all(|pair| pick(rings(pair[0])) < pick(rings(pair[1])))
-            };
+            let placed = |sound: Sound| section[row(sound)].resonances;
             // The mouth opens: the first resonance rises.
+            assert!(rising(placed, &OPENING_FRONT, |r| r.0));
+            assert!(rising(placed, &OPENING_BACK, |r| r.0));
+            assert!(rising(placed, &[Sound::Schwa, Sound::Er, Sound::A], |r| r.0));
+            // The tongue goes forward: the second rises.
+            assert!(rising(placed, &BACK_TO_FRONT, |r| r.1));
             assert!(rising(
+                placed,
                 &[
-                    Sound::I,
-                    Sound::Ih,
-                    Sound::E,
-                    Sound::Eh,
+                    Sound::Uh,
+                    Sound::A,
                     Sound::Ae,
-                    Sound::A
+                    Sound::Eh,
+                    Sound::E,
+                    Sound::I
                 ],
+                |r| r.1
+            ));
+            assert!(rising(
+                placed,
+                &[Sound::U, Sound::O, Sound::Uu, Sound::Schwa],
+                |r| r.1
+            ));
+            // Rounded lips lower it and leave the first.
+            for (rounded, plain) in [(Sound::Y, Sound::I), (Sound::Oe, Sound::E)] {
+                assert!(placed(rounded).1 < placed(plain).1);
+                assert_eq!(placed(rounded).0, placed(plain).0);
+            }
+        }
+    }
+
+    /// The mouths keep the main lines of that order in what they ring at,
+    /// where the fit has room: the vowels a step or more apart.
+    #[test]
+    fn the_mouths_ring_in_the_order_of_their_vowels() {
+        for section in &SECTIONS {
+            let rung = |sound: Sound| rings_at(&section[row(sound)].mouth, 48000.0);
+            assert!(rising(
+                rung,
+                &[Sound::I, Sound::E, Sound::Eh, Sound::Ae, Sound::A],
                 |r| r.0
             ));
             assert!(rising(
-                &[Sound::U, Sound::Uu, Sound::O, Sound::Aw, Sound::Ah],
+                rung,
+                &[Sound::U, Sound::O, Sound::Aw, Sound::Ah],
                 |r| r.0
             ));
-            // The tongue goes back: the second falls.
             assert!(rising(
+                rung,
                 &[
                     Sound::U,
-                    Sound::O,
                     Sound::Aw,
                     Sound::Ah,
                     Sound::Uh,
                     Sound::Schwa,
-                    Sound::Ih
+                    Sound::Eh
                 ],
                 |r| r.1
             ));
-            // Rounded lips lower it and leave the first.
-            assert!(
-                rings(Sound::Y).1 < rings(Sound::I).1 && rings(Sound::Y).0 == rings(Sound::I).0
-            );
-            assert!(
-                rings(Sound::Oe).1 < rings(Sound::E).1 && rings(Sound::Oe).0 == rings(Sound::E).0
-            );
+            assert!(rising(
+                rung,
+                &[Sound::Uh, Sound::A, Sound::Ae, Sound::I],
+                |r| r.1
+            ));
+            assert!(rung(Sound::Y).1 < rung(Sound::I).1 && rung(Sound::Oe).1 < rung(Sound::E).1);
+            assert!(rung(Sound::O).1 < rung(Sound::Uu).1);
         }
+    }
+
+    /// No two vowels of a voice are so alike that they would be heard as
+    /// one: placed, and as the mouths ring.
+    #[test]
+    fn every_vowel_of_a_voice_can_be_told_from_the_others() {
+        let alike = |a: (f32, f32), b: (f32, f32), within: f32| {
+            (a.0 / b.0).ln().abs() < within && (a.1 / b.1).ln().abs() < within
+        };
+        for section in &SECTIONS {
+            let rung = section.map(|sung| rings_at(&sung.mouth, 48000.0));
+            for (i, one) in section.iter().enumerate() {
+                for (j, other) in section.iter().enumerate().skip(i + 1) {
+                    let told = format!("{} and {}", one.ipa, other.ipa);
+                    assert!(!alike(one.resonances, other.resonances, 0.06), "{told}");
+                    assert!(
+                        !alike(rung[i], rung[j], 0.03),
+                        "{told}: {:?} and {:?}",
+                        rung[i],
+                        rung[j]
+                    );
+                }
+            }
+        }
+    }
+
+    /// The mouth moves little from one pitch to the next, whatever the
+    /// vowel: no vowel flips to another as a note or a pitch bend passes
+    /// a resonance.
+    #[test]
+    fn the_mouth_moves_smoothly_as_the_pitch_rises() {
+        let measures = |m: Mouth| [m.tongue, m.gap, m.throat, m.front, m.lips, m.length];
+        for voices in [
+            Voices::Basses,
+            Voices::Tenors,
+            Voices::Altos,
+            Voices::Sopranos,
+        ] {
+            for &vowel in &Sound::ALL[..VOWELS] {
+                let mut before = voices.mouth(vowel, 60.0, 100.0);
+                for hz in 101..1500 {
+                    let now = voices.mouth(vowel, 60.0, hz as f32);
+                    for (a, b) in measures(before).into_iter().zip(measures(now)) {
+                        assert!(
+                            (a / b).ln().abs() < 0.05,
+                            "{voices:?} {vowel:?} at {hz} Hz: {a} to {b}"
+                        );
+                    }
+                    before = now;
+                }
+            }
+        }
+    }
+
+    /// A vowel more open than "ah" has no reason to turn toward it.
+    #[test]
+    fn the_most_open_vowel_only_widens() {
+        let sopranos = Voices::Sopranos;
+        let (a, ah) = (
+            sopranos.sung(Sound::A, 60.0),
+            sopranos.sung(Sound::Ah, 60.0),
+        );
+        assert!(a.resonances.0 > ah.resonances.0);
+        assert_eq!(sopranos.mouth(Sound::A, 60.0, a.resonances.0), a.mouth);
+        let above = sopranos.mouth(Sound::A, 60.0, a.resonances.0 + 20.0);
+        assert!((above.tongue - a.mouth.tongue).abs() < 0.02, "{above:?}");
+        assert!(above.lips >= a.mouth.lips);
+        assert_eq!(sopranos.mouth(Sound::A, 60.0, 2000.0), ah.mouth.wide());
     }
 
     #[test]
