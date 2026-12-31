@@ -880,7 +880,7 @@ fn a_linked_region_plays_in_every_instance_without_a_rebuild() {
 }
 
 /// Issue #178: a sampler is given its sample through its saved state, as
-/// the device panel does, with the file relative to the project. The
+/// the app does, with the file relative to the project. The
 /// running session picks the change up, and undo takes it back.
 #[test]
 fn a_sampler_given_a_sample_plays_it_and_undo_takes_it_back() {

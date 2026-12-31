@@ -52,6 +52,11 @@ Kirigami.Page {
         color: Kirigami.Theme.backgroundColor
     }
 
+    // The strip in `row`, or null while it is not made; for the self test.
+    function stripAt(row: int): ChannelStrip {
+        return strips.itemAtIndex(row) as ChannelStrip;
+    }
+
     QQC2.ScrollView {
         anchors.fill: parent
         QQC2.ScrollBar.vertical.policy: QQC2.ScrollBar.AlwaysOff

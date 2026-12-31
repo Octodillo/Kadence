@@ -35,9 +35,6 @@ Rectangle {
     property int index: -1
     // The row as one entry of the track's `rows` role (see Tracks).
     property var info: null
-    // Whether the track has an instrument, whose settings its Instrument
-    // heading shows.
-    property bool hasInstrument: false
     // The instrument's name and its row among the Instruments, which its
     // heading offers to change: changing it is rare, so the track's own
     // header leaves it out.
@@ -84,16 +81,6 @@ Rectangle {
         icon.name: "list-add"
         text: effects ? i18nc("@action", "Add Effect") : i18nc("@action", "Add Send")
         onTriggered: (effects ? effectMenu : sendMenu).popup(addButton, 0, addButton.height)
-    }
-    readonly property Kirigami.Action settingsAction: Kirigami.Action {
-        visible: rowHeader.isEffect || (rowHeader.kind === Automation.InstrumentGroup && rowHeader.hasInstrument)
-        icon.name: "configure"
-        text: rowHeader.isEffect
-            ? i18nc("@action %1 is an effect's name", "Show the Settings of %1", rowHeader.name)
-            : i18nc("@action", "Show Instrument Settings")
-        onTriggered: DevicePanel.open(rowHeader.isEffect
-            ? Mixer.insertDevice(rowHeader.strip, rowHeader.item)
-            : Mixer.instrumentDevice(rowHeader.strip))
     }
     // The device an Instrument or effect heading stands for; empty for
     // other rows.
@@ -481,7 +468,6 @@ Rectangle {
             currentChoice: rowHeader.instrumentChoice
             onChosen: (choice, revision) => Tracks.setInstrument(rowHeader.track, choice, revision)
             onBrowseRequested: applicationWindow().browseInstrumentPlugins(Mixer.get(rowHeader.strip).stripId)
-            onSettingsRequested: DevicePanel.open(Tracks.instrumentDevice(rowHeader.track))
         }
 
         // The plugin loads on another thread, a moment after its device
@@ -633,8 +619,7 @@ Rectangle {
             QQC2.ToolTip.delay: pressed ? 0 : Kirigami.Units.toolTipDelay
         }
 
-        // The value in words and its unit, as the device panel words it,
-        // beside the slider.
+        // The value in words and its unit, beside the slider.
         QQC2.Label {
             visible: rowHeader.hasSlider
             Layout.alignment: Qt.AlignVCenter
@@ -898,7 +883,7 @@ Rectangle {
             }
             Repeater {
                 model: [rowHeader.addSampleAction, rowHeader.replaceSampleAction, rowHeader.removeSampleAction,
-                        rowHeader.addAction, rowHeader.windowAction, rowHeader.settingsAction,
+                        rowHeader.addAction, rowHeader.windowAction,
                         rowHeader.moveUpAction, rowHeader.moveDownAction, rowHeader.removeAction]
                 delegate: QQC2.MenuItem {
                     required property Kirigami.Action modelData

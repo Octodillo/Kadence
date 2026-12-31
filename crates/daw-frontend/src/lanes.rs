@@ -11,8 +11,7 @@
 //!
 //! [`LaneParams`] is what the lanes know about device parameters (their
 //! names, ranges and tapers), for built-in devices and loaded plugins
-//! alike, so a lane's row, its header control and the device panel's
-//! slider all move along one scale.
+//! alike, so a lane's row and its header control move along one scale.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +26,7 @@ use daw_model::{
     AutomationTarget, Device, DeviceId, DeviceSource, LaneId, Project, Track, TrackId, TrackKind,
 };
 
-use crate::device_panel::{BuiltinParams, MAX_PLUGIN_READS, PLUGIN_REREAD, ParamDesc};
+use crate::device_params::{BuiltinParams, MAX_PLUGIN_READS, PLUGIN_REREAD, ParamDesc};
 use crate::message::Message;
 use crate::mixer::{Control, StripId};
 use crate::session_mixer::{CONTROL_DEFAULT, ParamStart, strip_id};
@@ -367,8 +366,8 @@ pub struct LaneControl {
     /// the control follows it.
     pub following: bool,
     /// Moving the control during playback records over the lane (it is in
-    /// write mode, or the mixer writes automation), as the mixer's and
-    /// device panel's controls do.
+    /// write mode, or the mixer writes automation), as the mixer's
+    /// controls do.
     pub writes: bool,
     /// The control can be moved from the header: not a parameter nothing
     /// describes (see [`LaneParams`]).
@@ -592,8 +591,13 @@ impl AppState {
         let Some(group) = self.row_at(track, row).and_then(|r| r.group()) else {
             return;
         };
+        self.set_group_open(id, group, on);
+    }
+
+    /// Opens or closes the group `group` of the rows of track `track`.
+    pub(crate) fn set_group_open(&mut self, track: TrackId, group: Group, on: bool) {
         let project = self.doc.project().clone();
-        let out = self.arrange.set_group_open(&project, id, group, on);
+        let out = self.arrange.set_group_open(&project, track, group, on);
         self.apply(out);
         // A plugin's parameters that came into sight show what it holds.
         self.read_plugin_values();
@@ -798,7 +802,7 @@ impl AppState {
 
     /// The user grabbed a control: a new undo step, and during playback
     /// with writing armed, a take, as grabbing the same control on the Mix
-    /// page or device panel would start.
+    /// page would start.
     pub fn begin_control(&mut self, track: TrackId, target: AutomationTarget) {
         // A take starts from what the plugin holds now.
         if let AutomationTarget::DeviceParam { device, param } = target {
@@ -1595,6 +1599,65 @@ mod tests {
         assert_eq!(s.doc.revision(), revision);
     }
 
+    /// A drag of a parameter's control is one undo step, the next drag
+    /// another, and what it sets stays inside the parameter's range.
+    #[test]
+    fn a_drag_of_a_parameter_is_one_undo_step_inside_its_range() {
+        use daw_devices::devices::eq;
+        let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
+        let mut t = Track::new(TrackKind::Audio, "A");
+        let d = eq_device();
+        let on = |param| AutomationTarget::DeviceParam {
+            device: d.id,
+            param,
+        };
+        let (output, switch) = (on(eq::OUTPUT), on(eq::HP_ON));
+        let desc = BuiltinParams.param(&d, eq::OUTPUT).unwrap();
+        t.devices.push(d);
+        s.doc
+            .execute(daw_model::commands::AddTrack::new(0, t))
+            .unwrap();
+        s.doc.seal();
+        let track = s.listed(0);
+        let value = |s: &AppState, target| s.target_control(track, target).unwrap().value;
+        let steps = s.doc.history().undo_len();
+
+        s.begin_control(track, output);
+        for db in [-1.0, -2.0, -3.0, -4.5] {
+            s.set_control(track, output, desc.to_normalized(db));
+        }
+        s.end_control(track, output);
+        assert!((value(&s, output) + 4.5).abs() < 1e-9);
+        assert_eq!(s.doc.history().undo_len(), steps + 1);
+        assert_eq!(
+            s.doc.history().undo_label().as_deref(),
+            Some("Change Parameter")
+        );
+        // A second drag of the same control is a step of its own, and
+        // stops at the top of the range.
+        s.begin_control(track, output);
+        s.set_control(track, output, 0.5);
+        s.set_control(track, output, 7.0);
+        s.end_control(track, output);
+        assert_eq!(value(&s, output), desc.max);
+        s.undo();
+        assert!((value(&s, output) + 4.5).abs() < 1e-9);
+        s.undo();
+        assert_eq!(value(&s, output), 0.0);
+        assert_eq!(s.doc.history().undo_len(), steps);
+
+        // A value typed in is a step by itself, and inside the range
+        // too. A switch is on or off; no number is no change.
+        s.set_control_value(track, output, 1e9);
+        assert_eq!(value(&s, output), desc.max);
+        assert_eq!(s.doc.history().undo_len(), steps + 1);
+        s.set_control_value(track, switch, 0.7);
+        assert_eq!(value(&s, switch), 1.0);
+        let revision = s.doc.revision();
+        s.set_control_value(track, output, f64::NAN);
+        assert_eq!(s.doc.revision(), revision);
+    }
+
     /// An option parameter is set by choice, in one undo step, and says
     /// which choice it is at.
     #[test]
@@ -1799,7 +1862,7 @@ mod tests {
 
     #[test]
     fn a_switch_and_a_whole_number_are_set_by_value_in_one_undo_step() {
-        use crate::device_panel::ParamControl;
+        use crate::device_params::ParamControl;
         let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
         let mut t = Track::new(TrackKind::Instrument, "Keys");
         let mut found = Vec::new();
@@ -1864,8 +1927,7 @@ mod tests {
 
     /// Every built-in parameter, moved away and reset from its row, is at
     /// its default to the last bit (a trip through a logarithmic slider's
-    /// position would miss it), so the row and the device panel agree
-    /// that it is.
+    /// position would miss it), so the row shows nothing left to reset.
     #[test]
     fn a_reset_row_is_at_its_default_exactly() {
         let mut s = AppState::with_engine(Box::new(crate::engine::StubEngine::default()));
@@ -1888,7 +1950,7 @@ mod tests {
             .unwrap();
         s.sync();
         s.set_lanes_expanded(s.listed(0), true);
-        let log = crate::device_panel::ParamControl::Continuous { log: true };
+        let log = crate::device_params::ParamControl::Continuous { log: true };
         assert!(
             targets.iter().any(|(_, d)| d.control == log),
             "a logarithmic one"

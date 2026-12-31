@@ -18,7 +18,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod clock;
 pub mod demo;
-pub mod device_panel;
+pub mod device_params;
 pub mod double_click;
 pub mod engine;
 pub mod export;

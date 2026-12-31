@@ -25,6 +25,7 @@ use crate::model_roles;
 use crate::paint::to_qcolor;
 use crate::qt_lists::{ModelRole, list, role_map, row, string_list};
 use daw_frontend::instrument::EffectMove;
+use daw_frontend::page::Page;
 use daw_frontend::sampler::Slot;
 use daw_frontend::state::{self, AppState};
 use daw_frontend::tracks::status_name;
@@ -76,7 +77,11 @@ pub mod qobject {
         /// track's: its `trackId`, `strip`, `expanded` and `rows`, as the
         /// roles of those names.
         #[qproperty(QMap_QString_QVariant, master)]
+        /// A built-in device's level at or below this many dB is silent.
+        #[qproperty(f64, device_silent_db, READ = device_silent_db, CONSTANT)]
         type Tracks = super::TracksRust;
+
+        fn device_silent_db(self: &Tracks) -> f64;
 
         /// Re-reads the tracks if anything about them changed elsewhere.
         #[qinvokable]
@@ -138,13 +143,18 @@ pub mod qobject {
         /// at its `revision`.
         #[qinvokable]
         fn set_instrument(self: Pin<&mut Tracks>, row: i32, choice: i32, revision: i32);
-        /// The id of the track's instrument device, for `DevicePanel.open`;
-        /// empty when it has none.
-        #[qinvokable]
-        fn instrument_device(self: &Tracks, row: i32) -> QString;
         /// Switches a device on, or off (bypassed), by its id.
         #[qinvokable]
         fn set_device_enabled(self: Pin<&mut Tracks>, id: &QString, on: bool);
+        /// Brings the rows of device `id` into sight: its track shows its
+        /// rows, open down to the device's parameters, and is selected.
+        /// Answers where they are: `besideNotes` (whether the page that
+        /// lists the track with its rows is the one with the notes, not
+        /// the arrangement), `row` (the track's, -1 for the master) and
+        /// `heading` (the row of the device's heading among the rows
+        /// under the track); empty for no such device.
+        #[qinvokable]
+        fn reveal_device(self: Pin<&mut Tracks>, id: &QString) -> QMap_QString_QVariant;
         /// Moves the effect `id` one place among its track's effects:
         /// earlier for a negative `step`, later for a positive one. One
         /// undo step; nothing where it cannot go.
@@ -448,6 +458,10 @@ impl cxx_qt::Initialize for qobject::Tracks {
 }
 
 impl qobject::Tracks {
+    fn device_silent_db(&self) -> f64 {
+        daw_devices::dsp::DEVICE_FLOOR_DB
+    }
+
     /// Runs an edit of the track at `row` on the state, then shows it.
     fn edit(self: Pin<&mut Self>, row: i32, f: impl FnOnce(&mut AppState, usize)) {
         if let Ok(row) = usize::try_from(row) {
@@ -583,6 +597,22 @@ impl qobject::Tracks {
         });
     }
 
+    fn reveal_device(self: Pin<&mut Self>, id: &QString) -> QMap<QMapPair_QString_QVariant> {
+        let id = id.to_string();
+        let mut revealed = None;
+        self.edit_all(|s| revealed = s.device_by_id(&id).and_then(|id| s.reveal_device(id)));
+        let mut map = QMap::<QMapPair_QString_QVariant>::default();
+        if let Some(r) = revealed {
+            let beside_notes = QVariant::from(&(r.page == Page::Notes));
+            map.insert(QString::from("besideNotes"), beside_notes);
+            let row = QVariant::from(&index_or_none(r.row));
+            map.insert(QString::from("row"), row);
+            let heading = QVariant::from(&index_or_none(Some(r.heading)));
+            map.insert(QString::from("heading"), heading);
+        }
+        map
+    }
+
     fn move_effect_onto(self: Pin<&mut Self>, id: &QString, onto: &QString) {
         let (id, onto) = (id.to_string(), onto.to_string());
         self.edit_all(|s| {
@@ -672,12 +702,6 @@ impl qobject::Tracks {
         if let Some(choice) = crate::instruments_bridge::choice_at(choice, revision) {
             self.edit(row, |s, row| s.set_track_instrument(row, &choice));
         }
-    }
-
-    fn instrument_device(&self, row: i32) -> QString {
-        let track = usize::try_from(row).ok().and_then(|r| self.rows.get(r));
-        let device = track.and_then(|t| t.instrument.as_ref());
-        QString::from(device.map_or("", |i| i.device.as_str()))
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {

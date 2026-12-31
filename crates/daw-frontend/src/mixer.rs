@@ -24,7 +24,7 @@ pub enum StripKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InsertInfo {
-    /// The model device's id, for the device panel.
+    /// The model device's id.
     pub uid: String,
     /// Built-in device id, such as `daw.compressor`.
     pub device_id: String,
@@ -169,7 +169,8 @@ pub enum Control {
     Pan,
     /// The level of this send.
     Send(daw_model::SendId),
-    /// A parameter of a device on the strip (from the device panel).
+    /// A parameter of a device on the strip (from its row under the
+    /// track).
     Param {
         device: daw_model::DeviceId,
         param: daw_core::event::ParamId,

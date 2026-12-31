@@ -35,14 +35,6 @@ pub enum Slot {
     New,
 }
 
-impl Slot {
-    /// In place of the sample `device`'s Sample parameter is set to, or
-    /// the first on a list without one.
-    pub fn of_parameter(device: &Device) -> Self {
-        chosen(device, samples(device).len()).map_or(Self::New, Self::At)
-    }
-}
-
 /// The samples the sampler `device` lists, in the order its Sample
 /// parameter counts them. Empty for another device, a sampler without a
 /// sample and one whose saved state can't be read.
@@ -340,17 +332,11 @@ mod tests {
     }
 
     #[test]
-    fn the_slot_of_the_parameter_is_the_sample_it_is_set_to() {
+    fn the_chosen_sample_is_the_one_the_parameter_is_set_to() {
         let (doc, id) = sampler_with(&["audio/a.wav", "audio/b.wav"]);
-        assert_eq!(
-            Slot::of_parameter(doc.project().device(id).unwrap()),
-            Slot::At(1)
-        );
+        assert_eq!(chosen(doc.project().device(id).unwrap(), 2), Some(1));
         let (doc, id) = rig("daw.sampler");
-        assert_eq!(
-            Slot::of_parameter(doc.project().device(id).unwrap()),
-            Slot::New
-        );
+        assert_eq!(chosen(doc.project().device(id).unwrap(), 0), None);
     }
 
     #[test]

@@ -395,7 +395,6 @@ Kirigami.ApplicationWindow {
     readonly property alias relinkDialog: relinkDialog
     readonly property alias recoveryDialog: recoveryDialog
     readonly property alias unsavedDialog: unsavedDialog
-    readonly property alias devicePanelDrawer: devicePanel
     readonly property alias pluginBrowser: pluginBrowser
 
     // Set once the user agreed to close with the project as it is.
@@ -468,11 +467,6 @@ Kirigami.ApplicationWindow {
     pageStack.initialPage: arrangePage
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
-    // The device panel beside the page takes its room rather than covering
-    // the page's toolbar (Play, Write Automation) and the strips under it.
-    // The window mirrors layouts right to left, which moves this margin
-    // to the left, where the drawer is then.
-    pageStack.anchors.rightMargin: devicePanel.besidePage
 
     // The status line is on the Arrange page; elsewhere (recording from
     // the Mix or Edit page, a mixer error) a new message pops up instead.
@@ -581,11 +575,6 @@ Kirigami.ApplicationWindow {
         id: editNames
     }
 
-    // Opened by DevicePanel.open() from any page.
-    DevicePanelDrawer {
-        id: devicePanel
-    }
-
     // Shows a message map from Project, if it holds one.
     function notify(message: var): void {
         const text = projectMessage.text(message);
@@ -626,6 +615,33 @@ Kirigami.ApplicationWindow {
         target: Engine
         function onErrorContextChanged(): void {
             root.notifyEngineError();
+        }
+    }
+
+    // Goes to the settings of device `id`: the rows under its track, on
+    // the page that lists that track with its rows (see
+    // Tracks.revealDevice), scrolled into view.
+    function revealDevice(id: string): void {
+        const at = Tracks.revealDevice(id);
+        if (at.besideNotes === undefined) {
+            return;
+        }
+        if (at.besideNotes) {
+            showPage(editPage, editAction);
+            editPage.revealRow(at.row, at.heading);
+        } else {
+            showPage(arrangePage, arrangeAction);
+            arrangePage.revealRow(at.row, at.heading);
+        }
+    }
+
+    // The plugin windows the user closed themselves, and plugins that
+    // came or went: a device's heading shows its window's button on
+    // whichever page lists it, so they are asked about all the time.
+    Connections {
+        target: UiClock
+        function onSlow(): void {
+            PluginEditors.refresh();
         }
     }
 

@@ -8,7 +8,7 @@
 //!
 //! Touch writing: with [`write automation`](SessionMixer::set_write) on (or
 //! the control's lane in write mode), a fader, pan, send or device
-//! parameter (from the device panel) grabbed during playback is recorded with an
+//! parameter (from its row under the track) grabbed during playback is recorded with an
 //! `AutomationRecorder` instead of changing the control's static value.
 //! While held, the control's existing lane is left out of playback so the
 //! user hears the hand, not the old curve. On release the take is merged
@@ -500,8 +500,8 @@ impl SessionMixer {
 }
 
 /// The app state's [`SessionMixer`]: the mixer the Mix page shows. The
-/// mixer itself lives in the state so the device panel records into the
-/// same takes. Takes are ticked with the project (see
+/// mixer itself lives in the state so the rows under a track record into
+/// the same takes. Takes are ticked with the project (see
 /// `AppState::tick_mixer`), whichever page is showing. Called on the UI
 /// thread only.
 #[derive(Default)]
@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn plugin_params_record_from_the_panels_value_and_a_click_is_not_a_take() {
+    fn a_plugin_param_records_from_the_value_its_row_shows() {
         let mut r = rig();
         let drums = r.track("Drums").id;
         let plugin = Device::new(
@@ -1122,7 +1122,8 @@ mod tests {
             tolerance: 1e-3,
         };
 
-        // A press without a drag: dropped, and handed back as a click.
+        // Written from the first event on, over the value the row shows:
+        // the document stores none for the take to start from.
         r.mixer
             .touch_param(&mut r.doc, Some(&mut r.session), id, control, start)
             .unwrap();
@@ -1130,21 +1131,6 @@ mod tests {
             r.mixer.recording_control(id, control),
             "no stored value needed"
         );
-        r.mixer
-            .set(&mut r.doc, Some(&mut r.session), id, control, 0.5)
-            .unwrap();
-        let clicks = r
-            .mixer
-            .release_params(&mut r.doc, Some(&mut r.session))
-            .unwrap();
-        assert_eq!(clicks, vec![(control, 0.5)]);
-        assert!(r.track("Drums").automation.is_empty());
-        assert!(r.session.suspended_lanes().is_empty());
-
-        // A drag: written from the first event on, over the panel's value.
-        r.mixer
-            .touch_param(&mut r.doc, Some(&mut r.session), id, control, start)
-            .unwrap();
         for step in 1..=5 {
             r.mixer
                 .set(
@@ -1158,11 +1144,9 @@ mod tests {
             r.run(4);
             r.mixer.tick(&mut r.doc, Some(&mut r.session)).unwrap();
         }
-        let clicks = r
-            .mixer
-            .release_params(&mut r.doc, Some(&mut r.session))
+        r.mixer
+            .touch(&mut r.doc, Some(&mut r.session), id, control, false)
             .unwrap();
-        assert!(clicks.is_empty());
         let drums = r.track("Drums");
         assert!(drums.devices[0].params.is_empty(), "stored value untouched");
         let lane = &drums.automation[0];

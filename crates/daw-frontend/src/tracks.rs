@@ -17,11 +17,26 @@ use daw_model::{
 use daw_plugin_host::Realtime;
 use daw_session::PluginStatus;
 
-use crate::device_panel::ParamDesc;
+use crate::device_params::ParamDesc;
 use crate::instrument::{self, EffectMove, InstrumentChoice, effect_target};
 use crate::lanes::{LaneKind, LaneMode, TargetName, group_name, target_name};
+use crate::page::Page;
 use crate::session_mixer;
 use crate::state::AppState;
+
+/// Where a device's rows are, once [`AppState::reveal_device`] brought
+/// them into sight.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Revealed {
+    /// The track's row in the track list; `None` for the master.
+    pub row: Option<usize>,
+    /// The row of the device's heading among the rows under the track.
+    pub heading: usize,
+    /// The page that lists the track with its rows. An instrument's are
+    /// beside its notes, and the master's below the instruments there;
+    /// every other track's are in the arrangement.
+    pub page: Page,
+}
 
 /// The kinds of track the list holds (the master is not in it).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -55,7 +70,7 @@ impl TrackKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstrumentRow {
     pub name: String,
-    /// The device's id, for the device panel.
+    /// The device's id.
     pub device: String,
     /// Its index among the app's instrument choices.
     pub choice: Option<usize>,
@@ -379,14 +394,46 @@ impl AppState {
         let bundle = self.doc.bundle();
         let samples = crate::sampler::samples(d);
         let missing = (0..samples.len())
-            .filter(|&at| crate::device_panel::sample_is_missing(&samples[at], bundle))
+            .filter(|&at| crate::device_params::sample_is_missing(&samples[at], bundle))
             .collect();
         Some(SampleRow { device, missing })
     }
 
+    /// Brings the rows of device `id` into sight: its track shows its
+    /// rows, open down to the device's parameters, and is the selected
+    /// track (the master cannot be). Says where they are, for the front
+    /// end to go there; `None` for no such device. No edit: nothing to
+    /// undo.
+    pub fn reveal_device(&mut self, id: daw_model::DeviceId) -> Option<Revealed> {
+        let project = self.doc.project();
+        let (track, _) = project.device_location(id)?;
+        let t = project.track(track)?;
+        let row = project.tracks.iter().position(|t| t.id == track);
+        let groups: &[Group] = match instrument::instrument_of(t) {
+            Some(d) if d.id == id => &[Group::Instrument],
+            _ => &[Group::Effects, Group::Device(id)],
+        };
+        let page = match t.kind {
+            ModelKind::Instrument | ModelKind::Master => Page::Notes,
+            _ => Page::Arrange,
+        };
+        self.set_lanes_expanded(track, true);
+        for group in groups {
+            self.set_group_open(track, *group, true);
+        }
+        if row.is_some() {
+            self.arrange.selected_track = Some(track);
+        }
+        let rows = self.rows_under(track);
+        let heading = rows
+            .iter()
+            .position(|r| r.group() == groups.last().copied())?;
+        Some(Revealed { row, heading, page })
+    }
+
     /// Switches a device on, or off (bypassed), as an undo step.
     pub fn set_device_enabled(&mut self, id: daw_model::DeviceId, on: bool) {
-        if let Err(e) = crate::device_panel::set_device_enabled(&mut self.doc, id, on) {
+        if let Err(e) = crate::device_params::set_device_enabled(&mut self.doc, id, on) {
             self.report(e);
         }
         self.sync();
@@ -851,6 +898,94 @@ mod tests {
         );
         s.doc.undo().unwrap();
         assert!(heading(&s).enabled, "one undo step");
+    }
+
+    #[test]
+    fn revealing_a_device_opens_its_rows_and_says_where_they_are() {
+        let mut s = state();
+        s.add_track(TrackKind::Instrument, "Keys".into());
+        s.add_track(TrackKind::Audio, "Voice".into());
+        let (keys, voice, master) = (s.listed(0), s.listed(1), s.doc.project().master.id);
+        let add = |s: &mut AppState, track, index| {
+            let source = daw_model::DeviceSource::Builtin {
+                kind: "daw.eq".into(),
+            };
+            let device = daw_model::Device::new("EQ", source);
+            let id = device.id;
+            let add = daw_model::commands::AddDevice {
+                track,
+                index,
+                device,
+            };
+            s.doc.execute(add).unwrap();
+            id
+        };
+        let synth = s.doc.project().tracks[0].devices[0].id;
+        let on_keys = add(&mut s, keys, 1);
+        let on_voice = add(&mut s, voice, 0);
+        let on_master = add(&mut s, master, 0);
+        s.doc.seal();
+        s.sync();
+        // The device's heading is open: its parameters are under it.
+        let opened = |s: &AppState, track, id| {
+            let rows = s.header_rows(track);
+            let at = rows
+                .iter()
+                .position(|r| r.device.as_ref().is_some_and(|d| d.id == id));
+            at.is_some_and(|at| rows[at].open && rows[at + 1].name.kind == LaneKind::DeviceParam)
+                && s.arrange.expanded.contains(&track)
+        };
+        let steps = s.doc.history().undo_len();
+        let heading = |s: &AppState, track, id| {
+            let rows = s.header_rows(track);
+            let device = |r: &HeaderRow| r.device.as_ref().is_some_and(|d| d.id == id);
+            rows.iter().position(device).unwrap()
+        };
+
+        assert!(!opened(&s, voice, on_voice));
+        let seen = s.view_revision;
+        let at = s.reveal_device(on_voice).unwrap();
+        assert_ne!(s.view_revision, seen, "the views draw again");
+        assert_eq!(
+            (at.row, at.page),
+            (Some(1), Page::Arrange),
+            "an audio track's rows are in the arrangement"
+        );
+        assert!(opened(&s, voice, on_voice));
+        assert_eq!(at.heading, heading(&s, voice, on_voice));
+        assert_eq!(s.arrange.selected_track, Some(voice));
+
+        let at = s.reveal_device(on_keys).unwrap();
+        assert_eq!(
+            (at.row, at.page),
+            (Some(0), Page::Notes),
+            "an instrument's are beside its notes"
+        );
+        assert!(opened(&s, keys, on_keys), "inside the Effects");
+        assert_eq!(at.heading, heading(&s, keys, on_keys));
+        assert!(!opened(&s, keys, synth), "the others stay as they were");
+        let at = s.reveal_device(synth).unwrap();
+        assert_eq!((at.row, at.page), (Some(0), Page::Notes));
+        assert_eq!(at.heading, heading(&s, keys, synth));
+        assert!(
+            at.heading < heading(&s, keys, on_keys),
+            "the instrument's heading is above the effects, which moved down"
+        );
+        assert!(opened(&s, keys, synth) && opened(&s, keys, on_keys));
+        assert_eq!(s.arrange.selected_track, Some(keys));
+
+        let at = s.reveal_device(on_master).unwrap();
+        assert_eq!(
+            (at.row, at.page),
+            (None, Page::Notes),
+            "the master's are below the instruments"
+        );
+        assert!(opened(&s, master, on_master));
+        assert_eq!(at.heading, heading(&s, master, on_master));
+        assert_eq!(s.arrange.selected_track, Some(keys), "it is not selected");
+
+        assert_eq!(s.reveal_device(daw_model::DeviceId::new()), None);
+        assert_eq!(s.doc.history().undo_len(), steps, "nothing to undo");
     }
 
     #[test]

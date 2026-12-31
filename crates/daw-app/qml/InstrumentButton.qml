@@ -18,6 +18,9 @@ QQC2.ToolButton {
 
     // The user picked row `choice` of Instruments at `revision`.
     signal chosen(int choice, int revision)
+    // Whether the menu offers to go to the instrument's settings, the
+    // rows under its track: not where the button is on those rows.
+    property bool settingsOffered: false
     // The user asked to see the instrument's settings.
     signal settingsRequested()
     // The user asked for the plugin browser. Whoever answers must not rely
@@ -53,14 +56,14 @@ QQC2.ToolButton {
         id: menu
         menu: QQC2.Menu {
             QQC2.MenuItem {
-                visible: button.instrument !== ""
+                visible: button.settingsOffered && button.instrument !== ""
                 height: visible ? implicitHeight : 0
                 icon.name: "configure"
                 text: i18nc("@action:inmenu", "Show Instrument Settings")
                 onTriggered: button.settingsRequested()
             }
             QQC2.MenuSeparator {
-                visible: button.instrument !== ""
+                visible: button.settingsOffered && button.instrument !== ""
                 height: visible ? implicitHeight : 0
             }
             Repeater {

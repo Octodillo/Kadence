@@ -58,6 +58,13 @@ StripFrame {
     // the value back where the second click landed; a double-click's reset
     // runs after that. `control` (a Mixer.StripControl) and `send` as for
     // Mixer.touch.
+    // For the self test: the instrument's button, and the entry of the
+    // effect at `index`.
+    readonly property alias instrumentButton: instrumentButton
+    function insertEntry(index: int): QQC2.ItemDelegate {
+        return insertRows.itemAt(index)?.entry ?? null;
+    }
+
     function reset(control: int, send: int): void {
         const row = strip.index;
         Qt.callLater(() => Mixer.reset(row, control, send));
@@ -82,13 +89,15 @@ StripFrame {
                 visible: strip.hasInstrument
             }
             InstrumentButton {
+                id: instrumentButton
                 Layout.fillWidth: true
                 visible: strip.hasInstrument
                 instrument: strip.instrument
                 currentChoice: strip.instrumentChoice
                 onChosen: (choice, revision) => Mixer.setInstrument(strip.index, choice, revision)
                 onBrowseRequested: applicationWindow().browseInstrumentPlugins(strip.stripId)
-                onSettingsRequested: DevicePanel.open(Mixer.instrumentDevice(strip.index))
+                settingsOffered: true
+                onSettingsRequested: applicationWindow().revealDevice(Mixer.instrumentDevice(strip.index))
             }
 
             // Inserts
@@ -97,20 +106,23 @@ StripFrame {
                 text: i18nc("@title:group effect slots", "Effects")
             }
             Repeater {
+                id: insertRows
                 model: strip.inserts
                 delegate: RowLayout {
                     id: insertRow
                     required property int index
                     required property string modelData
                     readonly property string label: DeviceNames.name(modelData)
+                    readonly property alias entry: entry
                     Layout.fillWidth: true
                     spacing: 0
-                    // Opens the device panel; dimmed while bypassed.
+                    // Goes to the effect's rows; dimmed while bypassed.
                     QQC2.ItemDelegate {
+                        id: entry
                         Layout.fillWidth: true
                         text: insertRow.label
                         opacity: strip.insertsEnabled[insertRow.index] === false ? 0.5 : 1
-                        onClicked: DevicePanel.open(Mixer.insertDevice(strip.index, insertRow.index))
+                        onClicked: applicationWindow().revealDevice(Mixer.insertDevice(strip.index, insertRow.index))
                         QQC2.ToolTip.text: i18nc("@info:tooltip", "Show the settings of %1", insertRow.label)
                         QQC2.ToolTip.visible: hovered
                         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

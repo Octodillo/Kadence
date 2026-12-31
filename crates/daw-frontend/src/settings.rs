@@ -209,6 +209,16 @@ pub struct GeneralSettings {
     pub follow_playhead: bool,
 }
 
+impl GeneralSettings {
+    /// The Edit page lists the instruments with their rows (and the
+    /// master's below): shown, and not collapsed to a strip. What going
+    /// to a device's rows there asks for.
+    pub fn show_instrument_rows(&mut self) {
+        self.edit_instruments_shown = true;
+        self.edit_instruments_collapsed = false;
+    }
+}
+
 impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
@@ -508,6 +518,19 @@ mod tests {
         assert_eq!(load_layout_value(&store, "MixerStripWidth", 7.0), 7.0);
         store.write(LAYOUT, "MixerStripWidth", "inf");
         assert_eq!(load_layout_value(&store, "MixerStripWidth", 7.0), 7.0);
+    }
+
+    #[test]
+    fn showing_the_instrument_rows_opens_a_hidden_or_collapsed_list() {
+        for (shown, collapsed) in [(false, false), (true, true), (false, true)] {
+            let mut g = GeneralSettings {
+                edit_instruments_shown: shown,
+                edit_instruments_collapsed: collapsed,
+                ..GeneralSettings::default()
+            };
+            g.show_instrument_rows();
+            assert!(g.edit_instruments_shown && !g.edit_instruments_collapsed);
+        }
     }
 
     #[test]

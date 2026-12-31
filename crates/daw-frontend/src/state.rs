@@ -50,7 +50,7 @@ pub struct AppState {
     /// Automation lane modes and device parameter names.
     pub lanes: crate::lanes::Lanes,
     /// The mixer and its touch-write takes (the Mix page's faders and the
-    /// device panel's controls record into it).
+    /// controls of the rows under a track record into it).
     pub mixer: crate::session_mixer::SessionMixer,
     /// The document revision the engine last played.
     synced: Option<u64>,
@@ -88,9 +88,9 @@ pub struct AppState {
     /// The master track's name, for editor titles, in the user's language.
     pub master_name: String,
     /// Bumped when plugins' own values may have changed without the
-    /// document saying so (an editor closed), so the device panel reads
-    /// them again. A recorded state changes the document, which the panel
-    /// notices on its own.
+    /// document saying so (an editor closed), so the rows read them again
+    /// (see `AppState::reread_plugin_values`). A recorded state changes
+    /// the document, which they notice on their own.
     pub plugin_values_epoch: u64,
     /// Which MIDI sources get ports of their own.
     pub midi: MidiSettings,

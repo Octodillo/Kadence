@@ -121,8 +121,8 @@ pub mod qobject {
         #[qinvokable]
         fn begin_row_control(self: Pin<&mut Automation>, track: &QString, row: i32);
         /// Moves the row's control (fader, pan, send, device parameter) to
-        /// `position` on its scale, as the same control on the Mix page or
-        /// device panel would.
+        /// `position` on its scale, as the same control on the Mix page
+        /// would.
         #[qinvokable]
         fn set_row_position(self: Pin<&mut Automation>, track: &QString, row: i32, position: f64);
         /// The user let go of the row's control.

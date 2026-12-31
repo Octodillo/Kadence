@@ -544,7 +544,6 @@ Column {
             track: row.index
             trackId: row.trackId
             strip: row.strip
-            hasInstrument: row.instrument !== ""
             instrument: row.instrument
             instrumentChoice: row.instrumentChoice
             info: row.rows[index] ?? null
