@@ -153,7 +153,7 @@ int runApplication(rust::Slice<const uint8_t> args, rust::Str version)
     QCommandLineOption benchmarkLanesOption(QStringLiteral("benchmark-lanes"));
     benchmarkLanesOption.setFlags(QCommandLineOption::HiddenFromHelp);
     // A QML file laid over the window, which drives the app and quits: tests
-    // that need what the app must not depend on (injected touches).
+    // that need what the app must not depend on (injected touches and keys).
     QCommandLineOption testScriptOption(QStringLiteral("test-script"));
     testScriptOption.setValueName(QStringLiteral("file"));
     testScriptOption.setFlags(QCommandLineOption::HiddenFromHelp);

@@ -224,24 +224,43 @@ fn smoke_test_leaves_the_users_config_alone() {
     assert_eq!(rc, saved, "smoke test changed the user's kadencerc");
 }
 
+/// Runs `tests/<script>`, a `ScriptedTest` named `name`, in the app.
+fn run_scripted_test(script: &str, name: &str, logging_rules: Option<&str>) {
+    let config = tempdir(name);
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(script);
+    let mut cmd = kadence(&config);
+    cmd.arg("--test-script").arg(script);
+    if let Some(rules) = logging_rules {
+        // Only shown when the test fails.
+        cmd.env("QT_LOGGING_RULES", rules);
+    }
+    let output = run(cmd);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{name} failed:\n{log}");
+    assert!(
+        log.contains(&format!("{name}: passed")),
+        "no pass line:\n{log}"
+    );
+}
+
 /// Fingers on the real pages: injected touches press a track header's
 /// button, drag and resize a note and pinch the piano roll (see
 /// `tests/touch/TouchTest.qml`, which says what each one guards against).
 #[test]
 fn touches_reach_buttons_and_notes() {
-    let config = tempdir("touch");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/touch/TouchTest.qml");
-    let mut cmd = kadence(&config);
-    cmd.arg("--test-script").arg(script);
-    // Only shown when the test fails: who took which touch.
-    cmd.env(
-        "QT_LOGGING_RULES",
-        "qt.quick.handler.grab=true;qt.quick.handler.active=true;qt.pointer.grab=true",
-    );
-    let output = run(cmd);
-    let log = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "touch test failed:\n{log}");
-    assert!(log.contains("touch test: passed"), "no pass line:\n{log}");
+    // Who took which touch.
+    let grabs = "qt.quick.handler.grab=true;qt.quick.handler.active=true;qt.pointer.grab=true";
+    run_scripted_test("touch/TouchTest.qml", "touch test", Some(grabs));
+}
+
+/// Keys pressed while a dialog is open do not act on the project behind
+/// it, and the transport's keys work under the metronome's settings (see
+/// `tests/keys/KeysTest.qml`).
+#[test]
+fn keys_pressed_in_a_dialog_stay_there() {
+    run_scripted_test("keys/KeysTest.qml", "key test", None);
 }
 
 #[test]

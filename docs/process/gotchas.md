@@ -34,6 +34,15 @@ Paths without a crate are in `crates/daw-app/`.
 - **QML is compiled ahead of time,** which is stricter than at run time:
   no default parameter values in functions, no inline objects in an
   `actions: [...]` list.
+- **An action with a shortcut belongs to an item.** An open popup that is
+  modal or closes on Escape (a dialog, a menu, a modal drawer; not a
+  tooltip) blocks the shortcut of an action whose parents lead to an
+  `Item`. An action that is a property of the window or of a `QtObject`
+  is blocked only while a visible button shows it, and otherwise acts on
+  the project behind the dialog. `Main.qml` keeps the window's actions in
+  its `windowActions` item. A popup under which the keys must go on
+  working (the metronome's settings) is not modal and closes on Escape by
+  its own key handler. `tests/keys/KeysTest.qml` presses keys under both.
 - **`SelfTest.qml` finds toolbar actions by index.** A change that moves,
   adds or removes an action usually means updating it.
 - **Pointer and touch** on the timeline and piano roll go through

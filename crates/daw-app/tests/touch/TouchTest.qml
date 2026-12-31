@@ -5,18 +5,15 @@ import QtTest
 
 import io.github.octodillo.daw
 
+import "../script"
+
 // Drives the app with injected touches (`kadence --test-script` loads this
 // file; see tests/smoke.rs). It is not part of the app, which must not need
 // the QtTest module.
-Item {
+ScriptedTest {
     id: test
 
-    // The application window, set by the loader.
-    property var window
-    property int step: 0
-    // How often the step under way was asked whether it holds.
-    property int asked: 0
-    property int failures: 0
+    name: "touch test"
     readonly property Item arrange: window.pageStack.currentItem
     property Item roll
     property Item mute
@@ -35,13 +32,6 @@ Item {
 
     TestEvent {
         id: events
-    }
-
-    function check(ok: bool, what: string): void {
-        if (!ok) {
-            failures += 1;
-            console.error("touch test: FAILED: " + what);
-        }
     }
 
     // A finger put down on `item` at `from`, slid to `to` and lifted.
@@ -66,15 +56,6 @@ Item {
     function spreadLevel(apart: real): void {
         const at = pinchAt;
         events.touchEvent(roll).move(0, roll, at.x - apart, at.y).move(1, roll, at.x + apart, at.y).commit();
-    }
-
-    // Every item under `item` for which `wanted` holds.
-    function find(item: Item, wanted: var): list<Item> {
-        let found = wanted(item) ? [item] : [];
-        for (const child of item.children) {
-            found = found.concat(find(child, wanted));
-        }
-        return found;
     }
 
     // The first track header's Mute button, once it is laid out.
@@ -145,12 +126,10 @@ Item {
         return false;
     }
 
-    // What happens, in order. A step with `act` does something. A step
-    // with `expect` waits until that holds, as the app takes its own time
-    // over a touch (a layout, a frame, a gesture's timer), and fails when
-    // it has not come to hold in `patience`, with what `more` gives.
-    readonly property int patience: 5000
-    readonly property list<var> steps: [
+    // The app takes its own time over a touch (a layout, a frame, a
+    // gesture's timer), so each touch is followed by a step that waits for
+    // what it should bring.
+    steps: [
         {
             act: () => check(TestHelper.loadStressProject(40, 2, false), "load a project with many tracks")
         },
@@ -297,56 +276,4 @@ Item {
             expect: () => Math.abs(roll.contentHeight - rows) < 0.5
         },
     ]
-
-    function finish(): void {
-        timer.running = false;
-        TestHelper.removeTempFiles();
-        console.log(failures === 0 ? "touch test: passed" : "touch test: failed");
-        Qt.exit(failures === 0 ? 0 : 1);
-    }
-
-    // One step: done, or (an expectation that does not hold yet) again at
-    // the next tick.
-    function advance(): void {
-        if (step >= steps.length) {
-            finish();
-            return;
-        }
-        const now = steps[step];
-        if (now.act !== undefined) {
-            now.act();
-        } else if (!now.expect()) {
-            asked += 1;
-            if (asked * timer.interval < patience) {
-                return;
-            }
-            check(false, now.more === undefined ? now.what : now.what + " (" + now.more() + ")");
-        }
-        step += 1;
-        asked = 0;
-    }
-
-    Timer {
-        id: timer
-        interval: 50
-        repeat: true
-        running: test.window !== undefined && test.window !== null
-        // Whether a step is under way: delivering a touch runs the event
-        // loop, and so this timer.
-        property bool busy: false
-        onTriggered: {
-            if (busy) {
-                return;
-            }
-            busy = true;
-            try {
-                test.advance();
-            } catch (error) {
-                // A step that throws must not be tried for ever.
-                test.check(false, "step " + test.step + " threw: " + error);
-                test.finish();
-            }
-            busy = false;
-        }
-    }
 }
