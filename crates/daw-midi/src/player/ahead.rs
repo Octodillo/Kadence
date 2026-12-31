@@ -7,6 +7,7 @@
 //! note-offs the player owes by key: those end whatever sounds on the key.
 
 use std::ops::Range;
+use std::sync::atomic::Ordering::Relaxed;
 
 use daw_core::event::{EventKind, EventList, NoteId};
 use daw_core::node::TransportLoop;
@@ -15,7 +16,8 @@ use super::{Shared, key_off, next_id, push};
 use crate::sequence::{SeqNote, Sequence};
 
 /// Most notes announced and not yet started. Past this a note is announced
-/// when there is room again (so with less notice), or starts unannounced.
+/// when there is room again (so with less notice), at its start at the
+/// latest.
 pub(super) const MAX_COMING: usize = 64;
 
 /// The loop a note was announced across, as its start and end: the note
@@ -72,6 +74,38 @@ impl Ahead {
 
     pub(super) fn set_window(&mut self, frames: u32) {
         self.window = frames;
+    }
+
+    /// Announces `note` at the frame it starts at, when it was not
+    /// announced earlier and somebody listens: the listener hears of every
+    /// written note before its note on, if only to learn its `uid`. The
+    /// note still lasts `left` frames. `false` when `out` has no room for
+    /// this and the note on that must follow it: the note starts later.
+    pub(super) fn announce_start(
+        &self,
+        out: &mut EventList,
+        shared: &Shared,
+        note: &SeqNote,
+        note_id: NoteId,
+        (frame, left): (u32, i64),
+    ) -> bool {
+        if self.window == 0 {
+            return true;
+        }
+        if out.capacity() - out.len() < 2 {
+            shared.event_overflows.fetch_add(1, Relaxed);
+            return false;
+        }
+        let kind = EventKind::NoteAhead {
+            channel: note.channel,
+            key: note.key,
+            velocity: note.velocity,
+            note_id,
+            starts_in: 0,
+            length: left.clamp(0, i64::from(u32::MAX)) as u32,
+            uid: note.uid,
+        };
+        push(out, shared, frame, kind)
     }
 
     /// Forgets every announced note without a word: the instrument was reset.

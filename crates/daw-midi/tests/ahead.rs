@@ -87,6 +87,7 @@ fn a_note_nearer_than_the_window_when_playback_starts_gets_the_notice_there_is()
         told(&events),
         [
             (8000, 1, What::Ahead(2000)),
+            (8010, 0, What::Ahead(0)),
             (8010, 0, What::On),
             (9000, 0, What::Off),
             (10_000, 1, What::On),
@@ -277,7 +278,7 @@ fn a_note_brought_back_by_an_edit_does_not_start_as_its_next_time_round() {
     rig.handle.set_sequence(Sequence::new(vec![first])).unwrap();
     events.extend(rig.play_loop(1000, 16, 100));
     assert_eq!(
-        told(&events)[..12],
+        told(&events)[..13],
         [
             (0, 0, What::Ahead(500)),
             (0, 1, What::Ahead(800)),
@@ -290,6 +291,7 @@ fn a_note_brought_back_by_an_edit_does_not_start_as_its_next_time_round() {
             // The edit: the second note is called off, the first is back
             // under a new id, and keeps its announcement.
             (1000, 3, What::Off),
+            (1000, 4, What::Ahead(0)),
             (1000, 4, What::On),
             (1500, 4, What::Off),
             (500, 2, What::On),
@@ -312,6 +314,7 @@ fn notes_called_off_into_a_full_list_each_get_their_own_note_off_and_end_nothing
     assert_eq!(
         told(&events),
         [
+            (0, 0, What::Ahead(0)),
             (0, 0, What::On),
             (0, 1, What::Ahead(4000)),
             (0, 2, What::Ahead(4200)),
@@ -490,8 +493,9 @@ const LOOPS: [Option<(i64, i64)>; 4] = [
 ];
 
 proptest! {
-    /// Whatever happens, every announced note gets its note-on, on its key
-    /// and when it was said to, or a note-off with its id, and never both.
+    /// Whatever happens, every note that starts was announced, and every
+    /// announced note gets its note-on, on its key and when it was said
+    /// to, or a note-off with its id, and never both.
     /// With too small an output list a note may be late, but not early.
     #[test]
     fn every_announced_note_starts_when_it_was_said_to_or_is_called_off(
@@ -504,6 +508,7 @@ proptest! {
         rig.limit_output(room);
         rig.listen(window);
         let roomy = room == 1024;
+        let listens = std::cell::Cell::new(true);
         let (mut pos, mut played, mut edits) = (0i64, 0i64, 0);
         // Announced and open: id, key, frames played by its announced start.
         let mut open: Vec<(NoteId, u8, i64)> = Vec::new();
@@ -514,7 +519,7 @@ proptest! {
                 let now = played + (t - pos);
                 match kind {
                     EventKind::NoteAhead { note_id, key, starts_in, .. } => {
-                        prop_assert!((1..=window).contains(&starts_in));
+                        prop_assert!((0..=window).contains(&starts_in));
                         prop_assert!(!announced.contains(&note_id), "id {} twice", note_id);
                         announced.push(note_id);
                         open.push((note_id, key, now + i64::from(starts_in)));
@@ -526,6 +531,8 @@ proptest! {
                             prop_assert_eq!(key, announced_key);
                             prop_assert!(now >= due, "note {} is early", note_id);
                             prop_assert!(now == due || !roomy, "note {} is late", note_id);
+                        } else {
+                            prop_assert!(!listens.get(), "note {} was not announced", note_id);
                         }
                     }
                     EventKind::NoteOff { note_id, .. } => {
@@ -555,8 +562,14 @@ proptest! {
                     rig.handle.set_sequence(Sequence::new(seq)).unwrap();
                 }
                 4..8 => rig.looping = LOOPS[usize::from(what) - 4],
-                8 => rig.listen(0),
-                9 => rig.listen(window),
+                8 => {
+                    rig.listen(0);
+                    listens.set(false);
+                }
+                9 => {
+                    rig.listen(window);
+                    listens.set(true);
+                }
                 10 => rig.handle.set_chase(false),
                 11 => rig.handle.set_chase(true),
                 _ => {}
@@ -581,4 +594,74 @@ proptest! {
         }
         prop_assert!(open.is_empty(), "left open after the stop: {:?}", open);
     }
+}
+
+/// The announcements among `events`: `(time, id, starts_in, length, uid)`.
+fn announced(events: &[(i64, EventKind)]) -> Vec<(i64, NoteId, u32, u32, u64)> {
+    let ahead = events.iter().filter_map(|&(t, kind)| match kind {
+        EventKind::NoteAhead {
+            note_id,
+            starts_in,
+            length,
+            uid,
+            ..
+        } => Some((t, note_id, starts_in, length, uid)),
+        _ => None,
+    });
+    ahead.collect()
+}
+
+#[test]
+fn a_note_under_the_play_position_is_announced_as_it_starts_with_what_is_left_of_it() {
+    // Playback starts on the first note's start and inside the second.
+    let notes = vec![note(5000, 9000, 60, 7), note(1000, 8000, 64, 8)];
+    let mut rig = listening(notes.clone());
+    let events = rig.play(5000, 6000, &[256]);
+    assert_eq!(
+        announced(&events),
+        [(5000, 0, 0, 3000, 8), (5000, 1, 0, 4000, 7)]
+    );
+    let ons: Vec<_> = told(&events)
+        .into_iter()
+        .filter(|t| t.2 == What::On)
+        .collect();
+    assert_eq!(ons, [(5000, 0, What::On), (5000, 1, What::On)]);
+    // Each announcement is the event before its note on.
+    let order: Vec<_> = told(&events)
+        .into_iter()
+        .map(|(_, id, what)| (id, what))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (0, What::Ahead(0)),
+            (0, What::On),
+            (1, What::Ahead(0)),
+            (1, What::On)
+        ]
+    );
+
+    // Nobody listens: nothing is announced.
+    let mut rig = Rig::with(notes);
+    assert_eq!(announced(&rig.play(5000, 6000, &[256])), []);
+}
+
+#[test]
+fn a_note_announced_as_it_starts_waits_for_room_for_both_events() {
+    let mut rig = listening(vec![note(1000, 3000, 60, 7)]);
+    rig.limit_output(1);
+    let mut events = rig.play(1000, 1200, &[100]);
+    assert_eq!(
+        told(&events),
+        [],
+        "an announcement alone would promise a note on"
+    );
+    assert!(rig.handle.take_event_overflows() > 0);
+    rig.limit_output(2);
+    events.extend(rig.play(1200, 1300, &[100]));
+    assert_eq!(
+        told(&events),
+        [(1200, 0, What::Ahead(0)), (1200, 0, What::On)]
+    );
+    assert_eq!(announced(&events), [(1200, 0, 0, 1800, 7)]);
 }

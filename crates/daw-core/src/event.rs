@@ -38,8 +38,9 @@ pub enum EventKind {
     /// and say a consonant before the beat; every node the source feeds gets them, with
     /// the longest notice any of them asked for.
     ///
-    /// - A note played live is never announced, and one that starts sooner than the node
-    ///   asked for (right after a jump) comes with less notice or none.
+    /// - A note played live is never announced. A written note always is, before its note
+    ///   on: one that starts sooner than the node asked for (right after a jump, or under
+    ///   the play position) with less notice, down to none, at the frame of its note on.
     /// - An announced note that will not start after all (it was edited away, or playback
     ///   stopped or jumped) gets a note off with its `note_id` instead of a note on.
     /// - A source whose event list is full may send the note on later than it said, never
@@ -53,9 +54,10 @@ pub enum EventKind {
         key: u8,
         velocity: f32,
         note_id: NoteId,
-        /// Frames from this event to the note on: at least 1.
+        /// Frames from this event to the note on. 0 when the note on is the next event.
         starts_in: u32,
-        /// Frames the note is written to last, from its note on.
+        /// Frames the note lasts from its note on, as written: less than its whole length
+        /// when playback starts inside it.
         length: u32,
         /// The sender's lasting name for the note, the same each time it is played: what
         /// data kept per note (a lyric) is filed under.
