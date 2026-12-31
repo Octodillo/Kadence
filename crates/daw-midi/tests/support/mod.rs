@@ -108,6 +108,12 @@ impl Rig {
         self.events_out = EventList::with_capacity(capacity);
     }
 
+    /// Events the output list counted as not sent, since the last call.
+    #[allow(dead_code)]
+    pub fn take_out_overflow(&mut self) -> u64 {
+        self.events_out.take_overflow()
+    }
+
     pub fn out_len(&self) -> usize {
         self.events_out.len()
     }

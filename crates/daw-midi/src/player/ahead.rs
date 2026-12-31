@@ -7,6 +7,7 @@
 //! note-offs the player owes by key: those end whatever sounds on the key.
 
 use std::ops::Range;
+use std::sync::atomic::Ordering::Relaxed;
 
 use daw_core::event::{EventKind, EventList, NoteId};
 use daw_core::node::TransportLoop;
@@ -15,7 +16,8 @@ use super::{Shared, key_off, next_id, push};
 use crate::sequence::{SeqNote, Sequence};
 
 /// Most notes announced and not yet started. Past this a note is announced
-/// when there is room again (so with less notice), or starts unannounced.
+/// when there is room again (so with less notice), at its start at the
+/// latest.
 pub(super) const MAX_COMING: usize = 64;
 
 /// The loop a note was announced across, as its start and end: the note
@@ -55,6 +57,20 @@ fn reach(
     (end..(end + window).min(to), wrapped)
 }
 
+/// The announcement of `note`, `starts_in` frames before its note on, from
+/// which it lasts `length` frames.
+fn ahead_event(note: &SeqNote, note_id: NoteId, starts_in: u32, length: i64) -> EventKind {
+    EventKind::NoteAhead {
+        channel: note.channel,
+        key: note.key,
+        velocity: note.velocity,
+        note_id,
+        starts_in,
+        length: length.clamp(0, i64::from(u32::MAX)) as u32,
+        uid: note.uid,
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Ahead {
     /// How far ahead notes are announced, in frames; 0 for not at all.
@@ -72,6 +88,34 @@ impl Ahead {
 
     pub(super) fn set_window(&mut self, frames: u32) {
         self.window = frames;
+    }
+
+    /// Whether the note on of `note`, which was not announced, may go out
+    /// at `frame`. When somebody listens it is announced there first: the
+    /// listener hears of every written note before its note on, if only
+    /// to learn its `uid`. The note still lasts `left` frames.
+    ///
+    /// `false` when `out` has no room for the announcement and the note
+    /// on that must follow it: the note starts later, and the list counts
+    /// it. A list that could never hold both gets the note on alone.
+    pub(super) fn announce_at_start(
+        &self,
+        out: &mut EventList,
+        shared: &Shared,
+        note: &SeqNote,
+        note_id: NoteId,
+        frame: u32,
+        left: i64,
+    ) -> bool {
+        if self.window == 0 || out.capacity() < 2 {
+            return true;
+        }
+        if out.capacity() - out.len() < 2 {
+            out.refuse();
+            shared.event_overflows.fetch_add(1, Relaxed);
+            return false;
+        }
+        push(out, shared, frame, ahead_event(note, note_id, 0, left))
     }
 
     /// Forgets every announced note without a word: the instrument was reset.
@@ -206,15 +250,8 @@ impl Ahead {
                     Some((from, to)) => (to - pos) + (note.start.0 - from),
                 };
                 let frame = (away - window).clamp(0, i64::from(frames) - 1);
-                let kind = EventKind::NoteAhead {
-                    channel: note.channel,
-                    key: note.key,
-                    velocity: note.velocity,
-                    note_id: *next_note_id,
-                    starts_in: (away - frame) as u32,
-                    length: (note.end.0 - note.start.0).min(i64::from(u32::MAX)) as u32,
-                    uid: note.uid,
-                };
+                let starts_in = (away - frame) as u32;
+                let kind = ahead_event(note, *next_note_id, starts_in, note.end.0 - note.start.0);
                 if !push(out, shared, frame as u32, kind) {
                     return;
                 }
