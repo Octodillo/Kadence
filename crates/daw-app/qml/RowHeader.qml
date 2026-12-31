@@ -116,6 +116,9 @@ Rectangle {
     // The control as it is now: its value in its unit, and whether its
     // lane's points set it as it plays.
     property real value: 0
+    // The instrument button and the options' box, for the self test.
+    readonly property alias instrumentButton: instrumentButton
+    readonly property alias choiceBox: choiceBox
     // Which of its choices an option parameter is at; -1 for other controls.
     property int choice: -1
     property bool following: false

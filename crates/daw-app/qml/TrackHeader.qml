@@ -67,66 +67,19 @@ Column {
     signal focusRequested()
     signal cycleRequested()
     signal picked()
-    // The page's actions on the selected track, for the header's menu:
-    // rename, move up, move down, delete.
-    property list<Kirigami.Action> trackActions: [
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Rename Track…")
-            icon.name: "edit-rename"
-            onTriggered: row.rename()
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Move Track Up")
-            icon.name: "go-up"
-            enabled: row.index > 0
-            onTriggered: Tracks.moveTrack(row.index, row.index - 1)
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Move Track Down")
-            icon.name: "go-down"
-            enabled: row.index < Tracks.count - 1
-            onTriggered: Tracks.moveTrack(row.index, row.index + 1)
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Delete Track")
-            icon.name: "edit-delete"
-            onTriggered: Tracks.remove(row.index)
-        }
-    ]
-    // And its switches, with their keys: mute, solo, arm. The menu opens
-    // on the selected track, which these act on.
-    property list<Kirigami.Action> trackSwitchActions: [
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Mute Track")
-            icon.name: "audio-volume-muted"
-            checkable: true
-            checked: row.muted
-            onTriggered: {
-                Tracks.toggleSelectedMuted();
-                checked = Qt.binding(() => row.muted);
-            }
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Solo Track")
-            icon.name: "audio-headphones"
-            checkable: true
-            checked: row.soloed
-            onTriggered: {
-                Tracks.toggleSelectedSoloed();
-                checked = Qt.binding(() => row.soloed);
-            }
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Arm Track for Recording")
-            icon.name: "media-record"
-            checkable: true
-            checked: row.armed
-            onTriggered: {
-                Tracks.toggleSelectedArmed();
-                checked = Qt.binding(() => row.armed);
-            }
-        }
-    ]
+    // The header's buttons, for the self test.
+    readonly property alias eyeButton: eyeButton
+    readonly property alias armButton: armButton
+    readonly property alias midiInputButton: midiInputButton
+    readonly property alias audioInputButton: inputButton
+    readonly property alias muteButton: muteButton
+    readonly property alias soloButton: soloButton
+
+    // The page's actions on the selected track, for the header's menu
+    // (see TrackActions): rename, move up, move down, delete; and its
+    // switches: mute, solo, arm.
+    required property list<Kirigami.Action> trackActions
+    required property list<Kirigami.Action> trackSwitchActions
 
     // How much each of `r` sizes in this row (the track, or the lanes down
     // to a dragged edge) changes so the edge moves `delta` with the pointer.
@@ -262,7 +215,7 @@ Column {
                     // The row the dragged track's middle is over.
                     readonly property int to: {
                         const mid = row.y + header.height / 2 + activeTranslation.y;
-                        return row.arrange.rowAtContent(mid);
+                        return row.arrange ? row.arrange.rowAtContent(mid) : -1;
                     }
                     onActiveChanged: {
                         const list = row.ListView.view;
@@ -326,6 +279,7 @@ Column {
             // a target, or a crossed eye when hidden from the menu. The
             // current instrument is drawn in full while it is that.
             QQC2.ToolButton {
+                id: eyeButton
                 Layout.alignment: Qt.AlignVCenter
                 visible: row.noteView >= 0
                 icon.name: row.focused ? "zoom-select"
@@ -354,6 +308,7 @@ Column {
                 spacing: 0
 
                 ArmButton {
+                    id: armButton
                     Layout.alignment: Qt.AlignVCenter
                     track: header.index
                     armed: row.armed
@@ -439,11 +394,13 @@ Column {
             }
 
             MuteButton {
+                id: muteButton
                 Layout.alignment: Qt.AlignVCenter
                 track: header.index
                 muted: row.muted
             }
             SoloButton {
+                id: soloButton
                 Layout.alignment: Qt.AlignVCenter
                 Layout.rightMargin: Kirigami.Units.smallSpacing
                 track: header.index
@@ -505,6 +462,10 @@ Column {
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem { action: row.trackActions[3] }
                 // How the notes show, in the editor.
+                QQC2.MenuSeparator {
+                    visible: row.noteView >= 0
+                    height: visible ? implicitHeight : 0
+                }
                 Repeater {
                     model: row.noteView >= 0 ? [
                         { view: InstrumentList.Shown, text: i18nc("@action:inmenu how an instrument's notes show", "Show Notes") },

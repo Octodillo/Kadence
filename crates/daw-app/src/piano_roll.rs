@@ -21,7 +21,6 @@ use crate::clipboard;
 use crate::paint::{self, DisplayList, cursor_shape, pointer, route, to_qcolor};
 use crate::tracks_bridge::row_list;
 use daw_frontend::page::Page;
-use daw_frontend::session_mixer::strip_row;
 use daw_frontend::state;
 use daw_frontend::tracks::HeaderRow;
 use daw_model::NoteView;
@@ -81,8 +80,6 @@ pub mod qobject {
         #[qproperty(bool, selection_muted)]
         /// The name of the instrument whose note is under the pointer.
         #[qproperty(QString, hover_instrument)]
-        /// The `Mixer` row of the instrument's track; -1 without one.
-        #[qproperty(i32, strip_row)]
         #[qproperty(bool, has_selection)]
         /// There is something to paste. Whether it has a place here
         /// `paste` finds out, and says if not.
@@ -222,6 +219,10 @@ pub mod qobject {
         /// focus; as `note_view`.
         #[qinvokable]
         fn note_setting(self: &PianoRoll, row: i32) -> i32;
+        /// Brings the notes of the instrument in row `row` back in full,
+        /// however they came to be faded.
+        #[qinvokable]
+        fn show_notes_of(self: Pin<&mut PianoRoll>, row: i32);
         /// Whether the instrument in row `row` is in focus: while any are,
         /// the others show faded.
         #[qinvokable]
@@ -313,7 +314,6 @@ pub struct PianoRollRust {
     instrument_name: QString,
     selection_muted: bool,
     hover_instrument: QString,
-    strip_row: i32,
     has_selection: bool,
     has_clipboard: bool,
     has_points: bool,
@@ -353,7 +353,6 @@ impl Default for PianoRollRust {
             instrument_name: QString::default(),
             selection_muted: false,
             hover_instrument: QString::default(),
-            strip_row: -1,
             has_selection: false,
             has_clipboard: false,
             has_points: false,
@@ -403,7 +402,6 @@ impl qobject::PianoRoll {
             has_selection: bool,
             has_clipboard: bool,
             has_points: bool,
-            strip_row: i32,
             lanes_height: f64,
             track_index: i32,
             lane_count: i32,
@@ -447,9 +445,6 @@ impl qobject::PianoRoll {
                 has_selection: !p.selection.is_empty(),
                 has_clipboard: s.holds_clipboard(),
                 has_points: p.lanes.points_selected(project),
-                strip_row: track
-                    .and_then(|t| strip_row(project, t))
-                    .map_or(-1, |row| row as i32),
                 lanes_height: p.lanes_height(),
                 track_index: row.map_or(-1, |i| i as i32),
                 lane_count: p.lane_count() as i32,
@@ -470,7 +465,6 @@ impl qobject::PianoRoll {
         self.as_mut().set_has_selection(shown.has_selection);
         self.as_mut().set_has_clipboard(shown.has_clipboard);
         self.as_mut().set_has_points(shown.has_points);
-        self.as_mut().set_strip_row(shown.strip_row);
         self.as_mut().set_lanes_height(shown.lanes_height);
         self.as_mut().set_track_index(shown.track_index);
         self.as_mut().set_lane_count(shown.lane_count);
@@ -602,6 +596,15 @@ impl qobject::PianoRoll {
         state::with(|s| {
             if let Some(track) = s.track_in_row(row) {
                 s.toggle_focus_on(track);
+            }
+        });
+        self.refresh();
+    }
+
+    fn show_notes_of(self: Pin<&mut Self>, row: i32) {
+        state::with(|s| {
+            if let Some(track) = s.track_in_row(row) {
+                s.show_notes_of(track);
             }
         });
         self.refresh();

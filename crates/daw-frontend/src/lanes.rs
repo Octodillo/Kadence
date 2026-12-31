@@ -1090,6 +1090,25 @@ mod tests {
             None
         );
         assert!(revision_after > revision);
+
+        // A lane that plays the option decides it, as it does a slider.
+        let mut lane = daw_model::AutomationLane::new(division);
+        lane.points = vec![daw_model::AutomationPoint::new(
+            daw_core::time::TickTime(0),
+            s.target_param(0, division).unwrap().default,
+        )];
+        s.doc
+            .execute(daw_model::commands::AddLane {
+                track: s.doc.project().tracks[0].id,
+                lane,
+            })
+            .unwrap();
+        s.sync();
+        let control = s.target_control(0, division).unwrap();
+        assert!(control.following && !control.writes);
+        let revision = s.doc.revision();
+        s.choose_option(0, division, other);
+        assert_eq!(s.doc.revision(), revision, "the lane has it");
     }
 
     /// The headers' view of the rows: names, folds, and a mode that makes

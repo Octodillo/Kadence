@@ -200,8 +200,11 @@ mod tests {
             v.set_view(id, NoteView::Faded);
         }
         v.current = Some(gone);
+        v.toggle_focus(gone);
         v.prune(&project);
         assert_eq!(v.current, None);
+        assert!(!v.is_focused(gone));
+        assert_eq!(v.view(keys_id), NoteView::Faded, "nothing is in focus");
         assert_eq!(v.view(keys_id), NoteView::Faded);
         assert_eq!(v.view(voice_id), NoteView::Shown);
         assert_eq!(v.view(gone), NoteView::Shown);
@@ -217,6 +220,14 @@ mod tests {
         let track = TrackId::new();
         v.set_view(track, NoteView::Faded);
         let back: ViewSettings = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap();
+        assert_eq!(back, v);
+        // The focus is written only while there is one.
+        let other = TrackId::new();
+        v.toggle_focus(other);
+        let text = serde_json::to_string(&v).unwrap();
+        assert!(text.contains(r#""focused":["#), "{text}");
+        let back: ViewSettings = serde_json::from_str(&text).unwrap();
+        assert!(back.is_focused(other));
         assert_eq!(back, v);
         // A file from a later Kadence may say more; one that says less is
         // the defaults.
@@ -247,5 +258,20 @@ mod tests {
         v.toggle_focus(a);
         assert_eq!(state(&v), (NoteView::Shown, true));
         assert_eq!(v.view(b), NoteView::Faded, "the others fade");
+    }
+
+    #[test]
+    fn showing_fully_ends_a_fade_and_joins_the_focus() {
+        let (a, b) = (TrackId::new(), TrackId::new());
+        let mut v = ViewSettings::default();
+        v.set_view(a, NoteView::Hidden);
+        v.show_fully(a);
+        assert_eq!(v.view(a), NoteView::Shown);
+        assert!(!v.is_focused(a), "no focus to join");
+        v.toggle_focus(b);
+        v.set_view(a, NoteView::Faded);
+        v.show_fully(a);
+        assert_eq!(v.view(a), NoteView::Shown);
+        assert!(v.is_focused(a) && v.is_focused(b));
     }
 }

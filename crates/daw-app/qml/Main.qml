@@ -31,6 +31,9 @@ Kirigami.ApplicationWindow {
     width: Kirigami.Units.gridUnit * 55
     height: Kirigami.Units.gridUnit * 35
     minimumWidth: Kirigami.Units.gridUnit * 22
+    // The width of the track headers, beside the timeline and beside the
+    // notes alike; a narrow window leaves the editor a share.
+    readonly property real trackHeaderWidth: Math.min(Kirigami.Units.gridUnit * 23, width - Kirigami.Units.gridUnit * 8)
     minimumHeight: Kirigami.Units.gridUnit * 18
 
     readonly property list<Kirigami.Action> pageActions: [

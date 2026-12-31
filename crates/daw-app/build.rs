@@ -47,6 +47,7 @@ const QML_FILES: &[&str] = &[
     "qml/EditNames.qml",
     "qml/SelfTest.qml",
     "qml/Benchmark.qml",
+    "qml/TrackActions.qml",
     "qml/TrackHeader.qml",
     "qml/RowHeader.qml",
     "qml/AddEffectMenu.qml",

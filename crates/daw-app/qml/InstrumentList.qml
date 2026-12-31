@@ -29,6 +29,10 @@ QQC2.Pane {
         Hidden
     }
 
+    // The page's actions on the selected track (see TrackActions).
+    required property list<Kirigami.Action> trackActions
+    required property list<Kirigami.Action> trackSwitchActions
+
     // A row was used: the editor wants the keyboard back.
     signal used()
 
@@ -38,15 +42,32 @@ QQC2.Pane {
     }
     function cycleView(row: int): void {
         list.roll.cycleNoteView(row);
-        list.roll.refresh();
         list.revision++;
-        list.used();
     }
     function toggleFocus(row: int): void {
         list.roll.toggleFocus(row);
-        list.roll.refresh();
         list.revision++;
-        list.used();
+    }
+    // Brings the notes of the instrument in `row` back in full.
+    function showNotes(row: int): void {
+        list.roll.showNotesOf(row);
+        list.revision++;
+    }
+    // The header of the track in `row` takes a new name.
+    function rename(row: int): void {
+        header(row)?.rename();
+    }
+    // The header of the track in `row`, scrolled into view.
+    function header(row: int): TrackHeader {
+        rows.positionViewAtIndex(row, ListView.Contain);
+        rows.forceLayout();
+        return rows.itemAtIndex(row) as TrackHeader;
+    }
+    // What a screen reader says of how the instrument in a row shows.
+    function viewText(view: int, focused: bool): string {
+        return focused
+            ? i18nc("@info how an instrument's notes show in the editor", "in focus")
+            : viewName(view);
     }
     function viewName(view: int): string {
         switch (view) {
@@ -99,6 +120,8 @@ QQC2.Pane {
                 noteView: visible ? showing : -1
                 noteSetting: visible && list.revision >= 0 ? list.roll.noteSetting(index) : InstrumentList.Shown
                 focused: visible && list.revision >= 0 && list.roll.isFocused(index)
+                trackActions: list.trackActions
+                trackSwitchActions: list.trackSwitchActions
                 onViewRequested: (view) => list.setView(index, view)
                 onFocusRequested: list.toggleFocus(index)
                 onCycleRequested: list.cycleView(index)
@@ -110,8 +133,8 @@ QQC2.Pane {
                     list.used();
                 }
                 Accessible.name: current
-                    ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewName(showing))
-                    : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewName(showing))
+                    ? i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2, current instrument", name, list.viewText(showing, focused))
+                    : i18nc("@info:accessible %1 is a track name, %2 is shown, faded or hidden", "%1, %2", name, list.viewText(showing, focused))
             }
         }
 

@@ -172,8 +172,9 @@ text field never starts playback or mutes a track.
 
 - **Audio Track** (Ctrl+T) for recorded or imported audio.
 - **Instrument Track** (Ctrl+Shift+T) for MIDI. It starts with Kadence's
-  synth; click the instrument button on the track header or the channel
-  strip to choose the choir, the sampler or a plugin instrument instead.
+  synth; click the instrument button on the track's **Instrument** row
+  (the arrow on its header opens the rows) or on its channel strip to
+  choose the choir, the sampler or a plugin instrument instead.
   The choir sings every note with several voices on a vowel: **Section**
   chooses sopranos, altos, tenors or basses (**Auto** goes by the pitch of
   each note), **Singers** how many sing each note, and **Spread** how far
@@ -211,9 +212,10 @@ soloed, and is muted again when the solo ends.
 
 1. **Arm** the track (the record button on its header, or Shift+R for the
    selected track).
-2. Choose what it records: the audio input button on an audio track, or the
-   MIDI input button on an instrument track (*all inputs*, one device, or
-   one channel of a device). An armed instrument track plays what you play,
+2. Choose what it records with the small arrow beside the record button:
+   the audio input on an audio track, or the MIDI input on an instrument
+   track (*all inputs*, one device, or one channel of a device). The arrow
+   is highlighted while something other than the default is chosen. An armed instrument track plays what you play,
    even while stopped.
 3. Turn on the **Metronome** if you want a click. Its settings set the
    count-in and the volume.
@@ -337,9 +339,9 @@ song, one over the other, each in its track's colour. Edit and Arrange stay
 at the same place in the song, each with its own zoom.
 
 The **Instruments** list at the left has a header for each instrument track,
-the same one as on the Arrange page: instrument, MIDI input, record arm,
-mute and the button that shows the track's controls (volume, pan,
-effects and sends). **Instruments** in the
+the same one as on the Arrange page: the arrow that shows the track's
+rows (volume, pan, instrument, effects and sends), the eye, record arm with
+its MIDI input, mute and solo. **Instruments** in the
 toolbar puts the list away and brings it back, for more room on a small
 screen:
 
@@ -474,8 +476,11 @@ page does:
   the browser) at the end of the chain; the **+** on **Sends** adds a send
   to a bus.
 - An effect's heading has buttons to show its settings and to remove it.
-  The **Instrument** heading shows the instrument's settings; pick another
-  instrument with the instrument button in the track header.
+  The **Instrument** heading has the instrument button, which picks
+  another instrument, and shows the instrument's settings.
+- A parameter that is one of a list of options has a combo box on its row;
+  choosing an option is one undo step. While the row's automation plays,
+  the automation decides and the box only shows it.
 - Right-click a send's row to remove it or to take it **Pre-Fader**.
 - Right-click the track header and choose **Output** to send the track to
   the master or to a bus.

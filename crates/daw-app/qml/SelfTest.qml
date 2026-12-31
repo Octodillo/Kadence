@@ -282,6 +282,38 @@ Item {
             check(instrument >= 0 && rows(2).length > closed && param.depth === 1
                   && param.kind === Automation.DeviceParamLane && param.detail === "",
                   "the instrument opens to its parameters");
+            // On the heading: the button that picks another instrument.
+            const arrange = window.pageStack.currentItem;
+            arrange.trackHeaders.forceLayout();
+            const keys = arrange.trackHeaders.itemAtIndex(2);
+            check(keys?.rowHeader(instrument)?.instrumentButton.visible === true
+                  && keys.rowHeader(0).instrumentButton.visible === false,
+                  "the instrument is picked on its heading row");
+            check(keys.armButton.visible && keys.midiInputButton.visible && !keys.audioInputButton.visible
+                  && keys.muteButton.visible && keys.soloButton.visible && !keys.eyeButton.visible,
+                  "an instrument track's header: record with its MIDI input, mute and solo");
+            // A parameter that is one of a list has a box of its options;
+            // choosing one is one undo step.
+            const option = rows(2).findIndex((r, i) => r.kind === Automation.DeviceParamLane && Automation.rowControl(2, i).choice >= 0);
+            const was = option >= 0 ? Automation.rowControl(2, option).choice : -1;
+            const box = keys.rowHeader(option)?.choiceBox ?? null;
+            check(option > instrument && box !== null && box.visible && box.count > 1 && box.currentIndex === was,
+                  "an option parameter shows its options (row " + option + ")");
+            const other = (was + 1) % (box?.count ?? 1);
+            Automation.chooseRowOption(2, option, other);
+            keys.rowHeader(option).readValue();
+            check(Automation.rowControl(2, option).choice === other && box.currentIndex === other, "choose an option");
+            Project.undo();
+            keys.rowHeader(option).readValue();
+            check(Automation.rowControl(2, option).choice === was && box.currentIndex === was, "choosing an option is one undo step");
+            // Mute and Solo are separate buttons; neither changes the other.
+            keys.soloButton.click();
+            check(Tracks.get(2).soloed && !Tracks.get(2).muted && keys.soloButton.checked && !keys.muteButton.checked, "the Solo button solos");
+            keys.muteButton.click();
+            check(Tracks.get(2).soloed && Tracks.get(2).muted, "the Mute button mutes a soloed track");
+            keys.soloButton.click();
+            keys.muteButton.click();
+            check(!Tracks.get(2).soloed && !Tracks.get(2).muted, "and both end");
             v.refresh();
         },
         () => {
@@ -672,7 +704,10 @@ Item {
             // Beside the notes: the instruments, in the Arrange page's
             // track headers.
             const edit = window.pageStack.currentItem;
-            check(edit.instrumentList.visible && edit.instrumentList.width > 0, "the Edit page lists the instruments");
+            check(edit.instrumentList.visible && edit.instrumentList.width > 0
+                  && edit.instrumentList.width === window.trackHeaderWidth
+                  && edit.instrumentList.header(roll.trackIndex)?.current === true,
+                  "the Edit page lists the instruments, as wide as the Arrange page's headers");
             // The list can be put away.
             const listToggle = edit.editActions[23];
             const rollWidth = roll.width;
@@ -702,7 +737,7 @@ Item {
             check(roll.laneCount === lanes, "undo removes the lane");
             // A track in front moves the instrument's strip a row on; the Mixer
             // resets its rows, and the strip must survive that.
-            test.stripRow = roll.stripRow;
+            test.stripRow = roll.trackIndex;
             addTrackInFront("Strip Test");
             // The current instrument is the selected track's, now the new
             // one; the list beside the notes makes the demo's current again.
@@ -717,11 +752,37 @@ Item {
             list.setView(instruments[1], InstrumentList.Faded);
             check(roll.noteView(instruments[1]) === InstrumentList.Faded, "fade an instrument's notes");
             list.setView(0, InstrumentList.Hidden);
-            check(roll.noteView(0) === InstrumentList.Shown, "the current instrument always shows");
+            check(roll.noteView(0) === InstrumentList.Shown && roll.noteSetting(0) === InstrumentList.Hidden,
+                  "the current instrument shows in full, however it is set");
+            list.setView(0, InstrumentList.Shown);
             list.setView(instruments[1], InstrumentList.Shown);
+            // Each header is the Arrange page's, with an eye that goes
+            // round shown, faded and in focus.
+            const entry = list.header(instruments[1]);
+            check(entry !== null && entry.eyeButton.visible && entry.armButton.visible && entry.midiInputButton.visible
+                  && entry.muteButton.visible && entry.soloButton.visible,
+                  "an instrument's header: the eye, record with its MIDI input, mute and solo");
+            entry.eyeButton.click();
+            check(roll.noteSetting(instruments[1]) === InstrumentList.Faded && entry.noteSetting === InstrumentList.Faded
+                  && !entry.focused, "the eye fades the notes");
+            entry.eyeButton.click();
+            check(roll.isFocused(instruments[1]) && entry.focused && entry.noteSetting === InstrumentList.Shown,
+                  "then puts the instrument in focus");
+            entry.eyeButton.click();
+            check(!roll.isFocused(instruments[1]) && !entry.focused && roll.noteView(instruments[1]) === InstrumentList.Shown,
+                  "then shows them as before");
             list.toggleFocus(0);
             check(roll.isFocused(0) && roll.noteView(instruments[1]) === InstrumentList.Faded
                   && roll.noteSetting(instruments[1]) === InstrumentList.Shown, "focus fades the others without setting them");
+            // Show Notes of…, on a note faded by another's focus: its
+            // instrument joins the focus.
+            list.showNotes(instruments[1]);
+            check(roll.noteView(instruments[1]) === InstrumentList.Shown && roll.isFocused(instruments[1]) && roll.isFocused(0),
+                  "showing notes that another's focus faded joins the focus");
+            list.setView(instruments[1], InstrumentList.Faded);
+            list.showNotes(instruments[1]);
+            check(roll.noteView(instruments[1]) === InstrumentList.Shown, "and ends a fade set while another is in focus");
+            list.toggleFocus(instruments[1]);
             list.toggleFocus(0);
             check(!roll.isFocused(0) && roll.noteView(instruments[1]) === InstrumentList.Shown, "and the others again");
             Arrangement.selectTrack(instruments[1]);
@@ -786,14 +847,14 @@ Item {
         },
         () => {
             const edit = window.pageStack.currentItem;
-            check(edit.roll.stripRow === test.stripRow + 1,
-                  "the instrument's track moved a row on (" + test.stripRow + " to " + edit.roll.stripRow + ")");
+            check(edit.roll.trackIndex === test.stripRow + 1,
+                  "the instrument's track moved a row on (" + test.stripRow + " to " + edit.roll.trackIndex + ")");
             Project.undo();
             Project.undo();
         },
         () => {
             const edit = window.pageStack.currentItem;
-            check(edit.roll.stripRow === test.stripRow, "the instrument's row follows undo");
+            check(edit.roll.trackIndex === test.stripRow, "the instrument's row follows undo");
         },
         () => {
             const keys = TestHelper.pianoKeySum();

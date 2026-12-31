@@ -344,6 +344,16 @@ impl PianoRoll {
         outcome_view()
     }
 
+    /// Has the notes of the instrument `track` drawn in full again: a
+    /// fade or hiding ends, and it joins the focus when there is one (see
+    /// `ViewSettings::show_fully`).
+    pub fn show_notes_of(&mut self, project: &Project, track: TrackId) -> Outcome {
+        self.settings.show_fully(track);
+        self.clear_time_range();
+        self.sync(project, None);
+        outcome_view()
+    }
+
     /// The layer new notes go to.
     pub(crate) fn current<'a>(&self, project: &'a Project) -> Option<Layer<'a>> {
         self.current_of(&self.layers(project)).copied()

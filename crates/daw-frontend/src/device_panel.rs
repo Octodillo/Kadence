@@ -1061,6 +1061,37 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn an_option_is_counted_from_the_bottom_of_its_scale() {
+        // A scale that does not start at 0.
+        let p = ParamDesc {
+            id: 1,
+            name: "Shape".into(),
+            min: 2.0,
+            max: 4.0,
+            default: 2.0,
+            control: ParamControl::Choice(vec!["a".into(), "b".into(), "c".into()]),
+            unit: ParamUnit::None,
+            automatable: true,
+        };
+        assert_eq!(p.choice_at(2.0), Some(0));
+        assert_eq!(p.choice_at(3.4), Some(1));
+        assert_eq!(p.choice_at(4.0), Some(2));
+        assert_eq!(p.choice_at(-7.0), Some(0), "out of range");
+        assert_eq!(p.choice_at(f64::NAN), p.choice_at(p.default));
+        for choice in 0..3 {
+            let at = p.choice_position(choice).unwrap();
+            assert_eq!(p.choice_at(p.from_normalized(at)), Some(choice));
+        }
+        assert_eq!(p.choice_position(3), None);
+        let slider = ParamDesc {
+            control: ParamControl::Continuous { log: false },
+            ..p
+        };
+        assert_eq!(slider.choice_at(3.0), None);
+        assert_eq!(slider.choice_position(1), None);
+    }
+
     fn builtin(kind: &str) -> Device {
         Device::new(
             kind,

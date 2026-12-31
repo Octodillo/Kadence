@@ -224,103 +224,23 @@ Kirigami.Page {
 
     // What a track header's context menu does, for the selected track: the
     // menu's own entries, and the keyboard's way to them whatever has the
-    // focus. Alt+Up and Alt+Down step aside for a focused control that
-    // uses the arrow keys.
-    readonly property bool trackSelected: Arrangement.selectedTrack >= 0 && Arrangement.selectedTrack < Tracks.count
-    readonly property list<Kirigami.Action> trackActions: [
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Rename Track…")
-            icon.name: "edit-rename"
-            shortcut: "F2"
-            enabled: page.visible && page.trackSelected
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: {
-                // The header may be scrolled out of view, where a list has
-                // no item for it.
-                const row = Arrangement.selectedTrack;
-                page.revealTrack(row);
-                headers.forceLayout();
-                headers.itemAtIndex(row)?.rename();
-            }
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Move Track Up")
-            icon.name: "go-up"
-            shortcut: page.keys.arrows ? "" : "Alt+Up"
-            enabled: page.visible && page.trackSelected && Arrangement.selectedTrack > 0
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: Tracks.moveTrack(Arrangement.selectedTrack, Arrangement.selectedTrack - 1)
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Move Track Down")
-            icon.name: "go-down"
-            shortcut: page.keys.arrows ? "" : "Alt+Down"
-            enabled: page.visible && page.trackSelected && Arrangement.selectedTrack < Tracks.count - 1
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: Tracks.moveTrack(Arrangement.selectedTrack, Arrangement.selectedTrack + 1)
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Delete Track")
-            icon.name: "edit-delete"
-            enabled: page.visible && page.trackSelected
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: Tracks.remove(Arrangement.selectedTrack)
-        },
-        Kirigami.Action {
-            separator: true
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-        }
-    ]
-
-    // The selected track's switches, which its header shows as buttons,
-    // and stepping through the tracks. On this page only: it is the one
-    // that shows which track is selected.
+    // focus. This page shows which track is selected, so the keys are its.
     readonly property KeyFocus keys: applicationWindow().keyFocus
-    // The selected track's row as Tracks has it now, or null.
-    readonly property var selectedInfo: Project.revision >= 0 && page.trackSelected ? Tracks.get(Arrangement.selectedTrack) : null
-    readonly property list<Kirigami.Action> trackSwitchActions: [
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Mute Track")
-            icon.name: "audio-volume-muted"
-            shortcut: page.keys.letters ? "" : "M"
-            enabled: page.visible && page.trackSelected
-            checkable: true
-            checked: page.selectedInfo?.muted ?? false
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: {
-                Tracks.toggleSelectedMuted();
-                // Toggling replaced the binding; follow the track again.
-                checked = Qt.binding(() => page.selectedInfo?.muted ?? false);
-            }
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Solo Track")
-            icon.name: "audio-headphones"
-            shortcut: page.keys.letters ? "" : "S"
-            enabled: page.visible && page.trackSelected
-            checkable: true
-            checked: page.selectedInfo?.soloed ?? false
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: {
-                Tracks.toggleSelectedSoloed();
-                checked = Qt.binding(() => page.selectedInfo?.soloed ?? false);
-            }
-        },
-        Kirigami.Action {
-            text: i18nc("@action:inmenu", "Arm Track for Recording")
-            icon.name: "media-record"
-            shortcut: page.keys.letters ? "" : "Shift+R"
-            // A bus does not record.
-            enabled: page.visible && (page.selectedInfo?.canRecord ?? false)
-            checkable: true
-            checked: page.selectedInfo?.armed ?? false
-            displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: {
-                Tracks.toggleSelectedArmed();
-                checked = Qt.binding(() => page.selectedInfo?.armed ?? false);
-            }
+    readonly property TrackActions selected: TrackActions {
+        active: page.visible
+        shortcuts: true
+        keyFocus: page.keys
+        onRenameRequested: (row) => {
+            // The header may be scrolled out of view, where a list has no
+            // item for it.
+            page.revealTrack(row);
+            headers.forceLayout();
+            headers.itemAtIndex(row)?.rename();
         }
-    ]
+    }
+    readonly property list<Kirigami.Action> trackActions: selected.track
+    readonly property list<Kirigami.Action> trackSwitchActions: selected.switches
+    // Stepping through the tracks.
     readonly property list<Kirigami.Action> trackStepActions: [
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Select Previous Track")
@@ -440,8 +360,8 @@ Kirigami.Page {
                 Layout.fillHeight: true
                 // A child that fills makes a layout fill too; pin the width.
                 Layout.fillWidth: false
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 23
-                Layout.maximumWidth: Kirigami.Units.gridUnit * 23
+                Layout.preferredWidth: applicationWindow().trackHeaderWidth
+                Layout.maximumWidth: applicationWindow().trackHeaderWidth
                 spacing: 0
 
                 Rectangle {

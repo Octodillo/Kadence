@@ -24,8 +24,7 @@ Paths without a crate are in `crates/daw-app/`.
   target by a stable id, never by row.
 - **Modifier-clicks on controls.** A `TapHandler` on a button or delegate
   does not stop the control's own click, and a child with `z < 0` gets
-  events after its parent. Use a `MouseArea` that accepts only that press
-  (`AltClickArea.qml`).
+  events after its parent. Use a `MouseArea` that accepts only that press.
 - **Checkable menu items.** A `MenuItem` with a `checked:` binding loses
   the binding on click. Use `autoExclusive` and set `checked` when the
   menu opens.

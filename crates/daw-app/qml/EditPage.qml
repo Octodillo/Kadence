@@ -32,6 +32,12 @@ Kirigami.Page {
         maximumUnits: 20
     }
     readonly property bool instrumentsShown: AppSettings.editInstrumentsShown
+    // What an instrument's header menu does to its track. The keys for
+    // them belong to the Arrange page, which shows the selected track.
+    readonly property TrackActions selected: TrackActions {
+        active: page.visible
+        onRenameRequested: (row) => instrumentList.rename(row)
+    }
     readonly property bool lanesShown: AppSettings.editLanesShown
     readonly property alias roll: roll
     // A focused fader or combo box has the arrow keys before they
@@ -351,9 +357,11 @@ Kirigami.Page {
             top: parent.top
             bottom: parent.bottom
         }
-        width: Kirigami.Units.gridUnit * 24
+        width: applicationWindow().trackHeaderWidth
         visible: page.instrumentsShown && roll.hasInstrument
         roll: roll
+        trackActions: page.selected.track
+        trackSwitchActions: page.selected.switches
         onUsed: pointer.forceActiveFocus()
     }
     Kirigami.Separator {
@@ -617,13 +625,7 @@ Kirigami.Page {
                 ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(noteMenu.fadedRow).name)
                 : ""
             icon.name: "view-visible"
-            onTriggered: {
-                // Faded by another's focus: it joins the focus.
-                if (instrumentList.roll.noteSetting(noteMenu.fadedRow) === InstrumentList.Shown)
-                    instrumentList.toggleFocus(noteMenu.fadedRow);
-                else
-                    instrumentList.setView(noteMenu.fadedRow, InstrumentList.Shown);
-            }
+            onTriggered: instrumentList.showNotes(noteMenu.fadedRow)
         }
         QQC2.MenuSeparator {
             visible: noteMenu.fadedRow >= 0
