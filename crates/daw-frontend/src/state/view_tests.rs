@@ -143,3 +143,69 @@ fn live_notes_go_to_the_selected_instrument_before_the_roll_has_caught_up() {
     s.arrange.selected_track = Some(bass);
     assert_eq!(crate::recording::input_focus(&s), Some(bass));
 }
+
+/// An instrument with one note on `key`, a beat into the song.
+fn add_instrument_playing(s: &mut AppState, name: &str, key: u8) -> TrackId {
+    let mut track = Track::new(TrackKind::Instrument, name);
+    track.notes = vec![daw_model::Note::new(TickTime(PPQ), TickTime(PPQ), key, 0.8)].into();
+    let id = track.id;
+    let at = s.doc.project().tracks.len();
+    s.doc.execute(AddTrack::new(at, track)).unwrap();
+    id
+}
+
+/// The song position at a view's left edge, in ticks.
+fn left(view: &TimelineView) -> i64 {
+    view.x_to_tick(0.0).0
+}
+
+fn assert_views_together(s: &AppState) {
+    let apart = left(&s.piano.view) - left(&s.arrange.view);
+    assert!(apart.abs() <= 1, "{apart} ticks apart");
+}
+
+#[test]
+fn preparing_the_notes_view_follows_the_selected_track_and_the_arrangement() {
+    let mut s = state();
+    add_instrument_playing(&mut s, "keys", 60);
+    let bass = add_instrument_playing(&mut s, "bass", 60);
+    s.sync();
+    s.piano.resize(800.0, 400.0);
+    s.prepare_notes_view();
+    s.arrange.selected_track = Some(bass);
+    s.arrange.view.scroll_x = 700.0;
+    s.prepare_notes_view();
+    assert_eq!(s.piano.track(s.doc.project()), Some(bass));
+    assert!(left(&s.arrange.view) > 0);
+    assert_views_together(&s);
+}
+
+/// The order matters. Notes opened before the editor has a size are fitted
+/// once it has one: after the sync, so that the keys fitted are those of
+/// the instruments that show by then (the selected one always does), and
+/// before the place is shared, so that the arrangement comes along to
+/// where the fit put the notes in the same go.
+#[test]
+fn preparing_syncs_then_fits_then_shares_the_place() {
+    let mut s = state();
+    let keys = add_instrument_playing(&mut s, "keys", 60);
+    let bass = add_instrument_playing(&mut s, "bass", 30);
+    s.sync();
+    s.sync_piano();
+    s.set_note_view(bass, daw_model::NoteView::Hidden);
+    let at = TickTime(64 * PPQ);
+    s.piano.open(s.doc.project(), keys, at);
+    assert_eq!(left(&s.piano.view), 0, "no size yet: the fit waits");
+    // The hidden bass is selected meanwhile, which shows it.
+    s.arrange.selected_track = Some(bass);
+    s.piano.resize(800.0, 400.0);
+    s.prepare_notes_view();
+
+    // The fit took in both instruments: 31 keys and a row of room each
+    // side do not fit at the usual row height.
+    assert!(s.piano.key_height < daw_pianoroll::DEFAULT_KEY_HEIGHT);
+    // A little room before the place, as a fit leaves.
+    let before = at.0 - left(&s.piano.view);
+    assert!((0..PPQ).contains(&before), "{before} ticks before it");
+    assert_views_together(&s);
+}

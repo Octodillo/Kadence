@@ -1178,8 +1178,9 @@ impl AppState {
 
     /// Brings the note editor up to date before it is shown or painted,
     /// once its size is set. In this order: it follows the project and
-    /// the selected track ([`sync_piano`](Self::sync_piano)), fits notes
-    /// that were opened before it had a size, and only then
+    /// the selected track ([`sync_piano`](Self::sync_piano)), then fits
+    /// notes that were opened before it had a size (to the instruments
+    /// that show after the sync), and only then
     /// [shares its place](Self::share_position) in the song with the
     /// arrangement, which so comes along to where the fit put it.
     pub fn prepare_notes_view(&mut self) {

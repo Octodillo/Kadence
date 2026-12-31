@@ -80,7 +80,7 @@ impl AppState {
 mod tests {
     use daw_core::time::{PPQ, TickTime};
     use daw_model::commands::AddTrack;
-    use daw_model::{ChangeSet, ModelError, Project, Track, TrackId, TrackKind};
+    use daw_model::{ChangeSet, ModelError, Note, Project, Track, TrackId, TrackKind};
 
     use crate::engine::StubEngine;
     use crate::page::Page;
@@ -109,6 +109,36 @@ mod tests {
         s.redo();
         assert_eq!(s.doc.project().tracks.len(), 1);
         assert_eq!(s.status, None);
+    }
+
+    #[test]
+    fn humanize_moves_the_selected_notes_as_one_edit_differently_each_time() {
+        let mut s = state();
+        for (name, beat) in [("keys", 1), ("bass", 2)] {
+            let mut track = Track::new(TrackKind::Instrument, name);
+            track.notes = vec![Note::new(TickTime(beat * PPQ), TickTime(PPQ), 60, 0.8)].into();
+            s.doc.execute(AddTrack::new(0, track)).unwrap();
+        }
+        s.sync();
+        s.sync_piano();
+        let notes = |s: &AppState| -> Vec<Note> {
+            let tracks = s.doc.project().tracks.iter();
+            tracks.flat_map(|t| t.notes.iter().cloned()).collect()
+        };
+        let before = notes(&s);
+        assert!(!s.humanize_notes().document, "nothing is selected");
+        assert_eq!(notes(&s), before);
+        s.piano.select_all(s.doc.project());
+        assert!(s.humanize_notes().document);
+        let first = notes(&s);
+        assert_ne!(first, before);
+        s.doc.undo().unwrap();
+        assert_eq!(notes(&s), before);
+        // Asked for again, it is another variation.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        s.humanize_notes();
+        assert_ne!(notes(&s), first);
+        assert_ne!(notes(&s), before);
     }
 
     /// An edit that can be made once and never taken back or made again.
