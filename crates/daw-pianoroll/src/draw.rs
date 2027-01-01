@@ -143,7 +143,7 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let words = if pr.lyrics_shown || pr.typing_lyrics() {
         // Asked once of each layer's track, not of every lyric.
         let check = |l: &&Layer| project.track(l.track).and_then(|t| (pr.unsung)(t));
-        let checks: Vec<Option<fn(&str) -> bool>> = all.iter().map(check).collect();
+        let checks: Vec<Option<crate::Unsung>> = all.iter().map(check).collect();
         let unsung = |layer: usize, lyric: &Lyric| {
             checks[layer].is_some_and(|cannot_sing| cannot_sing(lyric.ipa()))
         };

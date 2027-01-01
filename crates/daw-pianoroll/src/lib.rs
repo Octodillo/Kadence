@@ -130,6 +130,10 @@ impl Audition {
     }
 }
 
+/// What an instrument that sings lyrics cannot sing: says of a lyric's
+/// phonetic writing whether some of it is left out.
+pub type Unsung = fn(&str) -> bool;
+
 /// The piano roll's state. See the crate docs.
 #[derive(Clone, Debug)]
 pub struct PianoRoll {
@@ -171,11 +175,11 @@ pub struct PianoRoll {
     pub accidentals: Accidentals,
     /// Whether the notes' lyrics are written on them.
     pub lyrics_shown: bool,
-    /// What the track's instrument cannot sing, if it sings lyrics: a
-    /// check that says of a lyric's phonetic writing whether some of it
-    /// is left out. Such a lyric is written marked (see [`lyrics`]). No
-    /// instrument sings until the front end, which knows them, says so.
-    pub unsung: fn(&Track) -> Option<fn(&str) -> bool>,
+    /// What the track's instrument cannot sing, if it sings lyrics. A
+    /// lyric it leaves some of out is written marked (see [`lyrics`]).
+    /// No instrument sings until the front end, which knows them, says
+    /// so.
+    pub unsung: fn(&Track) -> Option<Unsung>,
     /// The width and height the front end's two lyric fields take
     /// together (see [`LyricField::place`]).
     pub lyric_fields: (f64, f64),
