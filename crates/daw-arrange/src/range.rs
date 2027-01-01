@@ -40,25 +40,25 @@ pub fn stretch(a: TickTime, b: TickTime) -> Option<(TickTime, TickTime)> {
 #[derive(Debug, Clone)]
 pub struct RangeDraw<S> {
     click: TickTime,
-    from: TickTime,
+    anchor: TickTime,
     before: S,
 }
 
 impl<S> RangeDraw<S> {
-    /// A drag that began at `from`, the press on the view's grid, with
+    /// A drag that began at `anchor`, the press on the view's grid, with
     /// `before` selected. `click` is where a click at the press would
     /// put the playhead.
-    pub fn new(click: TickTime, from: TickTime, before: S) -> Self {
+    pub fn new(click: TickTime, anchor: TickTime, before: S) -> Self {
         Self {
             click,
-            from,
+            anchor,
             before,
         }
     }
 
     /// The end of the range that stays where the press was.
     pub fn anchor(&self) -> TickTime {
-        self.from
+        self.anchor
     }
 
     /// What was selected before the drag, for a view to keep in step
@@ -71,7 +71,7 @@ impl<S> RangeDraw<S> {
     /// goes: the start of a new range, which plays from there. A drag
     /// that came back to where it began is a click after all: the
     /// playhead goes where a click puts it, and what was selected before
-    /// is given back as it was kept. The view selects that again but for
+    /// is given back as it was kept. The view selects that again, except
     /// its time range, which a click ends.
     pub fn release(self, range: Option<(TickTime, TickTime)>) -> (TickTime, Option<S>) {
         match range {
