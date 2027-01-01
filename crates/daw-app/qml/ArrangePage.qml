@@ -674,39 +674,41 @@ Kirigami.Page {
         event.accepted = true;
     }
 
-    QQC2.Menu {
+    LazyMenu {
         id: clipMenu
-        QQC2.MenuItem { action: page.clipboard.cut }
-        QQC2.MenuItem { action: page.clipboard.copy }
-        QQC2.MenuItem { action: page.clipboard.paste }
-        QQC2.MenuSeparator {}
-        QQC2.MenuItem { action: page.editActions[0] }
-        QQC2.MenuItem { action: page.editActions[1] }
-        QQC2.MenuItem { action: page.editActions[2] }
-        QQC2.MenuSeparator {}
-        QQC2.Menu {
-            title: i18nc("@title:menu", "Fade Shape")
-            QQC2.MenuItem {
-                text: i18nc("@action:inmenu fade shape", "Linear")
-                onTriggered: Arrangement.setFadeShape(Arrangement.LinearFade)
+        menu: QQC2.Menu {
+            QQC2.MenuItem { action: page.clipboard.cut }
+            QQC2.MenuItem { action: page.clipboard.copy }
+            QQC2.MenuItem { action: page.clipboard.paste }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem { action: page.editActions[0] }
+            QQC2.MenuItem { action: page.editActions[1] }
+            QQC2.MenuItem { action: page.editActions[2] }
+            QQC2.MenuSeparator {}
+            QQC2.Menu {
+                title: i18nc("@title:menu", "Fade Shape")
+                QQC2.MenuItem {
+                    text: i18nc("@action:inmenu fade shape", "Linear")
+                    onTriggered: Arrangement.setFadeShape(Arrangement.LinearFade)
+                }
+                QQC2.MenuItem {
+                    text: i18nc("@action:inmenu fade shape", "Equal Power")
+                    onTriggered: Arrangement.setFadeShape(Arrangement.EqualPowerFade)
+                }
+                QQC2.MenuItem {
+                    text: i18nc("@action:inmenu fade shape", "S-Curve")
+                    onTriggered: Arrangement.setFadeShape(Arrangement.SCurveFade)
+                }
             }
             QQC2.MenuItem {
-                text: i18nc("@action:inmenu fade shape", "Equal Power")
-                onTriggered: Arrangement.setFadeShape(Arrangement.EqualPowerFade)
+                text: i18nc("@action:inmenu", "Remove Fades")
+                onTriggered: Arrangement.removeFades()
             }
             QQC2.MenuItem {
-                text: i18nc("@action:inmenu fade shape", "S-Curve")
-                onTriggered: Arrangement.setFadeShape(Arrangement.SCurveFade)
+                text: i18nc("@action:inmenu", "Reset Clip Gain")
+                icon.name: "edit-reset"
+                onTriggered: Arrangement.resetClipGain()
             }
-        }
-        QQC2.MenuItem {
-            text: i18nc("@action:inmenu", "Remove Fades")
-            onTriggered: Arrangement.removeFades()
-        }
-        QQC2.MenuItem {
-            text: i18nc("@action:inmenu", "Reset Clip Gain")
-            icon.name: "edit-reset"
-            onTriggered: Arrangement.resetClipGain()
         }
     }
 
@@ -720,24 +722,26 @@ Kirigami.Page {
 
     // Beside the clips. Nothing is selected when it opens there, so its
     // Delete is for the time range.
-    QQC2.Menu {
+    LazyMenu {
         id: timelineMenu
-        QQC2.MenuItem { action: page.clipboard.paste }
-        QQC2.MenuItem { action: page.editActions[2] }
-        QQC2.MenuItem { action: page.timeActions[0] }
-        QQC2.MenuItem { action: page.timeActions[1] }
-        QQC2.MenuSeparator {}
-        QQC2.MenuItem {
-            text: i18nc("@action:inmenu", "Add Audio Track")
-            icon.name: "audio-x-generic"
-            onTriggered: page.addTrack(Tracks.AudioTrack)
+        menu: QQC2.Menu {
+            QQC2.MenuItem { action: page.clipboard.paste }
+            QQC2.MenuItem { action: page.editActions[2] }
+            QQC2.MenuItem { action: page.timeActions[0] }
+            QQC2.MenuItem { action: page.timeActions[1] }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem {
+                text: i18nc("@action:inmenu", "Add Audio Track")
+                icon.name: "audio-x-generic"
+                onTriggered: page.addTrack(Tracks.AudioTrack)
+            }
+            QQC2.MenuItem {
+                text: i18nc("@action:inmenu", "Add Instrument Track")
+                icon.name: "audio-midi"
+                onTriggered: page.addTrack(Tracks.InstrumentTrack)
+            }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem { action: page.importAction }
         }
-        QQC2.MenuItem {
-            text: i18nc("@action:inmenu", "Add Instrument Track")
-            icon.name: "audio-midi"
-            onTriggered: page.addTrack(Tracks.InstrumentTrack)
-        }
-        QQC2.MenuSeparator {}
-        QQC2.MenuItem { action: page.importAction }
     }
 }

@@ -270,6 +270,13 @@ fn keys_pressed_in_a_dialog_stay_there() {
     run_scripted_test("keys/KeysTest.qml", "key test", None);
 }
 
+/// The same for the keys that edit the selected clips and notes, which
+/// the pages' context menus show too (see `tests/keys/PageKeysTest.qml`).
+#[test]
+fn keys_pressed_in_a_dialog_leave_clips_and_notes_alone() {
+    run_scripted_test("keys/PageKeysTest.qml", "page key test", None);
+}
+
 #[test]
 fn version_flag_comes_from_kaboutdata() {
     let config = tempdir("version");

@@ -235,7 +235,7 @@ ScriptedTest {
         },
         {
             what: "a finger held on a note opens the notes' menu",
-            expect: () => window.pageStack.currentItem.noteMenu.visible && !roll.touchHolding
+            expect: () => window.pageStack.currentItem.noteMenu.opened && !roll.touchHolding
         },
         {
             act: () => {
@@ -246,7 +246,7 @@ ScriptedTest {
         {
             // A closing menu still takes the touches.
             what: "the notes' menu closes",
-            expect: () => !window.pageStack.currentItem.noteMenu.visible
+            expect: () => !window.pageStack.currentItem.noteMenu.opened
         },
         {
             // A finger that slides first is not a long press, however long
@@ -273,7 +273,7 @@ ScriptedTest {
         },
         {
             act: () => {
-                check(!window.pageStack.currentItem.noteMenu.visible, "a finger that slid opens no menu by staying");
+                check(!window.pageStack.currentItem.noteMenu.opened, "a finger that slid opens no menu by staying");
                 const x = noteEnd + 30;
                 const slid = Qt.styleHints.startDragDistance + 2;
                 // Slid less than a tap may, the lift is a tap on empty

@@ -46,6 +46,13 @@ Paths without a crate are in `crates/daw-app/`.
   its `windowActions` item. A popup under which the keys must go on
   working (the metronome's settings) is not modal and closes on Escape by
   its own key handler. `tests/keys/KeysTest.qml` presses keys under both.
+- **A menu that shows an action is a `LazyMenu`.** A menu item (or any
+  control) with `action:` answers the action's shortcut itself, and one
+  in a menu that was never opened is not blocked by a dialog: until the
+  menu is opened once, the key edits the project behind every dialog. A
+  `LazyMenu` builds its menu when it opens and drops it when it closes,
+  so no such item exists meanwhile. `tests/menus.rs` finds a plain menu
+  with an action; `tests/keys/PageKeysTest.qml` presses the keys.
 - **A control's own change leaves its binding.** A click toggles a
   checkable button, check box, switch, menu item or action from C++, and
   that does not remove `checked: something`: when `something` changes,
