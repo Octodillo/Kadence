@@ -110,8 +110,9 @@ pub mod qobject {
         /// Lyrics are being typed: the two fields, which take
         /// `lyric_fields_width` by `lyric_fields_height` (QML says), go
         /// at `lyric_x`, `lyric_y` in item coordinates, and the palette
-        /// of sounds, `lyric_palette_width` by `lyric_palette_height`
-        /// (QML says), at `lyric_palette_x`, `lyric_palette_y`. Each time
+        /// of sounds, `lyric_palette_width` by `lyric_palette_height`,
+        /// at `lyric_palette_x`, `lyric_palette_y` within the room QML
+        /// has for it (`lyric_surround_*`, item coordinates). Each time
         /// `lyric_stop` changes (typing began or came to a note) they
         /// start anew from `lyric_text` and `lyric_ipa`, with the
         /// keyboard in the IPA field if `lyric_in_ipa` and that field's
@@ -126,6 +127,10 @@ pub mod qobject {
         #[qproperty(f64, lyric_palette_height)]
         #[qproperty(f64, lyric_palette_x)]
         #[qproperty(f64, lyric_palette_y)]
+        #[qproperty(f64, lyric_surround_x)]
+        #[qproperty(f64, lyric_surround_y)]
+        #[qproperty(f64, lyric_surround_width)]
+        #[qproperty(f64, lyric_surround_height)]
         #[qproperty(QString, lyric_text)]
         #[qproperty(QString, lyric_ipa)]
         #[qproperty(bool, lyric_in_ipa)]
@@ -447,6 +452,10 @@ pub struct PianoRollRust {
     lyric_palette_height: f64,
     lyric_palette_x: f64,
     lyric_palette_y: f64,
+    lyric_surround_x: f64,
+    lyric_surround_y: f64,
+    lyric_surround_width: f64,
+    lyric_surround_height: f64,
     lyric_text: QString,
     lyric_ipa: QString,
     lyric_in_ipa: bool,
@@ -507,6 +516,10 @@ impl Default for PianoRollRust {
             lyric_palette_height: 0.0,
             lyric_palette_x: 0.0,
             lyric_palette_y: 0.0,
+            lyric_surround_x: 0.0,
+            lyric_surround_y: 0.0,
+            lyric_surround_width: 0.0,
+            lyric_surround_height: 0.0,
             lyric_text: QString::default(),
             lyric_ipa: QString::default(),
             lyric_in_ipa: false,
@@ -598,6 +611,12 @@ impl qobject::PianoRoll {
         let lyrics_shown = self.lyrics_shown;
         let lyric_fields = (self.lyric_fields_width, self.lyric_fields_height);
         let lyric_palette = (self.lyric_palette_width, self.lyric_palette_height);
+        let lyric_surround = daw_arrange::Rect::new(
+            self.lyric_surround_x,
+            self.lyric_surround_y,
+            self.lyric_surround_width,
+            self.lyric_surround_height,
+        );
         let accidentals = if self.flat_note_names {
             Accidentals::Flats
         } else {
@@ -614,6 +633,7 @@ impl qobject::PianoRoll {
             s.piano.lyrics_shown = lyrics_shown;
             s.piano.lyric_fields = lyric_fields;
             s.piano.lyric_palette = lyric_palette;
+            s.piano.lyric_surround = lyric_surround;
             s.piano.accidentals = accidentals;
             s.piano.resize(w, h);
             s.prepare_notes_view();

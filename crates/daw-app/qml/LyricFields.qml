@@ -116,7 +116,8 @@ FocusScope {
     }
 
     // Puts `text` in `field` where its cursor is, in place of what is
-    // marked there, if the field has the room for all of it.
+    // marked there, if the field takes all of it (a note may hold less:
+    // it counts bytes).
     function put(field: Item, text: string): void {
         const marked = field.selectionEnd - field.selectionStart;
         if (field.length - marked + text.length <= field.maximumLength) {
@@ -161,10 +162,6 @@ FocusScope {
         y: fields.roll.lyricPaletteY - fields.y
         visible: sung.activeFocus
         rows: fields.roll.ipaPalette()
-        // What a finger hits well where the notes have the room for its
-        // longest row, and smaller in a narrow window.
-        readonly property real room: fields.roll.width - fields.roll.keyboardWidth - leftPadding - rightPadding
-        side: Kirigami.Units.gridUnit * (room >= Kirigami.Units.gridUnit * 2 * longest ? 2 : 1.5)
         onPicked: (sound) => fields.put(sung, sound)
     }
 }

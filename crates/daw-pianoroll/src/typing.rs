@@ -20,6 +20,8 @@
 //! (an undo, a take that ends): what was typed until then stays as it
 //! is then, and what is typed after is a step of its own.
 
+use std::cmp::Ordering;
+
 use daw_arrange::{DragStep, Outcome, Rect};
 use daw_core::time::TickTime;
 use daw_midi::model::edit_selection;
@@ -94,11 +96,13 @@ pub struct LyricField {
     /// has left the bar behind.
     pub place: Rect,
     /// Where the palette of sounds goes when it shows, of the size in
-    /// [`PianoRoll::lyric_palette`]: past the fields, on their side of
-    /// the bar, so that fields and bar stay together and in sight. Where
-    /// the grid has no room there, on the bar's other side; where that
-    /// has none either, over the bar; and in a grid too small for all
-    /// of it, over whatever is there.
+    /// [`PianoRoll::lyric_palette`]: by the fields, where it covers the
+    /// least of them, then the least of the bar, and then leaves the
+    /// note grid the least. Of such places the first of: past the
+    /// fields on their side of the bar, past the bar on its other side,
+    /// after the fields and before them. It stays within
+    /// [`PianoRoll::lyric_surround`], so only a window too small for
+    /// fields, bar and palette has it over the fields.
     pub palette: Rect,
     /// The spelling the stop has.
     pub text: String,
@@ -276,29 +280,49 @@ impl PianoRoll {
         } else {
             under
         };
-        // Within the grid; at its start where it is too small.
-        let x = bar.x.min(n.right() - w).max(n.x);
-        let y = y.min(n.bottom() - h).max(n.y);
-        Rect::new(x, y, w, h)
+        within(n, Rect::new(bar.x, y, w, h))
     }
 
     /// Where the palette of sounds goes for fields at `fields` by `bar`
     /// (see [`LyricField::palette`]).
     fn palette_place(&self, bar: Rect, fields: Rect) -> Rect {
-        let n = self.notes_rect();
-        let (w, h) = self.lyric_palette;
-        let (under, over) = (|of: Rect| of.bottom() + GAP, |of: Rect| of.y - GAP - h);
-        // Past the fields, past the bar, and between the two.
-        let places = if fields.y >= bar.y {
-            [under(fields), over(bar), over(fields)]
+        let grid = self.notes_rect();
+        let surround = self.lyric_surround;
+        let room = if surround.w > 0.0 && surround.h > 0.0 {
+            surround
         } else {
-            [over(fields), under(bar), under(fields)]
+            grid
         };
-        let fits = |y: &f64| *y >= n.y && y + h <= n.bottom();
-        let y = places.into_iter().find(fits).unwrap_or(places[0]);
-        let x = fields.x.min(n.right() - w).max(n.x);
-        let y = y.min(n.bottom() - h).max(n.y);
-        Rect::new(x, y, w, h)
+        let (w, h) = self.lyric_palette;
+        let (past_fields, past_bar) = if fields.y >= bar.y {
+            (fields.bottom() + GAP, bar.y - GAP - h)
+        } else {
+            (fields.y - GAP - h, bar.bottom() + GAP)
+        };
+        let top = fields.y.min(bar.y);
+        let corners = [
+            (fields.x, past_fields),
+            (fields.x, past_bar),
+            (fields.right() + GAP, top),
+            (fields.x - GAP - w, top),
+        ];
+        // Each as it is and moved into the grid, which may uncover the
+        // fields or cover them.
+        let places = corners.into_iter().flat_map(|(x, y)| {
+            let place = Rect::new(x, y, w, h);
+            [within(grid, place), place].map(|place| within(room, place))
+        });
+        let cost = |place: &Rect| {
+            let outside = |of: Rect| w * h - shared(place, &of);
+            [
+                shared(place, &fields),
+                shared(place, &bar),
+                outside(room),
+                outside(grid),
+            ]
+        };
+        let least = places.min_by(|a, b| cost(a).partial_cmp(&cost(b)).unwrap_or(Ordering::Equal));
+        least.unwrap_or_default()
     }
 
     /// A key pressed in one of the fields, which hold `text` and `ipa`.
@@ -466,4 +490,18 @@ impl PianoRoll {
             self.typing = None;
         }
     }
+}
+
+/// `rect` moved into `room`; from its start where it is larger.
+fn within(room: Rect, rect: Rect) -> Rect {
+    let x = rect.x.min(room.right() - rect.w).max(room.x);
+    let y = rect.y.min(room.bottom() - rect.h).max(room.y);
+    Rect::new(x, y, rect.w, rect.h)
+}
+
+/// The area two rectangles share.
+fn shared(a: &Rect, b: &Rect) -> f64 {
+    let w = a.right().min(b.right()) - a.x.max(b.x);
+    let h = a.bottom().min(b.bottom()) - a.y.max(b.y);
+    w.max(0.0) * h.max(0.0)
 }

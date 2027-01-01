@@ -17,11 +17,9 @@ QQC2.Pane {
     // A sound was picked: its IPA spelling.
     signal picked(sound: string)
 
-    // A side of a button.
-    required property real side
-
-    // The most sounds a row has.
-    readonly property int longest: Math.max(...rows.map((row) => row.split(" ").length))
+    // A side of a button: what a finger hits well, and no less than a
+    // sound of two letters needs.
+    readonly property real side: Kirigami.Units.gridUnit * 2
 
     padding: Kirigami.Units.smallSpacing
     Accessible.role: Accessible.Grouping
@@ -41,8 +39,7 @@ QQC2.Pane {
                     QQC2.ToolButton {
                         required property string modelData
 
-                        // Two letters (tʃ) take what they need.
-                        width: Math.max(sounds.side, implicitWidth)
+                        width: sounds.side
                         height: sounds.side
                         text: modelData
                         focusPolicy: Qt.NoFocus

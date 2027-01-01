@@ -57,25 +57,25 @@ ScriptedTest {
     property rect fieldsPlace
     // What the IPA field held after each way of picking a sound.
     property string picked: ""
-    // The side of a sound's button in a narrow window.
-    property real smallSide: 0
     property real usualWidth: 0
 
     // The palette's button for `sound`, or null.
     function soundButton(sound: string): Item {
-        const find = (item) => {
-            if (item instanceof T.AbstractButton && item.text === sound) {
-                return item;
-            }
-            for (const child of item.children) {
-                const found = find(child);
-                if (found) {
-                    return found;
-                }
-            }
-            return null;
-        };
-        return fields ? find(fields.sounds) : null;
+        const wanted = (item) => item instanceof T.AbstractButton && item.text === sound;
+        return (fields ? find(fields.sounds, wanted)[0] : null) ?? null;
+    }
+
+    // Whether all of `item` is in the window.
+    function inWindow(item: Item): bool {
+        const at = item.mapToItem(null, 0, 0);
+        return at.x >= 0 && at.y >= 0 && at.x + item.width <= window.width && at.y + item.height <= window.height;
+    }
+
+    // Whether the palette leaves the fields in sight.
+    function apart(): bool {
+        const place = palettePlace();
+        return place.x >= fields.x + fields.width || place.x + place.width <= fields.x
+                || place.y >= fields.y + fields.height || place.y + place.height <= fields.y;
     }
 
     // The palette's place among the notes.
@@ -90,7 +90,7 @@ ScriptedTest {
 
     function paletteState(): string {
         return "palette visible " + fields?.sounds.visible + " at " + palettePlace() + " (button "
-                + soundButton("f")?.width + ", small " + smallSide + "), fields at " + fields?.x + ", " + fields?.y
+                + soundButton("f")?.width + "), window " + window.width + " by " + window.height + ", fields at " + fields?.x + ", " + fields?.y
                 + ", " + fields?.width + " by " + fields?.height + ", notes " + roll?.width + " by " + roll?.height
                 + " from " + roll?.keyboardWidth + ", " + roll?.rulerHeight + ", sung " + sungNow() + ", focus "
                 + window.activeFocusItem + ", picked " + picked;
@@ -177,19 +177,18 @@ ScriptedTest {
                           && !roll.selectionMuted && lyrics(1) === "/"
         },
         {
-            what: "with the keyboard in what is sung the palette shows by the fields, which stay where they were, within the notes",
+            what: "with the keyboard in what is sung the palette shows by the fields, which stay where they were and in sight",
             more: paletteState,
             expect: () => {
                 const place = palettePlace();
-                const button = soundButton("f");
-                smallSide = button.width;
-                const apart = place.y >= fieldsPlace.y + fieldsPlace.height || place.y + place.height <= fieldsPlace.y;
+                const button = soundButton("dʒ");
+                // Wider than the notes here: it starts before the fields,
+                // as far as the page's end lets it.
                 return fields.sounds.visible && Qt.rect(fields.x, fields.y, fields.width, fields.height) === fieldsPlace
-                        && apart && place.x === roll.lyricPaletteX && place.y === roll.lyricPaletteY
-                        && place.width > fieldsPlace.width && place.height > fieldsPlace.height
-                        && place.x >= roll.keyboardWidth && place.x + place.width <= roll.width
-                        && place.y >= roll.rulerHeight && place.y + place.height <= roll.height
-                        && button.height === smallSide && soundButton("dʒ").width >= soundButton("dʒ").implicitWidth;
+                        && apart() && place.x === roll.lyricPaletteX && place.y === roll.lyricPaletteY
+                        && place.x < fieldsPlace.x && place.width > roll.width - roll.keyboardWidth
+                        && inWindow(fields.sounds) && button.width === button.height
+                        && button.width >= button.implicitWidth && button.height >= button.implicitHeight;
             }
         },
         {
@@ -237,16 +236,27 @@ ScriptedTest {
                           && fields.sung.text.startsWith("tʃo") && fields.sung.cursorPosition === 2
         },
         {
+            // The smallest window: the notes are narrower than the
+            // fields, and the palette goes over what is beside them.
             act: () => {
                 usualWidth = window.width;
-                window.width = Math.max(window.width, roll.keyboardWidth + smallSide * 20) + 400;
+                window.width = window.minimumWidth;
+                fields.sung.text = "mo";
+                fields.sung.cursorPosition = 2;
             }
         },
         {
-            what: "in a window with the room for it, the sounds are large enough for a finger",
+            act: () => {
+                const last = soundButton("h");
+                events.mouseClick(last, last.width / 2, last.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+            }
+        },
+        {
+            what: "in the smallest window every sound is in the window and can be picked, and the fields stay in sight",
             more: paletteState,
-            expect: () => soundButton("f").width * 3 === smallSide * 4 && soundButton("f").height === soundButton("f").width
-                          && palettePlace().x + palettePlace().width <= roll.width
+            expect: () => window.width === window.minimumWidth && palettePlace().width > roll.width && apart()
+                          && ["i", "ː", "ŋ", "f", "h", "dʒ"].every((sound) => inWindow(soundButton(sound)))
+                          && sungNow() === "moh 3 true"
         },
         {
             act: () => {
@@ -255,11 +265,6 @@ ScriptedTest {
                 fields.sung.text = "mo";
                 fields.sung.cursorPosition = 2;
             }
-        },
-        {
-            what: "and small again in the narrow one",
-            more: paletteState,
-            expect: () => soundButton("f").width === smallSide && sungNow() === "mo 2 true"
         },
         {
             act: () => press(Qt.Key_Space)

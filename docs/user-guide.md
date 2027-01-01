@@ -370,9 +370,10 @@ To write lyrics, select the note the words begin at and press **Enter**
 note: the spelling, which is only shown, and what is sung, in the
 International Phonetic Alphabet; **Tab** goes from one to the other.
 Kadence does not work one out from the other. While you are in the
-second field, the sounds the Choir can sing are laid out beside the
-fields: the vowels first, from those made at the front of the mouth
-through the middle to the back, then the consonants. Click or tap one
+second field, the sounds the Choir can sing are laid out by the
+fields, over whatever is there: the vowels first, from those made at
+the front of the mouth through the middle to the back, then the
+consonants. Click or tap one
 to put it where the cursor is, so no special keyboard is needed. The
 last of the vowels' buttons, "ː", is not a sound: after the second
 vowel of a diphthong it makes that vowel the held one, and anywhere

@@ -397,6 +397,7 @@ Kirigami.Page {
     }
 
     Item {
+        id: notesArea
         anchors {
             left: listEdge.visible ? listEdge.right : parent.left
             top: parent.top
@@ -422,6 +423,11 @@ Kirigami.Page {
             lyricFieldsHeight: lyricFields.implicitHeight
             lyricPaletteWidth: lyricFields.sounds.implicitWidth
             lyricPaletteHeight: lyricFields.sounds.implicitHeight
+            // The palette may lie over the whole page.
+            lyricSurroundX: -notesArea.x
+            lyricSurroundY: -notesArea.y
+            lyricSurroundWidth: notesArea.parent.width
+            lyricSurroundHeight: notesArea.parent.height
             laneHeight: Math.round(Kirigami.Units.gridUnit * 2.5)
             flatNoteNames: AppSettings.flatNoteNames
             backgroundColor: Kirigami.Theme.backgroundColor
@@ -441,6 +447,10 @@ Kirigami.Page {
             onLyricFieldsHeightChanged: refresh()
             onLyricPaletteWidthChanged: refresh()
             onLyricPaletteHeightChanged: refresh()
+            onLyricSurroundXChanged: refresh()
+            onLyricSurroundYChanged: refresh()
+            onLyricSurroundWidthChanged: refresh()
+            onLyricSurroundHeightChanged: refresh()
             onLaneHeightChanged: refresh()
             onFlatNoteNamesChanged: refresh()
             onBackgroundColorChanged: refresh()

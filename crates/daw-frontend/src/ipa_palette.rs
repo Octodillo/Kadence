@@ -1,11 +1,11 @@
-//! The sounds the Choir can sing, laid out for picking: the palette under
+//! The sounds the Choir can sing, laid out for picking: the palette by
 //! the field a lyric's sounds are typed in, for those without an IPA
 //! keyboard.
 
 use daw_devices::devices::choir::lyrics::{Manner, Sound};
 
-/// The most sounds in a row: what fits beside each other in a window
-/// of the usual size. A kind with more goes on in a row of its own.
+/// The most sounds in a row, which keeps the palette narrower than the
+/// smallest window. A kind with more goes on in a row of its own.
 const ROW: usize = 10;
 
 /// The mark after a vowel that is held long, offered with the vowels:
@@ -73,6 +73,8 @@ mod tests {
         assert_eq!(rows[3].first(), Some(&"f"));
         assert_eq!(rows[4].last(), Some(&"dʒ"));
         assert_eq!(rows.len(), 5);
+        // The front end is given a row as its sounds parted by spaces.
+        assert!(rows.iter().flatten().all(|sound| !sound.contains(' ')));
         assert!(rows.iter().all(|row| !row.is_empty() && row.len() <= ROW));
     }
 
