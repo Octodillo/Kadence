@@ -53,7 +53,10 @@ mod layer;
 mod lyrics;
 mod range;
 mod spans;
+mod typing;
 mod view;
+
+pub use typing::{LyricField, LyricKey};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -181,6 +184,8 @@ pub struct PianoRoll {
     /// Lanes on the current instrument, as of the last [`sync`](Self::sync).
     lane_count: usize,
     gesture: Option<Gesture>,
+    /// The lyrics being typed, if any (see `typing.rs`).
+    typing: Option<typing::Typing>,
     /// The note the pointer is sounding, if any.
     audition: Option<Audition>,
     /// The context menu the last press asked for.
@@ -254,6 +259,7 @@ impl PianoRoll {
             lanes: LaneEditor::default(),
             lane_count: 0,
             gesture: None,
+            typing: None,
             audition: None,
             fit_pending: None,
             sized: false,
@@ -488,6 +494,7 @@ impl PianoRoll {
             }
         }
         self.check_selection(project, notes_changed);
+        self.check_typing(project);
         if notes_changed {
             self.check_time_range(project, edit);
         }
