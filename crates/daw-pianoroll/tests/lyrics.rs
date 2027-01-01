@@ -507,6 +507,53 @@ fn the_fields_are_placed_at_the_bar_and_always_within_the_grid() {
     assert_eq!(r.field().place.x, grid.x);
 }
 
+/// The palette of sounds takes the item's bottom: the stop typed on is
+/// brought into view over it, and the fields stay over it too.
+#[test]
+fn fields_and_bar_stay_over_the_palette_of_sounds() {
+    let mut r = Rig::with(vec![n(Q, Q, 60), n(2 * Q, Q, 64), n(3 * Q, Q, 40)]);
+    r.pr.lyric_fields = (200.0, 30.0);
+    let grid = r.pr.notes_rect();
+    let row = r.pr.key_height;
+    // The palette's top, 150 under the grid's.
+    let top = grid.y + 150.0;
+    r.pr.lyric_cover = r.pr.height - top;
+
+    // A bar that was under it is brought to its edge, the fields over
+    // the bar: under it they would be in the palette.
+    r.pr.scroll_y = (127.0 - 60.0) * row - 300.0;
+    r.begin_at(0);
+    let f = r.field();
+    assert_eq!(f.place.bottom(), top - row - 4.0);
+    // With the room for it the fields are under the bar as ever.
+    r.pr.scroll_y += 100.0;
+    let f = r.field();
+    assert_eq!(
+        (f.place.y, f.place.bottom()),
+        (top - 100.0 + 4.0, top - 66.0)
+    );
+    // The view moved on without the bar: the fields stay over the palette.
+    r.pr.scroll_y -= 400.0;
+    assert_eq!(r.field().place.bottom(), top);
+
+    // The stop after the next, far down, is brought over it as well.
+    r.key("", "", LyricKey::Space);
+    r.key("", "", LyricKey::Space);
+    let f = r.field();
+    assert_eq!(
+        f.place.bottom(),
+        top - row - 4.0,
+        "the last stop: nothing to keep clear"
+    );
+    // A palette that leaves nothing of the grid: the fields at its top.
+    r.pr.lyric_cover = r.pr.height;
+    assert_eq!(r.field().place.y, grid.y);
+    // No palette: the whole grid.
+    r.pr.lyric_cover = 0.0;
+    r.pr.scroll_y -= 200.0;
+    assert_eq!(r.field().place.y, top + 200.0 + 4.0);
+}
+
 #[test]
 fn the_stop_typed_on_is_brought_into_view_with_room_for_the_fields() {
     let mut r = Rig::new();

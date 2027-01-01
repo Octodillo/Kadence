@@ -49,6 +49,7 @@ Kirigami.Page {
     readonly property alias noteMenu: noteMenu
     readonly property alias pointMenu: pointMenu
     readonly property alias lyricFields: lyricFields
+    readonly property alias ipaPalette: sounds
     readonly property alias verseDialog: verseDialog
 
     title: roll.hasInstrument ? i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName)
@@ -397,6 +398,7 @@ Kirigami.Page {
     }
 
     Item {
+        id: notesArea
         anchors {
             left: listEdge.visible ? listEdge.right : parent.left
             top: parent.top
@@ -420,6 +422,8 @@ Kirigami.Page {
             lyricsShown: AppSettings.editLyricsShown
             lyricFieldsWidth: lyricFields.implicitWidth
             lyricFieldsHeight: lyricFields.implicitHeight
+            // What the palette of sounds takes of the roll's bottom.
+            lyricCover: Math.max(0, height - (sounds.y - notesArea.y))
             laneHeight: Math.round(Kirigami.Units.gridUnit * 2.5)
             flatNoteNames: AppSettings.flatNoteNames
             backgroundColor: Kirigami.Theme.backgroundColor
@@ -437,6 +441,7 @@ Kirigami.Page {
             onLyricsShownChanged: refresh()
             onLyricFieldsWidthChanged: refresh()
             onLyricFieldsHeightChanged: refresh()
+            onLyricCoverChanged: refresh()
             onLaneHeightChanged: refresh()
             onFlatNoteNamesChanged: refresh()
             onBackgroundColorChanged: refresh()
@@ -623,6 +628,22 @@ Kirigami.Page {
             position: roll.contentHeight > 0 ? roll.scrollY / roll.contentHeight : 0
             onPositionChanged: if (pressed) roll.scrollTo(roll.scrollX, position * roll.contentHeight)
         }
+    }
+
+    // While the IPA of a lyric is typed: the sounds the Choir can sing,
+    // at the page's bottom as an on-screen keyboard is, from where the
+    // notes begin or as far before as it needs, over whatever is there.
+    // The roll brings each note that is typed on into view over it and
+    // keeps the fields over it (`lyricCover`), also while the spelling
+    // is typed, so that Tab moves nothing.
+    IpaPalette {
+        id: sounds
+        x: Math.max(0, Math.min(notesArea.x + roll.keyboardWidth, parent.width - width))
+        y: parent.height - height
+        visible: lyricFields.sung.activeFocus
+        rows: roll.ipaPalette()
+        maximumWidth: parent.width
+        onPicked: (sound) => lyricFields.put(lyricFields.sung, sound)
     }
 
     // On an automation lane: the selected points' shape.

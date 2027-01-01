@@ -10,7 +10,7 @@
 use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QColor, QList, QString, QVariant};
+use cxx_qt_lib::{QColor, QList, QString, QStringList, QVariant};
 use daw_arrange::{Input, TouchSequence};
 use daw_midi::edit::{Quantize, QuantizeEnds};
 use daw_pianoroll::{
@@ -21,6 +21,7 @@ use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
 use crate::clipboard;
 use crate::paint::{self, DisplayList, TouchView, cursor_shape, pointer, route, to_qcolor};
+use crate::qt_lists::string_list;
 use crate::tracks_bridge::row_list;
 use daw_frontend::page::Page;
 use daw_frontend::state::{self, AppState};
@@ -38,6 +39,8 @@ pub mod qobject {
         type QColor = cxx_qt_lib::QColor;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
     }
@@ -106,7 +109,9 @@ pub mod qobject {
         #[qproperty(bool, lyrics_shown)]
         /// Lyrics are being typed: the two fields, which take
         /// `lyric_fields_width` by `lyric_fields_height` (QML says), go
-        /// at `lyric_x`, `lyric_y` in item coordinates. Each time
+        /// at `lyric_x`, `lyric_y` in item coordinates, over the
+        /// `lyric_cover` pixels at the item's bottom that QML's palette
+        /// of sounds takes. Each time
         /// `lyric_stop` changes (typing began or came to a note) they
         /// start anew from `lyric_text` and `lyric_ipa`, with the
         /// keyboard in the IPA field if `lyric_in_ipa` and that field's
@@ -117,6 +122,7 @@ pub mod qobject {
         #[qproperty(f64, lyric_fields_height)]
         #[qproperty(f64, lyric_x)]
         #[qproperty(f64, lyric_y)]
+        #[qproperty(f64, lyric_cover)]
         #[qproperty(QString, lyric_text)]
         #[qproperty(QString, lyric_ipa)]
         #[qproperty(bool, lyric_in_ipa)]
@@ -344,6 +350,11 @@ pub mod qobject {
         /// How much text a lyric field takes, as a text field counts it.
         #[qinvokable]
         fn lyric_room(self: &PianoRoll) -> i32;
+        /// The sounds offered for picking while the IPA is typed: a row to
+        /// each entry, its sounds parted by single spaces (no sound's
+        /// spelling has one).
+        #[qinvokable]
+        fn ipa_palette(self: &PianoRoll) -> QStringList;
         /// How many syllables `text` has for Lyrics from Text.
         #[qinvokable]
         fn verse_syllables(self: &PianoRoll, text: &QString) -> i32;
@@ -429,6 +440,7 @@ pub struct PianoRollRust {
     lyric_fields_height: f64,
     lyric_x: f64,
     lyric_y: f64,
+    lyric_cover: f64,
     lyric_text: QString,
     lyric_ipa: QString,
     lyric_in_ipa: bool,
@@ -485,6 +497,7 @@ impl Default for PianoRollRust {
             lyric_fields_height: 0.0,
             lyric_x: 0.0,
             lyric_y: 0.0,
+            lyric_cover: 0.0,
             lyric_text: QString::default(),
             lyric_ipa: QString::default(),
             lyric_in_ipa: false,
@@ -575,6 +588,7 @@ impl qobject::PianoRoll {
         let (lanes_shown, lh) = (self.lanes_shown, self.lane_height);
         let lyrics_shown = self.lyrics_shown;
         let lyric_fields = (self.lyric_fields_width, self.lyric_fields_height);
+        let lyric_cover = self.lyric_cover;
         let accidentals = if self.flat_note_names {
             Accidentals::Flats
         } else {
@@ -590,6 +604,7 @@ impl qobject::PianoRoll {
             s.piano.lane_height = lh;
             s.piano.lyrics_shown = lyrics_shown;
             s.piano.lyric_fields = lyric_fields;
+            s.piano.lyric_cover = lyric_cover;
             s.piano.accidentals = accidentals;
             s.piano.resize(w, h);
             s.prepare_notes_view();
@@ -702,6 +717,11 @@ impl qobject::PianoRoll {
 
     fn lyric_room(&self) -> i32 {
         LYRIC_FIELD_ROOM as i32
+    }
+
+    fn ipa_palette(&self) -> QStringList {
+        let rows = daw_frontend::ipa_palette::rows();
+        string_list(rows.iter().map(|row| row.join(" ")))
     }
 
     fn verse_syllables(&self, text: &QString) -> i32 {

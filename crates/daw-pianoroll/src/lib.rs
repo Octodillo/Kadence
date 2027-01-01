@@ -174,6 +174,10 @@ pub struct PianoRoll {
     /// The width and height the front end's two lyric fields take
     /// together (see [`LyricField::place`]).
     pub lyric_fields: (f64, f64),
+    /// How much of the item, from its bottom up, the front end's palette
+    /// of sounds takes while lyrics are typed: the fields stay out of
+    /// it, and so does the bar of each stop that is come to.
+    pub lyric_cover: f64,
     /// Velocity of drawn notes, 0 to 1.
     pub new_velocity: f64,
     /// Length of drawn notes in ticks; `None` is one grid step.
@@ -257,6 +261,7 @@ impl PianoRoll {
             accidentals: Accidentals::default(),
             lyrics_shown: true,
             lyric_fields: (220.0, 32.0),
+            lyric_cover: 0.0,
             new_velocity: 0.8,
             new_length: None,
             lanes_shown: true,

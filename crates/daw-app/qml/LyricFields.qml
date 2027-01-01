@@ -50,8 +50,7 @@ FocusScope {
 
     function key(event: var, field: Item): void {
         if (isCharacter(event)) {
-            field.remove(field.selectionStart, field.selectionEnd);
-            field.insert(field.cursorPosition, event.key === Qt.Key_Space ? " " : "-");
+            put(field, event.key === Qt.Key_Space ? " " : "-");
             event.accepted = true;
             return;
         }
@@ -108,6 +107,17 @@ FocusScope {
             if (!fields.roll.typingLyrics && !fields.leaving) {
                 fields.done();
             }
+        }
+    }
+
+    // Puts `text` in `field` (one of the two) where its cursor is, in place of what is
+    // marked there, if the field takes all of it (a note may hold less:
+    // it counts bytes).
+    function put(field: Item, text: string): void {
+        const marked = field.selectionEnd - field.selectionStart;
+        if (field.length - marked + text.length <= field.maximumLength) {
+            field.remove(field.selectionStart, field.selectionEnd);
+            field.insert(field.cursorPosition, text);
         }
     }
 

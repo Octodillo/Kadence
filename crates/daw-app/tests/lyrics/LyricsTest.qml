@@ -15,7 +15,10 @@ import "../script"
 // hyphen go to the next note (with Ctrl they are text), Backspace in
 // empty fields goes back, Escape ends, a click on the notes or the
 // keyboard going elsewhere ends and keeps what was typed, and all of it
-// is one undo step. Then writes a verse with Lyrics from Text.
+// is one undo step. While the keyboard is in what is sung, the palette
+// of sounds shows at the page's bottom with the fields over it, and a
+// click or a tap on a sound puts it in. Then writes a verse with Lyrics
+// from Text.
 ScriptedTest {
     id: test
 
@@ -25,6 +28,7 @@ ScriptedTest {
     // Something else that can have the keyboard.
     property Item other
     readonly property Item fields: edit?.lyricFields ?? null
+    readonly property Item sounds: edit?.ipaPalette ?? null
 
     TestEvent {
         id: events
@@ -51,10 +55,47 @@ ScriptedTest {
         return TestHelper.pianoLyrics().split("|").length;
     }
 
-    // What shows of Lyrics from Text, for a failure's message.
+    // Where the lyric fields were before the keyboard went to the IPA.
+    property rect fieldsPlace
+    // What the IPA field held after each way of picking a sound.
+    property string picked: ""
+    // The window's size before it was made small.
+    property size usualSize
+
+    // The palette's button for `sound`, or null.
+    function soundButton(sound: string): Item {
+        const wanted = (item) => item instanceof T.AbstractButton && item.text === sound;
+        return (sounds ? find(sounds, wanted)[0] : null) ?? null;
+    }
+
+    // Whether all of `item` is in the window.
+    function inWindow(item: Item): bool {
+        const at = item.mapToItem(null, 0, 0);
+        return at.x >= 0 && at.y >= 0 && at.x + item.width <= window.width && at.y + item.height <= window.height;
+    }
+
+    // How far the fields' bottom is over the palette's top.
+    function clear(): real {
+        return sounds.mapToItem(null, 0, 0).y - fields.mapToItem(null, 0, fields.height).y;
+    }
+
+    function sungNow(): string {
+        return fields.sung.text + " " + fields.sung.cursorPosition + " " + fields.sung.activeFocus;
+    }
+
+    function paletteState(): string {
+        return "palette visible " + sounds?.visible + " at " + sounds?.x + ", " + sounds?.y + ", " + sounds?.width + " by "
+                + sounds?.height + " (button " + soundButton("f")?.width + "), cover " + roll?.lyricCover + ", clear "
+                + clear() + ", window " + window.width + " by " + window.height + ", fields at " + fields?.x + ", "
+                + fields?.y + ", " + fields?.width + " by " + fields?.height + ", notes " + roll?.width + " by "
+                + roll?.height + ", typing " + roll?.typingLyrics + ", sung " + sungNow() + ", focus "
+                + window.activeFocusItem + ", picked " + picked + ", lyrics " + lyrics(2);
+    }
+
     // What the verse dialog said of each text it was given.
     property string verdicts: ""
 
+    // What shows of Lyrics from Text, for a failure's message.
     function verseState(): string {
         return "dialog " + verse?.visible + ", text \"" + verse?.verse.text + "\", " + verse?.syllables + " for "
                 + verse?.stops + ", focus " + window.activeFocusItem + ", lyrics " + lyrics(4) + ", undo "
@@ -103,10 +144,19 @@ ScriptedTest {
         },
         {
             what: "Enter opens the lyric fields within the notes, with the keyboard in the spelling",
-            more: state,
+            more: () => state() + ", " + paletteState(),
             expect: () => roll.typingLyrics && fields.visible && fields.spelling.activeFocus
                           && fields.width > 0 && fields.x >= roll.keyboardWidth && fields.x + fields.width <= roll.width
                           && fields.y >= roll.rulerHeight && fields.y + fields.height <= roll.height
+        },
+        {
+            what: "with the keyboard in the spelling, the palette of sounds does not show, and its room is kept all the same",
+            more: paletteState,
+            expect: () => {
+                fieldsPlace = Qt.rect(fields.x, fields.y, fields.width, fields.height);
+                return !sounds.visible && roll.lyricCover > 0 && fields.height === fields.spelling.height
+                        && ["i", "a", "ə", "ː", "j", "ŋ", "f", "p", "dʒ"].every((sound) => soundButton(sound) !== null);
+            }
         },
         {
             // M mutes the selected notes and Q quantizes them, elsewhere.
@@ -121,6 +171,70 @@ ScriptedTest {
             more: state,
             expect: () => fields.spelling.text === "mq" && fields.sung.text === "mo" && fields.sung.activeFocus
                           && !roll.selectionMuted && lyrics(1) === "/"
+        },
+        {
+            what: "with the keyboard in what is sung the palette shows at the page's bottom, under the fields, which stay where they were",
+            more: paletteState,
+            expect: () => {
+                const button = soundButton("dʒ");
+                const top = sounds.mapToItem(roll, 0, 0).y;
+                return sounds.visible && Qt.rect(fields.x, fields.y, fields.width, fields.height) === fieldsPlace
+                        && clear() >= 0 && inWindow(sounds) && sounds.mapToItem(null, 0, sounds.height).y === edit.mapToItem(null, 0, edit.height).y
+                        && roll.lyricCover === roll.height - top && roll.lyricCover > 0
+                        && button.width === button.height && button.width === sounds.side
+                        && button.width >= button.implicitWidth && button.height >= button.implicitHeight;
+            }
+        },
+        {
+            // A click on a sound; a finger on another with the first
+            // letter marked, which has done nothing while it is down; a
+            // click beside the buttons.
+            act: () => {
+                const open = soundButton("ɔ");
+                events.mousePress(open, open.width / 2, open.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+                picked = sungNow();
+                events.mouseRelease(open, open.width / 2, open.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+                picked += " | " + sungNow();
+                fields.sung.select(0, 1);
+                const ng = soundButton("ŋ");
+                events.touchEvent(ng).press(0, ng, ng.width / 2, ng.height / 2).commit();
+                picked += " | " + sungNow();
+                events.touchEvent(ng).release(0, ng, ng.width / 2, ng.height / 2).commit();
+                picked += " | " + sungNow();
+                events.mouseClick(sounds, 1, 1, Qt.LeftButton, Qt.NoModifier, -1);
+            }
+        },
+        {
+            what: "a sound let go of goes where the cursor is, in place of what is marked, and the keyboard stays",
+            more: paletteState,
+            expect: () => picked === "mo 2 true | moɔ 3 true | moɔ 1 true | ŋoɔ 1 true" && sungNow() === "ŋoɔ 1 true"
+                          && sounds.visible && roll.typingLyrics && lyrics(1) === "/"
+        },
+        {
+            // One letter short of all the field takes: a sound of two
+            // letters is not put in by half, but fits in place of a
+            // marked letter.
+            act: () => {
+                fields.sung.text = "o".repeat(roll.lyricRoom() - 1);
+                const both = soundButton("tʃ");
+                events.mouseClick(both, both.width / 2, both.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+                picked = fields.sung.length + " " + fields.sung.text.includes("t");
+                fields.sung.select(0, 1);
+                events.mouseClick(both, both.width / 2, both.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+            }
+        },
+        {
+            what: "a sound that does not fit whole is left out; one that fits in place of what is marked goes in",
+            more: paletteState,
+            expect: () => picked === (roll.lyricRoom() - 1) + " false" && fields.sung.length === roll.lyricRoom()
+                          && fields.sung.text.startsWith("tʃo") && fields.sung.cursorPosition === 2
+        },
+        {
+            act: () => {
+                // Back to what the steps after this expect.
+                fields.sung.text = "mo";
+                fields.sung.cursorPosition = 2;
+            }
         },
         {
             act: () => press(Qt.Key_Space)
@@ -181,6 +295,78 @@ ScriptedTest {
             what: "all that was typed is one undo step",
             more: state,
             expect: () => lyrics(2) === "/|/" && Project.undoText !== "Edit Lyrics"
+        },
+        {
+            // The smallest window: the palette takes most of the page
+            // and lies over the instruments too.
+            act: () => {
+                usualSize = Qt.size(window.width, window.height);
+                window.width = window.minimumWidth;
+                window.height = window.minimumHeight;
+            }
+        },
+        {
+            act: () => press(Qt.Key_Return)
+        },
+        {
+            act: () => press(Qt.Key_Tab)
+        },
+        {
+            what: "in the smallest window the fields are over the palette, and all of the palette is in the window",
+            more: paletteState,
+            expect: () => window.width === window.minimumWidth && window.height === window.minimumHeight
+                          && roll.typingLyrics && fields.sung.activeFocus && sounds.visible && clear() >= 0
+                          && fields.y >= roll.rulerHeight && inWindow(sounds) && sounds.x < edit.mapFromItem(roll, 0, 0).x
+                          && fields.sung.text === ""
+        },
+        {
+            // The first sound is over the instruments, the last of its
+            // row at the window's end.
+            act: () => {
+                for (const sound of ["i", "h"]) {
+                    const button = soundButton(sound);
+                    events.mouseClick(button, button.width / 2, button.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+                }
+                const last = soundButton("p");
+                events.touchEvent(last).press(0, last, last.width / 2, last.height / 2).commit();
+                events.touchEvent(last).release(0, last, last.width / 2, last.height / 2).commit();
+            }
+        },
+        {
+            what: "there too a click or a tap on a sound puts it in, wherever on the page the sound is",
+            more: paletteState,
+            expect: () => sungNow() === "ihp 3 true" && roll.typingLyrics
+        },
+        {
+            // A page narrower than the palette's ten buttons.
+            act: () => sounds.maximumWidth = 200
+        },
+        {
+            what: "with less room than its buttons want, the palette's buttons are smaller and it fits",
+            more: paletteState,
+            expect: () => sounds.width <= 200 && sounds.width > 190 && soundButton("h").width === sounds.side
+                          && sounds.side < soundButton("h").implicitWidth && roll.lyricCover === roll.height - sounds.mapToItem(roll, 0, 0).y
+        },
+        {
+            act: () => sounds.maximumWidth = Qt.binding(() => sounds.parent.width)
+        },
+        {
+            act: () => press(Qt.Key_Escape)
+        },
+        {
+            act: () => events.keyClick(Qt.Key_Z, Qt.ControlModifier, -1)
+        },
+        {
+            act: () => {
+                window.width = usualSize.width;
+                window.height = usualSize.height;
+            }
+        },
+        {
+            what: "the window is as it was, and what was typed in the small one is undone",
+            more: paletteState,
+            expect: () => window.width === usualSize.width && window.height === usualSize.height && !roll.typingLyrics
+                          && lyrics(2) === "/|/"
         },
         {
             // Typing again, ended by a click on the ruler.
