@@ -4,9 +4,9 @@
 
 use daw_devices::devices::choir::lyrics::{Manner, Sound};
 
-/// The most sounds in a row: what fits beside each other at a size a
-/// finger can hit.
-pub const ROW: usize = 10;
+/// The most sounds in a row: what fits beside each other in a window
+/// of the usual size. A kind with more goes on in a row of its own.
+const ROW: usize = 10;
 
 /// The mark after a vowel that is held long, offered with the vowels:
 /// after a diphthong's second vowel it makes that one the held one.
@@ -39,7 +39,14 @@ pub fn rows() -> Vec<Vec<&'static str>> {
         rows[row_of(sound)].push(sound.ipa());
     }
     rows[1].push(LONG);
-    rows
+    wrapped(rows, ROW)
+}
+
+/// `rows` with none longer than `most`: what is over goes on in the
+/// next row.
+fn wrapped(rows: Vec<Vec<&'static str>>, most: usize) -> Vec<Vec<&'static str>> {
+    let parts = rows.iter().flat_map(|row| row.chunks(most));
+    parts.map(<[_]>::to_vec).collect()
 }
 
 #[cfg(test)]
@@ -65,13 +72,22 @@ mod tests {
         assert_eq!(rows[2], ["j", "w", "l", "ɹ", "m", "n", "ŋ"]);
         assert_eq!(rows[3].first(), Some(&"f"));
         assert_eq!(rows[4].last(), Some(&"dʒ"));
+        assert_eq!(rows.len(), 5);
         assert!(rows.iter().all(|row| !row.is_empty() && row.len() <= ROW));
     }
 
     #[test]
+    fn a_kind_with_more_sounds_than_fit_goes_on_in_the_next_row() {
+        let rows = wrapped(vec![vec!["a", "b", "c", "d", "e"], vec!["f"]], 2);
+        assert_eq!(rows, [vec!["a", "b"], vec!["c", "d"], vec!["e"], vec!["f"]]);
+    }
+
+    #[test]
     fn what_is_picked_is_sung_as_it_is_written() {
-        // Each offered vowel alone, each consonant before a vowel, and
-        // the long mark after one, read back as the sounds they name.
+        // Each offered vowel alone and each consonant before a vowel is
+        // read back as the sound it names; the long mark after a
+        // diphthong's second vowel makes that one the held one. (After
+        // anything else the mark is passed over.)
         for &sound in Sound::ALL {
             let ipa = if sound.is_vowel() {
                 sound.ipa().to_owned()
@@ -89,5 +105,6 @@ mod tests {
         let long = Syllable::parse(&format!("aɪ{LONG}"));
         assert_ne!(long, Syllable::parse("aɪ"));
         assert_eq!(long.unsung, 0);
+        assert_eq!(Syllable::parse(&format!("a{LONG}")), Syllable::parse("a"));
     }
 }

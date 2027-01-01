@@ -93,6 +93,13 @@ pub struct LyricField {
     /// has no room, and always within the note grid, also when the view
     /// has left the bar behind.
     pub place: Rect,
+    /// Where the palette of sounds goes when it shows, of the size in
+    /// [`PianoRoll::lyric_palette`]: past the fields, on their side of
+    /// the bar, so that fields and bar stay together and in sight. Where
+    /// the grid has no room there, on the bar's other side; where that
+    /// has none either, over the bar; and in a grid too small for all
+    /// of it, over whatever is there.
+    pub palette: Rect,
     /// The spelling the stop has.
     pub text: String,
     /// What is sung on it.
@@ -235,8 +242,11 @@ impl PianoRoll {
         let next = next.map(|next| layer.notes.iter().filter(move |n| n.start == next.start));
         let next = next.and_then(|stop| stop.map(|n| n.key).max());
         let falls = next.is_some_and(|next| next < top.key);
+        let bar = self.bar_of(layer, top);
+        let place = self.fields_place(bar, falls);
         Some(LyricField {
-            place: self.fields_place(self.bar_of(layer, top), falls),
+            place,
+            palette: self.palette_place(bar, place),
             text: top.lyric.text().to_owned(),
             ipa: top.lyric.ipa().to_owned(),
             arrival: typing.arrival,
@@ -268,6 +278,25 @@ impl PianoRoll {
         };
         // Within the grid; at its start where it is too small.
         let x = bar.x.min(n.right() - w).max(n.x);
+        let y = y.min(n.bottom() - h).max(n.y);
+        Rect::new(x, y, w, h)
+    }
+
+    /// Where the palette of sounds goes for fields at `fields` by `bar`
+    /// (see [`LyricField::palette`]).
+    fn palette_place(&self, bar: Rect, fields: Rect) -> Rect {
+        let n = self.notes_rect();
+        let (w, h) = self.lyric_palette;
+        let (under, over) = (|of: Rect| of.bottom() + GAP, |of: Rect| of.y - GAP - h);
+        // Past the fields, past the bar, and between the two.
+        let places = if fields.y >= bar.y {
+            [under(fields), over(bar), over(fields)]
+        } else {
+            [over(fields), under(bar), under(fields)]
+        };
+        let fits = |y: &f64| *y >= n.y && y + h <= n.bottom();
+        let y = places.into_iter().find(fits).unwrap_or(places[0]);
+        let x = fields.x.min(n.right() - w).max(n.x);
         let y = y.min(n.bottom() - h).max(n.y);
         Rect::new(x, y, w, h)
     }

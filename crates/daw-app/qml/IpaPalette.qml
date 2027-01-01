@@ -20,10 +20,12 @@ QQC2.Pane {
     // A side of a button.
     required property real side
 
+    // The most sounds a row has.
+    readonly property int longest: Math.max(...rows.map((row) => row.split(" ").length))
+
     padding: Kirigami.Units.smallSpacing
-    focusPolicy: Qt.NoFocus
     Accessible.role: Accessible.Grouping
-    Accessible.name: i18nc("@label accessible name of a group of buttons", "Sounds the Choir can sing")
+    Accessible.name: i18nc("@info:accessible a group of buttons, one for each sound of speech", "Sounds the Choir can sing")
 
     contentItem: Column {
         Repeater {
@@ -39,11 +41,11 @@ QQC2.Pane {
                     QQC2.ToolButton {
                         required property string modelData
 
-                        width: sounds.side
+                        // Two letters (tʃ) take what they need.
+                        width: Math.max(sounds.side, implicitWidth)
                         height: sounds.side
                         text: modelData
                         focusPolicy: Qt.NoFocus
-                        Accessible.name: modelData
                         onClicked: sounds.picked(modelData)
                     }
                 }

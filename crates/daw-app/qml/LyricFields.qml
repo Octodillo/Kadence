@@ -15,10 +15,9 @@ import io.github.octodillo.daw
 // each such key is handed to `PianoRoll.lyricKey`. With Ctrl, Space and
 // the hyphen are characters of the text, as in notation programs.
 //
-// While the IPA field has the keyboard, a palette under the fields
-// offers the sounds the Choir can sing. Its room is the fields' also
-// while it does not show, so the fields stay where they are as the
-// keyboard goes from one to the other.
+// While the IPA field has the keyboard, a palette by the fields offers
+// the sounds the Choir can sing. Where it goes is the roll's to say too
+// (`lyricPaletteX`, `lyricPaletteY`): the fields stay where they are.
 //
 // A focus scope: it has the keyboard while either field does, also in
 // the moment one hands it to the other.
@@ -39,8 +38,8 @@ FocusScope {
     property bool leaving: false
 
     visible: roll.typingLyrics
-    implicitWidth: column.implicitWidth
-    implicitHeight: column.implicitHeight
+    implicitWidth: row.implicitWidth
+    implicitHeight: row.implicitHeight
     width: implicitWidth
     height: implicitHeight
     x: roll.lyricX
@@ -56,8 +55,7 @@ FocusScope {
 
     function key(event: var, field: Item): void {
         if (isCharacter(event)) {
-            field.remove(field.selectionStart, field.selectionEnd);
-            field.insert(field.cursorPosition, event.key === Qt.Key_Space ? " " : "-");
+            put(field, event.key === Qt.Key_Space ? " " : "-");
             event.accepted = true;
             return;
         }
@@ -117,55 +115,56 @@ FocusScope {
         }
     }
 
-    // Puts a picked sound where the IPA field's cursor is, in place of
-    // what is marked there.
-    function pick(sound: string): void {
-        sung.remove(sung.selectionStart, sung.selectionEnd);
-        sung.insert(sung.cursorPosition, sound);
+    // Puts `text` in `field` where its cursor is, in place of what is
+    // marked there, if the field has the room for all of it.
+    function put(field: Item, text: string): void {
+        const marked = field.selectionEnd - field.selectionStart;
+        if (field.length - marked + text.length <= field.maximumLength) {
+            field.remove(field.selectionStart, field.selectionEnd);
+            field.insert(field.cursorPosition, text);
+        }
     }
 
-    ColumnLayout {
-        id: column
+    RowLayout {
+        id: row
         spacing: Kirigami.Units.smallSpacing
 
-        RowLayout {
-            spacing: Kirigami.Units.smallSpacing
-
-            QQC2.TextField {
-                id: spelling
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 6
-                maximumLength: fields.roll.lyricRoom()
-                placeholderText: i18nc("@info:placeholder how a sung syllable is spelled", "Spelling")
-                Accessible.name: i18nc("@label:textbox", "Spelling of the lyric")
-                KeyNavigation.tab: sung
-                KeyNavigation.backtab: sung
-                Keys.onShortcutOverride: (event) => event.accepted = fields.isCharacter(event)
-                Keys.onPressed: (event) => fields.key(event, spelling)
-            }
-            QQC2.TextField {
-                id: sung
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 6
-                maximumLength: fields.roll.lyricRoom()
-                placeholderText: i18nc("@info:placeholder the sounds of a sung syllable in the International Phonetic Alphabet", "IPA")
-                Accessible.name: i18nc("@label:textbox", "The lyric's sounds in the International Phonetic Alphabet")
-                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                KeyNavigation.tab: spelling
-                KeyNavigation.backtab: spelling
-                Keys.onShortcutOverride: (event) => event.accepted = fields.isCharacter(event)
-                Keys.onPressed: (event) => fields.key(event, sung)
-            }
+        QQC2.TextField {
+            id: spelling
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 6
+            maximumLength: fields.roll.lyricRoom()
+            placeholderText: i18nc("@info:placeholder how a sung syllable is spelled", "Spelling")
+            Accessible.name: i18nc("@label:textbox", "Spelling of the lyric")
+            KeyNavigation.tab: sung
+            KeyNavigation.backtab: sung
+            Keys.onShortcutOverride: (event) => event.accepted = fields.isCharacter(event)
+            Keys.onPressed: (event) => fields.key(event, spelling)
         }
-
-        IpaPalette {
-            id: sounds
-            rows: fields.roll.ipaPalette()
-            // What a finger hits well where the notes have the room for
-            // ten of them in a row, and smaller in a narrow window.
-            side: Kirigami.Units.gridUnit * (fields.roll.width - fields.roll.keyboardWidth >= Kirigami.Units.gridUnit * 21 ? 2 : 1.5)
-            // Kept in the layout while hidden: see above.
-            opacity: sung.activeFocus ? 1 : 0
-            enabled: sung.activeFocus
-            onPicked: (sound) => fields.pick(sound)
+        QQC2.TextField {
+            id: sung
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 6
+            maximumLength: fields.roll.lyricRoom()
+            placeholderText: i18nc("@info:placeholder the sounds of a sung syllable in the International Phonetic Alphabet", "IPA")
+            Accessible.name: i18nc("@label:textbox", "The lyric's sounds in the International Phonetic Alphabet")
+            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+            KeyNavigation.tab: spelling
+            KeyNavigation.backtab: spelling
+            Keys.onShortcutOverride: (event) => event.accepted = fields.isCharacter(event)
+            Keys.onPressed: (event) => fields.key(event, sung)
         }
+    }
+
+    IpaPalette {
+        id: sounds
+        // The roll's place for it, from the fields' own.
+        x: fields.roll.lyricPaletteX - fields.x
+        y: fields.roll.lyricPaletteY - fields.y
+        visible: sung.activeFocus
+        rows: fields.roll.ipaPalette()
+        // What a finger hits well where the notes have the room for its
+        // longest row, and smaller in a narrow window.
+        readonly property real room: fields.roll.width - fields.roll.keyboardWidth - leftPadding - rightPadding
+        side: Kirigami.Units.gridUnit * (room >= Kirigami.Units.gridUnit * 2 * longest ? 2 : 1.5)
+        onPicked: (sound) => fields.put(sung, sound)
     }
 }
