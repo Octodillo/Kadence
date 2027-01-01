@@ -274,6 +274,8 @@ pub struct Syllable {
 impl Syllable {
     /// Reads a lyric written in IPA. Whatever cannot be sung is counted
     /// in [`Syllable::unsung`] and the rest is sung.
+    /// Not for the audio thread: the first reading makes the table of
+    /// spellings.
     pub fn parse(ipa: &str) -> Self {
         let mut syllable = Self::default();
         let mut rest = ipa;
