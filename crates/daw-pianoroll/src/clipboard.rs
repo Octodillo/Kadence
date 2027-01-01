@@ -201,7 +201,7 @@ impl PianoRoll {
                             let same = twins.entry(place(n.key, n.start, n.length));
                             same.or_default().push_back(n);
                         }
-                        let places: Vec<_> = moved
+                        let lands: Vec<_> = moved
                             .iter()
                             .map(|n| place(n.key, TickTime(n.start.0 + start.0), n.length))
                             .collect();
@@ -210,7 +210,7 @@ impl PianoRoll {
                         // themselves stay as they are.
                         let own: Vec<Option<&Note>> = moved
                             .iter()
-                            .zip(&places)
+                            .zip(&lands)
                             .map(|(copy, at)| {
                                 let same = twins.get_mut(at)?;
                                 let index = same.iter().position(|n| n.id == copy.id)?;
@@ -219,7 +219,7 @@ impl PianoRoll {
                             .collect();
                         let copies = std::mem::take(&mut moved).into_iter();
                         for ((note, copy), (at, own)) in
-                            copies.zip(&copied.notes).zip(places.iter().zip(own))
+                            copies.zip(&copied.notes).zip(lands.iter().zip(own))
                         {
                             let Some(same) = twins.get_mut(at) else {
                                 moved.push(note);

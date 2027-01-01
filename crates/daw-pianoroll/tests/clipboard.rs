@@ -809,6 +809,66 @@ fn stacked_notes_each_take_the_lyric_of_their_own_copy() {
     }
 }
 
+/// A stack pasted over another instrument's stack gives its lyrics in
+/// stored order: the first copy to the first note there.
+#[test]
+fn a_stack_over_another_stack_gives_its_lyrics_in_order() {
+    let note = NoteData::new(0, Q / 2, 60, 0.8);
+    let mut r = Rig::new(&[note, note], &[]);
+    let (keys, next) = (r.keys, r.next);
+    let first = r.doc.project().track(keys).unwrap().notes[0].start;
+    r.select_all();
+    let plain = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.show(r.doc.project(), next);
+    // At the playhead both land, stacked.
+    r.paste(&plain, first.0).unwrap();
+    set_words(&mut r, keys, &[("A", "ɑ"), ("B", "bi")]);
+    r.pr.show(r.doc.project(), keys);
+    r.pr.selection = note_ids(&r, keys).into_iter().collect();
+    let stack = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.show(r.doc.project(), next);
+    r.pr.paste_at_pointer(&mut r.doc, &stack, first, 0).unwrap();
+    assert_eq!(words(&r, next), [word("A", "ɑ"), word("B", "bi")]);
+}
+
+/// Where a copy of a note there and a copy of another land in one place,
+/// the note's own copy has it, whichever comes first; the other copy has
+/// the note that is left.
+#[test]
+fn a_notes_own_copy_has_it_before_any_other_copy() {
+    let note = NoteData::new(0, Q / 2, 60, 0.8);
+    let mut r = Rig::new(&[note, note], &[]);
+    let keys = r.keys;
+    let first = r.doc.project().track(keys).unwrap().notes[0].start;
+    set_words(&mut r, keys, &[("A", "ɑ"), ("B", "bi")]);
+    let ids = note_ids(&r, keys);
+    let (a, b) = (ids[0], ids[1]);
+    r.select_all();
+    let both = r.pr.copy(r.doc.project()).unwrap();
+    let home = NoteHome::Track(keys);
+    r.doc
+        .execute(daw_model::commands::RemoveNotes::new(home, vec![a]))
+        .unwrap();
+    // A note stored after `b`, so that the copy of `a` meets `b` first.
+    let other = loop {
+        let mut other = new_note(note);
+        other.start = first;
+        if other.id > b {
+            break other;
+        }
+    };
+    let notes = vec![other];
+    r.doc
+        .execute(daw_model::commands::AddNotes { home, notes })
+        .unwrap();
+    let undo = r.doc.history().undo_len();
+    for _ in 0..2 {
+        r.pr.paste_at_pointer(&mut r.doc, &both, first, 0).unwrap();
+        assert_eq!(words(&r, keys), [word("B", "bi"), word("A", "ɑ")]);
+        assert_eq!(r.doc.history().undo_len(), undo + 1);
+    }
+}
+
 /// A copy moved in pitch finds its twin where it lands, not where it was
 /// copied from.
 #[test]
