@@ -52,6 +52,9 @@ ScriptedTest {
     }
 
     // What shows of Lyrics from Text, for a failure's message.
+    // What the verse dialog said of each text it was given.
+    property string verdicts: ""
+
     function verseState(): string {
         return "dialog " + verse?.visible + ", text \"" + verse?.verse.text + "\", " + verse?.syllables + " for "
                 + verse?.stops + ", focus " + window.activeFocusItem + ", lyrics " + lyrics(4) + ", undo "
@@ -374,6 +377,51 @@ ScriptedTest {
             more: verseState,
             expect: () => !verse.visible && lyrics(2) === "la/ki|/" + "o".repeat(120)
                           && Project.undoText === "Lyrics from Text"
+        },
+        {
+            act: () => {
+                Project.undo();
+                edit.lyricsFromText.trigger();
+            }
+        },
+        {
+            what: "the dialog is open for what it says of the counts",
+            more: verseState,
+            expect: () => verse.opened && verse.verse.activeFocus
+        },
+        {
+            act: () => {
+                // In turn: nothing typed, a syllable for every note, two
+                // too many, one too few.
+                const said = [];
+                for (const count of [0, verse.stops, verse.stops + 2, verse.stops - 1]) {
+                    verse.verse.text = "la ".repeat(count);
+                    said.push(verse.syllables + ": " + verse.verdict);
+                }
+                verdicts = said.join(" | ");
+                verse.verse.text = " - ";
+                events.keyClick(Qt.Key_Return, Qt.ControlModifier, -1);
+            }
+        },
+        {
+            what: "the dialog says in words what becomes of too many or too few syllables",
+            more: () => verdicts,
+            expect: () => verdicts === "0: Type or paste the lyrics. | " + verse.stops + ": Every note gets a syllable. | "
+                          + (verse.stops + 2) + ": The last 2 syllables are left out. | " + (verse.stops - 1)
+                          + ": The last note stays as it is."
+        },
+        {
+            what: "with no syllable to write, Ctrl+Enter writes nothing and breaks no line",
+            more: verseState,
+            expect: () => verse.opened && !verse.write.enabled && verse.verse.text === " - "
+                          && Project.undoText !== "Lyrics from Text"
+        },
+        {
+            act: () => verse.close()
+        },
+        {
+            what: "the dialog closes",
+            expect: () => !verse.visible
         }
     ]
 }

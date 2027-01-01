@@ -626,6 +626,13 @@ fn a_verse_is_parted_at_white_space_and_hyphens_and_a_word_that_goes_on_says_so(
     // twice.
     assert_eq!(parted(" - a--b -c -- "), ["a-", "b", "c"]);
     assert_eq!(parted(" \n "), [""; 0]);
+    // The spaces of other scripts and of pasted text part words too.
+    assert_eq!(parted("a\u{a0}b\u{3000}c\u{2028}d"), ["a", "b", "c", "d"]);
+    // A line broken in a word, by any of the hyphens.
+    assert_eq!(
+        parted("ex\u{ad}\ncel\u{2010} sis\u{2011} a\u{ff0d}b"),
+        ["ex-", "cel-", "sis-", "a-", "b"]
+    );
 }
 
 #[test]
@@ -637,6 +644,11 @@ fn an_underscore_holds_alone_or_between_the_hyphens_of_a_word() {
     assert_eq!(parted("_-a"), ["_", "a"]);
     // In a word it is a character of the spelling.
     assert_eq!(parted("la_ _a"), ["la_", "_a"]);
+    // The marks of its phrase on it do not take the hold away.
+    assert_eq!(
+        parted("oh, _ _ _! la-_, (__) la"),
+        ["oh,", "_", "_", "_", "la", "_", "_", "_", "la"]
+    );
 }
 
 #[test]

@@ -394,11 +394,12 @@ paste the text and press **Write on Notes** (or **Ctrl+Enter**): each
 syllable goes on one note as its spelling, in the order of time, and
 notes that start together share one. Words are parted by spaces and line
 breaks, the syllables of a word by hyphens that you put in ("Glo-ri-a");
-Kadence does not hyphenate. Hyphens that came with pasted text count
-too, also the soft ones that do not show. An underscore, alone or
+Kadence does not hyphenate, and text without spaces, as in Chinese or
+Japanese, is one syllable until it is parted. Hyphens that came with
+pasted text count too, also the soft ones that do not show. An underscore, alone or
 between hyphens ("Glo-_-ri-a"), is a note that holds the syllable before
-it and gets no spelling. A dash or a mark that stands alone takes no
-note. Under the text the dialog counts the syllables and the notes for
+it and gets no spelling, also with a comma or full stop on it. A dash
+or a mark that stands alone takes no note. Under the text the dialog counts the syllables and the notes for
 them, and says what becomes of a difference: notes the text does not
 reach stay as they are, and syllables past the last note are left out.
 What is sung on a note (its IPA) is not changed. With notes of several

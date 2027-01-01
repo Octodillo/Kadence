@@ -8,9 +8,9 @@
 //! together, in time order, as its spelling; what is sung on a note is
 //! left as it is. A syllable whose word goes on keeps the hyphen, as one
 //! typed on the note does (see `typing.rs`). An underscore, alone or
-//! between the hyphens of a word ("Glo-_-ri-a"), is a stop without a
-//! word of its own, for a syllable sung over several notes: its
-//! spelling is taken away.
+//! between the hyphens of a word ("Glo-_-ri-a"), also with a comma or
+//! such on it, is a stop without a word of its own, for a syllable sung
+//! over several notes: its spelling is taken away.
 //!
 //! A line is an instrument's, as for Legato: with notes of several
 //! instruments selected, each instrument's notes get the text from its
@@ -36,18 +36,20 @@ pub enum Syllable {
 }
 
 /// What parts the syllables of a word: the hyphen of the keyboard, the
-/// two that Unicode has for text (one of them non-breaking), and the soft
-/// hyphen that hyphenated text from web pages and PDFs carries unseen.
+/// two that Unicode has for text (one of them non-breaking), the wide one
+/// of Chinese and Japanese input, and the soft hyphen that hyphenated
+/// text from web pages and PDFs carries unseen.
 fn is_hyphen(c: char) -> bool {
-    matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{ad}')
+    matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{ff0d}' | '\u{ad}')
 }
 
 /// The syllables of `text`, one for each stop it would take.
 pub fn syllables(text: &str) -> Vec<Syllable> {
     let mut out = Vec::new();
     for word in text.split_whitespace() {
-        let held = |part: &str| !part.is_empty() && part.chars().all(|c| c == '_');
         let spelt = |part: &str| part.chars().any(char::is_alphanumeric);
+        // Also with the comma or full stop of its phrase on it ("_,").
+        let held = |part: &str| !spelt(part) && part.contains('_');
         let parts = word
             .split(is_hyphen)
             .filter(|part| held(part) || spelt(part));
@@ -57,7 +59,7 @@ pub fn syllables(text: &str) -> Vec<Syllable> {
         let open = word.ends_with(is_hyphen);
         for (i, part) in parts.iter().enumerate() {
             if held(part) {
-                out.extend(part.chars().map(|_| Syllable::Held));
+                out.extend(part.matches('_').map(|_| Syllable::Held));
                 continue;
             }
             let goes_on = open || parts[i + 1..].iter().any(|later| spelt(later));

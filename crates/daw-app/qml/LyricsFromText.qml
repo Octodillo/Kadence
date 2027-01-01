@@ -35,6 +35,21 @@ Kirigami.Dialog {
         verse.selectAll();
     }
 
+    // What becomes of the difference between the two counts, in words.
+    readonly property string verdict: {
+        const over = syllables - stops;
+        if (syllables === 0) {
+            return i18nc("@info", "Type or paste the lyrics.");
+        }
+        if (over > 0) {
+            return i18ncp("@info %1 counts syllables", "The last syllable is left out.", "The last %1 syllables are left out.", over);
+        }
+        if (over < 0) {
+            return i18ncp("@info %1 counts notes, those that start together as one", "The last note stays as it is.", "The last %1 notes stay as they are.", -over);
+        }
+        return i18nc("@info", "Every note gets a syllable.");
+    }
+
     ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
 
@@ -75,20 +90,7 @@ Kirigami.Dialog {
             Layout.fillWidth: true
         }
         QQC2.Label {
-            // What becomes of the difference, in words.
-            text: {
-                const over = dialog.syllables - dialog.stops;
-                if (dialog.syllables === 0) {
-                    return i18nc("@info", "Type or paste the lyrics.");
-                }
-                if (over > 0) {
-                    return i18ncp("@info", "The last syllable is left out.", "The last %1 syllables are left out.", over);
-                }
-                if (over < 0) {
-                    return i18ncp("@info", "The last note stays as it is.", "The last %1 notes stay as they are.", -over);
-                }
-                return i18nc("@info", "Every note gets a syllable.");
-            }
+            text: dialog.verdict
             color: dialog.syllables > 0 && dialog.syllables !== dialog.stops ? Kirigami.Theme.neutralTextColor
                                                                               : Kirigami.Theme.textColor
             wrapMode: Text.Wrap
