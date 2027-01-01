@@ -394,6 +394,15 @@ In the list:
   is for.
 - With the pointer on a note, the line under the list names its instrument.
 
+Audio clips show behind the notes, so you can see where the song's audio
+is while you write: each at its time, in its track's colour (grey when
+muted) and, where it is wide enough, with its name and its file's. How
+high a clip sits says nothing about pitch: the clips of the first track
+that has any lie just above middle C, each further track's a little lower,
+and after nine tracks they start over at the top. Here they are only
+shown: they are edited on the Arrange page, and moving, duplicating or
+deleting a stretch of time in this editor leaves them where they are.
+
 How the instruments show is remembered with the project. It is not an
 edit: it cannot be undone and does not ask to be saved.
 

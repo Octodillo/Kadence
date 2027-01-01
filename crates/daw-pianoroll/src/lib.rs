@@ -43,6 +43,7 @@
 //! sound, and the front end plays it through the track's instrument.
 
 mod clipboard;
+pub mod clips;
 mod commands;
 mod draw;
 mod geometry;

@@ -4,13 +4,15 @@
 
 use std::time::Instant;
 
-use daw_arrange::{Button, Env, Pointer, Prim, Snap};
+use daw_arrange::{Button, ClipFrame, Env, Pointer, Prim, Rect, Rgba, Scene, Snap};
 use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
 use daw_midi::NoteData;
 use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::commands::{AddNotes, AddTrack};
-use daw_model::{Document, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind};
+use daw_model::{
+    Clip, ClipId, Document, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind,
+};
 use daw_pianoroll::{Menu, PianoRoll};
 
 const Q: i64 = PPQ;
@@ -819,4 +821,178 @@ fn a_command_from_a_key_ends_the_drag_of_a_new_note() {
     r.pr.release(&mut r.doc, on);
     assert_eq!(r.starts(r.keys).len(), notes);
     assert_eq!(r.undo_steps(), steps + 2);
+}
+
+/// Adds an audio track at the end with one clip per `(name, file, start,
+/// length, muted)`, and answers the track and its clips.
+fn audio_track(r: &mut Rig, clips: &[(&str, &str, i64, i64, bool)]) -> (TrackId, Vec<ClipId>) {
+    let mut t = Track::new(TrackKind::Audio, "audio");
+    let mut ids = Vec::new();
+    for &(name, file, start, length, muted) in clips {
+        let from = daw_core::time::SampleTime(0);
+        let mut clip = Clip::new(name, TickTime(start), TickTime(length), file, from);
+        clip.muted = muted;
+        ids.push(clip.id);
+        t.clips.push(clip.into());
+    }
+    let at = r.doc.project().tracks.len();
+    let id = t.id;
+    r.doc.execute(AddTrack::new(at, t)).unwrap();
+    (id, ids)
+}
+
+/// The box a clip is drawn with: its rectangle, fill and outline.
+fn drawn_box(scene: &Scene, rect: Rect) -> (Rgba, Rgba) {
+    let found = scene.prims.iter().find_map(|p| match p {
+        Prim::RoundRect {
+            r, fill, stroke, ..
+        } if *r == rect => Some((*fill, *stroke)),
+        _ => None,
+    });
+    found.expect("the clip is drawn")
+}
+
+/// Where a text is written.
+fn text_rect(scene: &Scene, says: &str) -> Option<Rect> {
+    scene.prims.iter().find_map(|p| match p {
+        Prim::Text { r, text, .. } if text == says => Some(*r),
+        _ => None,
+    })
+}
+
+/// Audio clips show behind the notes, each at its time, as tall as six
+/// keys, a track's clips at one height and the next track's below, in
+/// the order of their tracks and named with their file.
+#[test]
+fn audio_clips_show_behind_the_notes_at_their_time_and_named() {
+    let mut r = Rig::new();
+    let (vox, vox_clips) = audio_track(&mut r, &[("Chorus", "audio/take 1.wav", Q, 2 * Q, false)]);
+    // A track without clips takes no height.
+    audio_track(&mut r, &[]);
+    let (hits, hit_clips) = audio_track(&mut r, &[("kick", "audio/kick.wav", Q, 2 * Q, true)]);
+
+    let boxes = r.pr.clip_boxes(r.doc.project());
+    assert_eq!(
+        boxes.iter().map(|b| (b.track, b.clip)).collect::<Vec<_>>(),
+        [(vox, vox_clips[0]), (hits, hit_clips[0])]
+    );
+    let tall = f64::from(daw_pianoroll::clips::CLIP_KEYS) * r.pr.key_height;
+    for b in &boxes {
+        assert!((b.rect.x - r.x(Q)).abs() < 0.5 && (b.rect.right() - r.x(3 * Q)).abs() < 0.5);
+        assert!((b.rect.h - tall).abs() < 1e-9);
+    }
+    assert_eq!(
+        boxes[1].rect.y - boxes[0].rect.bottom(),
+        r.pr.key_height,
+        "the next track with clips is a key below, whatever lies between"
+    );
+    assert_eq!(
+        (boxes[0].label.as_str(), boxes[1].label.as_str()),
+        ("Chorus · take 1.wav", "kick.wav")
+    );
+    assert!(!boxes[0].muted && boxes[1].muted);
+
+    // Drawn before the first note, framed as the arrange view frames a
+    // clip: in the track's colour, a muted one grey.
+    let env = r.env();
+    let scene = r.pr.scene(r.doc.project(), &env);
+    let at = |rect: Rect| {
+        let is = |p: &Prim| matches!(p, Prim::RoundRect { r, .. } if *r == rect);
+        scene.prims.iter().position(is)
+    };
+    let first_note = {
+        let h = r.pr.key_height - 1.0;
+        let is = |p: &Prim| matches!(p, Prim::RoundRect { r, .. } if r.h == h);
+        scene.prims.iter().position(is).expect("a note is drawn")
+    };
+    assert!(at(boxes[0].rect).unwrap() < first_note, "behind the notes");
+    let pal = r.pr.palette;
+    let color = daw_arrange::track_colors(r.doc.project())
+        .find(|(t, _)| t.id == vox)
+        .unwrap()
+        .1;
+    let (fill, stroke) = drawn_box(&scene, boxes[0].rect);
+    assert_eq!(stroke, ClipFrame::of(&pal, color, false).stroke);
+    assert!(fill.a() < 128, "the grid shows through");
+    let (muted_fill, muted_stroke) = drawn_box(&scene, boxes[1].rect);
+    assert_eq!(muted_stroke, ClipFrame::of(&pal, color, true).stroke);
+    assert_eq!(
+        muted_fill.with_alpha(1.0),
+        pal.disabled_text.with_alpha(1.0)
+    );
+    let written = scene.prims.iter().find_map(|p| match p {
+        Prim::Text { text, color, .. } if text == "Chorus · take 1.wav" => Some(*color),
+        _ => None,
+    });
+    assert_eq!(written, Some(pal.text), "named, in the text colour");
+
+    // Out of view in time: not listed.
+    r.pr.view.scroll_by(r.x(40 * Q));
+    assert!(r.pr.clip_boxes(r.doc.project()).is_empty());
+}
+
+/// A clip's name stays readable: on a line of its own height however
+/// small the keys are, in sight while any of the clip is, and left out
+/// where the clip is too narrow for it.
+#[test]
+fn a_clips_name_is_written_where_it_can_be_read() {
+    let mut r = Rig::new();
+    audio_track(
+        &mut r,
+        &[
+            ("Verse", "audio/long.wav", Q, 30 * Q, false),
+            ("Hit", "audio/short.wav", 40 * Q, Q / 16, false),
+        ],
+    );
+    let notes = r.pr.notes_rect();
+
+    // Small keys: the line is as tall as on big ones.
+    let line = |r: &Rig| text_rect(&r.pr.scene(r.doc.project(), &r.env()), "Verse · long.wav");
+    let big = line(&r).expect("named").h;
+    r.pr.key_height = daw_pianoroll::MIN_KEY_HEIGHT;
+    r.pr.scroll_y = (127.0 - 72.0) * r.pr.key_height;
+    assert_eq!(line(&r).expect("named with small keys").h, big);
+    assert!(big > 2.0 * daw_pianoroll::MIN_KEY_HEIGHT);
+
+    // The clip starts off the left and ends off the right: the name is
+    // inside the view.
+    r.pr.view.scroll_by(10.0 * 96.0);
+    let b = r.pr.clip_boxes(r.doc.project());
+    assert!(b[0].rect.x < notes.x && b[0].rect.right() > notes.right());
+    let at = line(&r).expect("named while partly in view");
+    assert!(at.x > notes.x && at.right() < notes.right(), "{at:?}");
+
+    // A clip a few pixels wide is drawn, at least a pixel wide, unnamed.
+    r.pr.view.scroll_by(25.0 * 96.0);
+    let b = r.pr.clip_boxes(r.doc.project());
+    let short = b.iter().find(|b| b.label == "Hit · short.wav").unwrap();
+    assert!(short.rect.w >= 1.0 && short.rect.w < 12.0);
+    let scene = r.pr.scene(r.doc.project(), &r.env());
+    drawn_box(&scene, short.rect);
+    assert_eq!(text_rect(&scene, "Hit · short.wav"), None);
+    r.pr.view.px_per_beat = 0.5;
+    r.pr.view.scroll_x = 0.0;
+    let b = r.pr.clip_boxes(r.doc.project());
+    assert_eq!(b[1].rect.w, 1.0, "a short clip does not vanish zoomed out");
+}
+
+/// Clips above or below the keys in view are not listed, and past the
+/// last height that fits, tracks start over at the top.
+#[test]
+fn clips_out_of_sight_are_skipped_and_many_tracks_start_over() {
+    let mut r = Rig::new();
+    for _ in 0..10 {
+        audio_track(&mut r, &[("", "audio/a.wav", Q, Q, false)]);
+    }
+    r.pr.resize(800.0, 4000.0);
+    r.pr.scroll_y = 0.0;
+    let b = r.pr.clip_boxes(r.doc.project());
+    assert_eq!(b.len(), 10);
+    assert!(b[1].rect.y > b[0].rect.y && b[8].rect.y > b[7].rect.y);
+    assert_eq!(b[9].rect, b[0].rect, "the tenth track starts over");
+
+    // Only the top keys in view: the first track's clips are below them.
+    r.pr.resize(800.0, 300.0);
+    r.pr.scroll_y = 0.0;
+    assert!(r.pr.clip_boxes(r.doc.project()).is_empty());
 }
