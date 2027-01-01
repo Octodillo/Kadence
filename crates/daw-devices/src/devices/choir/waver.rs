@@ -8,7 +8,9 @@ use crate::dsp::{OnePole, white};
 const WAVER_HZ: f32 = 3.0;
 
 /// Two wanderings of one singer, each a row of random numbers smoothed
-/// twice, stepped once for every update of the singer's pitch.
+/// twice, stepped once for every update of the singer's pitch. They go
+/// as far and as fast at every rate of stepping, but not the same way:
+/// a faster stepping draws more numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Waver {
     noise: u32,

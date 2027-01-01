@@ -718,8 +718,9 @@ fn a_key_struck_again_while_it_dies_away_carries_on() {
     let r = render(&mut c, 48000, &[], &events, Setup::default());
     assert_eq!(c.active_singers(), 4);
     let x = &r.channels[0];
+    // It is a new note, which blooms, and so a little softer at first.
     let (held, at_restart) = (rms(&x[19200..24000]), rms(&x[26400..27360]));
-    assert!(at_restart > 0.3 * held, "{held}, then {at_restart}");
+    assert!(at_restart > 0.2 * held, "{held}, then {at_restart}");
     assert!(steepest(&x[26300..26600]) < 2.0 * steepest(&x[19200..24000]));
 }
 
@@ -909,7 +910,8 @@ fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
         ("lɑ", 57, 1.0, 0.5),
         ("ɑ", 55, 1.5, 0.5),
     ];
-    let (mut choir, events) = singing(choir(&[(SINGERS, 3.0), (RELEASE, 200.0)]), &[&legato]);
+    let settings = [(SINGERS, 3.0), (SPREAD, 0.0), (RELEASE, 200.0)];
+    let (mut choir, events) = singing(choir(&settings), &[&legato]);
     // Just after the second note has begun, and the key of the first
     // was let go, its three singers are the only ones.
     render(&mut choir, at(1.02), &[], &events, Setup::default());
@@ -929,7 +931,6 @@ fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
     }
     for (key, from) in [(52.0, 0.7), (57.0, 1.2), (55.0, 1.7)] {
         let hz = 440.0 * 2f64.powf((key - 69.0) / 12.0);
-        // Three singers, each a little off as singers are.
         let off = cents_off(&heard(&x[at(from)..at(from + 0.25)]), hz);
         assert!(off.abs() < 15.0, "key {key}: {off} cents");
     }
@@ -1402,4 +1403,60 @@ fn listening_examples() {
         .collect();
     let parts: Vec<&[Sung]> = parts.iter().map(Vec::as_slice).collect();
     words("11-choir-kyrie-eleison", Choir::new(), 12.0, &parts);
+}
+
+/// Notes of one length struck one after the other are as loud as each
+/// other, whether or not the one before still dies away when the next is
+/// struck: each is a new note to bloom.
+#[test]
+fn repeated_short_notes_are_as_loud_as_each_other() {
+    // The note before has died away, is just dying away, and has hardly
+    // begun to, when the next is struck.
+    for release in [50.0, 130.0, 300.0, 1000.0] {
+        let mut solo = soloist();
+        for (p, v) in [(ATTACK, 5.0), (RELEASE, release)] {
+            solo.set_param(p, v);
+        }
+        let starts = (0..8).map(|n| 0.25 * f64::from(n));
+        let events: Vec<_> = starts
+            .clone()
+            .flat_map(|t| [(at(t), note_on(57, 0.8)), (at(t + 0.125), note_off(57))])
+            .collect();
+        let x = render(&mut solo, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+        let loud: Vec<f32> = starts.map(|t| rms(&x[at(t)..at(t + 0.125)])).collect();
+        for l in &loud {
+            assert!((l / loud[0] - 1.0).abs() < 0.06, "{release}: {loud:?}");
+        }
+    }
+}
+
+/// The loudest a voice gets where it wanders furthest: the voice, vowel
+/// and key that were measured to reach the highest of them all.
+#[test]
+fn a_voice_that_wanders_furthest_leaves_headroom() {
+    let mut solo = soloist();
+    for (p, v) in [(SECTION, 1.0), (VOWEL, 2.0), (SPREAD, 1.0)] {
+        solo.set_param(p, v);
+    }
+    let events = [(0, note_on(41, 1.0))];
+    let x = render(&mut solo, at(12.0), &[], &events, Setup::default()).channels[0].clone();
+    assert!((0.4..0.6).contains(&peak(&x)), "{}", peak(&x));
+}
+
+/// A note sung on in its line is not a new one to bloom, also where the
+/// key of the note before was let go a moment earlier.
+#[test]
+fn a_note_sung_on_just_after_the_one_before_was_let_go_does_not_bloom_again() {
+    let line = [("ɑ", 52, 0.5, 0.995), ("ɑ", 55, 1.5, 0.5)];
+    let settings = [
+        (SINGERS, 1.0),
+        (SPREAD, 0.0),
+        (VIBRATO, 0.0),
+        (RELEASE, 200.0),
+    ];
+    let (mut choir, events) = singing(choir(&settings), &[&line]);
+    let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+    assert_eq!(choir.active_singers(), 1);
+    let (before, after) = (rms(&x[at(1.3)..at(1.45)]), rms(&x[at(1.53)..at(1.58)]));
+    assert!(after > 0.6 * before, "{before}, then {after}");
 }

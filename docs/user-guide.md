@@ -183,8 +183,8 @@ text field never starts playback or mutes a track.
   apart they are in pitch and timing and how much each voice wanders in
   pitch and strength while it holds a note (at none, every voice is
   perfectly still). A sung note starts soft and dark and comes into full
-  voice over about half a second, so very short notes are softer than
-  long ones. It has no recorded voices in it, so
+  voice over about half a second, however short the **Attack**, so
+  very short notes are softer than long ones. It has no recorded voices in it, so
   it sounds like a choir heard through a synthesizer. The sampler
   is silent until it has a sample: give it one in the **Sample** row under
   its track (see

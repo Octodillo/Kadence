@@ -332,11 +332,14 @@ impl Choir {
             // Each singer continues its own voice when the key is struck
             // again, as the synth's one voice does, and from the note
             // before this one in its line.
+            let same_line = |s: &Singer| after.is_some_and(|after| after >= 0 && s.id == after);
             let (singer, _) = self.singers.start_or_reuse(limit, |s| {
-                let same_line = after.is_some_and(|after| after >= 0 && s.id == after);
                 s.number == number
-                    && (same_line || takes_over(key, id, s.key, s.id, s.is_releasing()))
+                    && (same_line(s) || takes_over(key, id, s.key, s.id, s.is_releasing()))
             });
+            if singer.is_releasing() && !same_line(singer) {
+                singer.bloom_anew();
+            }
             singer.number = number;
             singer.set_envelope(attack, release, f64::from(self.pace.rate));
             singer.sing(
