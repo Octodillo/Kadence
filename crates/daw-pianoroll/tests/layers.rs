@@ -1083,6 +1083,70 @@ fn written(scene: &Scene, wanted: &str) -> Option<Rgba> {
     })
 }
 
+/// A lyric that its track's instrument cannot sing whole has a star
+/// before what is sung: beside a bar in the palette's negative colour,
+/// inside one in the bar's own text colour, on a muted note as grey as
+/// any muted note's words, and fainter with a faded instrument. Another
+/// track's same words are as ever, whichever instruments are faded.
+#[test]
+fn words_the_instrument_cannot_sing_are_marked_on_the_note() {
+    let mut muted = sung(7 * Q, Q / 4, 64, "", "muq");
+    muted.muted = true;
+    let mut r = Rig::with(vec![
+        ("keys", vec![sung(3 * Q, Q / 4, 48, "", "riq")]),
+        (
+            "choir",
+            vec![
+                sung(Q, 2 * Q, 61, "Glo", "glɔq"),
+                sung(3 * Q, Q / 4, 64, "", "riq"),
+                sung(5 * Q, Q / 4, 64, "", "ri"),
+                muted,
+            ],
+        ),
+        ("pad", vec![sung(5 * Q, Q / 4, 48, "", "paq")]),
+    ]);
+    // Words are as ever until the front end says what cannot be sung.
+    assert!(written(&scene(&r), "/riq/").is_some());
+    assert_eq!(written(&scene(&r), "*/riq/"), None);
+    r.pr.unsung = |track| (track.name == "choir").then_some(|ipa| ipa.contains('q'));
+    let picture = scene(&r);
+    let plain = written(&picture, "/ri/").unwrap();
+    let negative = r.pr.palette.negative;
+    assert_ne!(plain, negative);
+    assert_eq!(written(&picture, "*/riq/"), Some(negative));
+    assert_eq!(
+        written(&picture, "/riq/"),
+        Some(plain),
+        "the keys sing nothing"
+    );
+    assert_eq!(written(&picture, "/paq/"), Some(plain));
+    assert_eq!(
+        written(&picture, "*/muq/"),
+        Some(r.pr.palette.disabled_text)
+    );
+    let inside = written(&picture, "Glo */glɔq/").expect("the long bar holds its words");
+    assert_ne!(inside, negative);
+    assert_eq!(written(&picture, "Glo /glɔq/"), None);
+
+    // A faded instrument comes before the shown ones in the picture:
+    // each is still asked about its own track.
+    let (choir, pad) = (r.bass, r.pad);
+    r.pr.set_note_view(&mut r.doc, pad, NoteView::Faded);
+    let picture = scene(&r);
+    assert_eq!(written(&picture, "*/riq/"), Some(negative));
+    assert_eq!(written(&picture, "/riq/"), Some(plain));
+    assert!(written(&picture, "/paq/").is_some_and(|faint| faint != plain));
+    assert_eq!(written(&picture, "*/paq/"), None);
+
+    r.pr.set_note_view(&mut r.doc, pad, NoteView::Shown);
+    r.pr.set_note_view(&mut r.doc, choir, NoteView::Faded);
+    let picture = scene(&r);
+    let faded = written(&picture, "*/riq/").expect("a faded note keeps its words");
+    assert!(faded != negative && faded != plain);
+    assert_eq!(written(&picture, "/riq/"), Some(plain));
+    assert_eq!(written(&picture, "/paq/"), Some(plain));
+}
+
 /// Lyrics are written on the notes of every instrument in sight, a faded
 /// one's fainter, and on none of a hidden one. A bar with room shows its
 /// words where its name would be.

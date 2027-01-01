@@ -6,11 +6,11 @@ use daw_arrange::scene::{Align, Rgba};
 use daw_arrange::{ClipFrame, Env, Prim, Rect, Scene, TimeGrid, track_colors};
 use daw_midi::NoteData;
 use daw_midi::grid::Meter;
-use daw_model::{Note, Project, TrackId};
+use daw_model::{Lyric, Note, Project, TrackId};
 
 use crate::layer::Layer;
 use crate::spans::Spans;
-use crate::{PianoRoll, is_black, lyrics, note_name};
+use crate::{PianoRoll, Unsung, is_black, lyrics, note_name};
 
 const NOTE_RADIUS: f64 = 2.0;
 /// The least room inside a bar for the note's name, in pixels.
@@ -134,14 +134,20 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let color = |l: &Layer| colors.get(&l.track).copied().unwrap_or(pal.highlight);
     let scenery = pr.in_view(pr.scenery(project));
     // Every layer's notes in view, the faded ones' first.
-    let all = scenery.iter().chain(&layers);
-    let bars: Vec<Vec<Bar>> = all.map(|l| pr.bars(l)).collect();
+    let all: Vec<&Layer> = scenery.iter().chain(&layers).collect();
+    let bars: Vec<Vec<Bar>> = all.iter().map(|l| pr.bars(l)).collect();
     let (faded, visible) = bars.split_at(scenery.len());
     // The notes' words. Those inside a bar are written with the bar;
     // those beside one once every bar is drawn.
     // Words being typed are shown as they are kept, whatever the setting.
     let words = if pr.lyrics_shown || pr.typing_lyrics() {
-        lyrics::place(&bars, scenery.len(), pr.key_height, n)
+        // Asked once of each layer's track, not of every lyric.
+        let check = |l: &&Layer| project.track(l.track).and_then(|t| (pr.unsung)(t));
+        let checks: Vec<Option<Unsung>> = all.iter().map(check).collect();
+        let unsung = |layer: usize, lyric: &Lyric| {
+            checks[layer].is_some_and(|cannot_sing| cannot_sing(lyric.ipa()))
+        };
+        lyrics::place(&bars, scenery.len(), pr.key_height, n, &unsung)
     } else {
         Vec::new()
     };
@@ -228,6 +234,7 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         let color = match bars[words.layer][words.bar].data.muted {
             _ if words.layer < scenery.len() => faded_text,
             true => pal.disabled_text,
+            false if words.unsung => pal.negative,
             false => pal.text,
         };
         s.text(words.r, words.text, color, false);

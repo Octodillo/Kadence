@@ -186,6 +186,19 @@ pub fn instrument_of(track: &Track) -> Option<&Device> {
     track.devices.first().filter(|d| is_instrument(&d.source))
 }
 
+/// What the track's instrument cannot sing of a lyric, if it sings
+/// lyrics: the check of [`daw_devices::unsung`] for a built-in
+/// instrument. A plugin plays its notes whatever is written on them.
+/// A track of an older project whose first device is an effect has no
+/// instrument here as elsewhere in the front end, also where a Choir
+/// behind the effect sings its notes.
+pub fn unsung(track: &Track) -> Option<daw_pianoroll::Unsung> {
+    match &instrument_of(track)?.source {
+        DeviceSource::Builtin { kind } => daw_devices::unsung(kind),
+        DeviceSource::Plugin { .. } => None,
+    }
+}
+
 /// How many devices at the start of the track's chain are its instrument
 /// (0 or 1); effects follow them.
 pub fn effects_start(track: &Track) -> usize {
@@ -309,6 +322,35 @@ mod tests {
             is_instrument: instrument,
             ports: (0, 2),
         }
+    }
+
+    /// Only the Choir sings lyrics: a lyric is marked for what it
+    /// cannot sing of it, and for no other instrument.
+    #[test]
+    fn only_a_choir_cannot_sing_what_it_does_not_know() {
+        let with = |kind: TrackKind, device: Option<&str>| {
+            let mut track = Track::new(kind, "Voices");
+            let device = device.map(|kind| Device::new("Instrument", builtin(kind)));
+            track.devices.extend(device);
+            track
+        };
+        let choir = with(TrackKind::Instrument, Some("daw.choir"));
+        let cannot = unsung(&choir).expect("a choir sings lyrics");
+        for sung in ["glɔ", "", "ˈglɔː"] {
+            assert!(!cannot(sung), "{sung}");
+        }
+        // A letter it does not know, a third vowel, a vowel after the end.
+        for left_out in ["glɔq", "aɪə", "ata"] {
+            assert!(cannot(left_out), "{left_out}");
+        }
+        // What does not sing plays its notes whatever is written.
+        assert!(unsung(&with(TrackKind::Instrument, Some("daw.synth"))).is_none());
+        assert!(unsung(&with(TrackKind::Instrument, None)).is_none());
+        assert!(unsung(&with(TrackKind::Audio, Some("daw.choir"))).is_none());
+        // The roll of the app asks this.
+        let engine = Box::new(crate::engine::StubEngine::default());
+        let state = crate::state::AppState::with_engine(engine);
+        assert!((state.piano.unsung)(&choir).is_some_and(|cannot| cannot("glɔq")));
     }
 
     #[test]

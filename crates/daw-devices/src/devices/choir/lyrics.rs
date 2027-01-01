@@ -6,6 +6,9 @@
 //! held, and the consonants after. Nothing here makes a sound or knows
 //! about time: [`super::phrase`] lays a syllable out over its note.
 
+use std::cmp::Reverse;
+use std::sync::LazyLock;
+
 /// How a sound is made, which decides how long it takes and how it joins
 /// its neighbours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,14 +160,32 @@ impl Sound {
     }
 
     fn spelled(text: &str) -> Option<(Sound, usize)> {
-        let spelled = Sound::ALL.iter().map(|&sound| (sound.ipa(), sound));
-        spelled
-            .chain(ALSO.iter().copied())
-            .filter(|(ipa, _)| text.starts_with(ipa))
-            .max_by_key(|(ipa, _)| ipa.len())
-            .map(|(ipa, sound)| (sound, ipa.len()))
+        let first = text.chars().next()?;
+        let from = SPELLINGS.partition_point(|&(begins, ..)| begins < first);
+        let begun = SPELLINGS[from..].iter();
+        begun
+            .take_while(|&&(begins, ..)| begins == first)
+            .find(|(_, ipa, _)| text.starts_with(ipa))
+            .map(|&(_, ipa, sound)| (sound, ipa.len()))
     }
 }
+
+/// Every spelling the choir reads with the letter it begins with and its
+/// sound, by that letter and then the longest first: the few that begin
+/// with a letter are found without reading the rest, which an editor
+/// that asks about every lyric in sight needs. Made when first asked
+/// for, which is never while the choir sings: lyrics are read before
+/// they are sent to it.
+static SPELLINGS: LazyLock<Vec<(char, &str, Sound)>> = LazyLock::new(|| {
+    let own = Sound::ALL.iter().map(|&sound| (sound.ipa(), sound));
+    let begun = own.chain(ALSO.iter().copied()).filter_map(|(ipa, sound)| {
+        let begins = ipa.chars().next()?;
+        Some((begins, ipa, sound))
+    });
+    let mut all: Vec<_> = begun.collect();
+    all.sort_by_key(|&(begins, ipa, _)| (begins, Reverse(ipa.len())));
+    all
+});
 
 /// The most consonants on one side of a vowel ("stɹ", "ŋkθs").
 pub const MAX_CLUSTER: usize = 4;
@@ -253,6 +274,8 @@ pub struct Syllable {
 impl Syllable {
     /// Reads a lyric written in IPA. Whatever cannot be sung is counted
     /// in [`Syllable::unsung`] and the rest is sung.
+    /// Not for the audio thread: the first reading makes the table of
+    /// spellings.
     pub fn parse(ipa: &str) -> Self {
         let mut syllable = Self::default();
         let mut rest = ipa;

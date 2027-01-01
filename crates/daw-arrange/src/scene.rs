@@ -57,8 +57,8 @@ pub struct Palette {
     pub disabled_text: Rgba,
     pub highlight: Rgba,
     pub highlighted_text: Rgba,
-    /// Breeze's "negative" colour, used for the playhead while recording
-    /// (and nothing else yet).
+    /// Breeze's "negative" colour: the playhead while recording, and in
+    /// the note editor a lyric its instrument cannot sing whole.
     pub negative: Rgba,
 }
 
