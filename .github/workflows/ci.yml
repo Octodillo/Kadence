@@ -18,6 +18,11 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Line numbers for a backtrace, and no more. Full debug info makes the
+  # Plasma front end's test build a 400 MB binary and its target directory
+  # more than twice the size, for a debugger nobody attaches here.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   rust:
@@ -156,12 +161,31 @@ jobs:
       # The same qmake for the tests and for CMake's Cargo build in
       # ci/check-install.sh: the Qt build scripts rerun when QMAKE changes.
       QMAKE: qmake6
+      CCACHE_DIR: /tmp/ccache
+      CCACHE_MAXSIZE: 300M
     steps:
       # Before git is installed, so this is a plain download; nothing
       # below needs the history.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system packages
         run: ci/arch-build-deps.sh stable rustfmt clippy
+      # daw-app's build script compiles the C++ of the bridges and of the
+      # QML, some 120 files, and Cargo runs it from nothing twice in this
+      # job: once for clippy, once for the build the tests use. rust-cache
+      # keeps dependencies only, so ccache keeps these objects. One cache a
+      # week, saved by the first run on main: a file changed since then, or
+      # every file after a Qt or compiler update, is compiled as before.
+      - name: ccache for the C++ of daw-app
+        id: ccache
+        run: |
+          echo /usr/lib/ccache/bin >> "$GITHUB_PATH"
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ccache-restore
+        with:
+          path: /tmp/ccache
+          key: ccache-arch-${{ steps.ccache.outputs.week }}
+          restore-keys: ccache-arch-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: arch
@@ -194,25 +218,41 @@ jobs:
           name: smoke-song
           path: smoke-song/
           if-no-files-found: warn
-      # Also builds target/debug/kadence for the screenshots, outside their
-      # timeout: building daw-app alone unifies features differently from
-      # the workspace test build, so it recompiles much of the tree.
+      # Installs the binary the tests built, target/debug/kadence, which the
+      # screenshots then run; it compiles nothing (see the script).
       - name: CMake install layout
         run: ci/check-install.sh
+      # The four runs side by side: a run spends its half minute waiting
+      # for the app to settle between pictures, not computing.
       - name: Screenshots (Breeze light and dark, 100% and 200%)
         timeout-minutes: 10
         run: |
+          runs=
           for scheme in BreezeLight BreezeDark; do
             for scale in 1 2; do
               XDG_CONFIG_HOME=$(mktemp -d) QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=$scale \
                 timeout 120 target/debug/kadence --color-scheme $scheme \
-                --screenshot-dir screenshots/$scheme-$((scale * 100))
+                --screenshot-dir screenshots/$scheme-$((scale * 100)) &
+              runs="$runs $!"
             done
           done
+          failed=0
+          for run in $runs; do
+            wait "$run" || failed=1
+          done
+          exit $failed
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots
           path: screenshots/
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats
+      - if: github.ref == 'refs/heads/main' && steps.ccache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/ccache
+          key: ccache-arch-${{ steps.ccache.outputs.week }}
 
   neon:
     name: KDE neon (Ubuntu 24.04)

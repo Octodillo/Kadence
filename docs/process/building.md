@@ -126,6 +126,14 @@ four cores.
 - **Known noise in the offscreen self test:** lines saying
   `kf.kirigami.layouts: Could not create delegate for ToolBarLayout` are
   on `main` too.
-- **CMake and cargo share a build** in CI (`ci/check-install.sh` installs
-  from `target/`); `QMAKE=qmake6` is set for both so they share
-  fingerprints.
+- **CMake and cargo share a build** in CI: `ci/check-install.sh` asks
+  Cargo for the workspace and its tests, which the test step has built, and
+  installs that binary from `target/`. `QMAKE=qmake6` is set for both so
+  they share fingerprints. Asked for `-p daw-app` alone, Cargo gives some
+  dependencies fewer features and compiles most of the workspace again.
+- **daw-app's build script is the slow part of a build**: it compiles
+  some 120 C++ files (bridges, compiled QML), over a minute on four
+  cores, and Cargo runs it once for `cargo clippy` and once more for
+  `cargo build` or `cargo test`. `PATH=/usr/lib/ccache/bin:$PATH` (Arch's
+  ccache package) makes every later run of either a matter of seconds; the
+  Arch CI job does this.
