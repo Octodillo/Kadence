@@ -767,8 +767,8 @@ fn a_note_pasted_over_its_twin_gives_it_its_lyric() {
 }
 
 /// Of notes stacked in one place, each copy has a note of its own: what
-/// is pasted onto itself stays as it is, and one note under two copies
-/// takes the first one's lyric once.
+/// is pasted onto itself stays as it is, all of a stack or one note of
+/// it, and one note under two copies takes the first one's lyric once.
 #[test]
 fn stacked_notes_each_take_the_lyric_of_their_own_copy() {
     let note = NoteData::new(0, Q / 2, 60, 0.8);
@@ -782,6 +782,15 @@ fn stacked_notes_each_take_the_lyric_of_their_own_copy() {
     r.pr.paste_at_pointer(&mut r.doc, &stack, first, 0).unwrap();
     assert_eq!(words(&r, keys), [word("A", "ɑ"), word("B", "bi")]);
     assert_eq!(r.doc.history().undo_len(), undo);
+    // So does one note of the stack, whichever: it is its own twin.
+    for id in note_ids(&r, keys) {
+        r.pr.selection = [id].into_iter().collect();
+        let one = r.pr.copy(r.doc.project()).unwrap();
+        r.pr.paste_at_pointer(&mut r.doc, &one, first, 0).unwrap();
+        assert_eq!(words(&r, keys), [word("A", "ɑ"), word("B", "bi")]);
+        assert_eq!(r.doc.history().undo_len(), undo);
+        assert_eq!(r.pr.selection, [id].into_iter().collect());
+    }
 
     // The next instrument has one such note, without words.
     r.pr.show(r.doc.project(), next);

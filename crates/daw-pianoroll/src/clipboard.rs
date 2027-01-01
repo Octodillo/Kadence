@@ -147,8 +147,9 @@ impl PianoRoll {
     /// and not pasted over: the copy would hide under it. Where the copy
     /// has a lyric the note takes it in place of its own, so that the
     /// words of one voice can be pasted onto the same notes of another.
-    /// Of notes stacked in one place, the first copy goes with the first
-    /// note there and so on.
+    /// Of notes stacked in one place, a copy goes with the note it was
+    /// copied from if that is there, else the first copy with the first
+    /// note and so on; a copy more than there are notes is dropped.
     pub fn paste_at_pointer(
         &mut self,
         doc: &mut Document,
@@ -200,19 +201,34 @@ impl PianoRoll {
                             let same = twins.entry(place(n.key, n.start, n.length));
                             same.or_default().push_back(n);
                         }
+                        let places: Vec<_> = moved
+                            .iter()
+                            .map(|n| place(n.key, TickTime(n.start.0 + start.0), n.length))
+                            .collect();
+                        // A copy that lands on the note it was copied from
+                        // goes with that note, so that notes pasted onto
+                        // themselves stay as they are.
+                        let own: Vec<Option<&Note>> = moved
+                            .iter()
+                            .zip(&places)
+                            .map(|(copy, at)| {
+                                let same = twins.get_mut(at)?;
+                                let index = same.iter().position(|n| n.id == copy.id)?;
+                                same.remove(index)
+                            })
+                            .collect();
                         let copies = std::mem::take(&mut moved).into_iter();
-                        for (note, copy) in copies.zip(&copied.notes) {
-                            let from = TickTime(note.start.0 + start.0);
-                            let Some(same) = twins.get_mut(&place(note.key, from, note.length))
-                            else {
+                        for ((note, copy), (at, own)) in
+                            copies.zip(&copied.notes).zip(places.iter().zip(own))
+                        {
+                            let Some(same) = twins.get_mut(at) else {
                                 moved.push(note);
                                 continue;
                             };
-                            // Of several in one place each copy has a note
-                            // of its own, in stored order, so that notes
-                            // pasted onto themselves stay as they are; a
-                            // copy more than there are notes hides too.
-                            let Some(twin) = same.pop_front() else {
+                            // Of the others in one place each copy has a
+                            // note of its own, in stored order; a copy more
+                            // than there are notes is dropped.
+                            let Some(twin) = own.or_else(|| same.pop_front()) else {
                                 continue;
                             };
                             there.push(twin.id);
