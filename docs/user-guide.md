@@ -366,16 +366,23 @@ Faded instruments show theirs fainter. Zoomed far out, words that have no
 room are left out. The **Lyrics** button in the toolbar puts them away.
 
 To write lyrics, select the note the words begin at and press **Enter**
-(or choose **Edit Lyrics** from the notes' menu). Two fields open under
-the note: the spelling, which is only shown, and what is sung, in the
+(or choose **Edit Lyrics** from the notes' menu). Two fields open at the
+note: the spelling, which is only shown, and what is sung, in the
 International Phonetic Alphabet; **Tab** goes from one to the other.
 Kadence does not work one out from the other. **Space** keeps the
 syllable and goes to the next note of that instrument, and a **hyphen**
-does the same and marks that the word goes on ("Glo-"). Notes that start
-together get the syllable together. Space in empty fields leaves a note
-without words, **Backspace** in an empty field goes back a note, and
-**Enter**, **Escape** or a click on the notes ends. Everything typed
-from Enter to the end is one step for Undo.
+does the same and marks that the word goes on: it is kept at the end of
+the spelling ("Glo-"). For a space or a hyphen inside the text, hold
+**Ctrl**. Notes that start together are one stop: the fields show the
+highest note's words, and what you type is written on all of them. A
+note you only pass over keeps its words; clearing both fields takes them
+away. **Backspace** in empty fields goes back a note (press it again for
+each note: held down, it stops when the field is empty). **Enter** or
+**Escape** ends, and so does a click anywhere else or going past the
+last note; each of them keeps what the fields hold. Text too long for a
+note is cut. Everything typed from beginning to end is one step for
+Undo. The words show while you type them even when the Lyrics button has
+put them away.
 
 The **Tracks** list at the left has a header for each instrument track and
 each audio track, the same one as on the Arrange page: the arrow that

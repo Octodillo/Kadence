@@ -13,7 +13,9 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QString, QVariant};
 use daw_arrange::{Input, TouchSequence};
 use daw_midi::edit::{Quantize, QuantizeEnds};
-use daw_pianoroll::{Accidentals, LyricField, LyricKey, Menu, PianoRoll as Roll};
+use daw_pianoroll::{
+    Accidentals, Begins, Caret, LYRIC_FIELD_ROOM, LyricField, LyricKey, Menu, PianoRoll as Roll,
+};
 
 use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
@@ -102,18 +104,23 @@ pub mod qobject {
         #[qproperty(bool, has_selection)]
         /// The notes' lyrics are written on them.
         #[qproperty(bool, lyrics_shown)]
-        /// Lyrics are being typed: the two fields show at the bar
-        /// `lyric_x`, `lyric_y`, `lyric_width` by `lyric_height`, in item
-        /// coordinates, and begin with `lyric_text` and `lyric_ipa` each
-        /// time `lyric_stop` changes (typing began or went to another
-        /// note).
+        /// Lyrics are being typed: the two fields, which take
+        /// `lyric_fields_width` by `lyric_fields_height` (QML says), go
+        /// at `lyric_x`, `lyric_y` in item coordinates. Each time
+        /// `lyric_stop` changes (typing began or came to a note) they
+        /// start anew from `lyric_text` and `lyric_ipa`, with the
+        /// keyboard in the IPA field if `lyric_in_ipa` and that field's
+        /// text marked if `lyric_selected` (see
+        /// `daw_pianoroll::LyricField`).
         #[qproperty(bool, typing_lyrics)]
+        #[qproperty(f64, lyric_fields_width)]
+        #[qproperty(f64, lyric_fields_height)]
         #[qproperty(f64, lyric_x)]
         #[qproperty(f64, lyric_y)]
-        #[qproperty(f64, lyric_width)]
-        #[qproperty(f64, lyric_height)]
         #[qproperty(QString, lyric_text)]
         #[qproperty(QString, lyric_ipa)]
+        #[qproperty(bool, lyric_in_ipa)]
+        #[qproperty(bool, lyric_selected)]
         #[qproperty(i32, lyric_stop)]
         /// There is something to paste. Whether it has a place here
         /// `paste` finds out, and says if not.
@@ -324,16 +331,19 @@ pub mod qobject {
         #[qinvokable]
         fn edit_lyrics(self: Pin<&mut PianoRoll>);
         /// A key pressed in a lyric field while the fields hold `text`
-        /// and `ipa`; `in_empty_field` is whether the field it was
-        /// pressed in is empty. False when the key is the field's own.
+        /// and `ipa`; `repeating` is whether it is held down. False
+        /// when the key is the field's own.
         #[qinvokable]
         fn lyric_key(
             self: Pin<&mut PianoRoll>,
             text: &QString,
             ipa: &QString,
             key: LyricKey,
-            in_empty_field: bool,
+            repeating: bool,
         ) -> bool;
+        /// How much text a lyric field takes, as a text field counts it.
+        #[qinvokable]
+        fn lyric_room(self: &PianoRoll) -> i32;
 
         /// Asks for the menu a right click on the selection would open,
         /// at `x`, `y`: the Menu key's, which has no place on the grid.
@@ -406,18 +416,18 @@ pub struct PianoRollRust {
     has_selection: bool,
     lyrics_shown: bool,
     typing_lyrics: bool,
+    lyric_fields_width: f64,
+    lyric_fields_height: f64,
     lyric_x: f64,
     lyric_y: f64,
-    lyric_width: f64,
-    lyric_height: f64,
     lyric_text: QString,
     lyric_ipa: QString,
+    lyric_in_ipa: bool,
+    lyric_selected: bool,
     lyric_stop: i32,
-    /// The bar the fields were last shown at and what it had, to tell
-    /// when typing is on another note.
-    lyric_field: Option<LyricField>,
-    /// A key moved the typing on, or began it: the fields start anew.
-    lyric_moved: bool,
+    /// The arrival (`LyricField::arrival`) the fields were last started
+    /// from, while lyrics are typed.
+    lyric_arrival: Option<u32>,
     has_clipboard: bool,
     has_points: bool,
     cursor_shape: i32,
@@ -462,15 +472,16 @@ impl Default for PianoRollRust {
             has_selection: false,
             lyrics_shown: true,
             typing_lyrics: false,
+            lyric_fields_width: 0.0,
+            lyric_fields_height: 0.0,
             lyric_x: 0.0,
             lyric_y: 0.0,
-            lyric_width: 0.0,
-            lyric_height: 0.0,
             lyric_text: QString::default(),
             lyric_ipa: QString::default(),
+            lyric_in_ipa: false,
+            lyric_selected: false,
             lyric_stop: 0,
-            lyric_field: None,
-            lyric_moved: false,
+            lyric_arrival: None,
             has_clipboard: false,
             has_points: false,
             cursor_shape: 0,
@@ -554,6 +565,7 @@ impl qobject::PianoRoll {
         let (rh, kw, vh) = (self.ruler_height, self.keyboard_width, self.velocity_height);
         let (lanes_shown, lh) = (self.lanes_shown, self.lane_height);
         let lyrics_shown = self.lyrics_shown;
+        let lyric_fields = (self.lyric_fields_width, self.lyric_fields_height);
         let accidentals = if self.flat_note_names {
             Accidentals::Flats
         } else {
@@ -568,6 +580,7 @@ impl qobject::PianoRoll {
             s.piano.lanes_shown = lanes_shown;
             s.piano.lane_height = lh;
             s.piano.lyrics_shown = lyrics_shown;
+            s.piano.lyric_fields = lyric_fields;
             s.piano.accidentals = accidentals;
             s.piano.resize(w, h);
             s.prepare_notes_view();
@@ -634,41 +647,39 @@ impl qobject::PianoRoll {
 
     /// Shows the fields of the note lyrics are typed on, or none.
     fn show_lyric_field(mut self: Pin<&mut Self>, field: Option<LyricField>) {
-        if let Some(field) = &field {
-            self.as_mut().set_lyric_x(field.bar.x);
-            self.as_mut().set_lyric_y(field.bar.y);
-            self.as_mut().set_lyric_width(field.bar.w);
-            self.as_mut().set_lyric_height(field.bar.h);
-            // Another note, or typing begun anew: the fields start from
-            // what the note has. A view that moved leaves them as typed.
-            let before = self.lyric_field.as_ref();
-            let same = before.is_some_and(|b| (&b.text, &b.ipa) == (&field.text, &field.ipa));
-            let moved = self.lyric_moved;
-            if moved || !same {
-                self.as_mut().rust_mut().lyric_moved = false;
+        let arrival = field.as_ref().map(|f| f.arrival);
+        if let Some(field) = field {
+            self.as_mut().set_lyric_x(field.place.x);
+            self.as_mut().set_lyric_y(field.place.y);
+            if self.lyric_arrival != arrival {
                 self.as_mut().set_lyric_text(QString::from(&field.text));
                 self.as_mut().set_lyric_ipa(QString::from(&field.ipa));
+                self.as_mut()
+                    .set_lyric_in_ipa(field.begins == Begins::InIpa);
+                self.as_mut()
+                    .set_lyric_selected(field.caret == Caret::Selected);
                 let stop = self.lyric_stop.wrapping_add(1);
                 self.as_mut().set_lyric_stop(stop);
             }
         }
-        self.as_mut().set_typing_lyrics(field.is_some());
-        self.as_mut().rust_mut().lyric_field = field;
+        self.as_mut().rust_mut().lyric_arrival = arrival;
+        self.as_mut().set_typing_lyrics(arrival.is_some());
     }
 
     fn edit_lyrics(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().lyric_moved = true;
+        // Begun anew on the stop it is on already, the fields start anew.
+        self.as_mut().rust_mut().lyric_arrival = None;
         self.act(|s| s.piano.edit_lyrics(&mut s.doc));
     }
 
     fn lyric_key(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         text: &QString,
         ipa: &QString,
         key: qobject::LyricKey,
-        in_empty_field: bool,
+        repeating: bool,
     ) -> bool {
-        let Some(key) = lyric_key(key, in_empty_field) else {
+        let Some(key) = lyric_key(key, repeating) else {
             return false;
         };
         let (text, ipa) = (text.to_string(), ipa.to_string());
@@ -676,9 +687,12 @@ impl qobject::PianoRoll {
         let Some(out) = out else {
             return false;
         };
-        self.as_mut().rust_mut().lyric_moved = true;
         self.after(out);
         true
+    }
+
+    fn lyric_room(&self) -> i32 {
+        LYRIC_FIELD_ROOM as i32
     }
 
     /// Applies an outcome, then redraws and tells QML.
@@ -1055,12 +1069,12 @@ fn view_number(view: NoteView) -> i32 {
 }
 
 /// The key QML's `PianoRoll.LyricKey` names, if it names one.
-fn lyric_key(key: qobject::LyricKey, in_empty_field: bool) -> Option<LyricKey> {
+fn lyric_key(key: qobject::LyricKey, repeating: bool) -> Option<LyricKey> {
     use qobject::LyricKey as Qml;
     match key {
         Qml::LyricSpace => Some(LyricKey::Space),
         Qml::LyricHyphen => Some(LyricKey::Hyphen),
-        Qml::LyricBackspace => Some(LyricKey::Backspace { in_empty_field }),
+        Qml::LyricBackspace => Some(LyricKey::Backspace { repeating }),
         Qml::LyricEnter => Some(LyricKey::Enter),
         Qml::LyricEscape => Some(LyricKey::Escape),
         _ => None,

@@ -409,6 +409,8 @@ Kirigami.Page {
             velocityHeight: Math.round(Math.min(page.velocitySize.pixels, maximumVelocityHeight))
             lanesShown: page.lanesShown
             lyricsShown: AppSettings.editLyricsShown
+            lyricFieldsWidth: lyricFields.implicitWidth
+            lyricFieldsHeight: lyricFields.implicitHeight
             laneHeight: Math.round(Kirigami.Units.gridUnit * 2.5)
             flatNoteNames: AppSettings.flatNoteNames
             backgroundColor: Kirigami.Theme.backgroundColor
@@ -424,6 +426,8 @@ Kirigami.Page {
             onVelocityHeightChanged: refresh()
             onLanesShownChanged: refresh()
             onLyricsShownChanged: refresh()
+            onLyricFieldsWidthChanged: refresh()
+            onLyricFieldsHeightChanged: refresh()
             onLaneHeightChanged: refresh()
             onFlatNoteNamesChanged: refresh()
             onBackgroundColorChanged: refresh()

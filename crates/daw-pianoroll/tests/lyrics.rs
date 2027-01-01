@@ -1,13 +1,13 @@
 //! Typing lyrics onto notes in the piano roll.
 
-use daw_arrange::{Env, Pointer, Snap};
+use daw_arrange::{Env, Pointer, Prim, Snap};
 use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
 use daw_midi::NoteData;
 use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::commands::AddTrack;
-use daw_model::{Document, Note, Project, Track, TrackId, TrackKind};
-use daw_pianoroll::{LyricKey, PianoRoll};
+use daw_model::{Document, Lyric, Note, Project, Track, TrackId, TrackKind};
+use daw_pianoroll::{Begins, Caret, LyricField, LyricKey, PianoRoll};
 
 const Q: i64 = PPQ;
 
@@ -25,18 +25,26 @@ impl Rig {
     /// A line of four stops a beat apart from beat 2, the second a chord,
     /// on the only instrument.
     fn new() -> Self {
-        let notes = vec![
+        Self::with(vec![
             n(Q, Q, 60),
             n(2 * Q, Q, 62),
             n(2 * Q, Q, 65),
             n(3 * Q, Q, 64),
             n(4 * Q, Q, 60),
-        ];
+        ])
+    }
+
+    /// The instrument "choir" with `notes`, and the instrument "organ"
+    /// under it with one note on beat 2, both shown, the choir current.
+    fn with(notes: Vec<Note>) -> Self {
         let mut doc = Document::new(Project::new("t"));
         let mut track = Track::new(TrackKind::Instrument, "choir");
         track.notes = notes.into();
         let id = track.id;
         doc.execute(AddTrack::new(0, track)).unwrap();
+        let mut organ = Track::new(TrackKind::Instrument, "organ");
+        organ.notes = vec![n(Q, Q, 40)].into();
+        doc.execute(AddTrack::new(1, organ)).unwrap();
         doc.seal();
         let mut pr = PianoRoll::new();
         pr.snap = Snap::Fixed(Grid::note(16));
@@ -63,9 +71,26 @@ impl Rig {
         assert!(self.pr.edit_lyrics(&mut self.doc).view);
     }
 
+    /// A key that the roll takes and does not refuse.
     fn key(&mut self, text: &str, ipa: &str, key: LyricKey) {
         let out = self.pr.lyric_key(&mut self.doc, text, ipa, key);
-        assert!(out.is_some(), "{key:?} was left to the field");
+        let out = out.unwrap_or_else(|| panic!("{key:?} was left to the field"));
+        assert_eq!(out.error, None);
+        assert!(out.view, "the fields have moved or gone: redraw");
+    }
+
+    fn field(&self) -> LyricField {
+        self.pr.lyric_field(self.doc.project()).unwrap()
+    }
+
+    /// What the fields start from, as "spelling/ipa".
+    fn shown(&self) -> String {
+        let field = self.field();
+        format!("{}/{}", field.text, field.ipa)
+    }
+
+    fn organ(&self) -> &Track {
+        &self.doc.project().tracks[1]
     }
 
     /// The keys of the selected notes: where the fields are.
@@ -79,35 +104,31 @@ impl Rig {
     }
 }
 
+/// Backspace pressed once, in fields that are empty.
+const BACK: LyricKey = LyricKey::Backspace { repeating: false };
+
+fn sung(start: i64, key: u8, text: &str, ipa: &str) -> Note {
+    let mut note = n(start, Q, key);
+    note.lyric = Lyric::new(text, ipa);
+    note
+}
+
 #[test]
 fn space_keeps_the_syllable_and_goes_to_the_next_stop_and_a_chord_is_one_stop() {
     let mut r = Rig::new();
     r.begin_at(0);
     assert_eq!(r.stop(), [60]);
-    let field = r.pr.lyric_field(r.doc.project()).unwrap();
-    assert_eq!((field.text.as_str(), field.ipa.as_str()), ("", ""));
+    assert_eq!(r.shown(), "/");
 
-    r.key(" Glo ", "glɔ", LyricKey::Space);
+    r.key(" Glo ", " glɔ ", LyricKey::Space);
     assert_eq!(r.stop(), [62, 65], "the chord is one stop");
-    r.key("ri", "ri", LyricKey::Space);
+    r.key("ri", "rɪ", LyricKey::Space);
     assert_eq!(r.stop(), [64]);
-    assert_eq!(r.lyrics(), ["Glo/glɔ", "ri/ri", "ri/ri", "/", "/"]);
-    // The fields are over the highest note of the stop, and show what
-    // the stop has.
-    r.key(
-        "a",
-        "ɑ",
-        LyricKey::Backspace {
-            in_empty_field: true,
-        },
-    );
+    assert_eq!(r.lyrics(), ["Glo/glɔ", "ri/rɪ", "ri/rɪ", "/", "/"]);
+    // Back on the chord, the fields show what it has.
+    r.key("", "", BACK);
     assert_eq!(r.stop(), [62, 65]);
-    let field = r.pr.lyric_field(r.doc.project()).unwrap();
-    assert_eq!((field.text.as_str(), field.ipa.as_str()), ("ri", "ri"));
-    let over =
-        r.pr.instrument_at(r.doc.project(), field.bar.x + 1.0, field.bar.y + 1.0);
-    assert_eq!(over, Some(r.track));
-    assert_eq!(r.lyrics()[3], "a/ɑ", "going back keeps what was typed too");
+    assert_eq!(r.shown(), "ri/rɪ");
 }
 
 #[test]
@@ -130,42 +151,143 @@ fn an_empty_field_skips_its_note_or_takes_its_words_away() {
     r.key("a", "ɑ", LyricKey::Enter);
     assert_eq!(r.lyrics(), ["Glo/glɔ", "/", "/", "a/ɑ", "/"]);
     assert!(!r.pr.typing_lyrics());
-    // Emptied, the first note has no words again.
+    // Emptied, the first note has no words again. Escape keeps as Enter
+    // does.
     r.begin_at(0);
     r.key("", "", LyricKey::Escape);
     assert_eq!(r.lyrics()[0], "/");
+    assert!(!r.pr.typing_lyrics());
+    r.begin_at(0);
+    r.key("O", "", LyricKey::Escape);
+    assert_eq!(r.lyrics()[0], "O/");
+}
+
+/// Passing over a stop leaves it as it is: the fields show only the
+/// highest note's words, and writing them back would put them on the
+/// other notes of a chord, or take those notes' words away.
+#[test]
+fn a_stop_whose_fields_were_not_changed_is_not_written() {
+    let chord = |high: (&str, &str)| {
+        Rig::with(vec![
+            n(Q, Q, 60),
+            sung(2 * Q, 62, "low", "lo"),
+            sung(2 * Q, 65, high.0, high.1),
+            n(3 * Q, Q, 64),
+        ])
+    };
+    let mut r = chord(("high", "hi"));
+    let before = r.doc.history().undo_len();
+    r.begin_at(0);
+    r.key("", "", LyricKey::Space);
+    assert_eq!(r.shown(), "high/hi", "the highest note's");
+    r.key("high", "hi", LyricKey::Space);
+    assert_eq!(r.lyrics(), ["/", "low/lo", "high/hi", "/"]);
+    // Nor by going back to it and ending there.
+    r.key("", "", BACK);
+    r.key("high", "hi", LyricKey::Enter);
+    assert_eq!(r.lyrics(), ["/", "low/lo", "high/hi", "/"]);
+    assert_eq!(r.doc.history().undo_len(), before, "nothing was done");
+
+    // The highest note without words: what looks like skipping a note
+    // takes nothing from the one under it.
+    let mut r = chord(("", ""));
+    r.begin_at(1);
+    assert_eq!(r.shown(), "/");
+    r.key("", "", LyricKey::Space);
+    assert_eq!(r.lyrics(), ["/", "low/lo", "/", "/"]);
+
+    // Changed fields are written on every note of the stop.
+    let mut r = chord(("high", "hi"));
+    r.begin_at(1);
+    r.key("all", "ɔl", LyricKey::Enter);
+    assert_eq!(r.lyrics(), ["/", "all/ɔl", "all/ɔl", "/"]);
 }
 
 #[test]
-fn backspace_is_the_fields_own_until_the_field_is_empty_and_stays_on_the_first_note() {
+fn backspace_goes_back_only_from_empty_fields_and_never_while_it_repeats() {
     let mut r = Rig::new();
     r.begin_at(0);
-    let own = LyricKey::Backspace {
-        in_empty_field: false,
-    };
-    assert_eq!(r.pr.lyric_key(&mut r.doc, "Gl", "", own), None);
-    assert_eq!(r.lyrics()[0], "/", "nothing is kept by it");
-    r.key(
-        "",
-        "",
-        LyricKey::Backspace {
-            in_empty_field: true,
-        },
-    );
-    assert_eq!(r.stop(), [60], "there is no note before the first");
+    r.key("Glo", "", LyricKey::Space);
+    r.key("ri", "", LyricKey::Space);
+    assert_eq!(r.stop(), [64]);
+    let held = LyricKey::Backspace { repeating: true };
+    // It is the field's own while either field holds something, white
+    // space too.
+    for (text, ipa) in [("a", ""), ("", "ɑ"), (" ", "")] {
+        assert_eq!(r.pr.lyric_key(&mut r.doc, text, ipa, BACK), None);
+    }
+    // A key held down to clear a field stops there.
+    assert_eq!(r.pr.lyric_key(&mut r.doc, "", "", held), None);
+    assert_eq!(r.stop(), [64]);
+    assert_eq!(r.lyrics()[3], "/", "nothing is kept by it");
+
+    r.key("", "", BACK);
+    assert_eq!(r.stop(), [62, 65]);
+    // On the way back the words are not marked, so that Backspace mends
+    // their end; on the way on they are, so that typing replaces them.
+    assert_eq!(r.field().caret, Caret::AtEnd);
+    assert_eq!(r.shown(), "ri/");
+    assert_eq!(r.pr.lyric_key(&mut r.doc, "r", "", held), None);
+    assert_eq!(r.pr.lyric_key(&mut r.doc, "", "", held), None);
+    assert_eq!(r.stop(), [62, 65]);
+    assert_eq!(r.lyrics(), ["Glo/", "ri/", "ri/", "/", "/"]);
+    // Pressed again in the fields now empty, it takes the stop's words
+    // away and goes back.
+    r.key("", "", BACK);
+    assert_eq!(r.stop(), [60]);
+    assert_eq!(r.lyrics(), ["Glo/", "/", "/", "/", "/"]);
+    // There is no note before the first.
+    r.key("", "", BACK);
+    assert_eq!(r.stop(), [60]);
     assert!(r.pr.typing_lyrics());
+    assert_eq!(r.lyrics()[0], "/");
+    r.key("Glo", "", LyricKey::Space);
+    assert_eq!(r.field().caret, Caret::Selected);
+}
+
+#[test]
+fn the_fields_come_to_a_stop_anew_and_begin_where_the_last_syllable_was_typed() {
+    let mut r = Rig::new();
+    r.begin_at(0);
+    let first = r.field();
+    assert_eq!(
+        (first.begins, first.caret),
+        (Begins::InSpelling, Caret::Selected)
+    );
+    // Only what is sung was typed: the next stop begins in that field.
+    r.key("", "glɔ", LyricKey::Space);
+    let second = r.field();
+    assert_ne!(second.arrival, first.arrival);
+    assert_eq!(second.begins, Begins::InIpa);
+    r.key("ri", "ri", LyricKey::Space);
+    assert_eq!(r.field().begins, Begins::InSpelling);
+    // A view that moves is no arrival: the fields stay as typed.
+    let third = r.field();
+    r.pr.view.scroll_x += 10.0;
+    assert_eq!(r.field().arrival, third.arrival);
+    // Staying on the first note for want of one before it is one.
+    r.key("", "", BACK);
+    r.key("", "", BACK);
+    let at_first = r.field().arrival;
+    r.key("", "", BACK);
+    assert_eq!(r.stop(), [60]);
+    assert_ne!(r.field().arrival, at_first);
 }
 
 #[test]
 fn typing_ends_after_the_last_note_and_all_of_it_is_one_undo_step() {
     let mut r = Rig::new();
     let before = r.doc.history().undo_len();
-    r.begin_at(3);
+    r.begin_at(2);
+    r.key("a", "ɑ", LyricKey::Space);
+    // A stop typed on twice has what was typed last.
+    r.key("", "", BACK);
+    r.key("A", "ɑ", LyricKey::Space);
     r.key("a", "ɑ", LyricKey::Space);
     r.key("men", "mɛn", LyricKey::Space);
     assert!(!r.pr.typing_lyrics(), "no note follows the last");
     assert_eq!(r.pr.lyric_field(r.doc.project()), None);
-    assert_eq!(r.lyrics()[3..], ["a/ɑ", "men/mɛn"]);
+    assert_eq!(r.lyrics(), ["/", "A/ɑ", "A/ɑ", "a/ɑ", "men/mɛn"]);
     assert_eq!(r.doc.history().undo_len(), before + 1);
     assert_eq!(r.doc.history().undo_label().as_deref(), Some("Edit Lyrics"));
     r.doc.undo().unwrap();
@@ -177,6 +299,61 @@ fn typing_ends_after_the_last_note_and_all_of_it_is_one_undo_step() {
     r.key("", "", LyricKey::Space);
     r.key("", "", LyricKey::Enter);
     assert_eq!(r.doc.history().undo_len(), before);
+    // A key after typing has ended is nobody's.
+    assert_eq!(r.pr.lyric_key(&mut r.doc, "x", "", LyricKey::Space), None);
+    assert_eq!(r.lyrics()[0], "/");
+}
+
+/// What a note cannot hold of a lyric (too long, a pasted tab) is left
+/// out where it is typed, and costs nothing of what was typed before.
+#[test]
+fn what_a_note_cannot_hold_of_a_lyric_is_left_out() {
+    let mut r = Rig::new();
+    r.begin_at(0);
+    r.key("Glo", "glɔ", LyricKey::Space);
+    r.key(&"x".repeat(300), "a\tb\u{2028}c", LyricKey::Hyphen);
+    assert_eq!(r.stop(), [64]);
+    r.key("a", "ɑ", LyricKey::Enter);
+    let long = format!("{}/a b c", "x".repeat(daw_model::MAX_LYRIC_BYTES));
+    assert_eq!(r.lyrics(), ["Glo/glɔ", &long, &long, "a/ɑ", "/"]);
+    // A hyphen where there is room for it.
+    r.begin_at(3);
+    r.key(&"x".repeat(255), "", LyricKey::Hyphen);
+    assert_eq!(r.lyrics()[3], format!("{}-/", "x".repeat(255)));
+    r.doc.undo().unwrap();
+    r.doc.undo().unwrap();
+    assert!(r.lyrics().iter().all(|l| l == "/"), "{:?}", r.lyrics());
+}
+
+/// An undo, or an edit from elsewhere, while lyrics are typed: what is
+/// typed afterwards does not bring back or take back anything else.
+#[test]
+fn what_is_typed_after_the_project_changed_otherwise_is_a_step_of_its_own() {
+    let mut r = Rig::new();
+    r.begin_at(0);
+    r.key("Glo", "", LyricKey::Space);
+    r.key("ri", "", LyricKey::Space);
+    r.doc.undo().unwrap();
+    r.pr.sync(r.doc.project(), None);
+    assert!(r.pr.typing_lyrics());
+    r.key("a", "", LyricKey::Space);
+    assert_eq!(
+        r.lyrics(),
+        ["/", "/", "/", "a/", "/"],
+        "undone stays undone"
+    );
+
+    // Someone else edits: a track is added.
+    let before = r.doc.history().undo_len();
+    let extra = Track::new(TrackKind::Instrument, "extra");
+    r.doc.execute(AddTrack::new(2, extra)).unwrap();
+    r.pr.sync(r.doc.project(), None);
+    r.key("men", "", LyricKey::Enter);
+    assert_eq!(r.lyrics(), ["/", "/", "/", "a/", "men/"]);
+    assert_eq!(r.doc.history().undo_len(), before + 2);
+    r.doc.undo().unwrap();
+    assert_eq!(r.lyrics(), ["/", "/", "/", "a/", "/"]);
+    assert_eq!(r.doc.project().tracks.len(), 3, "the track stays");
 }
 
 #[test]
@@ -190,23 +367,142 @@ fn typing_begins_at_the_first_selected_note_and_needs_one() {
     assert_eq!(r.stop(), [62, 65]);
 }
 
+/// Notes of two instruments that start together are selected: the words
+/// go to the instrument being worked on, wherever it is among the tracks.
 #[test]
-fn the_stop_typed_on_is_brought_into_view() {
+fn of_notes_that_start_together_the_current_instruments_is_typed_on() {
     let mut r = Rig::new();
-    r.begin_at(0);
-    // The view is moved far to the right while typing.
-    r.pr.view.scroll_x = 40_000.0;
-    r.key("Glo", "glɔ", LyricKey::Space);
-    let field = r.pr.lyric_field(r.doc.project()).unwrap();
+    let organ = r.organ().id;
+    for current in [r.track, organ] {
+        r.pr.show(r.doc.project(), current);
+        r.pr.sync(r.doc.project(), None);
+        r.pr.selection = [r.notes()[0].id, r.organ().notes[0].id].into();
+        r.pr.edit_lyrics(&mut r.doc);
+        r.key("x", "", LyricKey::Enter);
+        let words = [
+            r.lyrics()[0].clone(),
+            r.organ().notes[0].lyric.text().to_owned(),
+        ];
+        let wanted = if current == organ {
+            ["/", "x"]
+        } else {
+            ["x/", ""]
+        };
+        assert_eq!(words, wanted);
+        r.doc.undo().unwrap();
+    }
+}
+
+/// The fields go under the bar of the stop's highest note, over it where
+/// there is no room under, and stay in the note grid when the view moves.
+#[test]
+fn the_fields_are_placed_at_the_bar_and_always_within_the_grid() {
+    let mut r = Rig::new();
+    r.pr.lyric_fields = (200.0, 30.0);
+    r.begin_at(1);
     let grid = r.pr.notes_rect();
+    let place = r.field().place;
+    assert_eq!((place.w, place.h), (200.0, 30.0));
+    // Under the higher note of the chord (key 65), at its start.
+    let (x, under) = (place.x, place.y);
+    let track_at = |r: &Rig, x: f64, y: f64| r.pr.instrument_at(r.doc.project(), x, y);
+    assert_eq!(track_at(&r, x + 1.0, under - 4.0 - 1.0), Some(r.track));
+    assert_eq!(track_at(&r, x - 1.0, under - 4.0 - 1.0), None);
+    assert_eq!(track_at(&r, x + 1.0, under - 4.0 + 1.0), None);
+    let key_65_top = under - 4.0 - r.pr.key_height;
+    assert_eq!(track_at(&r, x + 1.0, key_65_top + 1.0), Some(r.track));
+
+    // The bar at the bottom of the grid: over it.
+    r.pr.scroll_y -= grid.bottom() - (under - 4.0);
+    let over = r.field().place;
+    assert_eq!(over.bottom(), grid.bottom() - r.pr.key_height - 4.0);
+    // The view leaves the bar behind, every way: the fields stay in sight.
+    let (sx, sy) = (r.pr.view.scroll_x, r.pr.scroll_y);
+    for (dx, dy) in [(5000.0, 0.0), (-150.0, 0.0), (0.0, 400.0), (0.0, -400.0)] {
+        r.pr.view.scroll_x = sx + dx;
+        r.pr.scroll_y = sy + dy;
+        let p = r.field().place;
+        assert!(p.x >= grid.x && p.right() <= grid.right(), "{p:?}");
+        assert!(p.y >= grid.y && p.bottom() <= grid.bottom(), "{p:?}");
+    }
+    // A grid smaller than the fields has them at its start.
+    r.pr.resize(grid.x + 100.0, 600.0);
+    assert_eq!(r.field().place.x, grid.x);
+}
+
+#[test]
+fn the_stop_typed_on_is_brought_into_view_with_room_for_the_fields() {
+    let mut r = Rig::new();
+    r.pr.lyric_fields = (200.0, 30.0);
+    let grid = r.pr.notes_rect();
+    // The bar of the stop typed on, from where the fields are.
+    let bar_x = |r: &Rig| r.field().place.x;
+    r.begin_at(0);
+    // Far to the right and far down: the next stop is brought in, a
+    // little way from the left edge, its bar within the grid's height.
+    r.pr.view.scroll_x = 40_000.0;
+    r.pr.scroll_y = 127.0 * r.pr.key_height;
+    r.key("Glo", "glɔ", LyricKey::Space);
+    assert_eq!(bar_x(&r), grid.x + 16.0);
+    let place = r.field().place;
     assert!(
-        field.bar.x >= grid.x && field.bar.x + 100.0 < grid.right(),
-        "{field:?}"
+        place.y > grid.y + 4.0 && place.bottom() <= grid.bottom(),
+        "{place:?}"
     );
-    assert!(
-        field.bar.y >= grid.y && field.bar.bottom() < grid.bottom(),
-        "{field:?}"
+    // Far up: brought down, with the fields under its bar.
+    r.pr.scroll_y = 0.0;
+    r.key("ri", "ri", LyricKey::Space);
+    let place = r.field().place;
+    assert_eq!(
+        place.bottom(),
+        grid.bottom() - r.pr.key_height - 4.0,
+        "over the bar"
     );
+
+    // A stop with no room for the fields before the right edge is moved
+    // left until there is, and no further than the left edge allows.
+    let mut r = Rig::new();
+    r.pr.lyric_fields = (200.0, 30.0);
+    r.pr.view.px_per_beat = 500.0;
+    r.begin_at(0);
+    // The next stop, on beat 3, is 100 px before the right edge.
+    r.pr.view.scroll_x = 1000.0 - (grid.w - 100.0);
+    r.key("", "", LyricKey::Space);
+    assert_eq!(bar_x(&r), grid.right() - 200.0);
+    r.pr.lyric_fields = (5000.0, 30.0);
+    r.key("", "", LyricKey::Space);
+    assert_eq!(r.pr.view.tick_to_x(TickTime(3 * Q)), 16.0);
+    // A stop in sight with room is left where it is.
+    let mut r = Rig::new();
+    let before = (r.pr.view.scroll_x, r.pr.scroll_y);
+    r.begin_at(0);
+    r.key("", "", LyricKey::Space);
+    assert_eq!((r.pr.view.scroll_x, r.pr.scroll_y), before);
+}
+
+/// Words are written as they are typed, also while lyrics are put away.
+#[test]
+fn lyrics_show_while_they_are_typed_whatever_the_setting() {
+    let mut r = Rig::new();
+    let tempo = SegmentTempoMap::new(120.0);
+    let env = Env {
+        tempo: &tempo,
+        sample_rate: 48_000.0,
+        root: None,
+        playhead: TickTime(0),
+        loop_range: None,
+    };
+    let written = |r: &Rig| {
+        let scene = r.pr.scene(r.doc.project(), &env);
+        let is = |p: &Prim| matches!(p, Prim::Text { text, .. } if text == "Glo");
+        scene.prims.iter().any(is)
+    };
+    r.pr.lyrics_shown = false;
+    r.begin_at(0);
+    r.key("Glo", "", LyricKey::Space);
+    assert!(written(&r));
+    r.key("", "", LyricKey::Enter);
+    assert!(!written(&r));
 }
 
 #[test]

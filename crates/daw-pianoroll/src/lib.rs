@@ -56,7 +56,7 @@ mod spans;
 mod typing;
 mod view;
 
-pub use typing::{LyricField, LyricKey};
+pub use typing::{Begins, Caret, LYRIC_FIELD_ROOM, LyricField, LyricKey};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -169,6 +169,9 @@ pub struct PianoRoll {
     pub accidentals: Accidentals,
     /// Whether the notes' lyrics are written on them.
     pub lyrics_shown: bool,
+    /// The width and height the front end's two lyric fields take
+    /// together (see [`LyricField::place`]).
+    pub lyric_fields: (f64, f64),
     /// Velocity of drawn notes, 0 to 1.
     pub new_velocity: f64,
     /// Length of drawn notes in ticks; `None` is one grid step.
@@ -251,6 +254,7 @@ impl PianoRoll {
             selection: BTreeSet::new(),
             accidentals: Accidentals::default(),
             lyrics_shown: true,
+            lyric_fields: (220.0, 32.0),
             new_velocity: 0.8,
             new_length: None,
             lanes_shown: true,

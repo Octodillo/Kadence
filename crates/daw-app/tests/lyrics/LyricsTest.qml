@@ -11,15 +11,18 @@ import "../script"
 // --test-script` loads this file; see tests/smoke.rs): Enter opens the
 // two fields at the first selected note, letters that are keys of the
 // page elsewhere are text in them, Tab changes field, Space and the
-// hyphen go to the next note, Backspace in an empty field goes back,
-// Escape ends, a click on the notes ends and keeps what was typed, and
-// all of it is one undo step.
+// hyphen go to the next note (with Ctrl they are text), Backspace in
+// empty fields goes back, Escape ends, a click on the notes or the
+// keyboard going elsewhere ends and keeps what was typed, and all of it
+// is one undo step.
 ScriptedTest {
     id: test
 
     name: "lyrics test"
     property Item edit
     property Item roll
+    // Something else that can have the keyboard.
+    property Item other
     readonly property Item fields: edit?.lyricFields ?? null
 
     TestEvent {
@@ -82,9 +85,11 @@ ScriptedTest {
             act: () => press(Qt.Key_Return)
         },
         {
-            what: "Enter opens the lyric fields, with the keyboard in the spelling",
+            what: "Enter opens the lyric fields within the notes, with the keyboard in the spelling",
             more: state,
             expect: () => roll.typingLyrics && fields.visible && fields.spelling.activeFocus
+                          && fields.width > 0 && fields.x >= roll.keyboardWidth && fields.x + fields.width <= roll.width
+                          && fields.y >= roll.rulerHeight && fields.y + fields.height <= roll.height
         },
         {
             // M mutes the selected notes and Q quantizes them, elsewhere.
@@ -124,23 +129,23 @@ ScriptedTest {
             act: () => press(Qt.Key_Backspace)
         },
         {
-            what: "Backspace in an empty field goes back to the note before",
+            what: "Backspace in empty fields goes back to the note before, whose words are not marked",
             more: state,
             expect: () => roll.typingLyrics && fields.spelling.text === "ri-" && fields.spelling.activeFocus
+                          && fields.spelling.selectedText === ""
         },
         {
-            // The words arrive selected, to be typed over; End puts the
-            // cursor after them.
             act: () => {
-                press(Qt.Key_End);
                 press(Qt.Key_Backspace);
+                events.keyClick(Qt.Key_Space, Qt.ControlModifier, -1);
                 type("a");
+                events.keyClick(Qt.Key_Minus, Qt.ControlModifier, -1);
             }
         },
         {
-            what: "Backspace in a field with text is the field's own",
+            what: "Backspace in a field with text is the field's own, and with Ctrl a space and a hyphen are text",
             more: state,
-            expect: () => roll.typingLyrics && fields.spelling.text === "ria"
+            expect: () => roll.typingLyrics && fields.spelling.text === "ri a-" && lyrics(2) === "mq/mo|ri-/"
         },
         {
             act: () => press(Qt.Key_Escape)
@@ -148,8 +153,8 @@ ScriptedTest {
         {
             what: "Escape ends typing, keeps the field and gives the keyboard back to the notes",
             more: state,
-            expect: () => !roll.typingLyrics && !fields.visible && lyrics(2) === "mq/mo|ria/"
-                          && !fields.spelling.activeFocus && !fields.sung.activeFocus
+            expect: () => !roll.typingLyrics && !fields.visible && lyrics(2) === "mq/mo|ri a-/"
+                          && window.activeFocusItem !== null && window.activeFocusItem !== fields.spelling
                           && Project.undoText === "Edit Lyrics"
         },
         {
@@ -182,6 +187,32 @@ ScriptedTest {
             what: "a click on the roll ends typing and keeps what the fields held",
             more: state,
             expect: () => !roll.typingLyrics && lyrics(1) === "Glo/"
+        },
+        {
+            // Typing once more; the keyboard is then taken by something
+            // else (another text field, say).
+            act: () => {
+                edit.editActions[18].trigger();
+                press(Qt.Key_Return);
+            }
+        },
+        {
+            what: "Enter on the notes opens the fields again, on the words the note has",
+            more: state,
+            expect: () => roll.typingLyrics && fields.spelling.activeFocus && fields.spelling.text === "Glo"
+                          && fields.spelling.selectedText === "Glo"
+        },
+        {
+            act: () => {
+                type("Ky");
+                other = Qt.createQmlObject("import QtQuick; Item { width: 1; height: 1 }", window.contentItem);
+                other.forceActiveFocus(Qt.MouseFocusReason);
+            }
+        },
+        {
+            what: "the keyboard going elsewhere ends typing, keeps the fields and stays where it went",
+            more: state,
+            expect: () => !roll.typingLyrics && lyrics(1) === "Ky/" && other.activeFocus
         },
         {
             act: () => {

@@ -981,6 +981,13 @@ impl Lyric {
         self.0.is_none()
     }
 
+    /// The lyric nearest to what was typed or pasted that a note can
+    /// hold (see [`check`](Self::check)): each text as one line, without
+    /// white space around it, and cut where it gets too long.
+    pub fn fitting(text: &str, ipa: &str) -> Self {
+        Self::new(fit(text), fit(ipa))
+    }
+
     /// Checks that each text is short, is one line of text and has no
     /// white space around it (so none is only white space). Characters
     /// that shape text without showing, such as joiners and direction
@@ -999,6 +1006,18 @@ impl Lyric {
         }
         Ok(())
     }
+}
+
+/// One text of [`Lyric::fitting`].
+fn fit(text: &str) -> String {
+    let line = |c: char| if breaks_a_line(c) { ' ' } else { c };
+    let line: String = text.chars().map(line).collect();
+    let line = line.trim();
+    let mut end = line.len().min(MAX_LYRIC_BYTES);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    line[..end].trim_end().to_owned()
 }
 
 /// Whether `c` is a control character or one of Unicode's two line
