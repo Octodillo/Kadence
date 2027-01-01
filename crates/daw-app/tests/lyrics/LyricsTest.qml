@@ -211,7 +211,7 @@ ScriptedTest {
                           && sounds.visible && roll.typingLyrics && lyrics(1) === "/"
         },
         {
-            // One letter short of all a lyric can hold: a sound of two
+            // One letter short of all the field takes: a sound of two
             // letters is not put in by half, but fits in place of a
             // marked letter.
             act: () => {
