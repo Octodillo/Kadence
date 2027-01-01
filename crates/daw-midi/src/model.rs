@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use daw_core::time::{SegmentTempoMap, TempoMap, TickTime, Timeline};
 use daw_model::commands::{AddNotes, Batch, EditNotes, RemoveNotes};
-use daw_model::{Command, HeardNote, Note, NoteHome, NoteUid, Project, TempoData, TrackId};
+use daw_model::{Command, HeardNote, Lyric, Note, NoteHome, NoteUid, Project, TempoData, TrackId};
 
 use crate::edit;
 use crate::grid::{Meter, MeterPoint};
@@ -337,13 +337,22 @@ pub fn duplicate_selection(
 }
 
 /// Adds copies of `notes`, which count from tick 0 as a clipboard's do,
-/// `at` ticks into the home. Returns the command and the copies' IDs.
+/// `at` ticks into the home. `over` holds notes of the home, each once,
+/// with a lyric it takes in the same step. Returns the command and the
+/// copies' IDs.
 pub fn paste_notes(
     home: NoteHome,
     notes: &[Note],
     at: TickTime,
+    over: &[(&Note, &Lyric)],
 ) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
-    adding(NoteEdit::new(home, "Paste Notes").add_copies(notes, at.0))
+    let before: Vec<Note> = over.iter().map(|&(note, _)| note.clone()).collect();
+    let mut after = before.clone();
+    for (note, &(_, lyric)) in after.iter_mut().zip(over) {
+        note.lyric = lyric.clone();
+    }
+    let edit = NoteEdit::new(home, "Paste Notes").changed(&before, &after);
+    adding(edit.add_copies(notes, at.0))
 }
 
 /// Deletes the selected notes, as the edit a cut is.
@@ -522,7 +531,7 @@ mod tests {
             start: TickTime(0),
             ..a.clone()
         };
-        let (cmd, pasted) = paste_notes(home, &[held], TickTime(700)).unwrap();
+        let (cmd, pasted) = paste_notes(home, &[held], TickTime(700), &[]).unwrap();
         doc.execute_boxed(cmd).unwrap();
         let expected = [(id, 100), (copies[0], 300), (pasted[0], 700)].map(|(id, start)| Note {
             id,
@@ -531,6 +540,25 @@ mod tests {
         });
         assert_eq!(stored(&doc, home), expected);
         assert!(id != copies[0] && id != pasted[0] && copies[0] != pasted[0]);
+    }
+
+    #[test]
+    fn a_paste_can_give_notes_of_the_home_a_lyric_in_its_step() {
+        let (a, b) = (sung(0, 100, 60, "Glo"), sung(100, 100, 62, "ri"));
+        let (mut doc, home) = doc_with_track(vec![a.clone(), b.clone()]);
+        let lyric = Lyric::new("a", "ɑ");
+        let held = sung(0, 100, 64, "");
+        let (cmd, pasted) = paste_notes(home, &[held], TickTime(300), &[(&b, &lyric)]).unwrap();
+        doc.execute_boxed(cmd).unwrap();
+        let now = stored(&doc, home);
+        assert_eq!(now.len(), 3);
+        assert_eq!(now[0], a);
+        assert_eq!(now[1], Note { lyric, ..b.clone() });
+        assert_eq!(now[2].id, pasted[0]);
+        doc.undo().unwrap();
+        assert_eq!(stored(&doc, home), [a, b.clone()]);
+        // A lyric the note has already is no edit.
+        assert!(paste_notes(home, &[], TickTime(0), &[(&b, &b.lyric)]).is_none());
     }
 
     #[test]

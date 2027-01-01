@@ -663,3 +663,228 @@ fn lyrics_go_with_notes_that_are_duplicated_or_copied_and_pasted() {
     assert_eq!(lyrics(&r, r.next), ["Glo", "ri"]);
     r.doc.project().validate().unwrap();
 }
+
+/// The spelling and the IPA of each note of `track`, in stored order.
+fn words(r: &Rig, track: TrackId) -> Vec<(String, String)> {
+    let notes = r.doc.project().track(track).unwrap().notes.iter();
+    notes
+        .map(|n| (n.lyric.text().to_owned(), n.lyric.ipa().to_owned()))
+        .collect()
+}
+
+fn word(text: &str, ipa: &str) -> (String, String) {
+    (text.to_owned(), ipa.to_owned())
+}
+
+/// Gives the notes of `track` these lyrics, in stored order.
+fn set_words(r: &mut Rig, track: TrackId, words: &[(&str, &str)]) {
+    let mut notes = r.doc.project().track(track).unwrap().notes.to_vec();
+    for (note, (text, ipa)) in notes.iter_mut().zip(words) {
+        note.lyric = daw_model::Lyric::new(*text, *ipa);
+    }
+    let home = NoteHome::Track(track);
+    r.doc
+        .execute(daw_model::commands::EditNotes { home, notes })
+        .unwrap();
+}
+
+fn note_ids(r: &Rig, track: TrackId) -> Vec<NoteUid> {
+    let notes = r.doc.project().track(track).unwrap().notes.iter();
+    notes.map(|n| n.id).collect()
+}
+
+/// Pasted at the pointer over the same notes, a copy is not stacked on
+/// its twin, and the twin takes the copy's lyric: in the same undo step
+/// as the notes that are pasted beside it, and only where the copy has a
+/// lyric.
+#[test]
+fn a_note_pasted_over_its_twin_gives_it_its_lyric() {
+    let mut r = Rig::new(&two_notes(), &[]);
+    // The next instrument gets the same two notes, without words, and a
+    // third of its own that has some.
+    r.select_all();
+    let plain = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.show(r.doc.project(), r.next);
+    let first = r.doc.project().track(r.keys).unwrap().notes[0].start;
+    r.pr.paste_at_pointer(&mut r.doc, &plain, first, 0).unwrap();
+    assert_eq!(words(&r, r.next), [word("", ""), word("", "")]);
+    let (keys, next) = (r.keys, r.next);
+    set_words(&mut r, next, &[("", ""), ("old", "ɔld")]);
+
+    // The first instrument's notes: one with words, one without.
+    // Only they are copied, so they go to the instrument in front.
+    set_words(&mut r, keys, &[("Glo", "glɔ"), ("", "")]);
+    r.pr.show(r.doc.project(), r.keys);
+    r.pr.selection = note_ids(&r, keys).into_iter().collect();
+    let sung = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.show(r.doc.project(), r.next);
+    let (count, undo) = (
+        r.doc.project().track(r.next).unwrap().notes.len(),
+        r.doc.history().undo_len(),
+    );
+    let out = r.pr.paste_at_pointer(&mut r.doc, &sung, first, 0).unwrap();
+    assert!(out.document);
+    // No note more; the twin has the words, and a copy without words
+    // leaves its twin's.
+    assert_eq!(words(&r, r.next), [word("Glo", "glɔ"), word("old", "ɔld")]);
+    assert_eq!(r.doc.project().track(r.next).unwrap().notes.len(), count);
+    assert_eq!(r.doc.history().undo_len(), undo + 1);
+    assert_eq!(r.doc.history().undo_label().as_deref(), Some("Paste Notes"));
+    // Both twins are selected, as after any paste.
+    let there: std::collections::BTreeSet<NoteUid> = note_ids(&r, r.next).into_iter().collect();
+    assert_eq!(r.pr.selection, there);
+
+    // Again changes nothing and is no step.
+    r.pr.paste_at_pointer(&mut r.doc, &sung, first, 0).unwrap();
+    assert_eq!(r.doc.history().undo_len(), undo + 1);
+
+    // Beside a twin, a note that is pasted and a lyric that is given are
+    // one step.
+    r.doc.undo().unwrap();
+    assert_eq!(words(&r, r.next), [word("", ""), word("old", "ɔld")]);
+    let second = r.doc.project().track(r.next).unwrap().notes[1].clone();
+    let home = NoteHome::Track(r.next);
+    r.doc
+        .execute(daw_model::commands::RemoveNotes::new(home, vec![second.id]))
+        .unwrap();
+    let undo = r.doc.history().undo_len();
+    r.pr.paste_at_pointer(&mut r.doc, &sung, first, 0).unwrap();
+    assert_eq!(words(&r, r.next), [word("Glo", "glɔ"), word("", "")]);
+    assert_eq!(r.doc.history().undo_len(), undo + 1);
+    r.doc.undo().unwrap();
+    assert_eq!(words(&r, r.next), [word("", "")]);
+
+    // At the playhead the copies are stacked on what is there, which
+    // keeps its lyrics.
+    set_words(&mut r, next, &[("own", "oʊn")]);
+    let twin = note_ids(&r, next)[0];
+    r.paste(&sung, first.0).unwrap();
+    let notes = &r.doc.project().track(next).unwrap().notes;
+    assert_eq!(notes.len(), 3);
+    let twin = notes.iter().find(|n| n.id == twin).unwrap();
+    assert_eq!(twin.lyric.text(), "own");
+    r.doc.project().validate().unwrap();
+}
+
+/// Of notes stacked in one place, each copy has a note of its own: what
+/// is pasted onto itself stays as it is, all of a stack or one note of
+/// it, and one note under two copies takes the first one's lyric once.
+#[test]
+fn stacked_notes_each_take_the_lyric_of_their_own_copy() {
+    let note = NoteData::new(0, Q / 2, 60, 0.8);
+    let mut r = Rig::new(&[note, note], &[]);
+    let (keys, next) = (r.keys, r.next);
+    set_words(&mut r, keys, &[("A", "ɑ"), ("B", "bi")]);
+    let first = r.doc.project().track(keys).unwrap().notes[0].start;
+    r.select_all();
+    let stack = r.pr.copy(r.doc.project()).unwrap();
+    let undo = r.doc.history().undo_len();
+    r.pr.paste_at_pointer(&mut r.doc, &stack, first, 0).unwrap();
+    assert_eq!(words(&r, keys), [word("A", "ɑ"), word("B", "bi")]);
+    assert_eq!(r.doc.history().undo_len(), undo);
+    // So does one note of the stack, whichever: it is its own twin.
+    for id in note_ids(&r, keys) {
+        r.pr.selection = [id].into_iter().collect();
+        let one = r.pr.copy(r.doc.project()).unwrap();
+        r.pr.paste_at_pointer(&mut r.doc, &one, first, 0).unwrap();
+        assert_eq!(words(&r, keys), [word("A", "ɑ"), word("B", "bi")]);
+        assert_eq!(r.doc.history().undo_len(), undo);
+        assert_eq!(r.pr.selection, [id].into_iter().collect());
+    }
+
+    // The next instrument has one such note, without words.
+    r.pr.show(r.doc.project(), next);
+    r.pr.paste_at_pointer(&mut r.doc, &stack, first, 0).unwrap();
+    let second = note_ids(&r, next)[1];
+    let home = NoteHome::Track(next);
+    r.doc
+        .execute(daw_model::commands::RemoveNotes::new(home, vec![second]))
+        .unwrap();
+    set_words(&mut r, next, &[("", "")]);
+    let undo = r.doc.history().undo_len();
+    for _ in 0..2 {
+        r.pr.paste_at_pointer(&mut r.doc, &stack, first, 0).unwrap();
+        assert_eq!(words(&r, next), [word("A", "ɑ")]);
+        assert_eq!(r.doc.history().undo_len(), undo + 1);
+    }
+}
+
+/// A stack pasted over another instrument's stack gives its lyrics in
+/// stored order: the first copy to the first note there.
+#[test]
+fn a_stack_over_another_stack_gives_its_lyrics_in_order() {
+    let note = NoteData::new(0, Q / 2, 60, 0.8);
+    let mut r = Rig::new(&[note, note], &[]);
+    let (keys, next) = (r.keys, r.next);
+    let first = r.doc.project().track(keys).unwrap().notes[0].start;
+    r.select_all();
+    let plain = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.show(r.doc.project(), next);
+    // At the playhead both land, stacked.
+    r.paste(&plain, first.0).unwrap();
+    set_words(&mut r, keys, &[("A", "ɑ"), ("B", "bi")]);
+    r.pr.show(r.doc.project(), keys);
+    r.pr.selection = note_ids(&r, keys).into_iter().collect();
+    let stack = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.show(r.doc.project(), next);
+    r.pr.paste_at_pointer(&mut r.doc, &stack, first, 0).unwrap();
+    assert_eq!(words(&r, next), [word("A", "ɑ"), word("B", "bi")]);
+}
+
+/// Where a copy of a note there and a copy of another land in one place,
+/// the note's own copy has it, whichever comes first; the other copy has
+/// the note that is left.
+#[test]
+fn a_notes_own_copy_has_it_before_any_other_copy() {
+    let note = NoteData::new(0, Q / 2, 60, 0.8);
+    let mut r = Rig::new(&[note, note], &[]);
+    let keys = r.keys;
+    let first = r.doc.project().track(keys).unwrap().notes[0].start;
+    set_words(&mut r, keys, &[("A", "ɑ"), ("B", "bi")]);
+    let ids = note_ids(&r, keys);
+    let (a, b) = (ids[0], ids[1]);
+    r.select_all();
+    let both = r.pr.copy(r.doc.project()).unwrap();
+    let home = NoteHome::Track(keys);
+    r.doc
+        .execute(daw_model::commands::RemoveNotes::new(home, vec![a]))
+        .unwrap();
+    // A note stored after `b`, so that the copy of `a` meets `b` first.
+    let other = loop {
+        let mut other = new_note(note);
+        other.start = first;
+        if other.id > b {
+            break other;
+        }
+    };
+    let notes = vec![other];
+    r.doc
+        .execute(daw_model::commands::AddNotes { home, notes })
+        .unwrap();
+    let undo = r.doc.history().undo_len();
+    for _ in 0..2 {
+        r.pr.paste_at_pointer(&mut r.doc, &both, first, 0).unwrap();
+        assert_eq!(words(&r, keys), [word("B", "bi"), word("A", "ɑ")]);
+        assert_eq!(r.doc.history().undo_len(), undo + 1);
+    }
+}
+
+/// A copy moved in pitch finds its twin where it lands, not where it was
+/// copied from.
+#[test]
+fn a_copy_moved_in_pitch_gives_its_lyric_to_the_note_it_lands_on() {
+    let notes = [
+        NoteData::new(0, Q / 2, 60, 0.8),
+        NoteData::new(0, Q / 2, 63, 0.8),
+    ];
+    let mut r = Rig::new(&notes, &[]);
+    let keys = r.keys;
+    set_words(&mut r, keys, &[("A", "ɑ"), ("", "")]);
+    let low = r.doc.project().track(keys).unwrap().notes[0].clone();
+    r.pr.selection = [low.id].into_iter().collect();
+    let copied = r.pr.copy(r.doc.project()).unwrap();
+    r.pr.paste_at_pointer(&mut r.doc, &copied, low.start, 3)
+        .unwrap();
+    assert_eq!(r.notes(), [(0, Q / 2, 60), (0, Q / 2, 63)]);
+    assert_eq!(words(&r, keys), [word("A", "ɑ"), word("A", "ɑ")]);
+}
