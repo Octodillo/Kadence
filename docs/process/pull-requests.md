@@ -96,8 +96,8 @@ old head is expected. Never skip, disable or loosen a test to get green.
 ## How often CI runs
 
 A push to a PR usually starts seven jobs and about 45 minutes of runner
-time, and the merge is then as far away as the Arch check, the longest
-of the required ones, takes. Measured over one day of 32 merged PRs, more than half of all PR
+time, and the merge is then as far away as the longest required check
+takes. Measured over one day of 32 merged PRs, more than half of all PR
 runs were for a head that never merged, because the PR was opened first
 and the review's fixes were pushed after. So:
 

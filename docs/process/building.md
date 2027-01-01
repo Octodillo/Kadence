@@ -136,4 +136,7 @@ four cores.
   cores, and Cargo runs it once for `cargo clippy` and once more for
   `cargo build` or `cargo test`. `PATH=/usr/lib/ccache/bin:$PATH` (Arch's
   ccache package) makes every later run of either a matter of seconds; the
-  Arch CI job does this.
+  Arch CI job does this. The two commands give the script different
+  output directories, so each needs one run to fill the cache; in the
+  container, point `CCACHE_DIR` at a mounted folder or the cache goes
+  with the container.
