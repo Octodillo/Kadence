@@ -372,17 +372,21 @@ International Phonetic Alphabet; **Tab** goes from one to the other.
 Kadence does not work one out from the other. **Space** keeps the
 syllable and goes to the next note of that instrument, and a **hyphen**
 does the same and marks that the word goes on: it is kept at the end of
-the spelling ("Glo-"). For a space or a hyphen inside the text, hold
-**Ctrl**. Notes that start together are one stop: the fields show the
-highest note's words, and what you type is written on all of them. A
-note you only pass over keeps its words; clearing both fields takes them
-away. **Backspace** in empty fields goes back a note (press it again for
-each note: held down, it stops when the field is empty). **Enter** or
+the spelling ("Glo-"), so a syllable without a spelling has no such
+mark. For a space or a hyphen inside the text, hold **Ctrl**. A note you
+only pass over keeps its words; clearing both fields takes them away.
+Notes that start together are one stop: the fields show the highest
+note's words, and when you change them, what they then hold is written
+on all of the stop's notes. (Left as they were shown, nothing is
+written, so notes under the highest keep words of their own.)
+**Backspace** in empty fields goes back a note (press it again for each
+note: held down, it stops when the field is empty). **Enter** or
 **Escape** ends, and so does a click anywhere else or going past the
-last note; each of them keeps what the fields hold. Text too long for a
-note is cut. Everything typed from beginning to end is one step for
-Undo. The words show while you type them even when the Lyrics button has
-put them away.
+last note; each of them keeps what the fields hold. A text longer than
+a note can hold (256 bytes, which is 256 plain letters) is cut when it
+is kept. Everything typed from beginning to end is one step for Undo.
+The words show while you type them even when the Lyrics button has put
+them away.
 
 The **Tracks** list at the left has a header for each instrument track and
 each audio track, the same one as on the Arrange page: the arrow that

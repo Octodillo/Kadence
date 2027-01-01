@@ -215,6 +215,53 @@ ScriptedTest {
             expect: () => !roll.typingLyrics && lyrics(1) === "Ky/" && other.activeFocus
         },
         {
+            // Only what is sung, and a lyric longer than most.
+            act: () => {
+                events.mouseClick(roll, roll.width - 20, roll.rulerHeight / 2, Qt.LeftButton, Qt.NoModifier, -1);
+                edit.editActions[18].trigger();
+                edit.editLyrics.trigger();
+            }
+        },
+        {
+            what: "the fields open once more",
+            more: state,
+            expect: () => roll.typingLyrics && fields.spelling.activeFocus && fields.spelling.text === "Ky"
+        },
+        {
+            act: () => {
+                press(Qt.Key_Backspace);
+                press(Qt.Key_Tab);
+                type("ki");
+                press(Qt.Key_Space);
+            }
+        },
+        {
+            what: "after a syllable with no spelling the keyboard stays in what is sung",
+            more: state,
+            expect: () => lyrics(1) === "/ki" && roll.typingLyrics && fields.sung.activeFocus
+        },
+        {
+            act: () => {
+                fields.sung.text = "o".repeat(120);
+                press(Qt.Key_Space);
+                press(Qt.Key_Backspace);
+            }
+        },
+        {
+            what: "going back to a long lyric shows all of it, in the field that has it, unmarked",
+            more: state,
+            expect: () => roll.typingLyrics && fields.sung.activeFocus && fields.sung.text.length === 120
+                          && fields.sung.selectedText === "" && fields.spelling.text === ""
+        },
+        {
+            act: () => press(Qt.Key_Enter)
+        },
+        {
+            what: "the keypad's Enter ends typing, and the long lyric is whole",
+            more: state,
+            expect: () => !roll.typingLyrics && lyrics(2) === "/ki|/" + "o".repeat(120)
+        },
+        {
             act: () => {
                 check(roll.lyricsShown && AppSettings.editLyricsShown, "lyrics show to begin with");
                 edit.showLyrics.trigger();

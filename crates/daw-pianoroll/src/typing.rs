@@ -8,10 +8,12 @@
 //! shows the two fields ([`LyricField`]) and hands each key that is not
 //! the field's own to [`PianoRoll::lyric_key`].
 //!
-//! Leaving a stop writes its fields on it only when they were changed:
-//! passing over a stop leaves its notes as they are, also a chord whose
-//! notes have different words (the fields show the highest note's).
-//! Changed fields are written on every note of the stop.
+//! Leaving a stop writes its fields on it only when they are not what
+//! the stop's highest note has, which is what they were given: passing
+//! over a stop leaves its notes as they are, also a chord whose notes
+//! have different words. Fields that differ are written on every note
+//! of the stop, and a stop put back to what the fields were first given
+//! is as it was before typing began, every note of it.
 //!
 //! Everything typed from [`PianoRoll::edit_lyrics`] until typing ends is
 //! one undo step, unless something else changes the project meanwhile
@@ -38,7 +40,7 @@ pub(crate) struct Typing {
     /// The start of the stop the fields are on, as its notes are stored.
     at: TickTime,
     /// What was typed since typing began, by stop.
-    typed: Vec<(TickTime, Lyric)>,
+    typed: Vec<Typed>,
     step: DragStep,
     /// Where the project's history was when typing last looked.
     seen: u64,
@@ -48,12 +50,26 @@ pub(crate) struct Typing {
     start: (Begins, Caret),
 }
 
+/// What was typed on one stop.
+#[derive(Clone, Debug)]
+struct Typed {
+    at: TickTime,
+    /// What the stop's notes get; `None` once the fields are back to
+    /// what they were first given: each note then has what it had.
+    lyric: Option<Lyric>,
+    /// What the fields were given when the stop was first typed on.
+    was: Lyric,
+    /// What each note of the stop had then.
+    had: Vec<(NoteUid, Lyric)>,
+}
+
 /// The field that has the keyboard when the fields come to a stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Begins {
     InSpelling,
-    /// The stop before was given sounds and no spelling: whoever types
-    /// only what is sung stays in that field.
+    /// Whoever types only what is sung stays in that field: on the way
+    /// on when the stop left was given sounds and no spelling, on the
+    /// way back when the stop come to has sounds and no spelling.
     InIpa,
 }
 
@@ -71,9 +87,11 @@ pub enum Caret {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LyricField {
     /// Where the two fields go, in item coordinates and of the size in
-    /// [`PianoRoll::lyric_fields`]: under the bar of the stop's highest
-    /// note, or over it where there is no room under, and always within
-    /// the note grid, also when the view has left the bar behind.
+    /// [`PianoRoll::lyric_fields`]: at the bar of the stop's highest
+    /// note, on the side the line does not go next (under it, or over
+    /// it when the next stop is lower) or on the other where that side
+    /// has no room, and always within the note grid, also when the view
+    /// has left the bar behind.
     pub place: Rect,
     /// The spelling the stop has.
     pub text: String,
@@ -126,12 +144,17 @@ impl Typing {
     fn edit(&self, project: &Project) -> Option<Box<dyn Command>> {
         let track = project.track(self.track)?;
         let layer = Layer::of_track(track)?;
-        let typed = |start: TickTime| self.typed.iter().find(|(at, _)| *at == start);
+        let typed = |start: TickTime| self.typed.iter().find(|typed| typed.at == start);
         let ids = layer.ids(|n| typed(n.start).is_some());
         edit_selection(self.home, layer.notes, &ids, "Edit Lyrics", |notes| {
             for note in notes {
-                if let Some((_, lyric)) = typed(note.start) {
-                    note.lyric = lyric.clone();
+                let Some(typed) = typed(note.start) else {
+                    continue;
+                };
+                let had = || typed.had.iter().find(|(id, _)| *id == note.id);
+                match &typed.lyric {
+                    Some(lyric) => note.lyric = lyric.clone(),
+                    None => note.lyric = had().map_or_else(Lyric::default, |(_, l)| l.clone()),
                 }
             }
         })
@@ -143,12 +166,13 @@ fn stop(layer: &Layer, at: TickTime) -> Vec<NoteUid> {
     layer.ids(|n| n.start == at)
 }
 
-/// How much text a lyric field may take, in UTF-16 units, which is how
-/// text fields count: as much as is sure to fit a note (a unit is at most
-/// three bytes of the [`MAX_LYRIC_BYTES`] a note's text has). What is
-/// typed or pasted past it would be left out anyway (see
-/// [`PianoRoll::lyric_key`]); a field that stops there shows it.
-pub const LYRIC_FIELD_ROOM: usize = MAX_LYRIC_BYTES / 3;
+/// How much text a lyric field must take, in UTF-16 units, which is how
+/// text fields count: all that a note's text can be (it has no more
+/// units than its [`MAX_LYRIC_BYTES`] bytes). A field that took less
+/// would cut the words a note has, and leaving the stop would write the
+/// cut words back. What a note cannot hold of a full field is left out
+/// when it is kept (see [`PianoRoll::lyric_key`]).
+pub const LYRIC_FIELD_ROOM: usize = MAX_LYRIC_BYTES;
 
 /// The space between a bar and the fields.
 const GAP: f64 = 4.0;
@@ -195,8 +219,13 @@ impl PianoRoll {
         let layers = self.layers(project);
         let layer = typing.layer(&layers)?;
         let top = typing.top(layer)?;
+        // The line falls: its next notes are under this bar.
+        let next = layer.notes.iter().find(|n| n.start > typing.at);
+        let next = next.map(|next| layer.notes.iter().filter(move |n| n.start == next.start));
+        let next = next.and_then(|stop| stop.map(|n| n.key).max());
+        let falls = next.is_some_and(|next| next < top.key);
         Some(LyricField {
-            place: self.fields_place(self.bar_of(layer, top)),
+            place: self.fields_place(self.bar_of(layer, top), falls),
             text: top.lyric.text().to_owned(),
             ipa: top.lyric.ipa().to_owned(),
             arrival: typing.arrival,
@@ -212,15 +241,19 @@ impl PianoRoll {
         Rect::new(r.x + n.x, r.y + n.y, r.w, r.h)
     }
 
-    /// Where the fields go for a stop whose highest note has `bar`.
-    fn fields_place(&self, bar: Rect) -> Rect {
+    /// Where the fields go for a stop whose highest note has `bar`;
+    /// `falls` is whether the next stop is lower. They are not to cover
+    /// the notes that are typed on next, nor the words just kept, which
+    /// are written on the line's side of a short note.
+    fn fields_place(&self, bar: Rect, falls: bool) -> Rect {
         let n = self.notes_rect();
         let (w, h) = self.lyric_fields;
-        let under = bar.bottom() + GAP;
-        let y = if under + h <= n.bottom() {
-            under
+        let (under, over) = (bar.bottom() + GAP, bar.y - GAP - h);
+        let (room_under, room_over) = (under + h <= n.bottom(), over >= n.y);
+        let y = if (falls && room_over) || !room_under {
+            over
         } else {
-            bar.y - GAP - h
+            under
         };
         // Within the grid; at its start where it is too small.
         let x = bar.x.min(n.right() - w).max(n.x);
@@ -229,6 +262,8 @@ impl PianoRoll {
     }
 
     /// A key pressed in one of the fields, which hold `text` and `ipa`.
+    /// A hyphen marks the spelling; where there is none (only what is
+    /// sung was typed) it is Space.
     /// `None` when the key is the field's own: a Backspace while either
     /// field holds something, or one that repeats (a key held down to
     /// clear a field does not run on into the stops before), and any key
@@ -272,37 +307,47 @@ impl PianoRoll {
         self.typing = None;
     }
 
-    /// Writes `lyric` on the stop if that changes it, and moves on.
+    /// Writes `lyric` on the stop unless it is what the fields were given
+    /// there, and moves on.
     fn keep_lyric(&mut self, doc: &mut Document, lyric: Lyric, then: Then) -> Outcome {
         let Some(mut typing) = self.typing.take() else {
             return Outcome::default();
         };
         if doc.history().position() != typing.seen {
             // Something else changed the project: replaying what was
-            // typed before would undo that.
+            // typed before would undo that. The step is no longer the
+            // last, so what is typed now begins another.
             typing.typed.clear();
-            typing.step = DragStep::default();
         }
-        let has = {
+        let at = typing.at;
+        let (has, had) = {
             let layers = self.layers(doc.project());
-            let top = typing.layer(&layers).and_then(|l| typing.top(l));
-            top.map(|n| n.lyric.clone())
+            let layer = typing.layer(&layers);
+            let top = layer.and_then(|l| typing.top(l));
+            let stop = layer.map(|l| l.notes.iter().filter(|n| n.start == at));
+            let had = stop.map(|stop| stop.map(|n| (n.id, n.lyric.clone())).collect());
+            (top.map(|n| n.lyric.clone()), had.unwrap_or_default())
         };
         let mut out = Outcome::default();
-        if has.is_some_and(|has| has != lyric) {
-            typing.typed.retain(|(at, _)| *at != typing.at);
-            typing.typed.push((typing.at, lyric.clone()));
+        if let Some(has) = has {
+            let before = typing.typed.iter().position(|typed| typed.at == at);
+            let mut typed = match before {
+                Some(i) => typing.typed.remove(i),
+                None => Typed {
+                    at,
+                    lyric: None,
+                    was: has,
+                    had,
+                },
+            };
+            typed.lyric = (lyric != typed.was).then(|| lyric.clone());
+            typing.typed.push(typed);
             let mut step = std::mem::take(&mut typing.step);
             out = step.replace(doc, |project| typing.edit(project));
             typing.step = step;
             self.sync_own(doc.project());
         }
         typing.seen = doc.history().position();
-        typing.start = match (then, lyric.text().is_empty() && !lyric.ipa().is_empty()) {
-            (Then::Back, _) => (Begins::InSpelling, Caret::AtEnd),
-            (_, true) => (Begins::InIpa, Caret::Selected),
-            (_, false) => (Begins::InSpelling, Caret::Selected),
-        };
         let layers = self.layers(doc.project());
         let starts = typing
             .layer(&layers)
@@ -319,6 +364,18 @@ impl PianoRoll {
         });
         if let Some(to) = to {
             typing.at = to;
+            let only_sung = |l: &Lyric| l.text().is_empty() && !l.ipa().is_empty();
+            let come_to = typing.layer(&layers).and_then(|l| typing.top(l));
+            let (in_ipa, caret) = match then {
+                Then::Back => (come_to.is_some_and(|n| only_sung(&n.lyric)), Caret::AtEnd),
+                _ => (only_sung(&lyric), Caret::Selected),
+            };
+            let begins = if in_ipa {
+                Begins::InIpa
+            } else {
+                Begins::InSpelling
+            };
+            typing.start = (begins, caret);
             self.typing = Some(typing);
             self.go_to_stop(doc.project());
         }

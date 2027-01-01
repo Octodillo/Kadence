@@ -983,7 +983,9 @@ impl Lyric {
 
     /// The lyric nearest to what was typed or pasted that a note can
     /// hold (see [`check`](Self::check)): each text as one line, without
-    /// white space around it, and cut where it gets too long.
+    /// white space around it, and cut where it gets too long. The cut is
+    /// between characters, not between letters: the last letter can lose
+    /// a mark that follows it.
     pub fn fitting(text: &str, ipa: &str) -> Self {
         Self::new(fit(text), fit(ipa))
     }

@@ -7,7 +7,7 @@ use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::commands::AddTrack;
 use daw_model::{Document, Lyric, Note, Project, Track, TrackId, TrackKind};
-use daw_pianoroll::{Begins, Caret, LyricField, LyricKey, PianoRoll};
+use daw_pianoroll::{Begins, Caret, LYRIC_FIELD_ROOM, LyricField, LyricKey, PianoRoll};
 
 const Q: i64 = PPQ;
 
@@ -199,8 +199,34 @@ fn a_stop_whose_fields_were_not_changed_is_not_written() {
     // Changed fields are written on every note of the stop.
     let mut r = chord(("high", "hi"));
     r.begin_at(1);
-    r.key("all", "ɔl", LyricKey::Enter);
+    r.key("all", "ɔl", LyricKey::Space);
     assert_eq!(r.lyrics(), ["/", "all/ɔl", "all/ɔl", "/"]);
+    // Put back to what the fields were given, the stop is as it was,
+    // the note under the highest too.
+    r.key("", "", BACK);
+    r.key("high", "hi", LyricKey::Enter);
+    assert_eq!(r.lyrics(), ["/", "low/lo", "high/hi", "/"]);
+    assert_eq!(r.doc.history().undo_len(), before, "and nothing was done");
+}
+
+/// A field takes all the words a note can have: were they cut in it,
+/// passing over the note would write the cut words.
+#[test]
+fn the_longest_lyric_a_note_can_have_is_passed_over_whole() {
+    let long = "ɔ".repeat(daw_model::MAX_LYRIC_BYTES / 2);
+    let units = long
+        .encode_utf16()
+        .count()
+        .max("o".repeat(daw_model::MAX_LYRIC_BYTES).len());
+    assert!(LYRIC_FIELD_ROOM >= units);
+    let mut r = Rig::with(vec![sung(Q, 60, &long, &long), n(2 * Q, Q, 62)]);
+    let before = r.doc.history().undo_len();
+    r.begin_at(0);
+    let field = r.field();
+    r.key(&field.text, &field.ipa, LyricKey::Space);
+    r.key("", "", LyricKey::Enter);
+    assert_eq!(r.lyrics()[0], format!("{long}/{long}"));
+    assert_eq!(r.doc.history().undo_len(), before);
 }
 
 #[test]
@@ -254,13 +280,30 @@ fn the_fields_come_to_a_stop_anew_and_begin_where_the_last_syllable_was_typed() 
         (first.begins, first.caret),
         (Begins::InSpelling, Caret::Selected)
     );
-    // Only what is sung was typed: the next stop begins in that field.
+    // Only what is sung was typed: the next stop begins in that field,
+    // with what it has there marked.
     r.key("", "glɔ", LyricKey::Space);
     let second = r.field();
     assert_ne!(second.arrival, first.arrival);
-    assert_eq!(second.begins, Begins::InIpa);
+    assert_eq!(
+        (second.begins, second.caret),
+        (Begins::InIpa, Caret::Selected)
+    );
+    // And going back to such a stop lands where its text is, to mend it.
+    r.key("", "", BACK);
+    let back = r.field();
+    assert_eq!((back.begins, back.caret), (Begins::InIpa, Caret::AtEnd));
+    assert_eq!(r.shown(), "/glɔ");
+    r.key("", "glɔ", LyricKey::Space);
     r.key("ri", "ri", LyricKey::Space);
     assert_eq!(r.field().begins, Begins::InSpelling);
+    r.key("", "", BACK);
+    assert_eq!(
+        r.field().begins,
+        Begins::InSpelling,
+        "a stop with a spelling"
+    );
+    r.key("ri", "ri", LyricKey::Space);
     // A view that moves is no arrival: the fields stay as typed.
     let third = r.field();
     r.pr.view.scroll_x += 10.0;
@@ -393,29 +436,61 @@ fn of_notes_that_start_together_the_current_instruments_is_typed_on() {
     }
 }
 
-/// The fields go under the bar of the stop's highest note, over it where
-/// there is no room under, and stay in the note grid when the view moves.
+/// The fields go under the bar of the stop's highest note, or over it
+/// when the line goes down from there or there is no room under, and
+/// stay in the note grid when the view moves.
 #[test]
 fn the_fields_are_placed_at_the_bar_and_always_within_the_grid() {
-    let mut r = Rig::new();
+    // A line that rises to a chord and falls from it.
+    let mut r = Rig::with(vec![
+        n(Q, Q, 60),
+        n(2 * Q, Q, 62),
+        n(2 * Q, Q, 65),
+        n(3 * Q, Q, 64),
+        n(4 * Q, Q, 61),
+        n(4 * Q, Q, 66),
+    ]);
     r.pr.lyric_fields = (200.0, 30.0);
-    r.begin_at(1);
     let grid = r.pr.notes_rect();
+    // The next stop is lower (its highest note counts): over the bar,
+    // clear of the notes to come. The last stop: under.
+    r.begin_at(1);
+    let (falling, row) = (r.field().place, r.pr.key_height);
+    r.key("", "", LyricKey::Space);
+    let rising = r.field().place;
+    assert_eq!(
+        rising.y - falling.bottom(),
+        2.0 * row + 2.0 * 4.0,
+        "over 65, under 64"
+    );
+    r.key("", "", LyricKey::Space);
+    assert_eq!(
+        r.field().place.bottom() + 2.0 * row,
+        rising.bottom(),
+        "under 66"
+    );
+
+    r.begin_at(1);
+    r.key("", "", BACK);
     let place = r.field().place;
     assert_eq!((place.w, place.h), (200.0, 30.0));
-    // Under the higher note of the chord (key 65), at its start.
+    // Under the first note (key 60), at its start: the line rises.
     let (x, under) = (place.x, place.y);
     let track_at = |r: &Rig, x: f64, y: f64| r.pr.instrument_at(r.doc.project(), x, y);
     assert_eq!(track_at(&r, x + 1.0, under - 4.0 - 1.0), Some(r.track));
     assert_eq!(track_at(&r, x - 1.0, under - 4.0 - 1.0), None);
     assert_eq!(track_at(&r, x + 1.0, under - 4.0 + 1.0), None);
-    let key_65_top = under - 4.0 - r.pr.key_height;
-    assert_eq!(track_at(&r, x + 1.0, key_65_top + 1.0), Some(r.track));
+    let key_60_top = under - 4.0 - r.pr.key_height;
+    assert_eq!(track_at(&r, x + 1.0, key_60_top + 1.0), Some(r.track));
 
     // The bar at the bottom of the grid: over it.
     r.pr.scroll_y -= grid.bottom() - (under - 4.0);
     let over = r.field().place;
     assert_eq!(over.bottom(), grid.bottom() - r.pr.key_height - 4.0);
+    // And a falling line's bar at the top of the grid: under it.
+    r.key("", "", LyricKey::Space);
+    r.pr.scroll_y = (127.0 - 65.0) * r.pr.key_height;
+    assert_eq!(r.field().place.y, grid.y + r.pr.key_height + 4.0);
     // The view leaves the bar behind, every way: the fields stay in sight.
     let (sx, sy) = (r.pr.view.scroll_x, r.pr.scroll_y);
     for (dx, dy) in [(5000.0, 0.0), (-150.0, 0.0), (0.0, 400.0), (0.0, -400.0)] {
