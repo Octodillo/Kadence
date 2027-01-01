@@ -85,7 +85,7 @@ impl Rig {
     }
 
     fn select_all(&mut self) {
-        self.pr.select_all(self.doc.project());
+        self.pr.select_all(&mut self.doc);
     }
 
     fn points(&self) -> Vec<(i64, f64)> {
@@ -369,7 +369,7 @@ fn notes_of_several_instruments_go_back_each_to_its_own() {
     r.pr.sync(r.doc.project(), None);
 
     // A hidden instrument takes its notes too, and shows them.
-    r.pr.set_note_view(r.doc.project(), r.next, NoteView::Hidden);
+    r.pr.set_note_view(&mut r.doc, r.next, NoteView::Hidden);
     r.paste(&clipboard, 9 * Q).unwrap();
     assert_eq!(r.pr.note_view(r.next), NoteView::Shown);
     assert_eq!(r.pr.selection.len(), 3);
@@ -410,7 +410,7 @@ fn a_time_range_is_copied_with_its_length_and_pasted_as_a_range() {
     let mut r = two_instruments();
     // The first bar of the song; keys' first note is a beat into it.
     let (from, to) = (TickTime(0), TickTime(4 * Q));
-    r.pr.select_time_range(r.doc.project(), from, to);
+    r.pr.select_time_range(&mut r.doc, from, to);
     assert_eq!(r.pr.selection.len(), 3);
     let clipboard = r.pr.copy(r.doc.project()).unwrap();
     // As long as the stretch, not as the notes in it.
@@ -497,7 +497,7 @@ fn a_namesake_of_a_missing_instrument_keeps_its_own_notes_only() {
 fn a_refused_paste_leaves_the_instruments_as_they_showed() {
     let mut r = two_instruments();
     let clipboard = r.pr.copy(r.doc.project()).unwrap();
-    r.pr.set_note_view(r.doc.project(), r.next, NoteView::Hidden);
+    r.pr.set_note_view(&mut r.doc, r.next, NoteView::Hidden);
     let steps = r.doc.history().undo_len();
     // The last tick of a song: the notes' ends have no room.
     let at = daw_model::MAX_PROJECT_TICK.0;
@@ -514,7 +514,7 @@ fn a_refused_paste_leaves_the_instruments_as_they_showed() {
 #[test]
 fn a_range_pasted_over_notes_leaves_them_out() {
     let mut r = two_instruments();
-    r.pr.select_time_range(r.doc.project(), TickTime(0), TickTime(4 * Q));
+    r.pr.select_time_range(&mut r.doc, TickTime(0), TickTime(4 * Q));
     let clipboard = r.pr.copy(r.doc.project()).unwrap();
     // Half a bar on: over keys' second note and bass' one.
     r.paste(&clipboard, 2 * Q).unwrap();
@@ -544,7 +544,7 @@ impl Rig {
     /// Copies every note, then puts the pointer a little into the cell of
     /// `tick` (from beat 1) on the row of `key`.
     fn copy_and_point(&mut self, tick: i64, key: u8) -> Clipboard {
-        self.pr.select_all(self.doc.project());
+        self.pr.select_all(&mut self.doc);
         let copied = self.pr.copy(self.doc.project()).unwrap();
         let x = self.pr.keyboard_width + self.pr.view.tick_to_x(TickTime(Q + tick)) + 1.0;
         let y = self.pr.ruler_height + (f64::from(127 - key) + 0.5) * self.pr.key_height

@@ -70,14 +70,14 @@ impl AppState {
 
     /// Draws the notes of `track` as `view` in the note editor.
     pub fn set_note_view(&mut self, track: TrackId, view: NoteView) {
-        self.piano.set_note_view(self.doc.project(), track, view);
+        self.piano.set_note_view(&mut self.doc, track, view);
         self.touch();
     }
 
     /// A click on the eye of the instrument `track`.
     pub fn cycle_note_view(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
-            self.piano.cycle_note_view(self.doc.project(), track);
+            self.piano.cycle_note_view(&mut self.doc, track);
             self.touch();
         }
     }
@@ -86,7 +86,7 @@ impl AppState {
     /// `PianoRoll::toggle_focus`).
     pub fn toggle_focus_on(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
-            self.piano.toggle_focus(self.doc.project(), track);
+            self.piano.toggle_focus(&mut self.doc, track);
             self.touch();
         }
     }
@@ -95,7 +95,7 @@ impl AppState {
     /// they came to be faded: set so, or by another instrument's focus.
     pub fn show_notes_of(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
-            self.piano.show_notes_of(self.doc.project(), track);
+            self.piano.show_notes_of(&mut self.doc, track);
             self.touch();
         }
     }
@@ -109,7 +109,7 @@ impl AppState {
         };
         match page {
             Page::Arrange => self.arrange.select_time_range(from, to),
-            Page::Notes => self.piano.select_time_range(self.doc.project(), from, to),
+            Page::Notes => self.piano.select_time_range(&mut self.doc, from, to),
         };
         self.touch();
         true
@@ -360,7 +360,7 @@ mod tests {
         two_instruments(&mut s);
         assert!(!s.select_loop_range(Page::Notes));
         let range = (TickTime(PPQ), TickTime(2 * PPQ));
-        s.piano.select_time_range(s.doc.project(), range.0, range.1);
+        s.piano.select_time_range(&mut s.doc, range.0, range.1);
         // Not from the Arrange page, where the range is not in sight.
         s.toggle_loop(Page::Arrange);
         assert_eq!(s.loop_range(), Some((TickTime(0), TickTime(16 * PPQ))));

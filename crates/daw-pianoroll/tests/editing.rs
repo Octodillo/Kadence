@@ -303,7 +303,7 @@ fn escape_takes_back_a_drag_of_notes() {
     let mut r = Rig::new(vec![n(0, Q, 60), n(2 * Q, Q, 62)]);
     let before = r.notes();
     let steps = r.doc.history().undo_len();
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.press(r.x(Q / 2), r.y(60));
     for dx in [20.0, 60.0, 100.0] {
         let p = Pointer::left(r.x(Q / 2) + dx, r.y(63));
@@ -363,7 +363,7 @@ fn note_names_follow_the_accidentals() {
 #[test]
 fn dragging_moves_the_selection_snapped_in_one_undo_step() {
     let mut r = Rig::new(vec![n(0, Q, 60), n(0, Q, 64)]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     // Grab the C in the middle and drag about a beat and a bit right, two keys up.
     let from = (r.x(Q / 2), r.y(60));
     let to = (r.x(Q / 2 + Q + 20), r.y(62));
@@ -516,7 +516,7 @@ fn pressing_and_dragging_a_note_auditions_its_pitch() {
     note.velocity = 0.5;
     note.channel = 2;
     let mut r = Rig::new(vec![note, n(0, Q, 64)]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     let from = (r.x(Q / 2), r.y(60));
     r.press(from.0, from.1);
     let a = r.pr.audition().expect("sounding");
@@ -641,7 +641,7 @@ fn right_click_asks_for_a_menu_and_selects() {
 #[test]
 fn actions() {
     let mut r = Rig::new(vec![n(10, Q, 60), n(Q + 30, Q / 2, 64)]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.quantize(&mut r.doc, Quantize::default());
     let starts: Vec<i64> = r.notes().iter().map(|d| d.start.0).collect();
     assert_eq!(starts, [0, Q]);
@@ -659,10 +659,10 @@ fn actions() {
     assert_eq!(r.pr.selection.len(), 2);
     r.pr.delete_selection(&mut r.doc);
     assert_eq!(r.notes().len(), 2);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.split_at(&mut r.doc, TickTime(Q + Q / 2));
     assert_eq!(r.notes().len(), 3);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.glue(&mut r.doc);
     assert_eq!(r.notes().len(), 2);
     // Each action is its own undo step: undo them all.
@@ -681,7 +681,7 @@ fn actions() {
 #[test]
 fn scene_draws_notes_ruler_and_keyboard() {
     let mut r = Rig::new(vec![n(0, Q, 60), n(Q, Q, 64), n(0, Q, 10)]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     let scene = r.pr.scene(r.doc.project(), &r.env());
     let notes = scene
         .prims
@@ -729,7 +729,7 @@ fn wheel_scrolls_and_zooms() {
 #[test]
 fn a_deleted_instrument_gives_way_to_the_next_one() {
     let mut r = Rig::new(vec![n(0, Q, 60)]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     assert_eq!(r.pr.track(r.doc.project()), Some(r.track));
     let other = Track::new(TrackKind::Instrument, "bass");
     let other_id = other.id;
@@ -769,7 +769,7 @@ fn showing_another_instrument_keeps_the_view_and_the_selection() {
     let audio = Track::new(TrackKind::Audio, "vocals");
     let audio_id = audio.id;
     r.doc.execute(AddTrack::new(2, audio)).unwrap();
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.view.scroll_x = 123.0;
     let scroll_y = r.pr.scroll_y;
 
@@ -796,7 +796,7 @@ fn showing_another_instrument_keeps_the_view_and_the_selection() {
 #[test]
 fn glue_then_delete_removes_the_glued_notes() {
     let mut r = Rig::new(vec![n(0, Q, 60), n(Q, Q, 60), n(0, Q, 64)]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.glue(&mut r.doc);
     assert_eq!(r.notes().len(), 2);
     assert_eq!(r.pr.selection.len(), 2);
@@ -808,7 +808,7 @@ fn glue_then_delete_removes_the_glued_notes() {
 #[test]
 fn undo_then_delete_ignores_notes_that_are_gone() {
     let mut r = Rig::new(vec![n(0, Q, 60)]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.duplicate(&mut r.doc);
     r.doc.undo().unwrap();
     // Only the copies were selected, and they are gone.
@@ -866,7 +866,7 @@ fn a_velocity_edit_never_silences_a_note() {
     r.drag((r.x(0), vel.y + 10.0), (r.x(0), vel.bottom() + 20.0));
     assert!(r.notes()[0].velocity < 0.01);
     assert_eq!(played(&r), 2);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.set_velocity(&mut r.doc, 0.0);
     assert_eq!(played(&r), 2);
     r.pr.scale_velocity(&mut r.doc, 0.0);
@@ -1037,7 +1037,7 @@ fn muting_keeps_notes_and_silences_them() {
 
     // A selection that is only partly muted is muted whole; one that is
     // muted whole plays again.
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     assert_eq!(r.pr.selection_muted(r.doc.project()), Some(false));
     r.pr.toggle_mute(&mut r.doc);
     assert_eq!(muted(&r), [true, true, true]);
@@ -1055,7 +1055,7 @@ fn muting_keeps_notes_and_silences_them() {
     r.pr.duplicate(&mut r.doc);
     assert_eq!(muted(&r).len(), 6);
     assert!(muted(&r).iter().all(|m| *m));
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.split_at(&mut r.doc, TickTime(Q + Q / 2));
     assert_eq!(muted(&r).len(), 7);
     assert!(muted(&r).iter().all(|m| *m));

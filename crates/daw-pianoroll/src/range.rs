@@ -24,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use daw_arrange::{Outcome, Pointer};
 use daw_core::time::TickTime;
 use daw_midi::EditNote;
-use daw_model::{Command, NoteUid, Project};
+use daw_model::{Command, Document, NoteUid, Project};
 
 use crate::layer;
 use crate::{Edit, PianoRoll, commands, outcome_view};
@@ -37,8 +37,19 @@ impl PianoRoll {
 
     /// Selects the stretch of time between two song positions, in either
     /// order, and the notes of the shown instruments that start in it. An
-    /// empty stretch selects nothing.
-    pub fn select_time_range(&mut self, project: &Project, a: TickTime, b: TickTime) -> Outcome {
+    /// empty stretch selects nothing. Ends a gesture under way.
+    pub fn select_time_range(&mut self, doc: &mut Document, a: TickTime, b: TickTime) -> Outcome {
+        self.end_drag(doc);
+        self.set_time_range(doc.project(), a, b)
+    }
+
+    /// The same for the gesture that draws the range, which goes on.
+    pub(crate) fn set_time_range(
+        &mut self,
+        project: &Project,
+        a: TickTime,
+        b: TickTime,
+    ) -> Outcome {
         self.lanes.clear_selection();
         self.selection.clear();
         self.range = daw_arrange::stretch(a, b);

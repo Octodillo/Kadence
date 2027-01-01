@@ -128,7 +128,7 @@ mod tests {
         let before = notes(&s);
         assert!(!s.humanize_notes().document, "nothing is selected");
         assert_eq!(notes(&s), before);
-        s.piano.select_all(s.doc.project());
+        s.piano.select_all(&mut s.doc);
         assert!(s.humanize_notes().document);
         let first = notes(&s);
         assert_ne!(first, before);

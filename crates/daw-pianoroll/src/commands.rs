@@ -129,8 +129,9 @@ impl PianoRoll {
         out
     }
 
-    pub fn select_all(&mut self, project: &Project) -> Outcome {
-        let layers = self.layers(project);
+    pub fn select_all(&mut self, doc: &mut Document) -> Outcome {
+        self.end_drag(doc);
+        let layers = self.layers(doc.project());
         if !layers.is_empty() {
             self.selection = layer::note_ids(&layers).into_iter().collect();
         }

@@ -351,39 +351,43 @@ impl PianoRoll {
     /// Draws the notes of `track` as `view`. Notes that can no longer be
     /// picked leave the selection. The current instrument is drawn in full
     /// all the same, until another takes over.
-    pub fn set_note_view(&mut self, project: &Project, track: TrackId, view: NoteView) -> Outcome {
+    pub fn set_note_view(&mut self, doc: &mut Document, track: TrackId, view: NoteView) -> Outcome {
+        self.end_drag(doc);
         self.settings.set_view(track, view);
         self.clear_time_range();
-        self.sync(project, None);
+        self.sync(doc.project(), None);
         outcome_view()
     }
 
     /// A click on the eye of the instrument `track` (see
     /// `ViewSettings::cycle_view`).
-    pub fn cycle_note_view(&mut self, project: &Project, track: TrackId) -> Outcome {
+    pub fn cycle_note_view(&mut self, doc: &mut Document, track: TrackId) -> Outcome {
+        self.end_drag(doc);
         self.settings.cycle_view(track);
         self.clear_time_range();
-        self.sync(project, None);
+        self.sync(doc.project(), None);
         outcome_view()
     }
 
     /// Puts the instrument `track` in focus, or takes it out: while any
     /// are in focus, the others are drawn faded. Notes that can no longer
     /// be picked leave the selection.
-    pub fn toggle_focus(&mut self, project: &Project, track: TrackId) -> Outcome {
+    pub fn toggle_focus(&mut self, doc: &mut Document, track: TrackId) -> Outcome {
+        self.end_drag(doc);
         self.settings.toggle_focus(track);
         self.clear_time_range();
-        self.sync(project, None);
+        self.sync(doc.project(), None);
         outcome_view()
     }
 
     /// Has the notes of the instrument `track` drawn in full again: a
     /// fade or hiding ends, and it joins the focus when there is one (see
     /// `ViewSettings::show_fully`).
-    pub fn show_notes_of(&mut self, project: &Project, track: TrackId) -> Outcome {
+    pub fn show_notes_of(&mut self, doc: &mut Document, track: TrackId) -> Outcome {
+        self.end_drag(doc);
         self.settings.show_fully(track);
         self.clear_time_range();
-        self.sync(project, None);
+        self.sync(doc.project(), None);
         outcome_view()
     }
 

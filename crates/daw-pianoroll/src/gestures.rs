@@ -588,7 +588,7 @@ impl PianoRoll {
             }
             Gesture::Range(draw) => {
                 let to = self.ruler_tick(doc.project(), p);
-                let out = self.select_time_range(doc.project(), draw.anchor(), to);
+                let out = self.set_time_range(doc.project(), draw.anchor(), to);
                 self.gesture = Some(Gesture::Range(draw));
                 out
             }
