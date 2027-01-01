@@ -50,7 +50,9 @@ mod geometry;
 mod gestures;
 pub mod lanes;
 mod layer;
+mod lyrics;
 mod range;
+mod spans;
 mod view;
 
 use std::collections::BTreeSet;
@@ -162,6 +164,8 @@ pub struct PianoRoll {
     pub reach: Reach,
     /// How note names spell the black keys.
     pub accidentals: Accidentals,
+    /// Whether the notes' lyrics are written on them.
+    pub lyrics_shown: bool,
     /// Velocity of drawn notes, 0 to 1.
     pub new_velocity: f64,
     /// Length of drawn notes in ticks; `None` is one grid step.
@@ -241,6 +245,7 @@ impl PianoRoll {
             snap: Snap::Adaptive,
             selection: BTreeSet::new(),
             accidentals: Accidentals::default(),
+            lyrics_shown: true,
             new_velocity: 0.8,
             new_length: None,
             lanes_shown: true,

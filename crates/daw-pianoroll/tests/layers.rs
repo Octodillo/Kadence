@@ -11,7 +11,7 @@ use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::commands::{AddNotes, AddTrack};
 use daw_model::{
-    Clip, ClipId, Document, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind,
+    Clip, ClipId, Document, Lyric, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind,
 };
 use daw_pianoroll::{Menu, PianoRoll};
 
@@ -1062,4 +1062,155 @@ fn a_view_change_during_a_note_drag_keeps_the_move_as_one_undo_step() {
     assert_eq!(r.undo_steps(), steps + 2);
     r.doc.undo().unwrap();
     assert_eq!(r.notes(r.keys), moved);
+}
+
+/// A note written on `text` and sung on `ipa`.
+fn sung(start: i64, len: i64, key: u8, text: &str, ipa: &str) -> Note {
+    let mut note = n(start, len, key);
+    note.lyric = Lyric::new(text, ipa);
+    note
+}
+
+fn scene(r: &Rig) -> Scene {
+    r.pr.scene(r.doc.project(), &r.env())
+}
+
+/// The colour a text of the scene is written in.
+fn written(scene: &Scene, wanted: &str) -> Option<Rgba> {
+    scene.prims.iter().find_map(|p| match p {
+        Prim::Text { text, color, .. } if text == wanted => Some(*color),
+        _ => None,
+    })
+}
+
+/// Lyrics are written on the notes of every instrument in sight, a faded
+/// one's fainter, and on none of a hidden one. A bar with room shows its
+/// words where its name would be.
+#[test]
+fn lyrics_are_written_on_shown_and_faded_notes() {
+    let mut r = Rig::with(vec![
+        (
+            "choir",
+            vec![
+                sung(Q, 2 * Q, 61, "Glo", "glɔ"),
+                sung(3 * Q, Q / 4, 64, "", "ri"),
+                n(4 * Q, Q, 62),
+            ],
+        ),
+        ("altos", vec![sung(Q, Q / 4, 48, "A", "ɑ")]),
+        ("pad", vec![]),
+    ]);
+    let texts = |r: &Rig| -> Vec<String> { scene(r).texts().map(String::from).collect() };
+    let shown = texts(&r);
+    for words in ["Glo /glɔ/", "/ri/", "A /ɑ/"] {
+        assert!(shown.iter().any(|t| t == words), "{words}: {shown:?}");
+    }
+    // The long bar shows its words for its name; the bar without words
+    // keeps its name.
+    assert!(!shown.iter().any(|t| t == "C♯4"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "D4"), "{shown:?}");
+
+    let altos = r.bass;
+    let plain = written(&scene(&r), "A /ɑ/").unwrap();
+    r.pr.set_note_view(&mut r.doc, altos, NoteView::Faded);
+    let faded = written(&scene(&r), "A /ɑ/").expect("a faded note keeps its words");
+    assert_ne!(faded, plain);
+    assert_eq!(written(&scene(&r), "/ri/"), Some(plain));
+    r.pr.set_note_view(&mut r.doc, altos, NoteView::Hidden);
+    assert_eq!(written(&scene(&r), "A /ɑ/"), None);
+
+    // Words beside a bar are written once every bar is drawn, so that
+    // none covers them; a muted note's are as grey as its bar, and words
+    // inside a bar read on its colour.
+    let picture = scene(&r);
+    let is_bar = |p: &Prim| matches!(p, Prim::RoundRect { radius, .. } if *radius > 0.0);
+    let is_words = |p: &Prim| matches!(p, Prim::Text { text, .. } if text == "/ri/");
+    let last_bar = picture.prims.iter().rposition(is_bar).unwrap();
+    assert!(picture.prims.iter().position(is_words).unwrap() > last_bar);
+    let pal = r.pr.palette;
+    assert_eq!(plain, pal.text);
+    assert_eq!(written(&picture, "Glo /glɔ/"), written(&picture, "D4"));
+    r.pr.selection = r.pr.notes(r.doc.project())[1..2]
+        .iter()
+        .map(|n| n.id)
+        .collect();
+    r.pr.toggle_mute(&mut r.doc);
+    r.pr.selection.clear();
+    assert_eq!(written(&scene(&r), "/ri/"), Some(pal.disabled_text));
+
+    // Switched off, no note shows words, and each has its name again.
+    r.pr.lyrics_shown = false;
+    let names = texts(&r);
+    assert!(!names.iter().any(|t| t.contains('/')), "{names:?}");
+    assert!(names.iter().any(|t| t == "C♯4"), "{names:?}");
+}
+
+/// A faded note's words inside its bar are scenery with the bar: a shown
+/// note over it covers them.
+#[test]
+fn a_faded_notes_words_inside_its_bar_stay_behind_the_shown_notes() {
+    let mut r = Rig::with(vec![
+        ("choir", vec![sung(Q, 2 * Q, 61, "Glo", "glɔ")]),
+        ("altos", vec![sung(Q, 2 * Q, 61, "Ky", "ki")]),
+        ("pad", vec![]),
+    ]);
+    let altos = r.bass;
+    r.pr.set_note_view(&mut r.doc, altos, NoteView::Faded);
+    let picture = scene(&r);
+    let at = |wanted: &str| {
+        let is = |p: &Prim| matches!(p, Prim::Text { text, .. } if text == wanted);
+        picture.prims.iter().position(is).expect(wanted)
+    };
+    let is_bar = |p: &Prim| matches!(p, Prim::RoundRect { radius, .. } if *radius > 0.0);
+    let bar = picture.prims.iter().position(is_bar).unwrap();
+    assert!(at("Ky /ki/") < bar && bar < at("Glo /glɔ/"));
+    // Fainter than a shown note's, as the words beside a faded bar are.
+    let faint = written(&picture, "Ky /ki/").unwrap();
+    assert_ne!(faint, r.pr.palette.text);
+    assert_ne!(Some(faint), written(&picture, "Glo /glɔ/"));
+}
+
+/// A note's name stays in sight while its bar leaves on the left, for as
+/// long as what shows of the bar has room for it.
+#[test]
+fn a_notes_name_keeps_to_what_shows_of_its_bar() {
+    let mut r = Rig::with(vec![
+        ("choir", vec![n(Q, 2 * Q, 62)]),
+        ("altos", vec![]),
+        ("pad", vec![]),
+    ]);
+    let name = |r: &Rig| {
+        scene(r).prims.into_iter().find_map(|p| match p {
+            Prim::Text { text, r, .. } if text == "D4" => Some(r),
+            _ => None,
+        })
+    };
+    let whole = name(&r).unwrap();
+    assert_eq!(whole.x, r.x(Q) + 3.0);
+    // Half of the bar is off the edge: the name is where the grid begins.
+    let (middle, end) = (r.x(2 * Q) - r.x(0), r.x(3 * Q) - r.x(0));
+    r.pr.view.scroll_x = middle;
+    let half = name(&r).unwrap();
+    assert_eq!(half.x, r.pr.keyboard_width + 3.0);
+    assert_eq!(half.right(), whole.right() - middle);
+    // The last of the bar has no room for it.
+    r.pr.view.scroll_x = end - 20.0;
+    assert_eq!(name(&r), None);
+}
+
+/// Words beside a short note do not go out the moment its bar has left
+/// on the left: they leave with it.
+#[test]
+fn the_words_of_a_note_just_out_of_sight_are_still_written() {
+    let mut r = Rig::with(vec![
+        ("choir", vec![sung(Q, Q / 4, 62, "Glo", "glɔ")]),
+        ("altos", vec![]),
+        ("pad", vec![]),
+    ]);
+    let end = r.x(Q + Q / 4) - r.x(0);
+    r.pr.view.scroll_x = end + 10.0;
+    assert!(written(&scene(&r), "Glo /glɔ/").is_some());
+    // Far off, the note is not looked at.
+    r.pr.view.scroll_x = end + 500.0;
+    assert_eq!(written(&scene(&r), "Glo /glɔ/"), None);
 }
