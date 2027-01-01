@@ -308,7 +308,7 @@ impl Svf {
 }
 
 /// One-pole low-pass, used for damping in feedback paths.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OnePole {
     z: f32,
 }
@@ -588,6 +588,13 @@ pub fn next_random(state: &mut u32) -> u32 {
     x ^= x << 5;
     *state = x;
     x
+}
+
+/// The next of a row of white noise from -1 to 1 that follows from `state`
+/// alone ([`next_random`]).
+#[inline]
+pub fn white(state: &mut u32) -> f32 {
+    (next_random(state) >> 8) as f32 / (1u32 << 23) as f32 - 1.0
 }
 
 /// Frequency in Hz of a (possibly fractional) MIDI key.

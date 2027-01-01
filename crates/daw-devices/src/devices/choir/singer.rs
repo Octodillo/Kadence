@@ -12,6 +12,7 @@ use super::mouthing::{pose_at, still_until};
 use super::phrase::{MAX_LEAD, MAX_TAIL, Plan, Sung};
 use super::tube::{Glide, TUBE_RATE, Tube};
 use super::vowels::{Mouth, Voices};
+use super::waver::Waver;
 use crate::dsp::{Adsr, OnePole, key_to_hz, one_pole_coef, one_pole_lowpass_coef};
 use crate::voices::Stealable;
 
@@ -36,13 +37,29 @@ const LATE_MS: f32 = 30.0;
 /// mouth takes from where it is to the first sound of that note.
 const SLIDE_MS: f64 = 25.0;
 const JOINS_OVER: f64 = 0.025;
-/// At full spread: how far each of a singer's two slow wanderings takes the
-/// pitch, in cents.
-const DRIFT_CENTS: f32 = 4.0;
-
 /// Vibrato comes in once a note has settled: none before the first time,
 /// all of it from the second, in seconds.
 const VIBRATO_ONSET_S: (f32, f32) = (0.15, 0.6);
+
+/// At full spread: how far a singer's pitch usually wanders by itself, in
+/// cents, and how far the drive of the folds, as a power of e: the folds
+/// press harder and softer, and the overtones come and go with them.
+/// Singers who were recorded holding a note "straight" moved about as
+/// far as this.
+const WAVER_CENTS: f32 = 18.0;
+const WAVER_DRIVE: f32 = 0.36;
+
+/// A voice blooms: the drive of the folds, and with it the overtones,
+/// comes this many seconds after the voice itself, and until it has, the
+/// voice is this much softer, and darker by this share of the frequency
+/// where its overtones start to fall away.
+const BLOOM_S: f32 = 0.2;
+const BLOOM_SOFTER: f32 = 0.6;
+const BLOOM_DARKER: f32 = 0.45;
+
+/// A voice that is struck again as it dies away blooms anew: what it had
+/// of its bloom goes in this many seconds, not at once.
+const WILT_S: f32 = 0.02;
 
 /// The darkest and the brightest voice: where the pulse's overtones start
 /// to fall away faster, in Hz, at no effort and at full effort.
@@ -99,8 +116,10 @@ impl Pace {
 
 /// What makes one singer of the choir differ from the others. It follows
 /// from the singer's number alone, so the same singer sounds the same on
-/// every note: the first one is exactly in tune, on time and in the middle,
-/// which makes a choir of one a plain solo voice.
+/// every note: the first one is tuned to the note, on time and in the
+/// middle, which makes a choir of one a plain solo voice. What every
+/// singer does by itself, the first too, is to wander about its pitch
+/// ([`Waver`]): with no spread at all, every voice is still.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Seat {
     detune_cents: f32,
@@ -109,8 +128,9 @@ pub(crate) struct Seat {
     build: f32,
     vibrato_hz: f32,
     vibrato_share: f32,
-    drift_hz: [f32; 2],
-    drift_cents: f32,
+    /// How far this singer's pitch wanders, in cents, and the drive of
+    /// its folds, as a power of e: each its usual distance.
+    wanders: [f32; 2],
     left: f32,
     right: f32,
     /// How loud this singer is, so that a choir of any size is as loud as
@@ -121,8 +141,8 @@ pub(crate) struct Seat {
 
 impl Seat {
     /// The seat of singer `number` (from 0) in a choir of `size`, `spread`
-    /// far apart in pitch and time and `width` wide across the stereo
-    /// field (both 0 to 1).
+    /// far apart in pitch and time and as far wandering, each by itself,
+    /// and `width` wide across the stereo field (both 0 to 1).
     pub fn new(number: u8, size: usize, spread: f32, width: f32) -> Self {
         let n = u32::from(number);
         // Evenly scattered whatever the size of the choir: each next singer
@@ -141,8 +161,7 @@ impl Seat {
             build: (scattered(0.13) * 2.0 - 1.0) * others,
             vibrato_hz: 5.0 + 1.2 * scattered(0.53),
             vibrato_share: 0.7 + 0.5 * scattered(0.89),
-            drift_hz: [0.31 + 0.3 * scattered(0.23), 0.83 + 0.4 * scattered(0.61)],
-            drift_cents: DRIFT_CENTS * others,
+            wanders: [WAVER_CENTS * spread, WAVER_DRIVE * spread],
             left: angle.cos(),
             right: angle.sin(),
             share: 1.0 / (size.max(1) as f32).sqrt(),
@@ -172,15 +191,29 @@ pub(crate) struct Singer {
     voicing: Voicing,
     /// 0 to 1: how hard the folds are pressed once the note is under way.
     press: f32,
-    /// Where vibrato and the two slow wanderings start in their cycles.
-    wobble: [f32; 3],
+    /// Where vibrato starts in its cycle.
+    wobble: f32,
     tilt: OnePole,
     ring: Ring,
     /// The length of mouth and the rate the ring is tuned for.
     ring_for: (f32, f32),
-    tilt_coef: f32,
+    /// The tilt of the voice at its usual drive, as the logarithm of
+    /// what the filter keeps of each sample, and the filter's coefficient
+    /// as the drive is now.
+    tilt_keeps: f32,
+    tilt_now: f32,
     /// The brightness and effort the tilt was worked out for.
     tilt_for: (f32, f32),
+    waver: Waver,
+    /// 0 to 1: how far the voice has bloomed ([`BLOOM_S`]).
+    bloom: f32,
+    /// How much nearer the bloom comes to the note with every update.
+    blooms: f32,
+    /// The bloom is on its way back to none, to begin again.
+    wilting: bool,
+    /// How much softer or louder the voice is, as a ratio, for not having
+    /// bloomed and for where the drive of its folds has wandered to.
+    soft: f32,
     /// Evens out the note's pitch and scales its effort.
     level: f32,
     /// The mouth that was last asked of the tube, and whether the tube is
@@ -239,7 +272,7 @@ impl Stealable for Singer {
 impl Singer {
     /// Starts a note after the seat's wait, or on a singer that still
     /// sounds, sings it again at once from where the voice is. `chance` is a
-    /// random number that sets where a new note's vibrato, wanderings and
+    /// random number that sets where a new note's vibrato, wandering and
     /// breath start. A note with a lyric is sung from the start of `plan`,
     /// which is ahead of the note where consonants lead into it.
     pub fn sing(
@@ -267,7 +300,13 @@ impl Singer {
         });
         self.key = key;
         self.id = id;
+        // A voice that carries on wanders as far as it did: how far it has
+        // wandered is not to jump with a changed spread.
+        let wanders = self.seat.wanders;
         self.seat = seat;
+        if sounding {
+            self.seat.wanders = wanders;
+        }
         self.effort = velocity;
         self.wanted_for = None;
         self.plan = plan;
@@ -276,9 +315,13 @@ impl Singer {
         self.until_control = 0;
         if !sounding {
             let part = |shift: u32| ((chance >> shift) & 0xff) as f32 / 256.0;
-            self.wobble = [part(0), part(8), part(16)];
+            self.wobble = part(0);
             self.glottis.start(part(24), chance);
             self.air.start(chance.rotate_left(16), rate);
+            let controls = rate / f32::from(CONTROL_SAMPLES);
+            self.waver.start(chance.rotate_left(7), controls);
+            (self.bloom, self.blooms) = (0.0, 1.0 - (-1.0 / (BLOOM_S * controls)).exp());
+            self.wilting = false;
             (self.voice, self.hiss, self.puff) = (1.0, 0.0, 0.0);
             self.tube.silence();
             self.tilt.reset();
@@ -291,6 +334,12 @@ impl Singer {
             self.placed = false;
         }
         self.envelope.gate_on();
+    }
+
+    /// The voice was dying away and is struck again, not sung on in its
+    /// line: the note that follows blooms as a new one does.
+    pub fn bloom_anew(&mut self) {
+        self.wilting = true;
     }
 
     /// The note's syllable is laid out anew: what was sung of it stands,
@@ -375,7 +424,8 @@ impl Singer {
         self.age = self.age.saturating_add(1);
 
         let source = self.glottis.tick(self.step, self.voicing, direction.breath);
-        let voiced = self.ring.tick(self.tilt.process(source, self.tilt_coef)) * self.voice;
+        let voiced =
+            self.ring.tick(self.tilt.process(source, self.tilt_now)) * self.voice * self.soft;
         let air = if self.hiss > 0.0 || self.puff > 0.0 {
             self.air.tick()
         } else {
@@ -398,13 +448,11 @@ impl Singer {
         let (none, all) = VIBRATO_ONSET_S;
         let settled = ((seconds - none) / (all - none)).clamp(0.0, 1.0);
         let cents = seat.detune_cents
-            + d.vibrato_cents
-                * seat.vibrato_share
-                * settled
-                * cycle(self.wobble[0], seat.vibrato_hz)
-            + seat.drift_cents
-                * (cycle(self.wobble[1], seat.drift_hz[0])
-                    + cycle(self.wobble[2], seat.drift_hz[1]));
+            + d.vibrato_cents * seat.vibrato_share * settled * cycle(self.wobble, seat.vibrato_hz);
+        // With no spread these leave the pitch and the drive as they are.
+        let [pitch, folds] = self.waver.step();
+        let cents = cents + seat.wanders[0] * pitch;
+        let drive = (seat.wanders[1] * folds).exp();
         if self.slide != 0.0 {
             let per_control = SLIDE_MS / f64::from(CONTROL_SAMPLES);
             self.slide *= 1.0 - one_pole_coef(per_control, f64::from(rate));
@@ -415,20 +463,40 @@ impl Singer {
         let hz = key_to_hz(f32::from(self.key) + self.slide + d.bend + cents / 100.0);
         self.step = (hz / rate).min(0.45);
 
+        // The bloom follows the note in while the voice sounds, not
+        // through the consonants that lead into it, and a voice that has
+        // bloomed stays so while the note dies away.
+        let sounds = self.envelope.level();
+        if self.wilting {
+            self.bloom -= f32::from(CONTROL_SAMPLES) / (WILT_S * rate);
+            self.wilting = self.bloom > 0.0;
+            self.bloom = self.bloom.max(0.0);
+        } else if self.voice > 0.0 && sounds > self.bloom {
+            self.bloom += self.blooms * (sounds - self.bloom);
+        }
+        let unbloomed = 1.0 - self.bloom;
+        // Half as far in loudness as in what the folds do, and the voice
+        // alone: the air of a consonant is not the folds'.
+        self.soft = (1.0 - BLOOM_SOFTER * unbloomed) * drive.sqrt();
+
         let (low, high) = EVENING_RANGE;
         self.level =
             (LEVEL_HZ / hz).sqrt().clamp(low, high) * (0.25 + 0.75 * self.effort) * seat.share;
-
         if self.tilt_for != (d.brightness, self.effort) || !self.placed {
             self.tilt_for = (d.brightness, self.effort);
             let effort = d.brightness * (0.3 + 0.7 * self.effort);
             let tilt_hz = TILT_HZ.0 * (TILT_HZ.1 / TILT_HZ.0).powf(effort);
-            self.tilt_coef = one_pole_lowpass_coef(f64::from(tilt_hz), f64::from(rate));
+            let coef = one_pole_lowpass_coef(f64::from(tilt_hz), f64::from(rate));
+            self.tilt_keeps = (1.0 - coef).ln();
             self.press = effort;
         }
+        // The tilt's frequency goes twice as far as the drive, and a
+        // filter keeps e to the power of minus its frequency.
+        let tilt = drive * drive * (1.0 - BLOOM_DARKER * unbloomed);
+        self.tilt_now = -(self.tilt_keeps * tilt).exp_m1();
         // A note eases in and out: the folds meet gently before they are
-        // pressed together.
-        self.voicing = Voicing::at(self.press * self.envelope.level());
+        // pressed together, and part as gently.
+        self.voicing = Voicing::at((self.press * self.bloom.min(sounds) * drive).min(1.0));
 
         // The mouth goes by the note that is meant, not by where vibrato
         // and the singer's wandering take it: it holds still on a held
@@ -524,12 +592,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_singer_is_in_tune_on_time_and_in_the_middle() {
+    fn the_first_singer_is_tuned_to_the_note_on_time_and_in_the_middle() {
         let first = Seat::new(0, 16, 1.0, 1.0);
         assert_eq!(first.detune_cents, 0.0);
         assert_eq!(first.late_s, 0.0);
         assert_eq!(first.build, 0.0);
-        assert_eq!(first.drift_cents, 0.0);
+        assert_eq!(first.wanders, [WAVER_CENTS, WAVER_DRIVE]);
         assert!((first.left - first.right).abs() < 1e-6);
     }
 
@@ -652,8 +720,10 @@ mod singing_tests {
         for _ in 0..12000 {
             singer.tick(&d);
         }
+        // As near as two wanderings at their furthest leave it.
+        let wandered = 2f32.powf(2.0 * seat.wanders[0] * Waver::FURTHEST / 1200.0);
         assert!(
-            (singer.step / step - 2.0).abs() < 1e-3,
+            (2.0 / wandered..2.0 * wandered).contains(&(singer.step / step)),
             "the octave is reached"
         );
         assert_eq!(singer.slide, 0.0);
@@ -900,5 +970,272 @@ mod singing_tests {
         assert_ne!(low.widths(), fresh.widths(), "another mouth");
         assert_eq!(again.widths(), fresh.widths());
         assert!(!gliding);
+    }
+
+    /// A still voice at `rate` that has just begun a note, and what
+    /// directs it.
+    fn still_voice(rate: f32, plan: Option<Plan>) -> (Singer, Direction) {
+        let d = Direction {
+            pace: Pace::at(f64::from(rate)),
+            ..direction(0.0)
+        };
+        let mut singer = Singer::default();
+        singer.set_envelope(1.0, 300.0, f64::from(rate));
+        let seat = Seat::new(0, 1, 0.0, 0.0);
+        singer.sing((60, 1, 0.8), plan, seat, 7, (rate, rate));
+        (singer, d)
+    }
+
+    fn sing_for(singer: &mut Singer, d: &Direction, seconds: f32) {
+        for _ in 0..(seconds * d.pace.rate) as usize {
+            singer.tick(d);
+        }
+    }
+
+    /// Where the overtones of `singer` start to fall away now, next to
+    /// where they do at its usual drive.
+    fn tilt_next_to_usual(singer: &Singer) -> f32 {
+        (1.0 - singer.tilt_now).ln() / singer.tilt_keeps
+    }
+
+    /// The drive of the folds follows a note in over [`BLOOM_S`], at any
+    /// rate. As the note dies away the folds part gently, and the voice
+    /// is no softer or darker for it than the dying away makes it.
+    #[test]
+    fn a_voice_blooms_after_its_note_and_stays_in_bloom_as_it_dies_away() {
+        for rate in [44100.0f32, 48000.0, 96000.0] {
+            let (mut singer, d) = still_voice(rate, None);
+            // It begins soft, dark and with gentle folds.
+            singer.tick(&d);
+            assert!(singer.bloom < 0.01, "{rate}");
+            assert!((singer.soft - 0.4).abs() < 0.01, "{rate}: {}", singer.soft);
+            let dark = tilt_next_to_usual(&singer);
+            assert!((dark - 0.55).abs() < 0.01, "{rate}: {dark}");
+
+            sing_for(&mut singer, &d, BLOOM_S);
+            // All but 1/e of the way after its time.
+            let bloom = singer.bloom;
+            assert!((0.58..0.68).contains(&bloom), "{rate}: {bloom}");
+            assert_eq!(singer.voicing, Voicing::at(singer.press * bloom), "{rate}");
+
+            sing_for(&mut singer, &d, 5.0 * BLOOM_S);
+            assert!(singer.bloom > 0.99, "{rate}: {}", singer.bloom);
+            assert!(singer.soft > 0.99, "{rate}: {}", singer.soft);
+            let bright = tilt_next_to_usual(&singer);
+            assert!((bright - 1.0).abs() < 0.01, "{rate}: {bright}");
+
+            let in_voice = singer.voicing;
+            singer.release();
+            sing_for(&mut singer, &d, 0.1);
+            let dying = singer.envelope.level();
+            assert!(dying > 0.0 && dying < 0.9, "{rate}: {dying}");
+            assert!(singer.soft > 0.99, "{rate}: {}", singer.soft);
+            let bright = tilt_next_to_usual(&singer);
+            assert!((bright - 1.0).abs() < 0.01, "{rate}: {bright}");
+            // The folds are no longer pressed as in full voice.
+            assert!(singer.voicing != in_voice, "{rate}");
+            assert!(singer.voicing != Voicing::at(0.0), "{rate}");
+        }
+    }
+
+    /// The consonants that lead into a note are not the voice: they are
+    /// not softened, and the voice has all of its bloom left after them.
+    #[test]
+    fn a_voice_blooms_from_where_it_first_sounds_not_through_what_leads_into_it() {
+        let (mut singer, d) = still_voice(48000.0, lyric("stɑ"));
+        let mut led = 0;
+        singer.tick(&d);
+        while singer.voice == 0.0 {
+            singer.tick(&d);
+            led += 1;
+        }
+        assert!(led > 4800, "s and t take their time: {led}");
+        assert!(singer.bloom < 0.01, "{}", singer.bloom);
+        // What softens the voice is not in what every sound is scaled by.
+        let (mut plain, _) = still_voice(48000.0, None);
+        sing_for(&mut plain, &d, 2.0);
+        sing_for(&mut singer, &d, 2.0);
+        assert!(singer.soft > 0.99 && singer.level == plain.level);
+
+        // A stop in the middle of a note leaves the voice in bloom.
+        let (mut singer, d) = still_voice(48000.0, lyric("ɑt"));
+        sing_for(&mut singer, &d, 2.0);
+        let mut least = singer.bloom;
+        let mut stopped = 0;
+        for _ in 0..48000 {
+            singer.tick(&d);
+            if singer.voice == 0.0 {
+                stopped += 1;
+                least = least.min(singer.bloom);
+            }
+        }
+        assert!(stopped > 480 && least > 0.99, "{stopped}: {least}");
+    }
+
+    /// A singer who sings on from another note is in full voice already
+    /// and wanders on from where it was.
+    #[test]
+    fn a_note_sung_on_from_another_neither_blooms_nor_sets_off_again() {
+        let d = direction(0.0);
+        let seat = Seat::new(0, 1, 1.0, 0.0);
+        let mut singer = Singer::default();
+        sung(&mut singer, 60, seat);
+        let (bloomed, wandered) = (singer.bloom, singer.waver);
+        assert!(bloomed > 0.99);
+        singer.sing((62, 1, 0.8), None, seat, 9, (48000.0, 48000.0));
+        assert_eq!(singer.waver, wandered);
+        singer.tick(&d);
+        assert!(singer.bloom >= bloomed);
+    }
+
+    /// The pitch of a singer at full spread over `seconds` from half a
+    /// second into a note begun with `chance`, in cents from the note,
+    /// at every update.
+    fn wandering(rate: f32, chance: u32, seconds: f32) -> Vec<f32> {
+        let d = Direction {
+            pace: Pace::at(f64::from(rate)),
+            ..direction(0.0)
+        };
+        let mut singer = Singer::default();
+        singer.set_envelope(1.0, 300.0, f64::from(rate));
+        let seat = Seat::new(0, 1, 1.0, 0.0);
+        singer.sing((69, 1, 0.8), None, seat, chance, (rate, rate));
+        sing_for(&mut singer, &d, 0.5);
+        let updates = (seconds * rate) as usize / usize::from(CONTROL_SAMPLES);
+        (0..updates)
+            .map(|_| {
+                for _ in 0..CONTROL_SAMPLES {
+                    singer.tick(&d);
+                }
+                1200.0 * (singer.step * rate / 440.0).log2()
+            })
+            .collect()
+    }
+
+    fn usual_distance(of: impl Iterator<Item = f32> + Clone) -> f32 {
+        let count = of.clone().count() as f32;
+        let mean = of.clone().sum::<f32>() / count;
+        (of.map(|v| (v - mean).powi(2)).sum::<f32>() / count).sqrt()
+    }
+
+    #[test]
+    fn a_singer_wanders_as_far_and_as_fast_at_every_rate_and_not_at_all_with_no_spread() {
+        // How far, and how far from where it was a hundredth of a second
+        // ago: a wandering told of the wrong rate is as far and too fast
+        // or too slow.
+        let measured = |rate: f32| {
+            let cents = wandering(rate, 7, 60.0);
+            let apart = (rate / f32::from(CONTROL_SAMPLES) / 100.0) as usize;
+            (
+                usual_distance(cents.iter().copied()),
+                usual_distance(cents.windows(apart + 1).map(|w| w[apart] - w[0])),
+            )
+        };
+        for rate in [44100.0, 48000.0, 96000.0] {
+            let (far, fast) = measured(rate);
+            assert!((far / 18.0 - 1.0).abs() < 0.15, "{rate}: {far} cents");
+            assert!((fast / 3.2 - 1.0).abs() < 0.15, "{rate}: {fast} cents");
+        }
+
+        let (mut still, d) = still_voice(48000.0, None);
+        sing_for(&mut still, &d, 3.0);
+        let step = still.step;
+        for _ in 0..4800 {
+            still.tick(&d);
+            assert_eq!(still.step, step);
+        }
+        assert!((tilt_next_to_usual(&still) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn every_note_of_a_singer_wanders_its_own_way_and_the_same_way_every_time() {
+        let (one, same, other) = (
+            wandering(48000.0, 7, 2.0),
+            wandering(48000.0, 7, 2.0),
+            wandering(48000.0, 8, 2.0),
+        );
+        assert_eq!(one, same);
+        let apart = usual_distance(one.iter().zip(&other).map(|(a, b)| a - b));
+        assert!(apart > 5.0, "{apart} cents");
+    }
+
+    /// The drive of the folds wanders, and takes the loudness half as
+    /// far and the tilt of the voice twice as far.
+    #[test]
+    fn the_drive_of_the_folds_moves_the_loudness_the_tilt_and_the_folds() {
+        let d = direction(0.0);
+        let begun = |spread: f32| {
+            let mut singer = Singer::default();
+            singer.set_envelope(1.0, 300.0, 48000.0);
+            let seat = Seat::new(0, 1, spread, 0.0);
+            singer.sing((60, 1, 0.8), None, seat, 7, (48000.0, 48000.0));
+            sing_for(&mut singer, &d, 3.0);
+            singer
+        };
+        let (mut singer, still) = (begun(1.0), begun(0.0));
+        let (mut folds, mut pressed) = (Vec::new(), 0);
+        for _ in 0..30000 {
+            sing_for(&mut singer, &d, 0.001);
+            let drive = singer.soft * singer.soft;
+            folds.push(drive.ln());
+            let tilt = tilt_next_to_usual(&singer);
+            assert!(
+                (tilt / (drive * drive) - 1.0).abs() < 0.02,
+                "{tilt} at {drive}"
+            );
+            pressed += usize::from(singer.voicing != still.voicing);
+        }
+        let far = usual_distance(folds.iter().copied());
+        assert!((far / 0.36 - 1.0).abs() < 0.15, "{far}");
+        assert!(pressed > 29000, "{pressed}");
+        // What every sound is scaled by does not wander.
+        assert!((singer.level / still.level - (still.step / singer.step).sqrt()).abs() < 1e-4);
+    }
+
+    /// A voice struck again as it dies away loses its bloom within a
+    /// fiftieth of a second, at every rate, and blooms again.
+    #[test]
+    fn a_voice_told_to_bloom_anew_wilts_quickly_and_blooms_again() {
+        for rate in [44100.0, 48000.0, 96000.0] {
+            let (mut singer, d) = still_voice(rate, None);
+            sing_for(&mut singer, &d, 3.0);
+            singer.release();
+            sing_for(&mut singer, &d, 0.01);
+            singer.bloom_anew();
+            let seat = singer.seat;
+            singer.sing((60, 2, 0.8), None, seat, 9, (rate, rate));
+            sing_for(&mut singer, &d, 0.01);
+            assert!(
+                (0.45..0.55).contains(&singer.bloom),
+                "{rate}: {}",
+                singer.bloom
+            );
+            sing_for(&mut singer, &d, 0.011);
+            assert!(singer.bloom < 0.02, "{rate}: {}", singer.bloom);
+            sing_for(&mut singer, &d, 0.2);
+            assert!(
+                (0.55..0.7).contains(&singer.bloom),
+                "{rate}: {}",
+                singer.bloom
+            );
+        }
+    }
+
+    /// A voice that carries on into a note keeps how far it wanders, so
+    /// that a changed spread does not move it at once; a new voice takes
+    /// the new.
+    #[test]
+    fn a_voice_that_carries_on_wanders_as_far_as_it_did() {
+        let d = direction(0.0);
+        let mut singer = Singer::default();
+        singer.set_envelope(1.0, 300.0, 48000.0);
+        let (wide, still) = (Seat::new(0, 1, 1.0, 0.0), Seat::new(0, 1, 0.0, 0.0));
+        singer.sing((60, 1, 0.8), None, wide, 7, (48000.0, 48000.0));
+        sing_for(&mut singer, &d, 1.0);
+        singer.sing((62, 2, 0.8), None, still, 8, (48000.0, 48000.0));
+        assert_eq!(singer.seat.wanders, wide.wanders);
+        singer.envelope.kill();
+        singer.sing((62, 3, 0.8), None, still, 9, (48000.0, 48000.0));
+        assert_eq!(singer.seat.wanders, [0.0; 2]);
     }
 }

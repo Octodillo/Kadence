@@ -6,7 +6,8 @@ use daw_core::node::Node;
 use daw_devices::devices::choir::*;
 use daw_devices::{Choir, Device};
 
-/// A choir of one plain voice: no vibrato, no breath, nothing spread.
+/// A choir of one plain voice: no vibrato, no breath, and with no spread
+/// a voice that does not wander, which is what can be measured.
 fn soloist() -> Choir {
     let mut choir = Choir::new();
     for (p, v) in [(SINGERS, 1.0), (VIBRATO, 0.0), (BREATH, 0.0), (SPREAD, 0.0)] {
@@ -348,15 +349,121 @@ fn a_held_vowel_has_little_at_the_top_at_every_sample_rate() {
     }
 }
 
+/// How bright `x` is: what sounds from 2 to 6 kHz next to what sounds
+/// below 1 kHz.
+fn brightness(x: &[f32], sample_rate: f64) -> f64 {
+    let heard = Spectrum::of(x, sample_rate);
+    heard.between(2000.0, 6000.0) / heard.between(100.0, 1000.0)
+}
+
+/// Nine seconds of one voice on the A of 220 Hz at `sample_rate`, plain
+/// but for its `spread`.
+fn long_note(sample_rate: f64, spread: f64) -> Vec<f32> {
+    let setup = Setup {
+        sample_rate,
+        ..Setup::default()
+    };
+    let mut solo = soloist();
+    solo.set_param(SPREAD, spread);
+    let frames = (9.0 * sample_rate) as usize;
+    let events = [(0, note_on(57, 0.8))];
+    render(&mut solo, frames, &[], &events, setup).channels[0].clone()
+}
+
+/// A voice blooms: the note is there at once, soft and dark, and its
+/// strength and overtones come in over the first half second. A note
+/// that is whole from its first moment is a struck one.
+#[test]
+fn a_note_blooms_at_every_sample_rate() {
+    for sample_rate in [44100.0, 48000.0, 96000.0] {
+        let x = long_note(sample_rate, 0.0);
+        let span =
+            |from: f64, to: f64| &x[(from * sample_rate) as usize..(to * sample_rate) as usize];
+        let (first, soon, whole) = (span(0.03, 0.11), span(0.4, 0.6), span(0.6, 0.9));
+        let softer = rms(first) / rms(whole);
+        assert!((0.35..0.55).contains(&softer), "{sample_rate}: {softer}");
+        let darker = brightness(first, sample_rate) / brightness(whole, sample_rate);
+        assert!((0.25..0.6).contains(&darker), "{sample_rate}: {darker}");
+        let nearly = rms(soon) / rms(whole);
+        assert!((0.9..1.0).contains(&nearly), "{sample_rate}: {nearly}");
+    }
+}
+
+/// The consonants that lead into a note are as loud as ever: it is the
+/// voice that blooms, not the air.
+#[test]
+fn what_leads_into_a_note_is_not_softened_by_its_bloom() {
+    let vowel = solo_line(&[("ɑ", 52, 0.5, 1.5)], 2.5);
+    let sung = rms(&vowel[at(1.5)..at(1.9)]);
+    for (led, least, most) in [("sɑ", 0.15, 0.5), ("ʃɑ", 0.15, 0.5)] {
+        let x = solo_line(&[(led, 52, 0.5, 1.5)], 2.5);
+        let loud = rms(&x[at(0.44)..at(0.48)]) / sung;
+        assert!(
+            (least..most).contains(&loud),
+            "{led} is {loud} of the vowel"
+        );
+    }
+}
+
+/// The middle of `all` and the usual distance from it.
+fn wanders(all: &[f64]) -> (f64, f64) {
+    let middle = all.iter().sum::<f64>() / all.len() as f64;
+    let apart = all.iter().map(|v| (v - middle).powi(2)).sum::<f64>() / all.len() as f64;
+    (middle, apart.sqrt())
+}
+
+/// How a long note moves from one quarter of a second to the next, from
+/// where it has bloomed: how far off its pitch is in the middle and how
+/// far it wanders in cents, and how far its loudness and its brightness
+/// wander in dB.
+fn stillness(sample_rate: f64, spread: f64) -> (f64, [f64; 3]) {
+    let decibels = |ratio: f64| 20.0 * ratio.log10();
+    let x = long_note(sample_rate, spread);
+    let quarters: Vec<&[f32]> = x[sample_rate as usize..]
+        .chunks_exact((sample_rate / 4.0) as usize)
+        .collect();
+    let of = |measure: &dyn Fn(&[f32]) -> f64| {
+        let all: Vec<f64> = quarters.iter().map(|q| measure(q)).collect();
+        wanders(&all)
+    };
+    let (off, pitch) = of(&|q| cents_off(&Spectrum::of(q, sample_rate), 220.0));
+    let (_, level) = of(&|q| decibels(f64::from(rms(q))));
+    let (_, bright) = of(&|q| decibels(brightness(q, sample_rate)));
+    (off, [pitch, level, bright])
+}
+
+/// No voice holds still: over a long note the pitch, the loudness and
+/// the brightness all wander a little, about where they belong, and
+/// further with more spread. With none the voice is as still as the
+/// unevenness of its folds leaves it.
+#[test]
+fn a_held_note_wanders_with_the_spread_about_its_pitch_at_every_sample_rate() {
+    for sample_rate in [44100.0, 48000.0, 96000.0] {
+        let (off, [pitch, level, bright]) = stillness(sample_rate, 0.0);
+        assert!(off.abs() < 1.0, "{sample_rate}: {off} cents off");
+        assert!(pitch < 2.5, "{sample_rate}: {pitch} cents");
+        assert!(level < 0.1, "{sample_rate}: {level} dB");
+        assert!(bright < 0.1, "{sample_rate}: {bright} dB brighter");
+
+        let (off, [pitch, level, bright]) = stillness(sample_rate, 0.5);
+        assert!(off.abs() < 5.0, "{sample_rate}: {off} cents off");
+        assert!((4.0..11.0).contains(&pitch), "{sample_rate}: {pitch} cents");
+        assert!((0.2..1.0).contains(&level), "{sample_rate}: {level} dB");
+        assert!(
+            (1.0..4.0).contains(&bright),
+            "{sample_rate}: {bright} dB brighter"
+        );
+
+        let (_, [further, ..]) = stillness(sample_rate, 1.0);
+        assert!(further > 1.5 * pitch, "{sample_rate}: {further} cents");
+    }
+}
+
 #[test]
 fn a_note_sung_harder_is_louder_and_brighter() {
     let sung = |velocity: f32| {
         let x = held(&mut soloist(), 48, velocity, Setup::default());
-        let heard = heard(&x);
-        (
-            rms(&x),
-            heard.between(2000.0, 6000.0) / heard.between(100.0, 1000.0),
-        )
+        (rms(&x), brightness(&x, 48000.0))
     };
     let (soft, soft_bright) = sung(0.2);
     let (hard, hard_bright) = sung(1.0);
@@ -563,7 +670,7 @@ fn a_section_change_under_a_held_note_leaves_no_gap() {
 /// of the choir changes under them.
 #[test]
 fn a_change_of_size_leaves_sounding_notes_as_they_are() {
-    let mut c = choir(&[(SINGERS, 16.0)]);
+    let mut c = choir(&[(SINGERS, 16.0), (SPREAD, 0.0)]);
     let events = [(0, note_on(57, 0.8)), (24000, param(SINGERS, 1.0))];
     let r = render(&mut c, 48000, &[], &events, Setup::default());
     assert_eq!(c.active_singers(), 16);
@@ -596,7 +703,13 @@ fn a_note_dies_away_over_its_release() {
 /// singers from where their voices are, not from silence.
 #[test]
 fn a_key_struck_again_while_it_dies_away_carries_on() {
-    let mut c = choir(&[(SINGERS, 4.0), (RELEASE, 400.0), (ATTACK, 200.0)]);
+    let settings = [
+        (SINGERS, 4.0),
+        (SPREAD, 0.0),
+        (RELEASE, 400.0),
+        (ATTACK, 200.0),
+    ];
+    let mut c = choir(&settings);
     let events = [
         (0, note_on(57, 0.8)),
         (24000, note_off(57)),
@@ -605,8 +718,9 @@ fn a_key_struck_again_while_it_dies_away_carries_on() {
     let r = render(&mut c, 48000, &[], &events, Setup::default());
     assert_eq!(c.active_singers(), 4);
     let x = &r.channels[0];
+    // It is a new note, which blooms, and so a little softer at first.
     let (held, at_restart) = (rms(&x[19200..24000]), rms(&x[26400..27360]));
-    assert!(at_restart > 0.3 * held, "{held}, then {at_restart}");
+    assert!(at_restart > 0.2 * held, "{held}, then {at_restart}");
     assert!(steepest(&x[26300..26600]) < 2.0 * steepest(&x[19200..24000]));
 }
 
@@ -796,7 +910,8 @@ fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
         ("lɑ", 57, 1.0, 0.5),
         ("ɑ", 55, 1.5, 0.5),
     ];
-    let (mut choir, events) = singing(choir(&[(SINGERS, 3.0), (RELEASE, 200.0)]), &[&legato]);
+    let settings = [(SINGERS, 3.0), (SPREAD, 0.0), (RELEASE, 200.0)];
+    let (mut choir, events) = singing(choir(&settings), &[&legato]);
     // Just after the second note has begun, and the key of the first
     // was let go, its three singers are the only ones.
     render(&mut choir, at(1.02), &[], &events, Setup::default());
@@ -816,7 +931,6 @@ fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
     }
     for (key, from) in [(52.0, 0.7), (57.0, 1.2), (55.0, 1.7)] {
         let hz = 440.0 * 2f64.powf((key - 69.0) / 12.0);
-        // Three singers, each a little off as singers are.
         let off = cents_off(&heard(&x[at(from)..at(from + 0.25)]), hz);
         assert!(off.abs() < 15.0, "key {key}: {off} cents");
     }
@@ -1289,4 +1403,60 @@ fn listening_examples() {
         .collect();
     let parts: Vec<&[Sung]> = parts.iter().map(Vec::as_slice).collect();
     words("11-choir-kyrie-eleison", Choir::new(), 12.0, &parts);
+}
+
+/// Notes of one length struck one after the other are as loud as each
+/// other, whether or not the one before still dies away when the next is
+/// struck: each is a new note to bloom.
+#[test]
+fn repeated_short_notes_are_as_loud_as_each_other() {
+    // The note before has died away, is just dying away, and has hardly
+    // begun to, when the next is struck.
+    for release in [50.0, 130.0, 300.0, 1000.0] {
+        let mut solo = soloist();
+        for (p, v) in [(ATTACK, 5.0), (RELEASE, release)] {
+            solo.set_param(p, v);
+        }
+        let starts = (0..8).map(|n| 0.25 * f64::from(n));
+        let events: Vec<_> = starts
+            .clone()
+            .flat_map(|t| [(at(t), note_on(57, 0.8)), (at(t + 0.125), note_off(57))])
+            .collect();
+        let x = render(&mut solo, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+        let loud: Vec<f32> = starts.map(|t| rms(&x[at(t)..at(t + 0.125)])).collect();
+        for l in &loud {
+            assert!((l / loud[0] - 1.0).abs() < 0.06, "{release}: {loud:?}");
+        }
+    }
+}
+
+/// The loudest a voice gets where it wanders furthest: the voice, vowel
+/// and key that were measured to reach the highest of them all.
+#[test]
+fn a_voice_that_wanders_furthest_leaves_headroom() {
+    let mut solo = soloist();
+    for (p, v) in [(SECTION, 1.0), (VOWEL, 2.0), (SPREAD, 1.0)] {
+        solo.set_param(p, v);
+    }
+    let events = [(0, note_on(41, 1.0))];
+    let x = render(&mut solo, at(12.0), &[], &events, Setup::default()).channels[0].clone();
+    assert!((0.4..0.6).contains(&peak(&x)), "{}", peak(&x));
+}
+
+/// A note sung on in its line is not a new one to bloom, also where the
+/// key of the note before was let go a moment earlier.
+#[test]
+fn a_note_sung_on_just_after_the_one_before_was_let_go_does_not_bloom_again() {
+    let line = [("ɑ", 52, 0.5, 0.995), ("ɑ", 55, 1.5, 0.5)];
+    let settings = [
+        (SINGERS, 1.0),
+        (SPREAD, 0.0),
+        (VIBRATO, 0.0),
+        (RELEASE, 200.0),
+    ];
+    let (mut choir, events) = singing(choir(&settings), &[&line]);
+    let x = render(&mut choir, at(2.0), &[], &events, Setup::default()).channels[0].clone();
+    assert_eq!(choir.active_singers(), 1);
+    let (before, after) = (rms(&x[at(1.3)..at(1.45)]), rms(&x[at(1.53)..at(1.58)]));
+    assert!(after > 0.6 * before, "{before}, then {after}");
 }

@@ -25,6 +25,7 @@ mod score;
 mod singer;
 mod tube;
 mod vowels;
+mod waver;
 
 use std::sync::Arc;
 
@@ -83,7 +84,9 @@ const POOL: usize = MAX_SINGING + 4 * MAX_SINGERS;
 /// Vibrato depth at the top of the Vibrato setting, in cents.
 const VIBRATO_CENTS: f32 = 50.0;
 /// Brings one full-voiced singer on an open vowel to about a quarter of
-/// full scale. Each singer of a larger choir is quieter by the root of its
+/// full scale while its voice is still. A voice that wanders is at times
+/// louder: it was measured to reach 0.4 at the usual spread and 0.55 at
+/// the most. Each singer of a larger choir is quieter by the root of its
 /// size ([`Seat`]), as voices that are not in step add up.
 const SINGER_GAIN: f32 = 0.1;
 /// Seeds the choir's random numbers, so it sings the same after a reset.
@@ -329,11 +332,14 @@ impl Choir {
             // Each singer continues its own voice when the key is struck
             // again, as the synth's one voice does, and from the note
             // before this one in its line.
+            let same_line = |s: &Singer| after.is_some_and(|after| after >= 0 && s.id == after);
             let (singer, _) = self.singers.start_or_reuse(limit, |s| {
-                let same_line = after.is_some_and(|after| after >= 0 && s.id == after);
                 s.number == number
-                    && (same_line || takes_over(key, id, s.key, s.id, s.is_releasing()))
+                    && (same_line(s) || takes_over(key, id, s.key, s.id, s.is_releasing()))
             });
+            if singer.is_releasing() && !same_line(singer) {
+                singer.bloom_anew();
+            }
             singer.number = number;
             singer.set_envelope(attack, release, f64::from(self.pace.rate));
             singer.sing(
