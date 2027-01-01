@@ -189,7 +189,10 @@ pub fn instrument_of(track: &Track) -> Option<&Device> {
 /// What the track's instrument cannot sing of a lyric, if it sings
 /// lyrics: the check of [`daw_devices::unsung`] for a built-in
 /// instrument. A plugin plays its notes whatever is written on them.
-pub fn unsung(track: &Track) -> Option<fn(&str) -> bool> {
+/// A track of an older project whose first device is an effect has no
+/// instrument here as elsewhere in the front end, also where a Choir
+/// behind the effect sings its notes.
+pub fn unsung(track: &Track) -> Option<daw_pianoroll::Unsung> {
     match &instrument_of(track)?.source {
         DeviceSource::Builtin { kind } => daw_devices::unsung(kind),
         DeviceSource::Plugin { .. } => None,
