@@ -183,11 +183,14 @@ jobs:
       # it is compiled as before.
       #
       # Configured in a file, not in CCACHE_* variables, which would be part
-      # of rust-cache's key.
+      # of rust-cache's key. The limit has to hold all three object sets
+      # (clippy, the tests, the app alone: about 340 MB with the dependencies'
+      # C objects of a first run); at 250 MB one set pushed another out in
+      # every run.
       - name: ccache for the C++ of daw-app
         id: ccache
         run: |
-          printf 'cache_dir = /tmp/ccache\nmax_size = 250M\n' > /etc/ccache.conf
+          printf 'cache_dir = /tmp/ccache\nmax_size = 500M\n' > /etc/ccache.conf
           echo /usr/lib/ccache/bin >> "$GITHUB_PATH"
           inputs=$({ rustc -V; pacman -Q gcc qt6-base qt6-declarative kirigami; cat Cargo.lock; } | sha256sum | cut -c1-16)
           echo "key=ccache-arch-$(date -u +%G-%V)-$inputs" >> "$GITHUB_OUTPUT"
