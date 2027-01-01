@@ -96,8 +96,8 @@ old head is expected. Never skip, disable or loosen a test to get green.
 ## How often CI runs
 
 A push to a PR usually starts seven jobs and about 45 minutes of runner
-time, and the merge is then some 15 minutes away at the earliest
-(the Arch check). Measured over one day of 32 merged PRs, more than half of all PR
+time, and the merge is then as far away as the longest required check
+takes. Measured over one day of 32 merged PRs, more than half of all PR
 runs were for a head that never merged, because the PR was opened first
 and the review's fixes were pushed after. So:
 
@@ -107,7 +107,7 @@ and the review's fixes were pushed after. So:
   it. One push, one CI run. A push to a branch without a PR starts no CI,
   so pushing early to keep work safe costs nothing.
 - **Push fixes together.** If a PR does need another push, put every fix
-  in it. Each push restarts the 15 minutes.
+  in it. Each push starts the checks again.
 - **Package builds are for `main`.** The Arch, Fedora and Flatpak package
   jobs (`packaging.yml`) are uncached release builds, more than half of
   all runner time when every PR ran them. A PR runs them only when it

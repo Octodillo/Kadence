@@ -15,7 +15,7 @@ pacman -Syu --noconfirm --needed \
     kcoreaddons ki18n kcrash kconfig kcolorscheme kiconthemes \
     breeze breeze-icons noto-fonts lld gettext python \
     extra-cmake-modules pipewire-jack lilv \
-    desktop-file-utils appstream xorg-server-xvfb
+    desktop-file-utils appstream xorg-server-xvfb ccache
 rustup default "$toolchain"
 for component in "$@"; do
     rustup component add "$component"

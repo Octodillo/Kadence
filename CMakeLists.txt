@@ -54,6 +54,13 @@ set(KADENCE_CARGO_PROFILE release
     CACHE STRING "Cargo profile kadence is built with")
 set(KADENCE_CARGO_TARGET_DIR ${CMAKE_BINARY_DIR}/cargo
     CACHE PATH "Cargo target directory")
+# Packages build the app alone. Cargo gives a dependency the features that
+# the crates it was asked to build want between them, so the app alone gets
+# some dependencies with fewer features than a build of the whole workspace
+# and its tests, and shares nothing above them with it. CI's install layout
+# check therefore asks for what its tests built, and installs that binary.
+set(KADENCE_CARGO_BUILD_ARGS -p daw-app
+    CACHE STRING "What Cargo is asked to build (a list of arguments to cargo build)")
 # Cargo puts the dev profile's output in debug/, any other profile's in a
 # directory of its name.
 if(KADENCE_CARGO_PROFILE STREQUAL "dev")
@@ -64,7 +71,7 @@ endif()
 set(APP_EXECUTABLE ${KADENCE_CARGO_TARGET_DIR}/${CARGO_PROFILE_DIR}/${APP_BINARY})
 add_custom_target(cargo_build ALL
     COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${KADENCE_CARGO_TARGET_DIR} QMAKE=${QMAKE}
-            ${CARGO} build --profile ${KADENCE_CARGO_PROFILE} --locked -p daw-app
+            ${CARGO} build --profile ${KADENCE_CARGO_PROFILE} --locked ${KADENCE_CARGO_BUILD_ARGS}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     USES_TERMINAL
     COMMENT "Building ${APP_BINARY} with Cargo")

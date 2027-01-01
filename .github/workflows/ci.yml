@@ -18,6 +18,13 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Of Rust's debug info, the line numbers for a backtrace and no more.
+  # All of it makes the Plasma front end's test build a 400 MB binary and
+  # its target directory more than twice the size, for a debugger nobody
+  # attaches here. (rust-cache keys on CARGO*, CC* and RUST* variables: a
+  # change here starts every job's cache afresh.)
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   rust:
@@ -162,6 +169,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system packages
         run: ci/arch-build-deps.sh stable rustfmt clippy
+      # daw-app's build script compiles the C++ of the bridges and of the
+      # QML, some 120 files, and Cargo runs it from nothing three times in
+      # this job: for clippy, for the build the tests use, and for the check
+      # of the app alone. rust-cache keeps dependencies only, so ccache keeps
+      # these objects.
+      #
+      # The key names what every object depends on: the compiler, Qt and the
+      # KDE Frameworks, and Cargo.lock and rustc, which are in the name of the
+      # directory Cargo gives the build script and so in every path ccache
+      # hashes. When one changes, nothing would be found, and main saves a new
+      # cache. Otherwise one cache serves a week, and a file changed within
+      # it is compiled as before.
+      #
+      # Configured in a file, not in CCACHE_* variables, which would be part
+      # of rust-cache's key. The limit has to hold all three object sets
+      # (clippy, the tests, the app alone: about 340 MB with the dependencies'
+      # C objects of a first run); at 250 MB one set pushed another out in
+      # every run.
+      - name: ccache for the C++ of daw-app
+        id: ccache
+        run: |
+          printf 'cache_dir = /tmp/ccache\nmax_size = 500M\n' > /etc/ccache.conf
+          echo /usr/lib/ccache/bin >> "$GITHUB_PATH"
+          inputs=$({ rustc -V; pacman -Q gcc qt6-base qt6-declarative kirigami; cat Cargo.lock; } | sha256sum | cut -c1-16)
+          echo "key=ccache-arch-$(date -u +%G-%V)-$inputs" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ccache-restore
+        with:
+          path: /tmp/ccache
+          key: ${{ steps.ccache.outputs.key }}
+          restore-keys: ccache-arch-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: arch
@@ -194,25 +232,33 @@ jobs:
           name: smoke-song
           path: smoke-song/
           if-no-files-found: warn
-      # Also builds target/debug/kadence for the screenshots, outside their
-      # timeout: building daw-app alone unifies features differently from
-      # the workspace test build, so it recompiles much of the tree.
+      # A package builds the app alone, and Cargo then gives some
+      # dependencies fewer features than the workspace's tests get (see
+      # CMakeLists.txt). That the app compiles that way too, with no warning,
+      # is checked here; the Install workflow builds and runs it.
+      - name: The app alone compiles (the features a package build gets)
+        run: cargo check --locked -p daw-app
+      # Installs the binary the tests built, target/debug/kadence, which the
+      # screenshots then run, and fails if that needs anything compiled.
       - name: CMake install layout
         run: ci/check-install.sh
+        env:
+          KADENCE_EXPECT_BUILT: 1
       - name: Screenshots (Breeze light and dark, 100% and 200%)
         timeout-minutes: 10
-        run: |
-          for scheme in BreezeLight BreezeDark; do
-            for scale in 1 2; do
-              XDG_CONFIG_HOME=$(mktemp -d) QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=$scale \
-                timeout 120 target/debug/kadence --color-scheme $scheme \
-                --screenshot-dir screenshots/$scheme-$((scale * 100))
-            done
-          done
+        run: ci/screenshots.sh target/debug/kadence screenshots
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots
           path: screenshots/
+      - name: ccache statistics
+        if: always() && steps.ccache.outcome == 'success'
+        run: ccache --show-stats
+      - if: github.ref == 'refs/heads/main' && steps.ccache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/ccache
+          key: ${{ steps.ccache.outputs.key }}
 
   neon:
     name: KDE neon (Ubuntu 24.04)
@@ -261,6 +307,12 @@ jobs:
       - name: tests
         if: steps.neon.outputs.available == 'true'
         run: cargo nextest run --workspace --no-tests=warn
+      # As in the Arch job.
+      - name: The app alone compiles (the features a package build gets)
+        if: steps.neon.outputs.available == 'true'
+        run: cargo check --locked -p daw-app
       - name: CMake install layout
         if: steps.neon.outputs.available == 'true'
         run: ci/check-install.sh
+        env:
+          KADENCE_EXPECT_BUILT: 1
