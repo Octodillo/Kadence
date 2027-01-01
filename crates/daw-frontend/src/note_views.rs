@@ -116,10 +116,15 @@ impl AppState {
             return false;
         };
         match page {
-            Page::Arrange => self.arrange.select_time_range(from, to),
-            Page::Notes => self.piano.select_time_range(&mut self.doc, from, to),
-        };
-        self.note_editor_changed();
+            Page::Arrange => {
+                self.arrange.select_time_range(from, to);
+                self.touch();
+            }
+            Page::Notes => {
+                self.piano.select_time_range(&mut self.doc, from, to);
+                self.note_editor_changed();
+            }
+        }
         true
     }
 }

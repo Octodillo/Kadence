@@ -1033,9 +1033,9 @@ fn a_view_change_or_a_selection_made_during_a_ruler_drag_ends_the_drag() {
     }
 }
 
-/// The same during a drag that edits: what it did so far stays, as one
-/// undo step that the next edit does not join, the note it sounded stops,
-/// and the pointer's later moves and its release change nothing.
+/// The same during a drag that edits: what it did so far stays as one undo
+/// step, the note it sounded stops, and the pointer's later moves and its
+/// release change nothing.
 #[test]
 fn a_view_change_during_a_note_drag_keeps_the_move_as_one_undo_step() {
     let mut r = Rig::new();
@@ -1056,7 +1056,8 @@ fn a_view_change_during_a_note_drag_keeps_the_move_as_one_undo_step() {
     r.pr.release(&mut r.doc, p);
     assert_eq!(r.notes(r.keys), moved);
     assert_eq!(r.undo_steps(), steps + 1);
-    // The next edit is a step of its own.
+    // The next edit is a step of its own (it would be without the drag
+    // having closed its step: a command closes the step before it).
     r.pr.transpose(&mut r.doc, 1);
     assert_eq!(r.undo_steps(), steps + 2);
     r.doc.undo().unwrap();
