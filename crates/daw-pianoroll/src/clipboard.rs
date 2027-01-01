@@ -20,7 +20,7 @@ use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome}
 use daw_core::time::TickTime;
 use daw_midi::model as glue;
 use daw_model::clipboard::{Clipboard, Content, CopiedNoteSet, CopiedNotes};
-use daw_model::{Document, NoteView, Project, Track, TrackId};
+use daw_model::{Document, Lyric, Note, NoteView, Project, Track, TrackId};
 
 use crate::commands::one_step;
 use crate::layer::{self, Layer};
@@ -144,7 +144,9 @@ impl PianoRoll {
     /// `semitones`, or by as near to it as keeps all of them on the
     /// keyboard. The pointer may not have moved since the last paste, so a
     /// note already there, the same in pitch, start and length, is selected
-    /// and not pasted over: the copy would hide under it.
+    /// and not pasted over: the copy would hide under it. Where the copy
+    /// has a lyric the note takes it, so that the words of one voice can
+    /// be pasted onto the same notes of another.
     pub fn paste_at_pointer(
         &mut self,
         doc: &mut Document,
@@ -184,6 +186,8 @@ impl PianoRoll {
                         note.key = (i32::from(note.key) + semitones) as u8;
                     }
                     let start = layer.home_time(at);
+                    // The notes of those that take a pasted one's lyric.
+                    let mut worded: Vec<(&Note, &Lyric)> = Vec::new();
                     if skip_twins {
                         // Looked up, not searched for each: both can be many.
                         let place =
@@ -191,16 +195,24 @@ impl PianoRoll {
                         let twins: HashMap<_, _> = layer
                             .notes
                             .iter()
-                            .map(|n| (place(n.key, n.start, n.length), n.id))
+                            .map(|n| (place(n.key, n.start, n.length), n))
                             .collect();
+                        for (note, copy) in moved.iter().zip(&copied.notes) {
+                            let from = TickTime(note.start.0 + start.0);
+                            let Some(&twin) = twins.get(&place(note.key, from, note.length)) else {
+                                continue;
+                            };
+                            there.push(twin.id);
+                            if !copy.lyric.is_empty() {
+                                worded.push((twin, &copy.lyric));
+                            }
+                        }
                         moved.retain(|note| {
                             let from = TickTime(note.start.0 + start.0);
-                            let twin = twins.get(&place(note.key, from, note.length));
-                            there.extend(twin.copied());
-                            twin.is_none()
+                            !twins.contains_key(&place(note.key, from, note.length))
                         });
                     }
-                    glue::paste_notes(layer.home, &moved, start)
+                    glue::paste_notes(layer.home, &moved, start, &worded)
                 });
                 let (edits, ids): (Vec<_>, Vec<_>) = pasted.unzip();
                 let tracks: Vec<TrackId> = places.iter().map(|(layer, _)| layer.track).collect();

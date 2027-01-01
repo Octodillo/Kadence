@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use daw_core::time::{SegmentTempoMap, TempoMap, TickTime, Timeline};
 use daw_model::commands::{AddNotes, Batch, EditNotes, RemoveNotes};
-use daw_model::{Command, HeardNote, Note, NoteHome, NoteUid, Project, TempoData, TrackId};
+use daw_model::{Command, HeardNote, Lyric, Note, NoteHome, NoteUid, Project, TempoData, TrackId};
 
 use crate::edit;
 use crate::grid::{Meter, MeterPoint};
@@ -337,13 +337,22 @@ pub fn duplicate_selection(
 }
 
 /// Adds copies of `notes`, which count from tick 0 as a clipboard's do,
-/// `at` ticks into the home. Returns the command and the copies' IDs.
+/// `at` ticks into the home. `over` holds notes of the home that a copy
+/// is not pasted over, each with the lyric of that copy: the note takes
+/// the lyric in the same step. Returns the command and the copies' IDs.
 pub fn paste_notes(
     home: NoteHome,
     notes: &[Note],
     at: TickTime,
+    over: &[(&Note, &Lyric)],
 ) -> Option<(Box<dyn Command>, Vec<NoteUid>)> {
-    adding(NoteEdit::new(home, "Paste Notes").add_copies(notes, at.0))
+    let before: Vec<Note> = over.iter().map(|&(note, _)| note.clone()).collect();
+    let mut after = before.clone();
+    for (note, &(_, lyric)) in after.iter_mut().zip(over) {
+        note.lyric = lyric.clone();
+    }
+    let edit = NoteEdit::new(home, "Paste Notes").changed(&before, &after);
+    adding(edit.add_copies(notes, at.0))
 }
 
 /// Deletes the selected notes, as the edit a cut is.
@@ -522,7 +531,7 @@ mod tests {
             start: TickTime(0),
             ..a.clone()
         };
-        let (cmd, pasted) = paste_notes(home, &[held], TickTime(700)).unwrap();
+        let (cmd, pasted) = paste_notes(home, &[held], TickTime(700), &[]).unwrap();
         doc.execute_boxed(cmd).unwrap();
         let expected = [(id, 100), (copies[0], 300), (pasted[0], 700)].map(|(id, start)| Note {
             id,
