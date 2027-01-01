@@ -1395,8 +1395,8 @@ impl Session {
             }
             // The words before the notes, and no notes without them: a
             // note told of just ahead is begun on the words the device
-            // has. The notes are read
-            // once for both, and not at all while kept words are refused.
+            // has. The notes are read once for both, and not at all
+            // while kept words are refused.
             let mut played = None;
             let words = || Words::new(played.insert(Played::by(snapshot, track.id)).lyrics());
             if let Some(singing) = &mut singing

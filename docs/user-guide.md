@@ -390,8 +390,6 @@ does the same and marks that the word goes on: it is kept at the end of
 the spelling ("Glo-"), so a syllable without a spelling has no such
 mark. For a space or a hyphen inside the text, hold **Ctrl**. A note you
 only pass over keeps its words; clearing both fields takes them away.
-Words written while the song plays are sung when their note comes,
-unless the Choir is already singing that note.
 Notes that start together are one stop: the fields show the highest
 note's words, and when you change them, what they then hold is written
 on all of the stop's notes. (Left as they were shown, nothing is
@@ -403,7 +401,8 @@ last note; each of them keeps what the fields hold. A text longer than
 a note can hold (256 bytes, which is 256 plain letters) is cut when it
 is kept. Everything typed from beginning to end is one step for Undo.
 The words show while you type them even when the Lyrics button has put
-them away.
+them away. Words written while the song plays are sung when their note
+comes, unless the Choir is already singing that note.
 
 For a whole verse at once, select the notes (or a stretch of time in the
 ruler) and choose **Lyrics from Text…** from the notes' menu. Type or
