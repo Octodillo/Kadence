@@ -4,8 +4,8 @@
 
 use daw_devices::devices::choir::lyrics::{Manner, Sound};
 
-/// The most sounds in a row, which keeps the palette narrower than the
-/// smallest window. A kind with more goes on in a row of its own.
+/// The most sounds in a row. A kind with more goes on in a row of its
+/// own.
 const ROW: usize = 10;
 
 /// The mark after a vowel that is held long, offered with the vowels:
