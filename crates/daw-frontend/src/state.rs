@@ -278,6 +278,7 @@ impl AppState {
         arrange.params = Some(lanes.params.clone());
         let mut piano = PianoRoll::new();
         piano.params = Some(lanes.params.clone());
+        piano.unsung = crate::instrument::cannot_sing;
         let mut s = Self {
             doc: Document::new(Project::default()),
             engine,

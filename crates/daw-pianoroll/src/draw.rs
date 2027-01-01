@@ -6,7 +6,7 @@ use daw_arrange::scene::{Align, Rgba};
 use daw_arrange::{ClipFrame, Env, Prim, Rect, Scene, TimeGrid, track_colors};
 use daw_midi::NoteData;
 use daw_midi::grid::Meter;
-use daw_model::{Note, Project, TrackId};
+use daw_model::{Lyric, Note, Project, TrackId};
 
 use crate::layer::Layer;
 use crate::spans::Spans;
@@ -141,7 +141,12 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     // those beside one once every bar is drawn.
     // Words being typed are shown as they are kept, whatever the setting.
     let words = if pr.lyrics_shown || pr.typing_lyrics() {
-        lyrics::place(&bars, scenery.len(), pr.key_height, n)
+        let all: Vec<&Layer> = scenery.iter().chain(&layers).collect();
+        let unsung = |layer: usize, lyric: &Lyric| {
+            let track = project.track(all[layer].track);
+            track.is_some_and(|track| (pr.unsung)(track, lyric))
+        };
+        lyrics::place(&bars, scenery.len(), pr.key_height, n, &unsung)
     } else {
         Vec::new()
     };
@@ -228,6 +233,7 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
         let color = match bars[words.layer][words.bar].data.muted {
             _ if words.layer < scenery.len() => faded_text,
             true => pal.disabled_text,
+            false if words.unsung => pal.negative,
             false => pal.text,
         };
         s.text(words.r, words.text, color, false);

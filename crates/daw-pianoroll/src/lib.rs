@@ -73,7 +73,7 @@ use daw_midi::model as glue;
 use daw_midi::player::Preview;
 use daw_midi::{EditNote, NoteData};
 use daw_model::{
-    Document, Note, NoteHome, NoteUid, NoteView, Project, Track, TrackId, ViewSettings,
+    Document, Lyric, Note, NoteHome, NoteUid, NoteView, Project, Track, TrackId, ViewSettings,
 };
 
 use crate::gestures::Gesture;
@@ -171,6 +171,10 @@ pub struct PianoRoll {
     pub accidentals: Accidentals,
     /// Whether the notes' lyrics are written on them.
     pub lyrics_shown: bool,
+    /// Whether the track's instrument sings lyrics and cannot sing all
+    /// of this one: such a lyric is written marked (see [`lyrics`]). No
+    /// instrument sings until the front end, which knows them, says so.
+    pub unsung: fn(&Track, &Lyric) -> bool,
     /// The width and height the front end's two lyric fields take
     /// together (see [`LyricField::place`]).
     pub lyric_fields: (f64, f64),
@@ -260,6 +264,7 @@ impl PianoRoll {
             selection: BTreeSet::new(),
             accidentals: Accidentals::default(),
             lyrics_shown: true,
+            unsung: |_, _| false,
             lyric_fields: (220.0, 32.0),
             lyric_cover: 0.0,
             new_velocity: 0.8,

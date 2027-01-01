@@ -6,6 +6,11 @@
 //! words are one stop of the line, and the words are written once, on
 //! the highest of them.
 //!
+//! What is sung has a star before it where the track's instrument sings
+//! lyrics and cannot sing all of it ("Glo */glɔq/"), as linguists mark a
+//! form that is not in the language; beside a bar such words are in the
+//! warning colour too.
+//!
 //! The words go inside the note's bar where it has the room. A short bar
 //! has them beside it, on the row under it or the row over it: the first
 //! of the two that is free of bars and of other words for their whole
@@ -44,12 +49,17 @@ pub(crate) const REACH: f64 = 120.0;
 /// The lowest row in which text is written, inside a bar or beside one.
 pub(crate) const LEAST_ROW: f64 = 12.0;
 
+/// The mark before what is sung when not all of it can be.
+const UNSUNG: &str = "*";
+
 /// What a note shows of its lyric: nothing of one that is empty.
-pub(crate) fn label(lyric: &Lyric) -> String {
+/// `unsung` is whether its instrument cannot sing all of what is sung.
+pub(crate) fn label(lyric: &Lyric, unsung: bool) -> String {
+    let star = if unsung { UNSUNG } else { "" };
     match (lyric.text(), lyric.ipa()) {
         (text, "") => text.to_owned(),
-        ("", ipa) => format!("/{ipa}/"),
-        (text, ipa) => format!("{text} /{ipa}/"),
+        ("", ipa) => format!("{star}/{ipa}/"),
+        (text, ipa) => format!("{text} {star}/{ipa}/"),
     }
 }
 
@@ -62,13 +72,14 @@ fn letters(text: &str) -> usize {
 
 /// How wide the [`label`] of `lyric` is taken to be, without writing it
 /// out: at least one character.
-fn measure(lyric: &Lyric) -> f64 {
+fn measure(lyric: &Lyric, unsung: bool) -> f64 {
     let (text, ipa) = (letters(lyric.text()), letters(lyric.ipa()));
-    // The slashes, and the space between the two.
+    // The slashes with their star, and the space between the two.
+    let star = usize::from(unsung);
     let around = match (text, ipa) {
         (_, 0) => 0,
-        (0, _) => 2,
-        _ => 3,
+        (0, _) => 2 + star,
+        _ => 3 + star,
     };
     (text + ipa + around).max(1) as f64 * CHAR_WIDTH
 }
@@ -85,6 +96,8 @@ pub(crate) fn inside(bar: Rect, left: f64) -> Rect {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Placed {
     pub text: String,
+    /// Whether the note's instrument cannot sing all of the lyric.
+    pub unsung: bool,
     pub r: Rect,
     /// Inside the note's bar, where the note's name would be; otherwise
     /// on a row beside it.
@@ -178,8 +191,16 @@ impl Beside {
 
 /// Places the lyrics of the notes in view, given layer by layer with
 /// their bars, the first `faded` of them faded instruments', in a note
-/// grid `grid` whose rows are `row` high. See the module for the rules.
-pub(crate) fn place(layers: &[Vec<Bar>], faded: usize, row: f64, grid: Rect) -> Vec<Placed> {
+/// grid `grid` whose rows are `row` high. `unsung` says of a layer and a
+/// lyric of it whether the layer's instrument cannot sing all of the
+/// lyric. See the module for the rules.
+pub(crate) fn place(
+    layers: &[Vec<Bar>],
+    faded: usize,
+    row: f64,
+    grid: Rect,
+    unsung: &dyn Fn(usize, &Lyric) -> bool,
+) -> Vec<Placed> {
     let mut wanted = wanted(layers);
     if wanted.is_empty() || row < LEAST_ROW {
         return Vec::new();
@@ -196,10 +217,12 @@ pub(crate) fn place(layers: &[Vec<Bar>], faded: usize, row: f64, grid: Rect) -> 
     for w in wanted {
         let b = &layers[w.layer][w.bar];
         let (bar, key) = (b.rect, b.data.key);
-        let needs = measure(w.lyric);
+        let marked = unsung(w.layer, w.lyric);
+        let needs = measure(w.lyric, marked);
         let worth = needs.min(ROOM);
         let put = |r: Rect, inside: bool| Placed {
-            text: label(w.lyric),
+            text: label(w.lyric, marked),
+            unsung: marked,
             r,
             inside,
             layer: w.layer,
@@ -283,6 +306,38 @@ mod tests {
         (127.0 - f64::from(key)) * ROW + 0.5
     }
 
+    /// The words placed where every instrument sings all of them.
+    fn place(layers: &[Vec<Bar>], faded: usize, row: f64, grid: Rect) -> Vec<Placed> {
+        super::place(layers, faded, row, grid, &|_, _| false)
+    }
+
+    /// Only the lyrics their layer's instrument cannot sing are marked,
+    /// and the star is counted in the room they need.
+    #[test]
+    fn words_an_instrument_cannot_sing_are_marked() {
+        // A bar with the room for seven letters and a half.
+        let room = 7.5 * CHAR_WIDTH + 2.0 * INSET;
+        let sings = [(note(0, 60, "", "glɔq"), 100.0, room)];
+        let plays = [(note(0, 72, "", "glɔq"), 100.0, room)];
+        let layers = [layer(&sings), layer(&plays)];
+        let placed = super::place(&layers, 0, ROW, GRID, &|layer, lyric| {
+            layer == 0 && lyric.ipa().contains('q')
+        });
+        let of = |layer: usize| placed.iter().find(|p| p.layer == layer).unwrap();
+        assert_eq!((of(0).text.as_str(), of(0).unsung), ("*/glɔq/", true));
+        assert_eq!((of(1).text.as_str(), of(1).unsung), ("/glɔq/", false));
+        // Six letters fit in the bar, seven with the star do too, but
+        // not in one a letter shorter.
+        assert!(of(0).inside && of(1).inside);
+        let room = 6.5 * CHAR_WIDTH + 2.0 * INSET;
+        let sings = [(note(0, 60, "", "glɔq"), 100.0, room)];
+        let plays = [(note(0, 72, "", "glɔq"), 100.0, room)];
+        let layers = [layer(&sings), layer(&plays)];
+        let placed = super::place(&layers, 0, ROW, GRID, &|layer, _| layer == 0);
+        let of = |layer: usize| placed.iter().find(|p| p.layer == layer).unwrap();
+        assert!(!of(0).inside && of(1).inside);
+    }
+
     #[test]
     fn a_lyric_shows_its_spelling_and_what_is_sung() {
         for (text, ipa, shown) in [
@@ -291,14 +346,26 @@ mod tests {
             ("Glo", "glɔ", "Glo /glɔ/"),
         ] {
             let lyric = Lyric::new(text, ipa);
-            assert_eq!(label(&lyric), shown);
+            assert_eq!(label(&lyric, false), shown);
             // Measured as it is written.
-            assert_eq!(measure(&lyric), shown.chars().count() as f64 * CHAR_WIDTH);
+            assert_eq!(
+                measure(&lyric, false),
+                shown.chars().count() as f64 * CHAR_WIDTH
+            );
+        }
+        // What cannot all be sung has a star before it.
+        for (text, ipa, shown) in [("", "glɔq", "*/glɔq/"), ("Glo", "glɔq", "Glo */glɔq/")] {
+            let lyric = Lyric::new(text, ipa);
+            assert_eq!(label(&lyric, true), shown);
+            assert_eq!(
+                measure(&lyric, true),
+                shown.chars().count() as f64 * CHAR_WIDTH
+            );
         }
         // A mark on a letter takes no room of its own, and words of
         // marks alone still take some.
-        assert_eq!(measure(&Lyric::new("", "ɔ̃ː")), 4.0 * CHAR_WIDTH);
-        assert_eq!(measure(&Lyric::new("\u{301}", "")), CHAR_WIDTH);
+        assert_eq!(measure(&Lyric::new("", "ɔ̃ː"), false), 4.0 * CHAR_WIDTH);
+        assert_eq!(measure(&Lyric::new("\u{301}", ""), false), CHAR_WIDTH);
     }
 
     #[test]

@@ -1083,6 +1083,48 @@ fn written(scene: &Scene, wanted: &str) -> Option<Rgba> {
     })
 }
 
+/// A lyric that its track's instrument cannot sing whole has a star
+/// before what is sung: beside a bar in the warning colour, inside one
+/// in the bar's own text colour, and fainter with a faded instrument.
+/// Another track's same words are as ever.
+#[test]
+fn words_the_instrument_cannot_sing_are_marked_on_the_note() {
+    let mut r = Rig::with(vec![
+        ("keys", vec![sung(3 * Q, Q / 4, 48, "", "riq")]),
+        (
+            "choir",
+            vec![
+                sung(Q, 2 * Q, 61, "Glo", "glɔq"),
+                sung(3 * Q, Q / 4, 64, "", "riq"),
+                sung(5 * Q, Q / 4, 64, "", "ri"),
+            ],
+        ),
+        ("pad", vec![]),
+    ]);
+    // Words are as ever until the front end says what cannot be sung.
+    assert!(written(&scene(&r), "/riq/").is_some());
+    assert_eq!(written(&scene(&r), "*/riq/"), None);
+    r.pr.unsung = |track, lyric| track.name == "choir" && lyric.ipa().contains('q');
+    let picture = scene(&r);
+    let plain = written(&picture, "/ri/").unwrap();
+    let warning = r.pr.palette.negative;
+    assert_ne!(plain, warning);
+    assert_eq!(written(&picture, "*/riq/"), Some(warning));
+    assert_eq!(
+        written(&picture, "/riq/"),
+        Some(plain),
+        "the keys sing nothing"
+    );
+    let inside = written(&picture, "Glo */glɔq/").expect("the long bar holds its words");
+    assert_ne!(inside, warning);
+    assert_eq!(written(&picture, "Glo /glɔq/"), None);
+
+    let choir = r.bass;
+    r.pr.set_note_view(&mut r.doc, choir, NoteView::Faded);
+    let faded = written(&scene(&r), "*/riq/").expect("a faded note keeps its words");
+    assert!(faded != warning && faded != plain);
+}
+
 /// Lyrics are written on the notes of every instrument in sight, a faded
 /// one's fainter, and on none of a hidden one. A bar with room shows its
 /// words where its name would be.

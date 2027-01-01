@@ -364,6 +364,10 @@ note where it is long enough, and beside a short note on a free row under
 or over it; notes that start together with the same words show them once.
 Faded instruments show theirs fainter. Zoomed far out, words that have no
 room are left out. The **Lyrics** button in the toolbar puts them away.
+On a track that plays the Choir, a star before the slashes, as in
+"Glo \*/glɔq/", marks a lyric the Choir cannot sing whole: a letter it
+does not know, or more sounds than one syllable holds. It leaves those
+out and sings the rest.
 
 To write lyrics, select the note the words begin at and press **Enter**
 (or choose **Edit Lyrics** from the notes' menu). Two fields open at the
