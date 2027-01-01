@@ -68,17 +68,25 @@ impl AppState {
         }
     }
 
+    /// The note editor changed without its pointer, which ended a gesture
+    /// under way: a note the gesture sounded stops, and the views are
+    /// stale.
+    fn note_editor_changed(&mut self) {
+        self.sync_audition();
+        self.touch();
+    }
+
     /// Draws the notes of `track` as `view` in the note editor.
     pub fn set_note_view(&mut self, track: TrackId, view: NoteView) {
         self.piano.set_note_view(&mut self.doc, track, view);
-        self.touch();
+        self.note_editor_changed();
     }
 
     /// A click on the eye of the instrument `track`.
     pub fn cycle_note_view(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
             self.piano.cycle_note_view(&mut self.doc, track);
-            self.touch();
+            self.note_editor_changed();
         }
     }
 
@@ -87,7 +95,7 @@ impl AppState {
     pub fn toggle_focus_on(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
             self.piano.toggle_focus(&mut self.doc, track);
-            self.touch();
+            self.note_editor_changed();
         }
     }
 
@@ -96,7 +104,7 @@ impl AppState {
     pub fn show_notes_of(&mut self, track: TrackId) {
         if self.doc.project().track(track).is_some() {
             self.piano.show_notes_of(&mut self.doc, track);
-            self.touch();
+            self.note_editor_changed();
         }
     }
 
@@ -111,7 +119,7 @@ impl AppState {
             Page::Arrange => self.arrange.select_time_range(from, to),
             Page::Notes => self.piano.select_time_range(&mut self.doc, from, to),
         };
-        self.touch();
+        self.note_editor_changed();
         true
     }
 }
@@ -367,7 +375,7 @@ mod tests {
         s.toggle_loop(Page::Arrange);
         s.toggle_loop(Page::Notes);
         assert_eq!(s.loop_range(), Some(range));
-        s.piano.select_none();
+        s.piano.select_none(&mut s.doc);
         assert!(s.select_loop_range(Page::Notes));
         assert_eq!(s.piano.time_range(), Some(range));
         assert_eq!(s.piano.selection.len(), 1);

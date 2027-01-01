@@ -351,6 +351,7 @@ impl PianoRoll {
     /// Draws the notes of `track` as `view`. Notes that can no longer be
     /// picked leave the selection. The current instrument is drawn in full
     /// all the same, until another takes over.
+    /// Ends a gesture under way (see [`select_all`](Self::select_all)).
     pub fn set_note_view(&mut self, doc: &mut Document, track: TrackId, view: NoteView) -> Outcome {
         self.end_drag(doc);
         self.settings.set_view(track, view);
@@ -361,6 +362,7 @@ impl PianoRoll {
 
     /// A click on the eye of the instrument `track` (see
     /// `ViewSettings::cycle_view`).
+    /// Ends a gesture under way (see [`select_all`](Self::select_all)).
     pub fn cycle_note_view(&mut self, doc: &mut Document, track: TrackId) -> Outcome {
         self.end_drag(doc);
         self.settings.cycle_view(track);
@@ -372,6 +374,7 @@ impl PianoRoll {
     /// Puts the instrument `track` in focus, or takes it out: while any
     /// are in focus, the others are drawn faded. Notes that can no longer
     /// be picked leave the selection.
+    /// Ends a gesture under way (see [`select_all`](Self::select_all)).
     pub fn toggle_focus(&mut self, doc: &mut Document, track: TrackId) -> Outcome {
         self.end_drag(doc);
         self.settings.toggle_focus(track);
@@ -383,6 +386,7 @@ impl PianoRoll {
     /// Has the notes of the instrument `track` drawn in full again: a
     /// fade or hiding ends, and it joins the focus when there is one (see
     /// `ViewSettings::show_fully`).
+    /// Ends a gesture under way (see [`select_all`](Self::select_all)).
     pub fn show_notes_of(&mut self, doc: &mut Document, track: TrackId) -> Outcome {
         self.end_drag(doc);
         self.settings.show_fully(track);

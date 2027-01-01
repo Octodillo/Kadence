@@ -37,7 +37,8 @@ impl PianoRoll {
 
     /// Selects the stretch of time between two song positions, in either
     /// order, and the notes of the shown instruments that start in it. An
-    /// empty stretch selects nothing. Ends a gesture under way.
+    /// empty stretch selects nothing. Ends a gesture under way (see
+    /// [`select_all`](Self::select_all)).
     pub fn select_time_range(&mut self, doc: &mut Document, a: TickTime, b: TickTime) -> Outcome {
         self.end_drag(doc);
         self.set_time_range(doc.project(), a, b)

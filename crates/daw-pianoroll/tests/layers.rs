@@ -1008,7 +1008,8 @@ fn a_view_change_or_a_selection_made_during_a_ruler_drag_ends_the_drag() {
     };
     let on = Pointer::left(0.0, 5.0);
     type Change = fn(&mut Rig);
-    let changes: [Change; 6] = [
+    let changes: [Change; 7] = [
+        |r| drop(r.pr.select_none(&mut r.doc)),
         |r| drop(r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Hidden)),
         |r| drop(r.pr.cycle_note_view(&mut r.doc, r.pad)),
         |r| drop(r.pr.toggle_focus(&mut r.doc, r.bass)),
@@ -1030,4 +1031,34 @@ fn a_view_change_or_a_selection_made_during_a_ruler_drag_ends_the_drag() {
         assert_eq!(r.pr.time_range(), range);
         assert_eq!(r.pr.selection, selection);
     }
+}
+
+/// The same during a drag that edits: what it did so far stays, as one
+/// undo step that the next edit does not join, the note it sounded stops,
+/// and the pointer's later moves and its release change nothing.
+#[test]
+fn a_view_change_during_a_note_drag_keeps_the_move_as_one_undo_step() {
+    let mut r = Rig::new();
+    let steps = r.undo_steps();
+    // Keys' C4 on beat 1, two beats later.
+    r.press(Pointer::left(r.x(Q) + 4.0, r.y(60) + 2.0));
+    let p = Pointer::left(r.x(3 * Q) + 4.0, r.y(60) + 2.0);
+    r.pr.motion(&mut r.doc, p);
+    assert!(r.pr.dragging());
+    let moved = r.notes(r.keys);
+    assert_eq!(r.undo_steps(), steps + 1);
+
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Hidden);
+    assert!(!r.pr.dragging());
+    assert!(r.pr.audition().is_none());
+    let p = Pointer::left(r.x(6 * Q) + 4.0, r.y(64) + 2.0);
+    r.pr.motion(&mut r.doc, p);
+    r.pr.release(&mut r.doc, p);
+    assert_eq!(r.notes(r.keys), moved);
+    assert_eq!(r.undo_steps(), steps + 1);
+    // The next edit is a step of its own.
+    r.pr.transpose(&mut r.doc, 1);
+    assert_eq!(r.undo_steps(), steps + 2);
+    r.doc.undo().unwrap();
+    assert_eq!(r.notes(r.keys), moved);
 }
