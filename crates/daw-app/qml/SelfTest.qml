@@ -574,6 +574,10 @@ Item {
             shoot(window.title, "arrange-metronome");
             window.pageStack.currentItem.transportBar.closeClickSettings();
             Transport.setMetronomeEnabled(false);
+            // Triggering it left the action's binding in place.
+            check(!window.transport.metronome.checked
+                  && !window.pageStack.currentItem.transportBar.metronomeButton.checked,
+                  "the metronome's action and button follow the transport after they were used");
             Transport.setCountIn(0);
             Project.undo();
             Project.undo();

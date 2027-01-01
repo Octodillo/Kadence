@@ -49,6 +49,19 @@ Paths without a crate are in `crates/daw-app/`.
   its `windowActions` item. A popup under which the keys must go on
   working (the metronome's settings) is not modal and closes on Escape by
   its own key handler. `tests/keys/KeysTest.qml` presses keys under both.
+- **A control's own change leaves its binding.** A click toggles a
+  checkable button, check box, switch, menu item or action from C++, and
+  that does not remove `checked: something`: when `something` changes,
+  the control follows. So a handler that sets a value which cannot be
+  refused (a setting) needs nothing more. Only where the change can be
+  refused, or picking the checked entry again unchecks it, nothing
+  notifies and the control stays wrong: there the handler ends with
+  `checked = Qt.binding(() => something)`, which reads the value again
+  (a plain `checked = something` would remove the binding).
+- **A button is drawn as switched on only when it is `checkable`.** The
+  desktop style ignores `checked` otherwise. A button that shows an
+  action without taking it as `action` is checkable, binds `checked` and
+  `enabled` to the action's and triggers it in `onClicked`.
 - **`SelfTest.qml` finds toolbar actions by index.** A change that moves,
   adds or removes an action usually means updating it.
 - **Pointer and touch** on the timeline and piano roll go through

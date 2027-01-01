@@ -79,7 +79,9 @@ QtObject {
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: {
                 Tracks.toggleSelectedMuted();
-                // Toggling replaced the binding; follow the track again.
+                // Show what the track says now, also if the project
+                // refused the change (see "A control's own change" in
+                // gotchas.md).
                 checked = Qt.binding(() => actions.selectedInfo?.muted ?? false);
             }
         },
