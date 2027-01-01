@@ -619,8 +619,8 @@ Kirigami.Page {
         onDeleteChosen: roll.deletePoints()
     }
 
-    // Built while it is open, as every menu that shows actions with
-    // shortcuts (see LazyMenu).
+    // Built while it is open, as every menu that shows an action (see
+    // LazyMenu).
     LazyMenu {
         id: noteMenu
         // The row in Tracks of the faded instrument whose note the menu

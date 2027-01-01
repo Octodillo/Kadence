@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import QtQuick
+import QtQuick.Templates as T
 import QtTest
 
 import io.github.octodillo.daw
@@ -33,17 +34,23 @@ ScriptedTest {
         events.keyClick(key, modifiers, -1);
     }
 
-    // Keys of the page, each of which would leave a mark on the selected
-    // notes: muted, moved up, copied and pasted, deleted, quantized.
+    // Twice in a row: of two presses of a key that more than one thing
+    // answers to, the second can act where the first did not.
+    function twice(key: int, modifiers: int): void {
+        press(key, modifiers);
+        press(key, modifiers);
+    }
+
+    // Keys of the note editor, each of which is known to have acted under
+    // a dialog and leaves a mark on the selected notes or in the name of
+    // the step Undo would take back: muted (and not), moved up, pasted
+    // (they were copied before the dialog opened), cut, deleted.
     function pressUnderDialog(): void {
-        press(Qt.Key_M, Qt.NoModifier);
-        press(Qt.Key_Up, Qt.NoModifier);
-        press(Qt.Key_C, Qt.ControlModifier);
-        press(Qt.Key_V, Qt.ControlModifier);
-        press(Qt.Key_D, Qt.ControlModifier);
-        press(Qt.Key_Q, Qt.NoModifier);
-        press(Qt.Key_Delete, Qt.NoModifier);
-        press(Qt.Key_Z, Qt.ControlModifier);
+        twice(Qt.Key_M, Qt.NoModifier);
+        twice(Qt.Key_Up, Qt.NoModifier);
+        twice(Qt.Key_V, Qt.ControlModifier);
+        twice(Qt.Key_X, Qt.ControlModifier);
+        twice(Qt.Key_Delete, Qt.NoModifier);
     }
 
     function marks(): string {
@@ -80,6 +87,7 @@ ScriptedTest {
         },
         {
             act: () => {
+                press(Qt.Key_C, Qt.ControlModifier);
                 clips = TestHelper.clipCount();
                 undo = Project.undoText;
                 exporting = window.openExport();
@@ -90,11 +98,12 @@ ScriptedTest {
             expect: () => exporting.opened
         },
         {
-            // Duplicate, Cut and Delete.
+            // Paste, Cut and Delete, each of which is known to have
+            // acted under a dialog.
             act: () => {
-                press(Qt.Key_D, Qt.ControlModifier);
-                press(Qt.Key_X, Qt.ControlModifier);
-                press(Qt.Key_Delete, Qt.NoModifier);
+                twice(Qt.Key_V, Qt.ControlModifier);
+                twice(Qt.Key_X, Qt.ControlModifier);
+                twice(Qt.Key_Delete, Qt.NoModifier);
             }
         },
         {
@@ -108,6 +117,14 @@ ScriptedTest {
         {
             what: "the Export dialog closes",
             expect: () => !exporting.visible
+        },
+        {
+            act: () => press(Qt.Key_Delete, Qt.NoModifier)
+        },
+        {
+            what: "the keys are the clips' again after it",
+            more: marks,
+            expect: () => TestHelper.clipCount() === 0
         },
         {
             act: () => {
@@ -138,6 +155,7 @@ ScriptedTest {
         },
         {
             act: () => {
+                press(Qt.Key_C, Qt.ControlModifier);
                 notes = TestHelper.pianoNoteCount();
                 keys = TestHelper.pianoKeySum();
                 undo = Project.undoText;
@@ -157,15 +175,21 @@ ScriptedTest {
             expect: untouched
         },
         {
-            // The keyboard on one of the dialog's buttons.
             act: () => {
                 press(Qt.Key_Tab, Qt.NoModifier);
                 press(Qt.Key_Tab, Qt.NoModifier);
-                pressUnderDialog();
             }
         },
         {
-            what: "and so with the keyboard on another of the dialog's controls",
+            what: "Tab brings the keyboard to one of the dialog's buttons",
+            more: marks,
+            expect: () => window.activeFocusItem instanceof T.AbstractButton
+        },
+        {
+            act: pressUnderDialog
+        },
+        {
+            what: "and so with the keyboard on a button of the dialog",
             more: marks,
             expect: untouched
         },

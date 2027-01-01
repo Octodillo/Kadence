@@ -8,7 +8,7 @@ import io.github.octodillo.daw
 // The context menu of an automation lane: the selected points' segment
 // shape, and deleting them. Shared by the arrange view and the piano roll,
 // which act on the choice for their own lanes. Built while it is open,
-// as every menu that shows actions with shortcuts (see LazyMenu).
+// as every menu that shows an action (see LazyMenu).
 LazyMenu {
     id: point
 
