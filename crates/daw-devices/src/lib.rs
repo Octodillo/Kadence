@@ -21,7 +21,7 @@ pub mod param;
 mod state;
 mod voices;
 
-pub use devices::choir::Choir;
+pub use devices::choir::{Choir, Words, WordsFeed};
 pub use devices::compressor::Compressor;
 pub use devices::delay::Delay;
 pub use devices::eq::ParametricEq;
@@ -97,6 +97,13 @@ pub trait Device: Node {
 
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+
+    /// The way to send a device that sings its track's lyrics the words of
+    /// the track's notes, also once it runs in the engine. Ask for it
+    /// before that, and once.
+    fn words_feed(&mut self) -> Option<WordsFeed> {
+        None
+    }
 
     /// A gain reduction meter (dB, positive) for dynamics devices, readable
     /// from another thread once the device runs in the engine.

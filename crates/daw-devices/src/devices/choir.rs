@@ -17,6 +17,7 @@
 //! played live has no lyric and is sung on the vowel the choir is set to.
 
 mod consonants;
+mod feed;
 mod glottis;
 pub mod lyrics;
 mod mouthing;
@@ -32,6 +33,8 @@ use std::sync::Arc;
 use daw_core::event::{NoteId, ParamId};
 use daw_core::node::{Node, PortLayout, ProcessContext};
 
+pub use self::feed::WordsFeed;
+use self::feed::{Inbox, words_feed};
 use self::lyrics::Syllable;
 use self::phrase::Plan;
 pub use self::score::NOTICE;
@@ -227,6 +230,8 @@ impl Words {
 pub struct Choir {
     params: ParamStore,
     words: Arc<Words>,
+    /// Where newer words arrive, once a feed for them was asked for.
+    inbox: Option<Inbox>,
     /// The written notes the choir has been told of.
     score: Score,
     /// Frames rendered, and at which of them the next note with a lyric
@@ -253,6 +258,7 @@ impl Choir {
         let mut choir = Self {
             params: ParamStore::new(PARAMS),
             words: Arc::default(),
+            inbox: None,
             score: Score::new(),
             clock: 0,
             next_due: None,
@@ -265,16 +271,6 @@ impl Choir {
         };
         choir.prepare(48000.0, 0);
         choir
-    }
-
-    /// Gives the choir the lyrics of its track's notes. A written note
-    /// that has one is sung on it from when the choir is next told of the
-    /// note; the others are sung on the vowel the choir is set to.
-    ///
-    /// The words that were set before are let go of here, so this is not
-    /// for the audio thread.
-    pub fn set_words(&mut self, words: Arc<Words>) {
-        self.words = words;
     }
 
     /// Singers currently sounding, not counting stolen ones fading out.
@@ -421,6 +417,16 @@ impl Choir {
 }
 
 impl_device!(Choir, INFO, PARAMS, {
+    /// A written note that has a lyric is sung on it from when the choir
+    /// is next told of the note; the others are sung on the vowel the
+    /// choir is set to. A second feed takes the place of the first, which
+    /// the choir lets go of then and there.
+    fn words_feed(&mut self) -> Option<WordsFeed> {
+        let (feed, inbox) = words_feed();
+        self.inbox = Some(inbox);
+        Some(feed)
+    }
+
     fn snap_smoothing(&mut self) {
         self.gain.reset(self.gain.target());
     }
@@ -510,6 +516,11 @@ impl Node for Choir {
     }
 
     fn process(&mut self, ctx: &mut ProcessContext) {
+        // Before the block's notes: words sent ahead of a note's
+        // announcement are the ones it is sung on.
+        if let Some(inbox) = &mut self.inbox {
+            inbox.take(&mut self.words);
+        }
         process_segmented(self, ctx);
     }
 

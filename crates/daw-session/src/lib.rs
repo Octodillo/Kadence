@@ -35,6 +35,7 @@ pub mod record;
 mod samples;
 mod state_files;
 mod tempo;
+mod words;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -234,6 +235,9 @@ pub(crate) struct Built {
     /// What each MIDI player's sequence was last compiled from: the
     /// track's own notes and the linked regions that play on it.
     pub midi_notes: HashMap<TrackId, daw_model::NoteSource>,
+    /// Devices that sing their track's lyrics, with the way to send them
+    /// the words.
+    pub singing: HashMap<DeviceId, words::Singing>,
     /// Input taps of audio tracks.
     pub taps: HashMap<TrackId, capture::TapHandle>,
     /// The files of audio tracks' clips that could not be read, as they
@@ -496,6 +500,7 @@ impl Session {
             || self.sent.wants_sync(&self.controller)
             || self.built.as_ref().is_some_and(|b| {
                 b.midi.keys().any(|t| !b.midi_notes.contains_key(t))
+                    || b.singing.values().any(words::Singing::is_behind)
                     || b.players.keys().any(|t| !b.clips.contains_key(t))
             })
     }
@@ -1377,6 +1382,11 @@ impl Session {
             let Some(source) = sources.of(track.id) else {
                 continue;
             };
+            // Before the notes: the player tells the device of them.
+            let target = built.note_targets.get(&track.id);
+            if let Some(singing) = target.and_then(|d| built.singing.get_mut(d)) {
+                singing.follow(snapshot, track.id, &source);
+            }
             let compiled = built.midi_notes.get(&track.id);
             if !all && compiled.is_some_and(|from| from.same(&source)) {
                 continue;
@@ -1445,6 +1455,9 @@ impl Session {
             }
             for t in b.taps.values_mut() {
                 t.collect_garbage();
+            }
+            for s in b.singing.values_mut() {
+                s.collect_garbage();
             }
         }
     }

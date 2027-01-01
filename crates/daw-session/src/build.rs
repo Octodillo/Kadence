@@ -22,6 +22,8 @@ use daw_model::{
 };
 
 use daw_midi::model::compile_track;
+
+use crate::words::Singing;
 use daw_midi::player::midi_player;
 use daw_midi::release::release_notes;
 
@@ -267,6 +269,7 @@ struct Taken {
     players: Vec<TrackId>,
     midi: Vec<TrackId>,
     taps: Vec<TrackId>,
+    singing: Vec<DeviceId>,
     /// Plugins this build marked as no longer fresh.
     fresh: Vec<DeviceId>,
 }
@@ -297,6 +300,7 @@ impl Build {
         back(&taken.midi, &mut built.midi, &mut old.midi);
         back(&taken.midi, &mut built.midi_notes, &mut old.midi_notes);
         back(&taken.taps, &mut built.taps, &mut old.taps);
+        back(&taken.singing, &mut built.singing, &mut old.singing);
         for device in taken.fresh {
             if let Some(live) = plugins.live_mut(device) {
                 live.fresh = true;
@@ -750,6 +754,10 @@ impl<'a> Builder<'a> {
                         if let Some(m) = self.old.device_meters.get(&d.id) {
                             self.built.device_meters.insert(d.id, m.clone());
                         }
+                        if let Some(singing) = self.old.singing.remove(&d.id) {
+                            self.taken.singing.push(d.id);
+                            self.built.singing.insert(d.id, singing);
+                        }
                         id
                     }
                     None => self.builtin(d, kind),
@@ -796,6 +804,9 @@ impl<'a> Builder<'a> {
         }
         if let Some(m) = dev.gain_reduction_meter() {
             self.built.device_meters.insert(d.id, m);
+        }
+        if let Some(feed) = dev.words_feed() {
+            self.built.singing.insert(d.id, Singing::new(feed));
         }
         self.add(NodeKind::Device, &d.name, dev, key)
     }
