@@ -305,16 +305,16 @@ Item {
             // timeline's, and nothing stays selected for its Delete.
             const page = window.pageStack.currentItem;
             v.menuKey(Kirigami.Units.gridUnit, y);
-            check(page.pointMenu.visible && page.pointMenu.shape === Automation.LinearShape, "the Menu key opens the selected point's menu");
+            check(page.pointMenu.opened && page.pointMenu.shape === Automation.LinearShape, "the Menu key opens the selected point's menu");
             page.pointMenu.close();
             v.press(v.width * 0.45, v.rulerHeight / 2, Qt.RightButton, 0);
             v.release(v.width * 0.45, v.rulerHeight / 2, 0);
-            check(page.timelineMenu.visible && !page.clipMenu.visible, "a right click beside the clips opens the timeline's menu");
+            check(page.timelineMenu.opened && !page.clipMenu.opened, "a right click beside the clips opens the timeline's menu");
             Project.tick();
             check(!Arrangement.hasSelection && !page.editActions[2].enabled, "and nothing stays selected for its Delete");
             page.timelineMenu.close();
             v.menuKey(Kirigami.Units.gridUnit, y);
-            check(page.timelineMenu.visible, "the Menu key opens the timeline's menu with nothing selected");
+            check(page.timelineMenu.opened, "the Menu key opens the timeline's menu with nothing selected");
             page.timelineMenu.close();
             // A click beside a control without a lane starts automating it.
             v.press(v.width * 0.45, y + v.laneHeight, 1, 0);
@@ -1277,7 +1277,7 @@ Item {
             roll.selectAll();
             check(roll.hasSelection, "select all");
             roll.menuKey(roll.keyboardWidth + Kirigami.Units.gridUnit, roll.rulerHeight + Kirigami.Units.gridUnit);
-            check(edit.noteMenu.visible && edit.noteMenu.fadedRow === -1 && !edit.pointMenu.visible, "the Menu key opens the notes' menu");
+            check(edit.noteMenu.opened && edit.noteMenu.fadedRow === -1 && !edit.pointMenu.opened, "the Menu key opens the notes' menu");
             edit.noteMenu.close();
             // Copy, paste at the playhead, cut: each one undo step.
             check(edit.clipboard.copy.enabled && edit.clipboard.cut.enabled, "selected notes can be copied");

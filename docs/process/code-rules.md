@@ -80,6 +80,8 @@ here are in `crates/daw-app/qml/`.
   Qt: `cargo test -p daw-app --test edit_names --test device_names`.
   Without Qt, a new step name in `daw-model` or a new parameter in
   `daw-devices` looks green locally and fails on the Arch and neon jobs.
+  `tests/menus.rs` is a third scan there, of the QML files, for a menu
+  that shows an action and is not a `LazyMenu` (see the gotchas).
 - Default names (project, master, new tracks, clips) are worded in QML
   and stored empty or passed in; never store an English default in the
   model.

@@ -37,8 +37,9 @@ file over the window, sets its `window` property and lets it drive the app
 and quit; the audio is not heard, as in the other test modes. It exists for
 tests that need what the app itself must not depend on: with QtTest's
 `TestEvent`, `crates/daw-app/tests/touch/TouchTest.qml` injects touch events
-and `crates/daw-app/tests/keys/KeysTest.qml` presses keys while a dialog is
-open. Both are a `tests/script/ScriptedTest.qml`, which runs a list of steps
+and `crates/daw-app/tests/keys/KeysTest.qml` and `PageKeysTest.qml` press
+keys while a dialog is open. Each is a `tests/script/ScriptedTest.qml`
+(`tests/lyrics/LyricsTest.qml` is one too), which runs a list of steps
 and reports the outcome, and `tests/smoke.rs` runs them. They need the QtTest
 QML module (`qt6-declarative` on Arch, `qml6-module-qttest` on Debian and KDE
 neon). The option runs any QML it is given with the user's rights, like any

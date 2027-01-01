@@ -619,7 +619,9 @@ Kirigami.Page {
         onDeleteChosen: roll.deletePoints()
     }
 
-    QQC2.Menu {
+    // Built while it is open, as every menu that shows an action (see
+    // LazyMenu).
+    LazyMenu {
         id: noteMenu
         // The row in Tracks of the faded instrument whose note the menu
         // was opened on, or -1. The pointer goes through a faded note, so
@@ -636,37 +638,39 @@ Kirigami.Page {
             noteMenu.popup(roll, x, y);
         }
 
-        QQC2.MenuItem {
-            visible: noteMenu.fadedRow >= 0
-            height: visible ? implicitHeight : 0
-            text: visible
-                ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(noteMenu.fadedRow).name)
-                : ""
-            icon.name: "view-visible"
-            onTriggered: instrumentList.showNotes(noteMenu.fadedRow)
+        menu: QQC2.Menu {
+            QQC2.MenuItem {
+                visible: noteMenu.fadedRow >= 0
+                height: visible ? implicitHeight : 0
+                text: visible
+                    ? i18nc("@action:inmenu %1 is the name of an instrument track whose notes are faded", "Show Notes of %1", Tracks.get(noteMenu.fadedRow).name)
+                    : ""
+                icon.name: "view-visible"
+                onTriggered: instrumentList.showNotes(noteMenu.fadedRow)
+            }
+            QQC2.MenuSeparator {
+                visible: noteMenu.fadedRow >= 0
+                height: visible ? implicitHeight : 0
+            }
+            QQC2.MenuItem { action: page.clipboard.cut }
+            QQC2.MenuItem { action: page.clipboard.copy }
+            QQC2.MenuItem {
+                // Not the action: the pointer is on the menu by now.
+                text: page.clipboard.paste.text
+                icon.name: page.clipboard.paste.icon.name
+                enabled: page.clipboard.paste.enabled
+                onTriggered: roll.pasteAt(noteMenu.pasteAt.x, noteMenu.pasteAt.y)
+            }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem { action: page.editLyrics }
+            QQC2.MenuItem { action: page.editActions[0] }
+            QQC2.MenuItem { action: page.editActions[4] }
+            QQC2.MenuItem { action: page.editActions[5] }
+            QQC2.MenuItem { action: page.editActions[8] }
+            QQC2.MenuItem { action: page.editActions[13] }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem { action: page.editActions[17] }
+            QQC2.MenuItem { action: page.editActions[18] }
         }
-        QQC2.MenuSeparator {
-            visible: noteMenu.fadedRow >= 0
-            height: visible ? implicitHeight : 0
-        }
-        QQC2.MenuItem { action: page.clipboard.cut }
-        QQC2.MenuItem { action: page.clipboard.copy }
-        QQC2.MenuItem {
-            // Not the action: the pointer is on the menu by now.
-            text: page.clipboard.paste.text
-            icon.name: page.clipboard.paste.icon.name
-            enabled: page.clipboard.paste.enabled
-            onTriggered: roll.pasteAt(noteMenu.pasteAt.x, noteMenu.pasteAt.y)
-        }
-        QQC2.MenuSeparator {}
-        QQC2.MenuItem { action: page.editLyrics }
-        QQC2.MenuItem { action: page.editActions[0] }
-        QQC2.MenuItem { action: page.editActions[4] }
-        QQC2.MenuItem { action: page.editActions[5] }
-        QQC2.MenuItem { action: page.editActions[8] }
-        QQC2.MenuItem { action: page.editActions[13] }
-        QQC2.MenuSeparator {}
-        QQC2.MenuItem { action: page.editActions[17] }
-        QQC2.MenuItem { action: page.editActions[18] }
     }
 }

@@ -5,8 +5,11 @@ import QtQuick.Controls as QQC2
 
 // A menu that is only built while it is open. Every track header carries
 // several menus, and building them all whenever a header scrolls into view
-// makes scrolling a long track list stutter. Give it the menu as `menu`;
-// call popup() and dismiss() as on a Menu.
+// makes scrolling a long track list stutter. And while a menu that shows
+// an action exists and was never opened, the action's shortcut acts
+// under an open dialog (see docs/process/gotchas.md), so every menu that
+// shows an action is one of these. Give it
+// the menu as `menu`; call popup(), close() and dismiss() as on a Menu.
 Loader {
     id: loader
 
@@ -31,6 +34,11 @@ Loader {
 
     function dismiss(): void {
         active = false;
+    }
+
+    // Closes the menu as Escape does.
+    function close(): void {
+        (item as QQC2.Menu)?.close();
     }
 
     Connections {
