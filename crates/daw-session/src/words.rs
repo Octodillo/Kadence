@@ -34,8 +34,8 @@ impl Singing {
     /// `source`, unless it has them, and says whether it has them now.
     ///
     /// Send them before the notes themselves go to the track's player, and
-    /// hold the notes back while this says no: the device is told of a
-    /// note by that player, once, and sings it on the words it has by then.
+    /// hold the notes back while this says no: a note the device is told of
+    /// with little time left is begun at once, on the words it has then.
     /// Words it had no room for are kept, so trying again costs little.
     pub fn follow(&mut self, source: &NoteSource, words: impl FnOnce() -> Words) -> bool {
         if self.has(source) {

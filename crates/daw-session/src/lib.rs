@@ -1393,8 +1393,9 @@ impl Session {
             if sung && !all && compiled.is_some_and(|from| from.same(&source)) {
                 continue;
             }
-            // The words before the notes, and no notes without them: the
-            // player tells the device of a note once. The notes are read
+            // The words before the notes, and no notes without them: a
+            // note told of just ahead is begun on the words the device
+            // has. The notes are read
             // once for both, and not at all while kept words are refused.
             let mut played = None;
             let words = || Words::new(played.insert(Played::by(snapshot, track.id)).lyrics());

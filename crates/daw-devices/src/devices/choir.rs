@@ -392,10 +392,14 @@ impl Choir {
     fn reword(&mut self) {
         let words = &self.words;
         let lyric = |note: u64| words.of(note).copied();
-        let relaid = self.score.reword(self.clock, lyric).len();
-        for at in 0..relaid {
-            let note = self.score.relaid(at);
-            self.lay_out_anew(note);
+        if !self.score.reword(self.clock, lyric) {
+            return;
+        }
+        // A note that is sung may end otherwise for the note after it.
+        for singer in self.singers.iter_playing_mut() {
+            if let Some(plan) = self.score.sung_now(singer.id) {
+                singer.replan(plan);
+            }
         }
         self.begin_due();
     }
@@ -432,8 +436,9 @@ impl Choir {
 impl_device!(Choir, INFO, PARAMS, {
     /// A written note that has a lyric is sung on it; the others are sung
     /// on the vowel the choir is set to. Words that come when singers
-    /// have begun a note are for the next time it plays. A second feed takes the place of the first, which
-    /// the choir lets go of then and there.
+    /// have begun a note are for the next time it plays. A second feed
+    /// takes the place of the first, which the choir lets go of then and
+    /// there.
     fn open_words_feed(&mut self) -> Option<WordsFeed> {
         let (feed, inbox) = words_feed();
         self.inbox = Some(inbox);
@@ -530,7 +535,8 @@ impl Node for Choir {
 
     fn process(&mut self, ctx: &mut ProcessContext) {
         // Before the block's notes: words sent ahead of a note's
-        // announcement are the ones it is sung on.
+        // announcement are the ones it is sung on, and so are words that
+        // come later, while no singer has begun the note.
         if let Some(inbox) = &mut self.inbox
             && inbox.take(&mut self.words)
         {
