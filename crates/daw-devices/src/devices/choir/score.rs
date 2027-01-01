@@ -43,6 +43,8 @@ pub(super) struct Written {
     pub id: NoteId,
     pub key: u8,
     pub velocity: f32,
+    /// Its lasting name, which its lyric is filed under.
+    uid: u64,
     syllable: Option<Syllable>,
     /// When it starts and ends, in frames on the choir's clock.
     start: u64,
@@ -95,10 +97,27 @@ impl Written {
         let ahead = (-self.plan?.start()).max(0.0);
         Some(self.start.saturating_sub((ahead * rate).ceil() as u64))
     }
+
+    /// What it is told of again with at `now`: as a note player says it,
+    /// but for a note whose start has passed, which then starts now at
+    /// its written length.
+    fn told_at(&self, now: u64) -> Ahead {
+        Ahead {
+            key: self.key,
+            velocity: self.velocity,
+            id: self.id,
+            starts_in: self.start.saturating_sub(now) as u32,
+            length: (self.end - self.start) as u32,
+            uid: self.uid,
+        }
+    }
 }
 
 pub(super) struct Score {
     notes: Vec<Written>,
+    /// Room for the notes that [`reword`](Self::reword) tells of again,
+    /// so that it never allocates.
+    again: Vec<Ahead>,
     /// Frames a second on the choir's clock.
     rate: f64,
 }
@@ -107,6 +126,7 @@ impl Score {
     pub fn new() -> Self {
         Self {
             notes: Vec::with_capacity(MAX_WRITTEN),
+            again: Vec::with_capacity(MAX_WRITTEN),
             rate: 48000.0,
         }
     }
@@ -145,6 +165,7 @@ impl Score {
             id: ahead.id,
             key: ahead.key,
             velocity: ahead.velocity,
+            uid: ahead.uid,
             syllable,
             start,
             end: start + u64::from(ahead.length),
@@ -178,9 +199,10 @@ impl Score {
                 // a rest it is held to its end.
                 None => note.after.map(|_| Relaid(false)),
             };
-            let given = gave
-                .as_ref()
-                .map_or(0.0, |_| given_up(before.room.length, wanted));
+            // A note that can give no more has still given what it gave
+            // to a note that was here before and was called off.
+            let gives = gave.as_ref().map_or(before.room.cut, |_| wanted);
+            let given = given_up(before.room.length, gives);
             note.room.ahead = (gap + given).clamp(0.0, notice);
             changed = gave.filter(|relaid| relaid.0).map(|_| before.id);
         }
@@ -216,6 +238,33 @@ impl Score {
         before.next = None;
         let relaid = before.cut_end(0.0, now, rate)?;
         relaid.0.then_some(before.id)
+    }
+
+    /// The track's words are others at `now`: `lyric` gives a note's by
+    /// its lasting name. Where that changes the lyric of a note singers
+    /// have not begun, every such note is taken out and told of again in
+    /// the order they were, so that each is laid out on its new lyric and
+    /// the notes around it give way to that one. A note singers have
+    /// begun keeps its lyric: a mouth does not jump. Returns whether any
+    /// note was told of again: the notes singers have begun may be laid
+    /// out anew then. Never allocates.
+    pub fn reword(&mut self, now: u64, lyric: impl Fn(u64) -> Option<Syllable>) -> bool {
+        let waits = |note: &&Written| !note.begun;
+        let mut waiting = self.notes.iter().filter(waits);
+        if !waiting.any(|note| note.syllable != lyric(note.uid)) {
+            return false;
+        }
+        self.again.clear();
+        let waiting = self.notes.iter().filter(waits);
+        self.again.extend(waiting.map(|note| note.told_at(now)));
+        for at in 0..self.again.len() {
+            self.call_off(self.again[at].id, now);
+        }
+        for at in 0..self.again.len() {
+            let ahead = self.again[at];
+            self.announce(now, ahead, lyric(ahead.uid));
+        }
+        true
     }
 
     /// The note `id` ended at `now`, when that is before its written end:
@@ -435,6 +484,115 @@ mod tests {
         assert_eq!(note(&mut score, 2).after, Some(0));
         // Calling off a note that is not known changes nothing.
         assert_eq!(score.call_off(77, now), None);
+    }
+
+    /// The lyrics of `notes`, under the names [`told`] gives them.
+    fn lyrics(notes: &[&str]) -> impl Fn(u64) -> Option<Syllable> {
+        let lyrics: Vec<_> = notes
+            .iter()
+            .map(|ipa| (!ipa.is_empty()).then(|| Syllable::parse(ipa)))
+            .collect();
+        move |note| lyrics.get(note as usize).copied().flatten()
+    }
+
+    fn laid_out(score: &mut Score, id: NoteId) -> (f64, f64, Option<NoteId>) {
+        let note = note(score, id);
+        let plan = note.plan.expect("the note has a lyric");
+        (plan.start(), plan.end(), note.after)
+    }
+
+    #[test]
+    fn a_lyric_written_after_its_note_was_told_of_is_laid_out_as_if_told_with_it() {
+        let line = [("lɑ", 60, 1.0, 1.0), ("", 62, 2.0, 1.0), ("", 64, 3.0, 1.0)];
+        let mut score = told(&line);
+        // Half a second before the second note, when the first is sung.
+        let now = frames(1.5);
+        assert!(note(&mut score, 0).begun && !note(&mut score, 1).begun);
+        assert_eq!(plan_of(&mut score, 0).end(), 1.0);
+        assert!(score.reword(now, lyrics(&["lɑ", "stɑ", "li"])));
+
+        let with = [
+            ("lɑ", 60, 1.0, 1.0),
+            ("stɑ", 62, 2.0, 1.0),
+            ("li", 64, 3.0, 1.0),
+        ];
+        let mut wanted = told(&with);
+        for id in 0..3 {
+            assert_eq!(laid_out(&mut score, id), laid_out(&mut wanted, id), "{id}");
+        }
+        assert!(plan_of(&mut score, 0).end() < 1.0);
+        // Its consonants are still to come, and come.
+        assert!(!note(&mut score, 1).begun);
+        assert!(score.due(now).is_none());
+        assert_eq!(score.due(frames(2.0)).map(|note| note.id), Some(1));
+    }
+
+    /// Every waiting note is told of again, not only the one whose lyric
+    /// is another: that one gives way to the note after it, too.
+    #[test]
+    fn a_note_that_gets_a_lyric_between_two_that_keep_theirs_gives_way_to_the_next() {
+        let line = |second| {
+            [
+                ("lɑ", 60, 1.0, 1.0),
+                (second, 62, 2.0, 1.0),
+                ("stɑ", 64, 3.0, 1.0),
+            ]
+        };
+        let mut score = told(&line(""));
+        assert!(score.reword(frames(1.5), lyrics(&["lɑ", "li", "stɑ"])));
+        let mut wanted = told(&line("li"));
+        for id in 0..3 {
+            assert_eq!(laid_out(&mut score, id), laid_out(&mut wanted, id), "{id}");
+        }
+        assert!(plan_of(&mut score, 1).end() < 1.0);
+    }
+
+    /// The note before is closing for the old lyric and can give no
+    /// more: the new lyric has the time that one gave.
+    #[test]
+    fn a_lyric_changed_as_the_note_before_closes_has_the_room_that_one_gave() {
+        let mut score = told(&[("lɑst", 60, 1.0, 1.0), ("stɑ", 62, 2.0, 1.0)]);
+        let gave = 1.0 - plan_of(&mut score, 0).end();
+        assert!(gave > 0.1, "{gave}");
+        assert!(score.reword(frames(1.72), lyrics(&["lɑst", "mi"])));
+        assert_eq!(
+            1.0 - plan_of(&mut score, 0).end(),
+            gave,
+            "it is past the change"
+        );
+        let second = note(&mut score, 1);
+        assert!((second.room.ahead - gave).abs() < 1e-9, "{:?}", second.room);
+        assert!(second.plan.unwrap().start() < -0.03, "the m is sung ahead");
+    }
+
+    #[test]
+    fn a_lyric_taken_off_a_note_gives_the_note_before_its_end_back() {
+        let mut score = told(&[("lɑ", 60, 1.0, 1.0), ("stɑ", 62, 2.0, 1.0)]);
+        assert!(plan_of(&mut score, 0).end() < 1.0);
+        assert!(score.reword(frames(1.5), lyrics(&["lɑ", ""])));
+        assert_eq!(plan_of(&mut score, 0).end(), 1.0);
+        let second = note(&mut score, 1);
+        assert!(second.plan.is_none() && !second.begun);
+        assert_eq!(score.next_due(), None);
+    }
+
+    #[test]
+    fn words_that_change_no_waiting_note_leave_the_score_as_it_is() {
+        let line = [("lɑ", 60, 1.0, 1.0), ("stɑ", 62, 2.0, 1.0)];
+        let mut score = told(&line);
+        let before = format!("{:?}", score.notes);
+        // The same words, and another lyric for the note being sung: a
+        // mouth does not jump.
+        for words in [["lɑ", "stɑ"], ["mi", "stɑ"], ["", "stɑ"]] {
+            assert!(!score.reword(frames(1.5), lyrics(&words)));
+            assert_eq!(format!("{:?}", score.notes), before);
+        }
+        // Nor does it once singers have begun the second note's s.
+        let begins = frames(2.0 + plan_of(&mut score, 1).start()) + 1;
+        assert_eq!(score.due(begins).map(|note| note.id), Some(1));
+        let before = format!("{:?}", score.notes);
+        assert!(!score.reword(begins, lyrics(&["lɑ", "li"])));
+        assert_eq!(format!("{:?}", score.notes), before);
     }
 
     #[test]

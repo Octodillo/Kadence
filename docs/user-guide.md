@@ -401,7 +401,8 @@ last note; each of them keeps what the fields hold. A text longer than
 a note can hold (256 bytes, which is 256 plain letters) is cut when it
 is kept. Everything typed from beginning to end is one step for Undo.
 The words show while you type them even when the Lyrics button has put
-them away.
+them away. Words written while the song plays are sung when their note
+comes, unless the Choir is already singing that note.
 
 For a whole verse at once, select the notes (or a stretch of time in the
 ruler) and choose **Lyrics from Text…** from the notes' menu. Type or
