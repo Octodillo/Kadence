@@ -70,8 +70,8 @@ ScriptedTest {
     }
 
     // The same by a quick finger, whose one move is all of the way: the
-    // drag begins where it ends. (A busy machine made this of the slower
-    // drag now and then, by leaving out its moves in between.)
+    // drag begins where it ends. (The slower drag became this now and
+    // then: Qt merges the moves that arrive before a frame into one.)
     function flickEffect(row: Item, dy: real): void {
         const handle = row.dragHandle;
         const middle = Qt.point(handle.width / 2, handle.height / 2);
