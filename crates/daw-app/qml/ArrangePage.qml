@@ -600,7 +600,7 @@ Kirigami.Page {
                             Layout.alignment: Qt.AlignHCenter
                             Layout.maximumWidth: placeholder.width
                             icon.name: "folder-sound"
-                            text: modelData.split("/").pop()
+                            text: Project.fileName(modelData)
                             QQC2.ToolTip.text: modelData
                             QQC2.ToolTip.visible: hovered
                             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

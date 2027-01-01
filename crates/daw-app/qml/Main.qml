@@ -217,7 +217,7 @@ Kirigami.ApplicationWindow {
         delegate: Kirigami.Action {
             required property int index
             required property string modelData
-            text: modelData.split("/").pop()
+            text: Project.fileName(modelData)
             tooltip: modelData
             icon.name: "folder-sound"
             onTriggered: root.openRecent(index)

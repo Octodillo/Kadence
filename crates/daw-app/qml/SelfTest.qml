@@ -1420,8 +1420,13 @@ Item {
             check(result.context === undefined, "open the files test project");
             check(Project.recentProjects.length === 1 && Project.recentProjects[0] === filesDir + "/Files",
                   "an opened project is recent");
+            check(Project.fileName(Project.recentProjects[0]) === "Files" && Project.fileName(filesDir + "/Files/") === "Files",
+                  "a recent project is called by its folder, with or without a slash at its end");
+            check(window.openRecentAction.children.length === 1 && window.openRecentAction.children[0].text === "Files",
+                  "the Open Recent menu calls it so");
             check(Project.missingCount === 1 && Project.missingFiles[0] === filesDir + "/moved/snare.wav",
                   "missing file found");
+            check(Project.fileName(Project.missingFiles[0]) === "snare.wav", "a missing file is called by its name");
             check(Project.missingClipCount(0) === 1, "missing file's clips counted");
             check(Project.externalCount === 1, "file outside the project found");
             window.opened(result, url);
