@@ -32,6 +32,59 @@ pub fn stretch(a: TickTime, b: TickTime) -> Option<(TickTime, TickTime)> {
     (from < to).then_some((from, to))
 }
 
+/// A time range being drawn in a ruler, in the arrangement and in the
+/// piano roll alike: from the press to wherever the pointer is. Each view
+/// says where on its grid a position is and selects the stretch as the
+/// pointer moves; what the gesture knows is how it ends.
+#[derive(Debug, Clone)]
+pub struct RangeDraw<S> {
+    click: TickTime,
+    from: TickTime,
+    before: S,
+}
+
+impl<S> RangeDraw<S> {
+    /// A drag that began at `from`, the press on the view's grid, with
+    /// `before` selected. `click` is where a click at the press would
+    /// put the playhead.
+    pub fn new(click: TickTime, from: TickTime, before: S) -> Self {
+        Self {
+            click,
+            from,
+            before,
+        }
+    }
+
+    /// The end of the range that stays where the press was.
+    pub fn from(&self) -> TickTime {
+        self.from
+    }
+
+    /// What was selected before the drag, for a view to keep in step
+    /// with what can still be selected.
+    pub fn before_mut(&mut self) -> &mut S {
+        &mut self.before
+    }
+
+    /// The button is let go with `range` selected. Where the playhead
+    /// goes: the start of a new range, which plays from there. A drag
+    /// that came back to where it began is a click after all: the
+    /// playhead goes where a click puts it, and what was selected before
+    /// is given back to be selected again, without its time range, which
+    /// a click ends.
+    pub fn release(self, range: Option<(TickTime, TickTime)>) -> (TickTime, Option<S>) {
+        match range {
+            Some((start, _)) => (start, None),
+            None => (self.click, Some(self.before)),
+        }
+    }
+
+    /// Escape: what was selected before the drag, to select again.
+    pub fn cancel(self) -> S {
+        self.before
+    }
+}
+
 /// What is selected, kept to bring back when a gesture that replaced it
 /// is taken back.
 #[derive(Debug, Clone, Default)]
@@ -148,5 +201,26 @@ impl Arrange {
         let done = doc.execute(Batch::new(label, edits)).map(|_| ());
         doc.seal();
         Outcome::from_result(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drawn_range_plays_from_its_start_and_a_drag_back_is_a_click() {
+        let draw = RangeDraw::new(TickTime(130), TickTime(120), "before");
+        assert_eq!(draw.from(), TickTime(120));
+        // A range was drawn, backwards: it plays from its start and
+        // nothing of before is selected again.
+        let range = stretch(draw.from(), TickTime(60));
+        assert_eq!(draw.clone().release(range), (TickTime(60), None));
+        // Back where it began there is no range: the playhead goes where
+        // the click was, not to the grid line, and what was selected
+        // comes back.
+        let range = stretch(draw.from(), TickTime(120));
+        assert_eq!(draw.clone().release(range), (TickTime(130), Some("before")));
+        assert_eq!(draw.cancel(), "before");
     }
 }

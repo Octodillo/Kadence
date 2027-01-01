@@ -53,7 +53,7 @@ pub use gesture::DragStep;
 pub use lane_editor::{LaneEditor, LaneFrame, LaneGrid};
 pub use peaks::{PeakPool, Peaks};
 use range::Selected;
-pub use range::stretch;
+pub use range::{RangeDraw, stretch};
 pub use reach::{Part, Reach};
 pub use rows::{Group, LaneRow, OpenGroups, RowKind};
 pub use scene::{Palette, Prim, Rect, Rgba, Scene};
@@ -332,14 +332,8 @@ enum Drag {
         y1: f64,
         base: BTreeSet<ClipId>,
     },
-    /// A time range being drawn in the ruler from `from`, the grid line
-    /// by the press at `click`; `before` is what was selected, which
-    /// Escape brings back.
-    Range {
-        click: TickTime,
-        from: TickTime,
-        before: Selected,
-    },
+    /// A time range being drawn in the ruler.
+    Range(RangeDraw<Selected>),
     Loop {
         from: TickTime,
     },
@@ -1176,9 +1170,9 @@ impl Arrange {
                 });
                 Outcome::view()
             }
-            Drag::Range { from, .. } => {
-                let to = self.ruler_tick(doc.project(), p);
-                self.drag = Some(drag);
+            Drag::Range(draw) => {
+                let (from, to) = (draw.from(), self.ruler_tick(doc.project(), p));
+                self.drag = Some(Drag::Range(draw));
                 self.select_time_range(from, to)
             }
             Drag::Loop { from } => {
@@ -1230,18 +1224,16 @@ impl Arrange {
                 Outcome::view()
             }
             Some(Drag::Rubber { .. }) => Outcome::view(),
-            // A new range starts playback from its start. A drag that
-            // came back to where it began is a click after all, and moves
-            // the playhead to where it pressed, as a click does.
-            Some(Drag::Range { click, before, .. }) => {
-                if self.range.is_none() {
+            Some(Drag::Range(draw)) => {
+                let (locate, before) = draw.release(self.range);
+                if let Some(before) = before {
                     self.restore(Selected {
                         range: None,
                         ..before
                     });
                 }
                 Outcome {
-                    locate: Some(self.range.map_or(click, |(from, _)| from)),
+                    locate: Some(locate),
                     ..Outcome::view()
                 }
             }
@@ -1264,8 +1256,8 @@ impl Arrange {
                 }
                 o
             }
-            Some(Drag::Range { before, .. }) => {
-                self.restore(before);
+            Some(Drag::Range(draw)) => {
+                self.restore(draw.cancel());
                 Outcome::view()
             }
             Some(_) => Outcome::view(),
@@ -1419,11 +1411,11 @@ impl Arrange {
                     }),
                 }
             }),
-            Hit::Ruler(click) => Some(Drag::Range {
+            Hit::Ruler(click) => Some(Drag::Range(RangeDraw::new(
                 click,
-                from: self.ruler_tick(project, start),
-                before: self.selected(),
-            }),
+                self.ruler_tick(project, start),
+                self.selected(),
+            ))),
             Hit::Lane { .. } | Hit::Empty(_) => {
                 let base = if start.shift || start.ctrl {
                     self.selection.clone()

@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use daw_arrange::{Button, Cursor, DragStep, Env, Outcome, Pointer, Reach, Rect};
+use daw_arrange::{Button, Cursor, DragStep, Env, Outcome, Pointer, RangeDraw, Reach, Rect};
 use daw_core::time::TickTime;
 use daw_midi::EditNote;
 use daw_midi::edit::Snap as NoteSnap;
@@ -23,6 +23,9 @@ use crate::{Area, Menu, PianoRoll, commands, outcome_view};
 /// How close to a stem a velocity press must be: a target as wide as a
 /// fingertip, for touch screens too.
 const STEM_TOLERANCE: f64 = 10.0;
+
+/// The selected notes and the time range, to go back to.
+pub(crate) type Selected = (BTreeSet<NoteUid>, Option<(TickTime, TickTime)>);
 
 #[derive(Clone, Debug)]
 pub(crate) enum Gesture {
@@ -63,12 +66,8 @@ pub(crate) enum Gesture {
         drawn: HashMap<NoteUid, f64>,
         step: DragStep,
     },
-    /// Dragging out a time range in the ruler from the song position
-    /// `from`; `before` is the selection and the range to go back to.
-    Range {
-        from: TickTime,
-        before: (BTreeSet<NoteUid>, Option<(TickTime, TickTime)>),
-    },
+    /// Dragging out a time range in the ruler.
+    Range(RangeDraw<Selected>),
     /// Moving the time range and its notes: where the pointer took hold,
     /// the range and each note's song position then.
     RangeMove {
@@ -586,10 +585,10 @@ impl PianoRoll {
                 });
                 out
             }
-            Gesture::Range { from, before } => {
+            Gesture::Range(draw) => {
                 let to = self.ruler_tick(doc.project(), p);
-                let out = self.select_time_range(doc.project(), from, to);
-                self.gesture = Some(Gesture::Range { from, before });
+                let out = self.select_time_range(doc.project(), draw.from(), to);
+                self.gesture = Some(Gesture::Range(draw));
                 out
             }
             Gesture::RangeMove {
@@ -639,10 +638,15 @@ impl PianoRoll {
                     step: DragStep::default(),
                 }
             }
-            _ => Gesture::Range {
-                from: self.ruler_tick(project, press),
-                before: (self.selection.clone(), self.range),
-            },
+            _ => {
+                // A click puts the playhead on the grid here.
+                let from = self.ruler_tick(project, press);
+                Gesture::Range(RangeDraw::new(
+                    from,
+                    from,
+                    (self.selection.clone(), self.range),
+                ))
+            }
         }
     }
 
@@ -679,14 +683,13 @@ impl PianoRoll {
             Some(Gesture::Pending { .. } | Gesture::Drawn { .. } | Gesture::Keys) | None => {
                 Outcome::default()
             }
-            // A new range starts playback from its start. A drag that
-            // came back to where it began is a click after all.
-            Some(Gesture::Range { from, before }) => {
-                if self.range.is_none() {
-                    self.selection = before.0;
+            Some(Gesture::Range(draw)) => {
+                let (locate, before) = draw.release(self.range);
+                if let Some((selection, _)) = before {
+                    self.selection = selection;
                 }
                 Outcome {
-                    locate: Some(self.range.map_or(from, |(from, _)| from)),
+                    locate: Some(locate),
                     ..outcome_view()
                 }
             }
@@ -768,8 +771,8 @@ impl PianoRoll {
                 self.range = Some(range);
                 step.cancel(doc)
             }
-            Some(Gesture::Range { before, .. }) => {
-                (self.selection, self.range) = before;
+            Some(Gesture::Range(draw)) => {
+                (self.selection, self.range) = draw.cancel();
                 outcome_view()
             }
             _ => outcome_view(),
