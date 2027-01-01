@@ -196,6 +196,8 @@ QQC2.ToolBar {
                 text: transport.metronome.text
                 display: QQC2.AbstractButton.IconOnly
                 checkable: true
+                // A click on a button that cannot trigger would switch the button alone.
+                enabled: transport.metronome.enabled
                 checked: transport.metronome.checked
                 onClicked: transport.metronome.trigger()
                 QQC2.ToolTip.text: transport.metronomeToolTip

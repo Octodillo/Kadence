@@ -82,6 +82,8 @@ StripFrame {
         // transport bar's button does (see TransportActions).
         readonly property TransportActions transport: applicationWindow().transport
         checkable: true
+        // A click on a button that cannot trigger would switch the button alone.
+        enabled: transport.metronome.enabled
         checked: transport.metronome.checked
         icon.name: transport.metronome.icon.name
         text: checked ? i18nc("@action:button metronome is on", "On")

@@ -28,6 +28,12 @@ ScriptedTest {
         id: events
     }
 
+    // The transport bar's metronome button.
+    readonly property Item metronomeButton: window.pageStack.currentItem.transportBar.metronomeButton
+    function clickMetronome(): void {
+        events.mouseClick(metronomeButton, metronomeButton.width / 2, metronomeButton.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+    }
+
     function press(key: int, modifiers: int): void {
         events.keyClick(key, modifiers, -1);
     }
@@ -146,6 +152,25 @@ ScriptedTest {
             what: "keys pressed under the Export dialog leave the project alone, and work again after it",
             more: marks,
             expect: () => untouched(3, false)
+        },
+        {
+            // A real press of the metronome's button: the button switches
+            // itself and then triggers the window's action, and the two
+            // must end up agreeing.
+            act: () => clickMetronome()
+        },
+        {
+            what: "a click on the metronome's button switches it on, and the button shows it",
+            more: marks,
+            expect: () => Transport.metronome && metronomeButton.checked && window.transport.metronome.checked
+        },
+        {
+            act: () => clickMetronome()
+        },
+        {
+            what: "and a second click switches it off",
+            more: marks,
+            expect: () => !Transport.metronome && !metronomeButton.checked && !window.transport.metronome.checked
         },
         {
             // Not under the metronome's settings: there the keys of the
