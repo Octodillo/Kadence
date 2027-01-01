@@ -37,8 +37,9 @@ QtObject {
     // whose action a button in sight shows stops working under a popup
     // (see gotchas.md), and the metronome's must work under its settings.
     readonly property alias metronome: metronomeAction
-    // What such a button says of it, with its key.
-    readonly property string metronomeToolTip: i18nc("@info:tooltip %1 is a key", "Metronome: click on every beat while playing (%1)", "C")
+    // Its key, and what such a button says of it.
+    readonly property string metronomeKey: "C"
+    readonly property string metronomeToolTip: i18nc("@info:tooltip %1 is a key", "Metronome: click on every beat while playing (%1)", metronomeKey)
 
     // The sidebar's Transport entry: everything else, so that each key can
     // be looked up there.
@@ -85,9 +86,9 @@ QtObject {
         }
         Kirigami.Action {
             id: metronomeAction
-            text: i18nc("@action:inmenu", "Metronome")
+            text: i18nc("@action:inmenu also the name of the buttons that show it", "Metronome")
             icon.name: "chronometer"
-            shortcut: actions.keys.letters ? "" : "C"
+            shortcut: actions.keys.letters ? "" : actions.metronomeKey
             checkable: true
             checked: Transport.metronome
             onTriggered: {

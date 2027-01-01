@@ -554,7 +554,9 @@ Item {
             check(!Transport.metronome && !metronome.checked, "and off again");
             window.transport.metronome.trigger();
             check(Transport.metronome && metronome.checked, "the button follows the action");
-            check(metronome.QQC2.ToolTip.text.includes("(C)"), "and names its key");
+            // The style draws only a checkable button as switched on.
+            check(metronome.checkable, "and can be drawn as switched on");
+            check(metronome.QQC2.ToolTip.text.includes("(" + window.transport.metronomeKey + ")"), "and names its key");
             Transport.setCountIn(1);
             check(Transport.metronome && Transport.countInBars === 1, "metronome settings");
             arrange.transportBar.openClickSettings();
@@ -687,9 +689,9 @@ Item {
             Mixer.touch(1, Mixer.VolumeControl, -1, true);
             Mixer.setVolume(1, -12);
             // The metronome's strip switches it by the same action.
-            const click = window.pageStack.currentItem.metronomeStrip.onButton;
+            const click = window.pageStack.currentItem.metronomeStrip.switchButton;
             const was = Transport.metronome;
-            check(click.checked === was, "the strip's button shows the metronome");
+            check(click.checkable && click.checked === was, "the strip's button shows the metronome");
             click.clicked();
             check(Transport.metronome === !was && click.checked === !was && window.transport.metronome.checked === !was,
                   "and switches it");

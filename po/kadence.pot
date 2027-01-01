@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2027-01-01 00:09+0000\n"
+"POT-Creation-Date: 2027-01-01 00:32+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3905,7 +3905,7 @@ msgid "Stop playback and cut off every effect tail and held note"
 msgstr ""
 
 #: crates/daw-app/qml/TransportActions.qml
-msgctxt "@action:inmenu"
+msgctxt "@action:inmenu also the name of the buttons that show it"
 msgid "Metronome"
 msgstr ""
 

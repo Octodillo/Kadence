@@ -14,11 +14,11 @@ StripFrame {
     id: strip
 
     // The button that switches the metronome; for the self test.
-    readonly property alias onButton: onButton
+    readonly property alias switchButton: switchButton
 
     title: i18nc("@title metronome channel strip", "Metronome")
     subtitle: i18nc("@label strip type", "Click")
-    dimmed: !Transport.metronome
+    dimmed: !switchButton.checked
     slack: fader.height - fader.Layout.minimumHeight
 
     // Where the channels have their effects.
@@ -76,18 +76,17 @@ StripFrame {
 
     // Where the other strips have mute and solo.
     QQC2.Button {
-        id: onButton
+        id: switchButton
         Layout.fillWidth: true
         // Shows the window's one metronome action and triggers it, as the
         // transport bar's button does (see TransportActions).
         readonly property TransportActions transport: applicationWindow().transport
+        checkable: true
         checked: transport.metronome.checked
         icon.name: transport.metronome.icon.name
-        text: Transport.metronome ? i18nc("@action:button metronome is on", "On")
+        text: checked ? i18nc("@action:button metronome is on", "On")
                                   : i18nc("@action:button metronome is off", "Off")
         Accessible.name: transport.metronome.text
-        Accessible.checkable: true
-        Accessible.checked: checked
         QQC2.ToolTip.text: transport.metronomeToolTip
         QQC2.ToolTip.visible: hovered
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

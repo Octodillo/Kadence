@@ -188,15 +188,15 @@ QQC2.ToolBar {
             QQC2.ToolButton {
                 id: metronomeButton
                 // Shows the window's one metronome action and triggers it
-                // (see TransportActions). Not checkable itself, so a click
-                // leaves `checked` following the action.
+                // (see TransportActions). Checkable, or the style does not
+                // draw it as switched on; its own toggle on a click leaves
+                // the binding of `checked` in place.
                 readonly property TransportActions transport: applicationWindow().transport
                 icon.name: transport.metronome.icon.name
                 text: transport.metronome.text
                 display: QQC2.AbstractButton.IconOnly
+                checkable: true
                 checked: transport.metronome.checked
-                Accessible.checkable: true
-                Accessible.checked: checked
                 onClicked: transport.metronome.trigger()
                 QQC2.ToolTip.text: transport.metronomeToolTip
                 QQC2.ToolTip.visible: hovered
