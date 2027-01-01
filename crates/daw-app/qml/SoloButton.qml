@@ -23,6 +23,7 @@ QQC2.ToolButton {
     Accessible.checked: soloed
     onToggled: {
         Tracks.setSoloed(track, checked);
+        // What the track says, also if the project refused the change.
         checked = Qt.binding(() => button.soloed);
     }
     QQC2.ToolTip.text: i18nc("@info:tooltip", "Solo: silence the tracks that are not soloed")

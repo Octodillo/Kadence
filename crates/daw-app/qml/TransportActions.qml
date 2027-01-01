@@ -91,11 +91,7 @@ QtObject {
             shortcut: actions.keys.letters ? "" : actions.metronomeKey
             checkable: true
             checked: Transport.metronome
-            onTriggered: {
-                Transport.setMetronomeEnabled(checked);
-                // Toggling replaced the binding; follow the setting again.
-                checked = Qt.binding(() => Transport.metronome);
-            }
+            onTriggered: Transport.setMetronomeEnabled(checked)
         }
         Kirigami.Action {
             text: i18nc("@action:inmenu", "Follow Playhead")
@@ -104,11 +100,7 @@ QtObject {
             tooltip: i18nc("@info:tooltip", "Scroll the timeline to keep the playhead in view while playing")
             checkable: true
             checked: AppSettings.followPlayhead
-            onTriggered: {
-                AppSettings.chooseFollowPlayhead(checked);
-                // Toggling replaced the binding; follow the setting again.
-                checked = Qt.binding(() => AppSettings.followPlayhead);
-            }
+            onTriggered: AppSettings.chooseFollowPlayhead(checked)
         }
     }
 }

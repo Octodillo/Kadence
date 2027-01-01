@@ -74,32 +74,20 @@ Kirigami.FormLayout {
         Kirigami.FormData.label: i18nc("@label", "Playback:")
         text: i18nc("@option:check", "Return to where playback started when it stops")
         checked: AppSettings.returnOnStop
-        onToggled: {
-            AppSettings.chooseReturnOnStop(checked);
-            // Toggling replaced the binding; follow the setting again.
-            checked = Qt.binding(() => AppSettings.returnOnStop);
-        }
+        onToggled: AppSettings.chooseReturnOnStop(checked)
     }
 
     QQC2.CheckBox {
         Kirigami.FormData.label: i18nc("@label", "Piano roll:")
         text: i18nc("@option:check", "Play keys and notes as they are pressed or moved")
         checked: AppSettings.previewNotes
-        onToggled: {
-            AppSettings.choosePreviewNotes(checked);
-            // Toggling replaced the binding; follow the setting again.
-            checked = Qt.binding(() => AppSettings.previewNotes);
-        }
+        onToggled: AppSettings.choosePreviewNotes(checked)
     }
 
     QQC2.CheckBox {
         text: i18nc("@option:check", "Name the black keys as flats (B♭) instead of sharps (A♯)")
         checked: AppSettings.flatNoteNames
-        onToggled: {
-            AppSettings.chooseFlatNoteNames(checked);
-            // Toggling replaced the binding; follow the setting again.
-            checked = Qt.binding(() => AppSettings.flatNoteNames);
-        }
+        onToggled: AppSettings.chooseFlatNoteNames(checked)
     }
 
     FolderDialog {

@@ -75,7 +75,7 @@ QQC2.ToolButton {
                     checkable: true
                     checked: index === button.currentChoice
                     onTriggered: {
-                        // Picking the checked one unchecks it; keep the binding.
+                        // Picking the checked one unchecks it; read the choice again.
                         checked = Qt.binding(() => index === button.currentChoice);
                         button.chosen(index, Instruments.revision);
                     }

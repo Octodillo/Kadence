@@ -237,11 +237,7 @@ Kirigami.Page {
             checked: page.instrumentsShown
             enabled: page.visible
             tooltip: i18nc("@info:tooltip", "Show the list of tracks beside the notes")
-            onToggled: {
-                AppSettings.chooseEditInstrumentsShown(checked);
-                // Toggling replaced the binding; follow the setting again.
-                checked = Qt.binding(() => page.instrumentsShown);
-            }
+            onToggled: AppSettings.chooseEditInstrumentsShown(checked)
         },
         Kirigami.Action {
             text: i18nc("@action:button", "Preview Notes")
@@ -250,11 +246,7 @@ Kirigami.Page {
             checked: AppSettings.previewNotes
             enabled: page.visible
             tooltip: i18nc("@info:tooltip", "Play keys and notes through the track's instrument as you press or move them")
-            onToggled: {
-                AppSettings.choosePreviewNotes(checked);
-                // Toggling replaced the binding; follow the setting again.
-                checked = Qt.binding(() => AppSettings.previewNotes);
-            }
+            onToggled: AppSettings.choosePreviewNotes(checked)
         },
         Kirigami.Action {
             text: i18nc("@action:button", "Automation")
@@ -263,11 +255,7 @@ Kirigami.Page {
             checked: page.lanesShown
             enabled: page.visible
             tooltip: i18nc("@info:tooltip", "Show the automation lanes of the instrument under the notes")
-            onToggled: {
-                AppSettings.chooseEditLanesShown(checked);
-                // Toggling replaced the binding; follow the setting again.
-                checked = Qt.binding(() => page.lanesShown);
-            }
+            onToggled: AppSettings.chooseEditLanesShown(checked)
         },
         Kirigami.Action {
             text: i18nc("@action:button", "Flats")
@@ -276,11 +264,7 @@ Kirigami.Page {
             checked: AppSettings.flatNoteNames
             enabled: page.visible
             tooltip: i18nc("@info:tooltip", "Name the black keys as flats (B♭) instead of sharps (A♯)")
-            onToggled: {
-                AppSettings.chooseFlatNoteNames(checked);
-                // Toggling replaced the binding; follow the setting again.
-                checked = Qt.binding(() => AppSettings.flatNoteNames);
-            }
+            onToggled: AppSettings.chooseFlatNoteNames(checked)
         }
     ]
 
