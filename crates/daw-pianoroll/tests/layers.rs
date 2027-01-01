@@ -11,7 +11,7 @@ use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::commands::{AddNotes, AddTrack};
 use daw_model::{
-    Clip, ClipId, Document, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind,
+    Clip, ClipId, Document, Lyric, Note, NoteHome, NoteView, Project, Track, TrackId, TrackKind,
 };
 use daw_pianoroll::{Menu, PianoRoll};
 
@@ -1062,4 +1062,66 @@ fn a_view_change_during_a_note_drag_keeps_the_move_as_one_undo_step() {
     assert_eq!(r.undo_steps(), steps + 2);
     r.doc.undo().unwrap();
     assert_eq!(r.notes(r.keys), moved);
+}
+
+/// A note written on `text` and sung on `ipa`.
+fn sung(start: i64, len: i64, key: u8, text: &str, ipa: &str) -> Note {
+    let mut note = n(start, len, key);
+    note.lyric = Lyric::new(text, ipa);
+    note
+}
+
+fn scene(r: &Rig) -> Scene {
+    r.pr.scene(r.doc.project(), &r.env())
+}
+
+/// The colour a text of the scene is written in.
+fn written(scene: &Scene, wanted: &str) -> Option<Rgba> {
+    scene.prims.iter().find_map(|p| match p {
+        Prim::Text { text, color, .. } if text == wanted => Some(*color),
+        _ => None,
+    })
+}
+
+/// Lyrics are written on the notes of every instrument in sight, a faded
+/// one's fainter, and on none of a hidden one. A bar with room shows its
+/// words where its name would be.
+#[test]
+fn lyrics_are_written_on_shown_and_faded_notes() {
+    let mut r = Rig::with(vec![
+        (
+            "choir",
+            vec![
+                sung(Q, 2 * Q, 61, "Glo", "glɔ"),
+                sung(3 * Q, Q / 4, 64, "", "ri"),
+                n(4 * Q, Q, 62),
+            ],
+        ),
+        ("altos", vec![sung(Q, Q / 4, 48, "A", "ɑ")]),
+        ("pad", vec![]),
+    ]);
+    let texts = |r: &Rig| -> Vec<String> { scene(r).texts().map(String::from).collect() };
+    let shown = texts(&r);
+    for words in ["Glo /glɔ/", "/ri/", "A /ɑ/"] {
+        assert!(shown.iter().any(|t| t == words), "{words}: {shown:?}");
+    }
+    // The long bar shows its words for its name; the bar without words
+    // keeps its name.
+    assert!(!shown.iter().any(|t| t == "C♯4"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "D4"), "{shown:?}");
+
+    let altos = r.bass;
+    let plain = written(&scene(&r), "A /ɑ/").unwrap();
+    r.pr.set_note_view(&mut r.doc, altos, NoteView::Faded);
+    let faded = written(&scene(&r), "A /ɑ/").expect("a faded note keeps its words");
+    assert_ne!(faded, plain);
+    assert_eq!(written(&scene(&r), "/ri/"), Some(plain));
+    r.pr.set_note_view(&mut r.doc, altos, NoteView::Hidden);
+    assert_eq!(written(&scene(&r), "A /ɑ/"), None);
+
+    // Switched off, no note shows words, and each has its name again.
+    r.pr.lyrics_shown = false;
+    let names = texts(&r);
+    assert!(!names.iter().any(|t| t.contains('/')), "{names:?}");
+    assert!(names.iter().any(|t| t == "C♯4"), "{names:?}");
 }

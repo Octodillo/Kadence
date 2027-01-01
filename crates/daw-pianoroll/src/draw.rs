@@ -6,10 +6,10 @@ use daw_arrange::scene::{Align, Rgba};
 use daw_arrange::{ClipFrame, Env, Prim, Rect, Scene, TimeGrid, track_colors};
 use daw_midi::NoteData;
 use daw_midi::grid::Meter;
-use daw_model::{NoteUid, Project, TrackId};
+use daw_model::{Note, Project, TrackId};
 
 use crate::layer::Layer;
-use crate::{PianoRoll, is_black, note_name};
+use crate::{PianoRoll, is_black, lyrics, note_name};
 
 /// The stretches of time that the notes of the layers above cover on one
 /// key. Before one is looked for they are put in order and overlapping
@@ -72,6 +72,24 @@ const FADED_STRENGTH: f64 = 0.3;
 /// How far a note under another instrument's note sticks out above and
 /// below it, in pixels.
 const STACKED_GROWTH: f64 = 2.0;
+
+/// A note in view, what it is in the song and its bar.
+type Bar<'a> = (&'a Note, NoteData, Rect);
+
+impl PianoRoll {
+    /// A layer's notes in view, with their bars.
+    fn bars<'a>(&self, l: &Layer<'a>) -> Vec<Bar<'a>> {
+        let (n, v, rows) = (self.notes_rect(), self.grid_view(), self.visible_keys());
+        let placed = l.notes.iter().filter_map(|note| {
+            let d = l.in_song(note);
+            let r = v.note_rect(&d);
+            let r = Rect::new(r.x + n.x, r.y + n.y + 0.5, r.w.max(2.0), r.h - 1.0);
+            let visible = rows.contains(&d.key) && r.right() >= n.x && r.x <= n.right();
+            visible.then_some((note, d, r))
+        });
+        placed.collect()
+    }
+}
 
 pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let pal = pr.palette;
@@ -143,29 +161,28 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
 
     // Notes, layer over layer in their tracks' colours.
     let color = |l: &Layer| colors.get(&l.track).copied().unwrap_or(pal.highlight);
-    // A layer's notes in view, with their rectangles.
-    let in_view = |l: &Layer| -> Vec<(NoteUid, NoteData, Rect)> {
-        let notes = l.notes.iter();
-        let placed = notes.filter_map(|note| {
-            let d = l.in_song(note);
-            let r = v.note_rect(&d);
-            let r = Rect::new(r.x + n.x, r.y + n.y + 0.5, r.w.max(2.0), r.h - 1.0);
-            let visible = rows.contains(&d.key) && r.right() >= n.x && r.x <= n.right();
-            visible.then_some((note.id, d, r))
-        });
-        placed.collect()
-    };
     // Faded instruments are scenery: faint, flat and behind the rest.
+    // The words of a layer's notes, where they are shown: written once
+    // every bar is drawn, so that no bar covers the words under another.
+    let words = |notes: &[Bar]| {
+        let bars = notes.iter().map(|(note, _, r)| (*note, *r));
+        let shown = pr.lyrics_shown.then(|| lyrics::place(bars, pr.key_height));
+        shown.unwrap_or_default()
+    };
+    let mut written: Vec<(lyrics::Placed, Rgba)> = Vec::new();
+    let faded_text = pal.background.mix(pal.text, 2.0 * FADED_STRENGTH);
     for l in &pr.in_view(pr.scenery(project)) {
         let fill = pal.background.mix(color(l), FADED_STRENGTH);
-        for (_, _, r) in in_view(l) {
-            s.rect(r, fill);
+        let notes = pr.bars(l);
+        for (_, _, r) in &notes {
+            s.rect(*r, fill);
         }
+        written.extend(words(&notes).into_iter().map(|p| (p, faded_text)));
     }
     // Shown ones: selected notes in the highlight colour, muted ones
     // greyed, velocity as opacity. A note under another instrument's note
     // on the same key is drawn taller, so its outline stays in sight.
-    let visible: Vec<_> = layers.iter().map(in_view).collect();
+    let visible: Vec<_> = layers.iter().map(|l| pr.bars(l)).collect();
     let mut above: HashMap<u8, Covered> = HashMap::new();
     let mut hidden_under: Vec<Vec<bool>> = vec![Vec::new(); layers.len()];
     for (i, notes) in visible.iter().enumerate().rev() {
@@ -177,7 +194,13 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     }
     for ((l, notes), under) in layers.iter().zip(&visible).zip(&hidden_under) {
         let own = color(l);
-        for ((id, d, r), under) in notes.iter().zip(under) {
+        // A bar that holds its words shows those, not the note's name.
+        let (inside, below): (Vec<_>, Vec<_>) = words(notes).into_iter().partition(|p| p.inside);
+        let mut inside: HashMap<usize, lyrics::Placed> =
+            inside.into_iter().map(|p| (p.bar, p)).collect();
+        written.extend(below.into_iter().map(|p| (p, pal.text)));
+        for (at, ((note, d, r), under)) in notes.iter().zip(under).enumerate() {
+            let id = &note.id;
             let r = if *under {
                 Rect::new(r.x, r.y - STACKED_GROWTH, r.w, r.h + 2.0 * STACKED_GROWTH)
             } else {
@@ -205,12 +228,14 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
                 stroke,
                 stroke_width: 1.0,
             });
-            if r.w > 28.0 && pr.key_height >= 12.0 {
-                let text = if fill.luminance() > 0.55 {
-                    pal.text
-                } else {
-                    pal.highlighted_text
-                };
+            let text = if fill.luminance() > 0.55 {
+                pal.text
+            } else {
+                pal.highlighted_text
+            };
+            if let Some(words) = inside.remove(&at) {
+                s.text(words.r, words.text, text, false);
+            } else if r.w > 28.0 && pr.key_height >= 12.0 {
                 s.text(
                     Rect::new(r.x + 3.0, r.y, r.w - 4.0, r.h),
                     note_name(d.key, pr.accidentals),
@@ -219,6 +244,9 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
                 );
             }
         }
+    }
+    for (placed, color) in written {
+        s.text(placed.r, placed.text, color, false);
     }
     // A take being recorded, outlined in the highlight colour.
     let live_origin = current.map_or(0, |l| l.origin.0);
