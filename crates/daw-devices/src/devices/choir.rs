@@ -421,7 +421,7 @@ impl_device!(Choir, INFO, PARAMS, {
     /// is next told of the note; the others are sung on the vowel the
     /// choir is set to. A second feed takes the place of the first, which
     /// the choir lets go of then and there.
-    fn words_feed(&mut self) -> Option<WordsFeed> {
+    fn open_words_feed(&mut self) -> Option<WordsFeed> {
         let (feed, inbox) = words_feed();
         self.inbox = Some(inbox);
         Some(feed)

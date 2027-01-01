@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use daw_core::time::{SegmentTempoMap, TempoMap, TickTime, Timeline};
 use daw_model::commands::{AddNotes, Batch, EditNotes, RemoveNotes};
-use daw_model::{Command, Note, NoteHome, NoteUid, Project, TempoData, TrackId};
+use daw_model::{Command, HeardNote, Note, NoteHome, NoteUid, Project, TempoData, TrackId};
 
 use crate::edit;
 use crate::grid::{Meter, MeterPoint};
@@ -82,27 +82,30 @@ pub fn tempo_map(tempo: &TempoData) -> SegmentTempoMap {
     map
 }
 
-/// Compiles the notes `track` plays, its own and those of linked regions,
-/// for its player.
-pub fn compile_track(
-    project: &Project,
-    track: TrackId,
-    tempo: &dyn TempoMap,
-    sample_rate: f64,
-) -> Sequence {
-    let heard = project.heard_notes(track);
-    let heard = heard.iter().map(|h| (note_uid(h.note.id), h.note.data()));
-    compile(heard, tempo, sample_rate)
-}
-
-/// What is sung (in IPA) of each note `track` plays that has such words,
-/// under the name its player announces the note with
+/// The notes a track plays, its own and those of linked regions, each
+/// under the name its player knows it by
 /// ([`SeqNote::uid`](crate::sequence::SeqNote::uid)).
-pub fn track_lyrics(project: &Project, track: TrackId) -> Vec<(u64, String)> {
-    let heard = project.heard_notes(track);
-    let sung = heard.iter().filter(|h| !h.note.lyric.ipa().is_empty());
-    sung.map(|h| (note_uid(h.note.id), h.note.lyric.ipa().to_owned()))
-        .collect()
+pub struct Played(Vec<HeardNote>);
+
+impl Played {
+    pub fn by(project: &Project, track: TrackId) -> Self {
+        Self(project.heard_notes(track))
+    }
+
+    /// The notes, compiled for the track's player.
+    pub fn compile(&self, tempo: &dyn TempoMap, sample_rate: f64) -> Sequence {
+        let notes = self.0.iter().map(|h| (note_uid(h.note.id), h.note.data()));
+        compile(notes, tempo, sample_rate)
+    }
+
+    /// What is sung (in IPA) of each note that has such words.
+    pub fn lyrics(&self) -> impl Iterator<Item = (u64, &str)> {
+        let named = self
+            .0
+            .iter()
+            .map(|h| (note_uid(h.note.id), h.note.lyric.ipa()));
+        named.filter(|(_, ipa)| !ipa.is_empty())
+    }
 }
 
 /// Collects removals, edits and additions to one home's notes and builds
@@ -658,10 +661,11 @@ mod tests {
         let (mut doc, _) = doc_with_track(vec![sung.clone(), shown, plain]);
         let snap = doc.snapshot();
         let track = snap.project().tracks[0].id;
-        let lyrics = track_lyrics(snap.project(), track);
-        assert_eq!(lyrics, [(note_uid(sung.id), "glɔ".to_owned())]);
+        let played = Played::by(snap.project(), track);
+        let lyrics: Vec<_> = played.lyrics().collect();
+        assert_eq!(lyrics, [(note_uid(sung.id), "glɔ")]);
         // The name is the one the compiled note is announced with.
-        let seq = compile_track(snap.project(), track, &tempo_map(&snap.tempo), 48_000.0);
+        let seq = played.compile(&tempo_map(&snap.tempo), 48_000.0);
         assert_eq!(seq.notes()[0].uid, lyrics[0].0);
     }
 
@@ -673,7 +677,7 @@ mod tests {
         let map = tempo_map(&tempo);
         let snap = doc.snapshot();
         let track = snap.project().tracks[0].id;
-        let seq = compile_track(snap.project(), track, &map, 48_000.0);
+        let seq = Played::by(snap.project(), track).compile(&map, 48_000.0);
         // The note starts on beat 2: one second at 60 bpm.
         assert_eq!(seq.notes()[0].start.0, 48_000);
         assert_eq!(seq.notes()[0].end.0, 96_000);

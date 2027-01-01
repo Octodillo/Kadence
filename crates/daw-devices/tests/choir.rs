@@ -179,7 +179,7 @@ fn note_off_id(key: u8, note_id: i32) -> EventKind {
 
 /// `choir` with `lyrics` as the words of its track.
 fn with_words(mut choir: Choir, lyrics: Lyrics) -> Choir {
-    let mut feed = choir.words_feed().expect("a choir sings words");
+    let mut feed = choir.open_words_feed().expect("a choir sings words");
     let sent = feed.send(Words::new(lyrics).into());
     sent.expect("a new feed has room");
     choir

@@ -202,3 +202,75 @@ fn a_choir_kept_through_a_new_graph_still_gets_new_words() {
     play_on(&mut session, &mut proc, &mut played, 2 * RATE);
     assert!(led_into(&played) > 0.05, "{}", led_into(&played));
 }
+
+fn rewrite(doc: &mut Document, track: TrackId, note: &mut Note, ipa: &str) {
+    note.lyric = Lyric::new("", ipa);
+    let (home, notes) = (NoteHome::Track(track), vec![note.clone()]);
+    doc.execute(EditNotes { home, notes }).unwrap();
+}
+
+/// More edits than a choir takes between two blocks (the audio stalls, or
+/// a drag edits faster than it runs): the session says it has more to
+/// send, holds the notes back with the words, and the last words written
+/// are the ones sung.
+#[test]
+fn words_written_faster_than_the_choir_takes_them_are_sent_when_it_has_room() {
+    let (mut doc, track, mut note) = song("");
+    add_choir(&mut doc, track);
+    let (mut session, mut proc) = session();
+    session.sync(&doc.snapshot()).unwrap();
+    session.play().unwrap();
+    let mut played = Vec::new();
+    play_on(&mut session, &mut proc, &mut played, RATE / 20);
+
+    // No block runs meanwhile.
+    let mut edits = 0;
+    while !session.wants_sync() {
+        rewrite(&mut doc, track, &mut note, ["mɑ", "nɑ"][edits % 2]);
+        session.sync(&doc.snapshot()).unwrap();
+        edits += 1;
+        assert!(edits < 100, "the choir never fell behind");
+    }
+    rewrite(&mut doc, track, &mut note, "sɑ");
+    session.sync(&doc.snapshot()).unwrap();
+    assert!(session.wants_sync());
+    assert!(session.warnings().is_empty(), "{:?}", session.warnings());
+
+    play_on(&mut session, &mut proc, &mut played, RATE / 10);
+    session.sync(&doc.snapshot()).unwrap();
+    assert!(!session.wants_sync());
+    play_on(&mut session, &mut proc, &mut played, 2 * RATE);
+    assert!(led_into(&played) > 0.05, "{}", led_into(&played));
+}
+
+/// A graph the engine could not take leaves the choir that plays on with
+/// its way to be sent words.
+#[test]
+fn a_choir_still_gets_words_after_a_graph_the_engine_refused() {
+    let (mut doc, track, mut note) = song("");
+    add_choir(&mut doc, track);
+    let (mut session, mut proc) = session();
+    session.sync(&doc.snapshot()).unwrap();
+    session.play().unwrap();
+    let mut played = Vec::new();
+    play_on(&mut session, &mut proc, &mut played, RATE / 20);
+
+    // The engine's queue is full when a new graph comes.
+    let other = Track::new(TrackKind::Audio, "Other");
+    doc.execute(AddTrack::new(1, other)).unwrap();
+    let mut refused = false;
+    for _ in 0..10_000 {
+        if session.locate(TickTime(0)).is_err() {
+            refused = session.sync(&doc.snapshot()).is_err();
+            break;
+        }
+    }
+    assert!(refused, "the queue never filled");
+    played.clear();
+    play_on(&mut session, &mut proc, &mut played, RATE / 20);
+
+    rewrite(&mut doc, track, &mut note, "sɑ");
+    session.sync(&doc.snapshot()).unwrap();
+    play_on(&mut session, &mut proc, &mut played, 2 * RATE);
+    assert!(led_into(&played) > 0.05, "{}", led_into(&played));
+}

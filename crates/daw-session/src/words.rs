@@ -4,45 +4,50 @@
 use std::sync::Arc;
 
 use daw_devices::{Words, WordsFeed};
-use daw_model::{NoteSource, Project, TrackId};
+use daw_model::NoteSource;
 
-/// A singing device's feed, and what the words it last took came from.
+/// A singing device's feed, and what the words it was sent came from.
 pub(crate) struct Singing {
     feed: WordsFeed,
-    sung: Option<(TrackId, NoteSource)>,
-    behind: bool,
+    /// Where the words the device has came from.
+    has: Option<NoteSource>,
+    /// Words the device had no room for yet, and where they came from.
+    waiting: Option<(NoteSource, Arc<Words>)>,
 }
 
 impl Singing {
     pub fn new(feed: WordsFeed) -> Self {
         Self {
             feed,
-            sung: None,
-            behind: false,
+            has: None,
+            waiting: None,
         }
     }
 
-    /// Sends the device the words of the notes `track` plays, which come
-    /// from `source`, unless it has them. Send them before the notes
-    /// themselves go to the track's player: the device is told of a note
-    /// by that player, and sings it on the words it has by then.
-    pub fn follow(&mut self, project: &Project, track: TrackId, source: &NoteSource) {
-        let sung = self.sung.as_ref();
-        if sung.is_some_and(|(of, from)| *of == track && from.same(source)) {
-            return;
-        }
-        let lyrics = daw_midi::model::track_lyrics(project, track);
-        let words = Words::new(lyrics.iter().map(|(note, ipa)| (*note, ipa.as_str())));
-        self.behind = self.feed.send(Arc::new(words)).is_err();
-        if !self.behind {
-            self.sung = Some((track, source.clone()));
-        }
+    /// Whether the device has the words of the notes that come from
+    /// `source`.
+    pub fn has(&self, source: &NoteSource) -> bool {
+        self.has.as_ref().is_some_and(|has| has.same(source))
     }
 
-    /// Whether the device had not taken the last few words yet when newer
-    /// ones were to be sent, so that they wait for the next try.
-    pub fn is_behind(&self) -> bool {
-        self.behind
+    /// Sends the device `words`, those of the notes that come from
+    /// `source`, unless it has them, and says whether it has them now.
+    ///
+    /// Send them before the notes themselves go to the track's player, and
+    /// hold the notes back while this says no: the device is told of a
+    /// note by that player, once, and sings it on the words it has by then.
+    /// Words it had no room for are kept, so trying again costs little.
+    pub fn follow(&mut self, source: &NoteSource, words: impl FnOnce() -> Words) -> bool {
+        if self.has(source) {
+            return true;
+        }
+        let kept = self.waiting.take().filter(|(from, _)| from.same(source));
+        let words = kept.map_or_else(|| Arc::new(words()), |(_, w)| w);
+        match self.feed.send(words) {
+            Ok(()) => self.has = Some(source.clone()),
+            Err(words) => self.waiting = Some((source.clone(), words)),
+        }
+        self.waiting.is_none()
     }
 
     /// Frees the words the device is done with.
@@ -55,8 +60,13 @@ impl Singing {
 mod tests {
     use daw_core::time::{PPQ, TickTime};
     use daw_devices::Device as _;
-    use daw_model::commands::{AddNotes, AddTrack, EditNotes};
-    use daw_model::{Document, Lyric, Note, NoteHome, Track, TrackKind};
+    use daw_midi::model::Played;
+    use daw_model::commands::{AddDevice, AddNotes, AddTrack, EditNotes};
+    use daw_model::{
+        Device, DeviceSource, Document, Lyric, Note, NoteHome, Project, Track, TrackId, TrackKind,
+    };
+
+    use crate::build::{Structure, graph};
 
     use super::*;
 
@@ -79,56 +89,82 @@ mod tests {
         doc.execute(EditNotes { home, notes }).unwrap();
     }
 
-    /// Words that a device had no room for are not taken for sent: they
-    /// are sent again, and the same words are not sent twice.
+    /// A graph that gives a singing device a track's notes comes with the
+    /// words: a block may run between the graph and anything sent after
+    /// it, and in that block the device is told of the next notes.
     #[test]
-    fn words_a_device_had_no_room_for_are_sent_again_and_words_it_has_are_not() {
+    fn a_graph_that_gives_a_device_the_notes_comes_with_their_words() {
+        let (mut doc, track, _) = song();
+        let builtin = |kind: &str| Device::new(kind, DeviceSource::Builtin { kind: kind.into() });
+        let (mut session, _proc) = crate::Session::new(crate::SessionConfig::default());
+        // The notes go to a synth first: a choir that comes later takes
+        // over a player that has them already.
+        for (at, kind) in [(0, "daw.synth"), (0, "daw.choir")] {
+            let (index, device) = (at, builtin(kind));
+            let add = AddDevice {
+                track,
+                index,
+                device,
+            };
+            doc.execute(add).unwrap();
+            let snapshot = doc.snapshot();
+            let structure = Structure::of(&snapshot, &session.suspended, &session.midi_sources);
+            let old = session.built.take().unwrap_or_default();
+            let (_, build) = graph(&mut session, &snapshot, structure, old);
+            session.built = Some(build.built);
+        }
+        let built = session.built.as_ref().unwrap();
+        let source = doc.project().note_source(track).unwrap();
+        let singing: Vec<_> = built.singing.values().collect();
+        assert_eq!(singing.len(), 1);
+        assert!(singing[0].has(&source));
+    }
+
+    /// Words a device has are not made or sent again, and words it had no
+    /// room for are kept and not taken for sent.
+    #[test]
+    fn words_a_device_has_are_not_sent_twice_and_refused_words_wait() {
         let (mut doc, track, mut note) = song();
         // A choir that never plays takes nothing, so its feed fills up.
         let mut choir = daw_devices::Choir::new();
-        let mut singing = Singing::new(choir.words_feed().expect("a choir sings words"));
+        let feed = choir.open_words_feed().expect("a choir sings words");
+        let mut singing = Singing::new(feed);
+        let mut read = 0;
         let mut sent = 0;
-        while !singing.is_behind() {
+        loop {
             let source = doc.project().note_source(track).unwrap();
-            singing.follow(doc.project(), track, &source);
-            // The same notes again: nothing more is sent, so nothing fills.
-            for _ in 0..8 {
-                singing.follow(doc.project(), track, &source);
+            let mut played = || {
+                read += 1;
+                Words::new(Played::by(doc.project(), track).lyrics())
+            };
+            if !singing.follow(&source, &mut played) {
+                break;
+            }
+            // The same notes again: they are not read, so nothing is sent.
+            for _ in 0..20 {
+                assert!(singing.follow(&source, &mut played));
             }
             sent += 1;
+            assert_eq!(read, sent);
             assert!(sent < 100, "the feed never filled");
-            rewrite(
-                &mut doc,
-                track,
-                &mut note,
-                if sent % 2 == 0 { "lɑ" } else { "mi" },
-            );
+            rewrite(&mut doc, track, &mut note, ["lɑ", "mi"][sent % 2]);
         }
         assert!(sent > 2, "{sent}");
-        // What it is behind with is tried again, and still has no room.
-        let (_, refused) = singing.sung.clone().expect("the first went through");
+        // What it had no room for is tried again without reading the
+        // notes again, and is not what it has.
         let source = doc.project().note_source(track).unwrap();
-        assert!(!refused.same(&source));
-        singing.follow(doc.project(), track, &source);
-        assert!(singing.is_behind());
-        assert!(
-            singing
-                .sung
-                .as_ref()
-                .is_some_and(|(_, at)| at.same(&refused))
-        );
-    }
-
-    /// The same notes on another track are another track's words.
-    #[test]
-    fn words_are_sent_anew_for_another_track() {
-        let (doc, track, _) = song();
-        let mut choir = daw_devices::Choir::new();
-        let mut singing = Singing::new(choir.words_feed().unwrap());
-        let source = doc.project().note_source(track).unwrap();
-        singing.follow(doc.project(), track, &source);
-        let other = TrackId::new();
-        singing.follow(doc.project(), other, &source);
-        assert!(singing.sung.is_some_and(|(of, _)| of == other));
+        assert!(!singing.has(&source));
+        assert!(!singing.follow(&source, || unreachable!("the words were kept")));
+        // Newer notes take the place of those that waited.
+        rewrite(&mut doc, track, &mut note, "so");
+        let newer = doc.project().note_source(track).unwrap();
+        let mut made = false;
+        let played = || {
+            made = true;
+            Words::new(Played::by(doc.project(), track).lyrics())
+        };
+        assert!(!singing.follow(&newer, played));
+        assert!(made);
+        assert!(singing.waiting.is_some_and(|(from, _)| from.same(&newer)));
     }
 }

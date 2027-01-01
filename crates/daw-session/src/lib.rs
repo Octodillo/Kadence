@@ -45,10 +45,12 @@ use daw_core::level;
 use daw_core::meter::PeakMeter;
 use daw_core::plugin::PluginError;
 use daw_core::time::{SampleTime, TempoMap, TickTime};
+use daw_devices::Words;
 use daw_engine::{
     AutomationLane, Curve, EngineConfig, EngineController, EngineError, EngineProcessor, LoopRange,
     NodeKey, NodeMeter,
 };
+use daw_midi::model::Played;
 use daw_model::{ClipId, DeviceId, LaneId, ProjectSnapshot, SendId, TrackId};
 use daw_plugin_host::Realtime;
 
@@ -487,7 +489,8 @@ impl Session {
     }
 
     /// Whether the last sync couldn't send everything (a player's queue was
-    /// full) and should run again even if the document hasn't changed.
+    /// full, or that of a device that sings the notes' words) and should
+    /// run again even if the document hasn't changed.
     pub fn wants_sync(&self) -> bool {
         // A graph the engine refused is [`tick`](Self::tick)'s to send
         // again, when its wait is over.
@@ -500,7 +503,6 @@ impl Session {
             || self.sent.wants_sync(&self.controller)
             || self.built.as_ref().is_some_and(|b| {
                 b.midi.keys().any(|t| !b.midi_notes.contains_key(t))
-                    || b.singing.values().any(words::Singing::is_behind)
                     || b.players.keys().any(|t| !b.clips.contains_key(t))
             })
     }
@@ -1382,17 +1384,23 @@ impl Session {
             let Some(source) = sources.of(track.id) else {
                 continue;
             };
-            // Before the notes: the player tells the device of them.
-            let target = built.note_targets.get(&track.id);
-            if let Some(singing) = target.and_then(|d| built.singing.get_mut(d)) {
-                singing.follow(snapshot, track.id, &source);
-            }
             let compiled = built.midi_notes.get(&track.id);
-            if !all && compiled.is_some_and(|from| from.same(&source)) {
+            let target = built.note_targets.get(&track.id);
+            let mut singing = target.and_then(|d| built.singing.get_mut(d));
+            let sung = singing.as_ref().is_none_or(|s| s.has(&source));
+            if sung && !all && compiled.is_some_and(|from| from.same(&source)) {
                 continue;
             }
-            let seq =
-                daw_midi::model::compile_track(snapshot, track.id, &self.tempo, self.sample_rate());
+            let played = Played::by(snapshot, track.id);
+            // The words before the notes, and no notes without them: the
+            // player tells the device of a note once.
+            if let Some(singing) = &mut singing
+                && !singing.follow(&source, || Words::new(played.lyrics()))
+            {
+                built.midi_notes.remove(&track.id);
+                continue;
+            }
+            let seq = played.compile(&self.tempo, self.sample_rate());
             if handle.set_sequence(seq).is_err() {
                 // Left marked as stale, so the next sync tries again.
                 self.warnings.push(Warning::NotesDropped {

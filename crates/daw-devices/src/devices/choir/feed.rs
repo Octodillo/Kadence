@@ -10,11 +10,13 @@ use daw_core::queue::{Consumer, Producer, spsc};
 
 use super::Words;
 
-/// How many sets of words can wait for the choir's next block.
-const WAITING: usize = 4;
+/// How many sets of words can wait for the choir's next block: as many
+/// as a note player lets sequences wait, since each edit of a track's
+/// notes sends one of each.
+const WAITING: usize = 8;
 
 /// Sends a track's words to its choir. Made by the choir's
-/// [`Device::words_feed`](crate::Device::words_feed).
+/// [`Device::open_words_feed`](crate::Device::open_words_feed).
 #[derive(Debug)]
 pub struct WordsFeed {
     tx: Producer<Arc<Words>>,
@@ -26,12 +28,16 @@ impl WordsFeed {
     /// a word is sung on it from when the choir is next told of the note.
     /// Fails, handing the words back, when the choir has not taken the
     /// last few yet; send them again after its next block.
+    ///
+    /// Frees what the choir is done with, so that a feed that is sent to
+    /// needs no other collecting.
     pub fn send(&mut self, words: Arc<Words>) -> Result<(), Arc<Words>> {
         self.collect_garbage();
         self.tx.push(words)
     }
 
-    /// Frees the words the choir is done with. Call on a timer.
+    /// Frees the words the choir is done with. Call on a timer: the last
+    /// words sent are followed by no `send` that would free those before.
     pub fn collect_garbage(&mut self) -> usize {
         self.garbage.collect()
     }

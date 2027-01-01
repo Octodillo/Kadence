@@ -98,10 +98,11 @@ pub trait Device: Node {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 
-    /// The way to send a device that sings its track's lyrics the words of
-    /// the track's notes, also once it runs in the engine. Ask for it
-    /// before that, and once.
-    fn words_feed(&mut self) -> Option<WordsFeed> {
+    /// Opens the way to send a device that sings its track's lyrics the
+    /// words of the track's notes, also once it runs in the engine. Open
+    /// it before that, and once: the device listens to the feed opened
+    /// last, and one opened before reaches it no more.
+    fn open_words_feed(&mut self) -> Option<WordsFeed> {
         None
     }
 

@@ -21,9 +21,8 @@ use daw_model::{
     StateBlob, Track, TrackId, TrackKind, TrackOutput,
 };
 
-use daw_midi::model::compile_track;
-
-use crate::words::Singing;
+use daw_devices::Words;
+use daw_midi::model::Played;
 use daw_midi::player::midi_player;
 use daw_midi::release::release_notes;
 
@@ -32,6 +31,7 @@ use crate::capture::input_tap;
 use crate::media::{Loaded, Seen};
 use crate::player::{ClipSet, ClipSource, PLAYER_CHANNELS, PlayClip, PlayerHandle, player};
 use crate::state_files::is_sampler_kind;
+use crate::words::Singing;
 use crate::{Built, MetronomeSettings, Session, strip_gain};
 
 /// Every channel strip in the graph is stereo.
@@ -519,6 +519,15 @@ impl<'a> Builder<'a> {
         };
         self.g.connect_events(player, node);
         self.built.note_targets.insert(track.id, device);
+        // With the graph, not after it: a block may run in between, and
+        // in it the device is told of notes it then sings without words.
+        // Words it has no room for go with the track's next notes.
+        let source = self.project.note_source(track.id);
+        if let (Some(singing), Some(source)) = (self.built.singing.get_mut(&device), source) {
+            singing.follow(&source, || {
+                Words::new(Played::by(self.project, track.id).lyrics())
+            });
+        }
         // Besides the device that had the notes until now: one that lost
         // them to an earlier graph, if that graph was replaced before its
         // release node ran.
@@ -716,7 +725,7 @@ impl<'a> Builder<'a> {
             None => {
                 let (node, mut handle) = midi_player(MIDI_CAPTURE);
                 let rate = self.session.sample_rate();
-                let seq = compile_track(self.project, track.id, &self.session.tempo, rate);
+                let seq = Played::by(self.project, track.id).compile(&self.session.tempo, rate);
                 // A fresh queue has room for the first sequence.
                 let _ = handle.set_sequence(seq);
                 if let Some(source) = self.project.note_source(track.id) {
@@ -805,7 +814,7 @@ impl<'a> Builder<'a> {
         if let Some(m) = dev.gain_reduction_meter() {
             self.built.device_meters.insert(d.id, m);
         }
-        if let Some(feed) = dev.words_feed() {
+        if let Some(feed) = dev.open_words_feed() {
             self.built.singing.insert(d.id, Singing::new(feed));
         }
         self.add(NodeKind::Device, &d.name, dev, key)
