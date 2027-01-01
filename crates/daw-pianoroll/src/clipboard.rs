@@ -13,7 +13,7 @@
 //! not there. With a time range, the stretch is copied with its notes: the
 //! paste is as long as the stretch and the range moves onto it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use daw_arrange::Outcome;
 use daw_arrange::clipboard::{Cut, PasteRefusal, check_paste_time, paste_outcome};
@@ -145,8 +145,10 @@ impl PianoRoll {
     /// keyboard. The pointer may not have moved since the last paste, so a
     /// note already there, the same in pitch, start and length, is selected
     /// and not pasted over: the copy would hide under it. Where the copy
-    /// has a lyric the note takes it, so that the words of one voice can
-    /// be pasted onto the same notes of another.
+    /// has a lyric the note takes it in place of its own, so that the
+    /// words of one voice can be pasted onto the same notes of another.
+    /// Of notes stacked in one place, the first copy goes with the first
+    /// note there and so on.
     pub fn paste_at_pointer(
         &mut self,
         doc: &mut Document,
@@ -186,20 +188,31 @@ impl PianoRoll {
                         note.key = (i32::from(note.key) + semitones) as u8;
                     }
                     let start = layer.home_time(at);
-                    // The notes of those that take a pasted one's lyric.
+                    // The notes already there that take a copy's lyric, each
+                    // with that lyric.
                     let mut worded: Vec<(&Note, &Lyric)> = Vec::new();
                     if skip_twins {
                         // Looked up, not searched for each: both can be many.
                         let place =
                             |key: u8, from: TickTime, length: TickTime| (key, from.0, length.0);
-                        let twins: HashMap<_, _> = layer
-                            .notes
-                            .iter()
-                            .map(|n| (place(n.key, n.start, n.length), n))
-                            .collect();
-                        for (note, copy) in moved.iter().zip(&copied.notes) {
+                        let mut twins: HashMap<_, VecDeque<&Note>> = HashMap::new();
+                        for n in layer.notes.iter() {
+                            let same = twins.entry(place(n.key, n.start, n.length));
+                            same.or_default().push_back(n);
+                        }
+                        let copies = std::mem::take(&mut moved).into_iter();
+                        for (note, copy) in copies.zip(&copied.notes) {
                             let from = TickTime(note.start.0 + start.0);
-                            let Some(&twin) = twins.get(&place(note.key, from, note.length)) else {
+                            let Some(same) = twins.get_mut(&place(note.key, from, note.length))
+                            else {
+                                moved.push(note);
+                                continue;
+                            };
+                            // Of several in one place each copy has a note
+                            // of its own, in stored order, so that notes
+                            // pasted onto themselves stay as they are; a
+                            // copy more than there are notes hides too.
+                            let Some(twin) = same.pop_front() else {
                                 continue;
                             };
                             there.push(twin.id);
@@ -207,10 +220,6 @@ impl PianoRoll {
                                 worded.push((twin, &copy.lyric));
                             }
                         }
-                        moved.retain(|note| {
-                            let from = TickTime(note.start.0 + start.0);
-                            !twins.contains_key(&place(note.key, from, note.length))
-                        });
                     }
                     glue::paste_notes(layer.home, &moved, start, &worded)
                 });

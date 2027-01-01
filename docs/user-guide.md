@@ -315,9 +315,9 @@ before anything else.
   keep their intervals to it, stopping at the ends of the keyboard.
 - At the pointer, a note already there with the same pitch, start and
   length is not pasted over, so pasting twice in one place stacks nothing.
-  Such a note takes the lyric of the pasted one, if that has a lyric: copy
-  one voice's notes and paste them onto the same notes of another to give
-  it the words.
+  Such a note takes the lyric of the pasted one in place of its own, if
+  the pasted one has a lyric: copy one voice's notes and paste them onto
+  the same notes of another to give it the words.
 - Otherwise, Paste puts things at the **playhead**, the earliest of them
   right on it, and moves the playhead to their end, so pasting again
   carries on from there. While the song plays, the playhead is left alone.

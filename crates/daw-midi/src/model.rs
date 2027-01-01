@@ -337,9 +337,9 @@ pub fn duplicate_selection(
 }
 
 /// Adds copies of `notes`, which count from tick 0 as a clipboard's do,
-/// `at` ticks into the home. `over` holds notes of the home that a copy
-/// is not pasted over, each with the lyric of that copy: the note takes
-/// the lyric in the same step. Returns the command and the copies' IDs.
+/// `at` ticks into the home. `over` holds notes of the home, each once,
+/// with a lyric it takes in the same step. Returns the command and the
+/// copies' IDs.
 pub fn paste_notes(
     home: NoteHome,
     notes: &[Note],
@@ -540,6 +540,25 @@ mod tests {
         });
         assert_eq!(stored(&doc, home), expected);
         assert!(id != copies[0] && id != pasted[0] && copies[0] != pasted[0]);
+    }
+
+    #[test]
+    fn a_paste_can_give_notes_of_the_home_a_lyric_in_its_step() {
+        let (a, b) = (sung(0, 100, 60, "Glo"), sung(100, 100, 62, "ri"));
+        let (mut doc, home) = doc_with_track(vec![a.clone(), b.clone()]);
+        let lyric = Lyric::new("a", "ɑ");
+        let held = sung(0, 100, 64, "");
+        let (cmd, pasted) = paste_notes(home, &[held], TickTime(300), &[(&b, &lyric)]).unwrap();
+        doc.execute_boxed(cmd).unwrap();
+        let now = stored(&doc, home);
+        assert_eq!(now.len(), 3);
+        assert_eq!(now[0], a);
+        assert_eq!(now[1], Note { lyric, ..b.clone() });
+        assert_eq!(now[2].id, pasted[0]);
+        doc.undo().unwrap();
+        assert_eq!(stored(&doc, home), [a, b.clone()]);
+        // A lyric the note has already is no edit.
+        assert!(paste_notes(home, &[], TickTime(0), &[(&b, &b.lyric)]).is_none());
     }
 
     #[test]
