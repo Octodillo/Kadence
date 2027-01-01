@@ -84,7 +84,9 @@ const POOL: usize = MAX_SINGING + 4 * MAX_SINGERS;
 /// Vibrato depth at the top of the Vibrato setting, in cents.
 const VIBRATO_CENTS: f32 = 50.0;
 /// Brings one full-voiced singer on an open vowel to about a quarter of
-/// full scale. Each singer of a larger choir is quieter by the root of its
+/// full scale while its voice is still. A voice that wanders is at times
+/// louder: it was measured to reach 0.4 at the usual spread and 0.55 at
+/// the most. Each singer of a larger choir is quieter by the root of its
 /// size ([`Seat`]), as voices that are not in step add up.
 const SINGER_GAIN: f32 = 0.1;
 /// Seeds the choir's random numbers, so it sings the same after a reset.

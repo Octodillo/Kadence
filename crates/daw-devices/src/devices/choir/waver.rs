@@ -2,22 +2,22 @@
 //! little all the time, without a period, and a note that does not is
 //! heard as a machine's.
 
-use crate::dsp::next_random;
+use crate::dsp::{OnePole, white};
 
 /// How fast the wanderings change: above this, in Hz, they fall away.
 const WAVER_HZ: f32 = 3.0;
 
 /// Two wanderings of one singer, each a row of random numbers smoothed
 /// twice, stepped once for every update of the singer's pitch.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Waver {
     noise: u32,
     /// How much of each new random number the smoothing takes in, and
     /// what brings the result to a usual distance of 1 from the middle.
     takes: f32,
     scale: f32,
-    /// Each wandering after the first smoothing and after the second.
-    smoothed: [[f32; 2]; 2],
+    /// The two smoothings of each wandering.
+    smoothed: [[OnePole; 2]; 2],
 }
 
 impl Waver {
@@ -37,7 +37,7 @@ impl Waver {
             noise: seed | 1,
             takes,
             scale: left.sqrt().recip(),
-            smoothed: [[0.0; 2]; 2],
+            smoothed: Default::default(),
         };
     }
 
@@ -47,10 +47,9 @@ impl Waver {
     pub fn step(&mut self) -> [f32; 2] {
         let mut out = [0.0; 2];
         for (smoothed, out) in self.smoothed.iter_mut().zip(&mut out) {
-            let random = (next_random(&mut self.noise) >> 8) as f32 / 8_388_608.0 - 1.0;
-            smoothed[0] += self.takes * (random - smoothed[0]);
-            smoothed[1] += self.takes * (smoothed[0] - smoothed[1]);
-            *out = (smoothed[1] * self.scale).clamp(-Self::FURTHEST, Self::FURTHEST);
+            let once = smoothed[0].process(white(&mut self.noise), self.takes);
+            let twice = smoothed[1].process(once, self.takes);
+            *out = (twice * self.scale).clamp(-Self::FURTHEST, Self::FURTHEST);
         }
         out
     }
@@ -85,7 +84,7 @@ mod tests {
                 let mean = all.iter().map(|v| v[which]).sum::<f32>() / all.len() as f32;
                 let usual = usual_distance(all.iter().map(|v| v[which]));
                 assert!(mean.abs() < 0.2, "{steps}: {mean}");
-                assert!((0.8..1.2).contains(&usual), "{steps}: {usual}");
+                assert!((0.9..1.1).contains(&usual), "{steps}: {usual}");
                 assert!(all.iter().all(|v| v[which].abs() <= Waver::FURTHEST));
             }
         }

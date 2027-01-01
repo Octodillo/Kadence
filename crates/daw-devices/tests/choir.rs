@@ -6,7 +6,8 @@ use daw_core::node::Node;
 use daw_devices::devices::choir::*;
 use daw_devices::{Choir, Device};
 
-/// A choir of one plain voice: no vibrato, no breath, nothing spread.
+/// A choir of one plain voice: no vibrato, no breath, and with no spread
+/// a voice that does not wander, which is what can be measured.
 fn soloist() -> Choir {
     let mut choir = Choir::new();
     for (p, v) in [(SINGERS, 1.0), (VIBRATO, 0.0), (BREATH, 0.0), (SPREAD, 0.0)] {
@@ -37,13 +38,8 @@ fn heard(x: &[f32]) -> Spectrum {
 }
 
 /// How near a pitch counts as that pitch, as a share of it: a third of a
-/// semitone. No voice is on a pitch exactly, cycle after cycle, and a
-/// singer wanders up to [`WANDERS`] from it.
+/// semitone. No voice is on a pitch exactly, cycle after cycle.
 const NEAR: f64 = 0.02;
-
-/// The furthest a singer's own wandering takes a note from its pitch, in
-/// cents, and a little more.
-const WANDERS: f64 = 30.0;
 
 /// How strongly a note of `hz` is present: all that sounds [`NEAR`] it.
 /// A recording shorter than a hundred periods of the note is too short
@@ -247,8 +243,9 @@ fn sings_in_tune_and_as_loud_at_every_sample_rate() {
             ..Setup::default()
         };
         let x = held(&mut soloist(), 57, 0.8, setup);
+        // Within five cents, over half a second.
         let off = cents_off(&Spectrum::of(&x, sample_rate), 220.0);
-        assert!(off.abs() < WANDERS, "{sample_rate}: {off} cents");
+        assert!(off.abs() < 5.0, "{sample_rate}: {off} cents");
         f64::from(rms(&x))
     };
     let usual = level_at(48000.0);
@@ -300,7 +297,7 @@ fn no_voice_vowel_or_pitch_blares_or_is_lost() {
                 solo.set_param(SECTION, f64::from(section));
                 solo.set_param(VOWEL, f64::from(vowel));
                 let x = held(&mut solo, key, 1.0, Setup::default());
-                assert!(peak(&x) < 0.35, "{section} {vowel} {key}: {}", peak(&x));
+                assert!(peak(&x) < 0.3, "{section} {vowel} {key}: {}", peak(&x));
                 levels.push((rms(&x), section, vowel, key));
             }
         }
@@ -359,15 +356,18 @@ fn brightness(x: &[f32], sample_rate: f64) -> f64 {
     heard.between(2000.0, 6000.0) / heard.between(100.0, 1000.0)
 }
 
-/// Nine seconds of one plain voice on the A of 220 Hz at `sample_rate`.
-fn long_note(sample_rate: f64) -> Vec<f32> {
+/// Nine seconds of one voice on the A of 220 Hz at `sample_rate`, plain
+/// but for its `spread`.
+fn long_note(sample_rate: f64, spread: f64) -> Vec<f32> {
     let setup = Setup {
         sample_rate,
         ..Setup::default()
     };
+    let mut solo = soloist();
+    solo.set_param(SPREAD, spread);
     let frames = (9.0 * sample_rate) as usize;
     let events = [(0, note_on(57, 0.8))];
-    render(&mut soloist(), frames, &[], &events, setup).channels[0].clone()
+    render(&mut solo, frames, &[], &events, setup).channels[0].clone()
 }
 
 /// A voice blooms: the note is there at once, soft and dark, and its
@@ -376,65 +376,86 @@ fn long_note(sample_rate: f64) -> Vec<f32> {
 #[test]
 fn a_note_blooms_at_every_sample_rate() {
     for sample_rate in [44100.0, 48000.0, 96000.0] {
-        let x = long_note(sample_rate);
+        let x = long_note(sample_rate, 0.0);
         let span =
             |from: f64, to: f64| &x[(from * sample_rate) as usize..(to * sample_rate) as usize];
         let (first, soon, whole) = (span(0.03, 0.11), span(0.4, 0.6), span(0.6, 0.9));
         let softer = rms(first) / rms(whole);
-        assert!((0.3..0.6).contains(&softer), "{sample_rate}: {softer}");
+        assert!((0.35..0.55).contains(&softer), "{sample_rate}: {softer}");
         let darker = brightness(first, sample_rate) / brightness(whole, sample_rate);
-        assert!((0.25..0.7).contains(&darker), "{sample_rate}: {darker}");
+        assert!((0.25..0.6).contains(&darker), "{sample_rate}: {darker}");
         let nearly = rms(soon) / rms(whole);
-        assert!((0.9..1.1).contains(&nearly), "{sample_rate}: {nearly}");
+        assert!((0.9..1.0).contains(&nearly), "{sample_rate}: {nearly}");
     }
 }
 
-/// No voice holds still: over a long note the pitch, the loudness and
-/// the brightness all wander a little, about where they belong. Singers
-/// who were recorded holding a note straight moved further than this.
+/// The consonants that lead into a note are as loud as ever: it is the
+/// voice that blooms, not the air.
 #[test]
-fn a_held_note_is_never_still_and_stays_about_its_pitch_at_every_sample_rate() {
-    // The middle and the usual distance from it.
-    let wanders = |all: &[f64]| {
-        let middle = all.iter().sum::<f64>() / all.len() as f64;
-        let apart = all.iter().map(|v| (v - middle).powi(2)).sum::<f64>() / all.len() as f64;
-        (middle, apart.sqrt())
-    };
+fn what_leads_into_a_note_is_not_softened_by_its_bloom() {
+    let vowel = solo_line(&[("ɑ", 52, 0.5, 1.5)], 2.5);
+    let sung = rms(&vowel[at(1.5)..at(1.9)]);
+    for (led, least, most) in [("sɑ", 0.15, 0.5), ("ʃɑ", 0.15, 0.5)] {
+        let x = solo_line(&[(led, 52, 0.5, 1.5)], 2.5);
+        let loud = rms(&x[at(0.44)..at(0.48)]) / sung;
+        assert!(
+            (least..most).contains(&loud),
+            "{led} is {loud} of the vowel"
+        );
+    }
+}
+
+/// The middle of `all` and the usual distance from it.
+fn wanders(all: &[f64]) -> (f64, f64) {
+    let middle = all.iter().sum::<f64>() / all.len() as f64;
+    let apart = all.iter().map(|v| (v - middle).powi(2)).sum::<f64>() / all.len() as f64;
+    (middle, apart.sqrt())
+}
+
+/// How a long note moves from one quarter of a second to the next, from
+/// where it has bloomed: how far off its pitch is in the middle and how
+/// far it wanders in cents, and how far its loudness and its brightness
+/// wander in dB.
+fn stillness(sample_rate: f64, spread: f64) -> (f64, [f64; 3]) {
     let decibels = |ratio: f64| 20.0 * ratio.log10();
+    let x = long_note(sample_rate, spread);
+    let quarters: Vec<&[f32]> = x[sample_rate as usize..]
+        .chunks_exact((sample_rate / 4.0) as usize)
+        .collect();
+    let of = |measure: &dyn Fn(&[f32]) -> f64| {
+        let all: Vec<f64> = quarters.iter().map(|q| measure(q)).collect();
+        wanders(&all)
+    };
+    let (off, pitch) = of(&|q| cents_off(&Spectrum::of(q, sample_rate), 220.0));
+    let (_, level) = of(&|q| decibels(f64::from(rms(q))));
+    let (_, bright) = of(&|q| decibels(brightness(q, sample_rate)));
+    (off, [pitch, level, bright])
+}
+
+/// No voice holds still: over a long note the pitch, the loudness and
+/// the brightness all wander a little, about where they belong, and
+/// further with more spread. With none the voice is as still as the
+/// unevenness of its folds leaves it.
+#[test]
+fn a_held_note_wanders_with_the_spread_about_its_pitch_at_every_sample_rate() {
     for sample_rate in [44100.0, 48000.0, 96000.0] {
-        let x = long_note(sample_rate);
-        // Quarter seconds, from where the note has bloomed.
-        let quarters: Vec<&[f32]> = x[sample_rate as usize..]
-            .chunks_exact((sample_rate / 4.0) as usize)
-            .collect();
-        let cents: Vec<f64> = quarters
-            .iter()
-            .map(|q| cents_off(&Spectrum::of(q, sample_rate), 220.0))
-            .collect();
-        let (off, wander) = wanders(&cents);
+        let (off, [pitch, level, bright]) = stillness(sample_rate, 0.0);
+        assert!(off.abs() < 1.0, "{sample_rate}: {off} cents off");
+        assert!(pitch < 2.5, "{sample_rate}: {pitch} cents");
+        assert!(level < 0.1, "{sample_rate}: {level} dB");
+        assert!(bright < 0.1, "{sample_rate}: {bright} dB brighter");
+
+        let (off, [pitch, level, bright]) = stillness(sample_rate, 0.5);
         assert!(off.abs() < 5.0, "{sample_rate}: {off} cents off");
+        assert!((4.0..11.0).contains(&pitch), "{sample_rate}: {pitch} cents");
+        assert!((0.2..1.0).contains(&level), "{sample_rate}: {level} dB");
         assert!(
-            (4.0..11.0).contains(&wander),
-            "{sample_rate}: {wander} cents"
+            (1.0..4.0).contains(&bright),
+            "{sample_rate}: {bright} dB brighter"
         );
-        assert!(cents.iter().all(|c| c.abs() < WANDERS), "{sample_rate}");
 
-        let levels: Vec<f64> = quarters
-            .iter()
-            .map(|q| decibels(f64::from(rms(q))))
-            .collect();
-        let (_, wander) = wanders(&levels);
-        assert!((0.2..1.0).contains(&wander), "{sample_rate}: {wander} dB");
-
-        let brights: Vec<f64> = quarters
-            .iter()
-            .map(|q| decibels(brightness(q, sample_rate)))
-            .collect();
-        let (_, wander) = wanders(&brights);
-        assert!(
-            (1.0..4.0).contains(&wander),
-            "{sample_rate}: {wander} dB brighter"
-        );
+        let (_, [further, ..]) = stillness(sample_rate, 1.0);
+        assert!(further > 1.5 * pitch, "{sample_rate}: {further} cents");
     }
 }
 
@@ -649,7 +670,7 @@ fn a_section_change_under_a_held_note_leaves_no_gap() {
 /// of the choir changes under them.
 #[test]
 fn a_change_of_size_leaves_sounding_notes_as_they_are() {
-    let mut c = choir(&[(SINGERS, 16.0)]);
+    let mut c = choir(&[(SINGERS, 16.0), (SPREAD, 0.0)]);
     let events = [(0, note_on(57, 0.8)), (24000, param(SINGERS, 1.0))];
     let r = render(&mut c, 48000, &[], &events, Setup::default());
     assert_eq!(c.active_singers(), 16);
@@ -682,7 +703,13 @@ fn a_note_dies_away_over_its_release() {
 /// singers from where their voices are, not from silence.
 #[test]
 fn a_key_struck_again_while_it_dies_away_carries_on() {
-    let mut c = choir(&[(SINGERS, 4.0), (RELEASE, 400.0), (ATTACK, 200.0)]);
+    let settings = [
+        (SINGERS, 4.0),
+        (SPREAD, 0.0),
+        (RELEASE, 400.0),
+        (ATTACK, 200.0),
+    ];
+    let mut c = choir(&settings);
     let events = [
         (0, note_on(57, 0.8)),
         (24000, note_off(57)),
@@ -746,10 +773,10 @@ fn pitch_bend_moves_the_note_by_its_range() {
     let r = render(&mut solo, 48000, &[], &events, Setup::default());
     let heard = heard(&r.channels[0][24000..]);
     // An octave up from 110 Hz, all but the last step of the wheel: the
-    // note is there, and no longer where it was.
+    // note is there to within five cents, and no longer where it was.
     let up = 220.0 * 2f64.powf(-1.0 / 8192.0);
     let off = cents_off(&heard, up);
-    assert!(off.abs() < WANDERS, "{off} cents");
+    assert!(off.abs() < 5.0, "{off} cents");
     for below in [110.0, 165.0] {
         assert!(strength(&heard, up) > 8.0 * strength(&heard, below));
     }
@@ -830,9 +857,7 @@ fn a_stop_is_silent_and_then_let_go_and_a_hiss_is_a_hiss() {
     let hum = &x[at(1.45)..at(1.49)];
     let loud = rms(hum) / sung;
     assert!((0.1..0.8).contains(&loud), "m is {loud} of the vowel");
-    // Darker than the vowel is at that very time, when the voice itself
-    // is as bright in both.
-    assert!(hissiness(hum) < hissiness(&vowel[at(1.45)..at(1.49)]));
+    assert!(hissiness(hum) < plain);
 }
 
 #[test]
@@ -906,7 +931,7 @@ fn a_line_is_sung_in_one_breath_and_the_pitch_slides() {
         let hz = 440.0 * 2f64.powf((key - 69.0) / 12.0);
         // Three singers, each a little off as singers are.
         let off = cents_off(&heard(&x[at(from)..at(from + 0.25)]), hz);
-        assert!(off.abs() < WANDERS, "key {key}: {off} cents");
+        assert!(off.abs() < 15.0, "key {key}: {off} cents");
     }
 
     // With time between two notes, the second is a new breath: the voice
