@@ -52,6 +52,37 @@ ScriptedTest {
     }
 
     // What shows of Lyrics from Text, for a failure's message.
+    // Where the lyric fields were before the keyboard went to the IPA.
+    property rect fieldsPlace
+    // What the IPA field held after the first sound was picked.
+    property string picked: ""
+
+    // The palette's button for `sound`, or null.
+    function soundButton(sound: string): Item {
+        const find = (item) => {
+            if (item instanceof T.AbstractButton && item.text === sound) {
+                return item;
+            }
+            for (const child of item.children) {
+                const found = find(child);
+                if (found) {
+                    return found;
+                }
+            }
+            return null;
+        };
+        return fields ? find(fields.sounds) : null;
+    }
+
+    function paletteState(): string {
+        return "palette opacity " + fields?.sounds.opacity + ", enabled " + fields?.sounds.enabled + ", "
+                + fields?.sounds.width + " by " + fields?.sounds.height + " (button " + soundButton("f")?.width + ", implicit "
+                + fields?.sounds.implicitWidth + "), fields at " + fields?.x + ", "
+                + fields?.y + ", " + fields?.width + " by " + fields?.height + ", sung \"" + fields?.sung.text
+                + "\" cursor " + fields?.sung.cursorPosition + ", focus " + window.activeFocusItem + ", picked "
+                + picked;
+    }
+
     // What the verse dialog said of each text it was given.
     property string verdicts: ""
 
@@ -103,10 +134,19 @@ ScriptedTest {
         },
         {
             what: "Enter opens the lyric fields within the notes, with the keyboard in the spelling",
-            more: state,
+            more: () => state() + ", " + paletteState() + ", notes " + roll.width + " by " + roll.height,
             expect: () => roll.typingLyrics && fields.visible && fields.spelling.activeFocus
                           && fields.width > 0 && fields.x >= roll.keyboardWidth && fields.x + fields.width <= roll.width
                           && fields.y >= roll.rulerHeight && fields.y + fields.height <= roll.height
+        },
+        {
+            what: "with the keyboard in the spelling, the palette of sounds has its room and does not show",
+            more: paletteState,
+            expect: () => {
+                fieldsPlace = Qt.rect(fields.x, fields.y, fields.width, fields.height);
+                return fields.sounds.opacity === 0 && !fields.sounds.enabled && soundButton("ɔ") !== null
+                        && fields.height > fields.sounds.height && fields.sounds.height > fields.spelling.height;
+            }
         },
         {
             // M mutes the selected notes and Q quantizes them, elsewhere.
@@ -121,6 +161,38 @@ ScriptedTest {
             more: state,
             expect: () => fields.spelling.text === "mq" && fields.sung.text === "mo" && fields.sung.activeFocus
                           && !roll.selectionMuted && lyrics(1) === "/"
+        },
+        {
+            what: "with the keyboard in what is sung the palette shows, and the fields stay where they were",
+            more: paletteState,
+            expect: () => fields.sounds.opacity === 1 && fields.sounds.enabled
+                          && Qt.rect(fields.x, fields.y, fields.width, fields.height) === fieldsPlace
+        },
+        {
+            // A click on a sound, then a finger on another with the
+            // first letter marked.
+            act: () => {
+                const open = soundButton("ɔ");
+                events.mouseClick(open, open.width / 2, open.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+                picked = fields.sung.text + " " + fields.sung.activeFocus + " " + fields.sung.cursorPosition;
+                fields.sung.select(0, 1);
+                const ng = soundButton("ŋ");
+                events.touchEvent(ng).press(0, ng, ng.width / 2, ng.height / 2).commit();
+                events.touchEvent(ng).release(0, ng, ng.width / 2, ng.height / 2).commit();
+            }
+        },
+        {
+            what: "a picked sound goes where the cursor is, in place of what is marked, and the keyboard stays",
+            more: paletteState,
+            expect: () => picked === "moɔ true 3" && fields.sung.text === "ŋoɔ" && fields.sung.cursorPosition === 1
+                          && fields.sung.activeFocus && roll.typingLyrics && lyrics(1) === "/"
+        },
+        {
+            act: () => {
+                // Back to what the steps after this expect.
+                fields.sung.text = "mo";
+                fields.sung.cursorPosition = 2;
+            }
         },
         {
             act: () => press(Qt.Key_Space)

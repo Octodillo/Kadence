@@ -369,7 +369,12 @@ To write lyrics, select the note the words begin at and press **Enter**
 (or choose **Edit Lyrics** from the notes' menu). Two fields open at the
 note: the spelling, which is only shown, and what is sung, in the
 International Phonetic Alphabet; **Tab** goes from one to the other.
-Kadence does not work one out from the other. **Space** keeps the
+Kadence does not work one out from the other. While you are in the
+second field, the sounds the Choir can sing are laid out under it:
+vowels in two rows, from the front of the mouth to the back, then the
+consonants. Click or tap one to put it where the cursor is, so no
+special keyboard is needed; "ː" after the second vowel of a diphthong
+makes that vowel the held one. **Space** keeps the
 syllable and goes to the next note of that instrument, and a **hyphen**
 does the same and marks that the word goes on: it is kept at the end of
 the spelling ("Glo-"), so a syllable without a spelling has no such

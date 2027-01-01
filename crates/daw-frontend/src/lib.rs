@@ -23,6 +23,7 @@ pub mod double_click;
 pub mod engine;
 pub mod export;
 pub mod instrument;
+pub mod ipa_palette;
 pub mod lanes;
 pub mod message;
 pub mod midi_sources;

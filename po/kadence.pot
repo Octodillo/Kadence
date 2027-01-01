@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2027-01-01 10:57+0000\n"
+"POT-Creation-Date: 2027-01-01 11:25+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2258,6 +2258,11 @@ msgstr ""
 #: crates/daw-app/qml/InstrumentStrip.qml
 msgctxt "@info:accessible"
 msgid "current instrument"
+msgstr ""
+
+#: crates/daw-app/qml/IpaPalette.qml
+msgctxt "@label accessible name of a group of buttons"
+msgid "Sounds the Choir can sing"
 msgstr ""
 
 #: crates/daw-app/qml/LevelMeter.qml

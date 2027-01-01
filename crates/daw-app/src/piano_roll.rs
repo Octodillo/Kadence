@@ -10,7 +10,7 @@
 use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QColor, QList, QString, QVariant};
+use cxx_qt_lib::{QColor, QList, QString, QStringList, QVariant};
 use daw_arrange::{Input, TouchSequence};
 use daw_midi::edit::{Quantize, QuantizeEnds};
 use daw_pianoroll::{
@@ -21,6 +21,7 @@ use crate::automation_bridge::qobject::PointShape;
 use crate::automation_bridge::{shape, shape_index};
 use crate::clipboard;
 use crate::paint::{self, DisplayList, TouchView, cursor_shape, pointer, route, to_qcolor};
+use crate::qt_lists::string_list;
 use crate::tracks_bridge::row_list;
 use daw_frontend::page::Page;
 use daw_frontend::state::{self, AppState};
@@ -38,6 +39,8 @@ pub mod qobject {
         type QColor = cxx_qt_lib::QColor;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
     }
@@ -344,6 +347,10 @@ pub mod qobject {
         /// How much text a lyric field takes, as a text field counts it.
         #[qinvokable]
         fn lyric_room(self: &PianoRoll) -> i32;
+        /// The sounds offered for picking under the IPA field: a row
+        /// to each entry, its sounds parted by spaces.
+        #[qinvokable]
+        fn ipa_palette(self: &PianoRoll) -> QStringList;
         /// How many syllables `text` has for Lyrics from Text.
         #[qinvokable]
         fn verse_syllables(self: &PianoRoll, text: &QString) -> i32;
@@ -702,6 +709,11 @@ impl qobject::PianoRoll {
 
     fn lyric_room(&self) -> i32 {
         LYRIC_FIELD_ROOM as i32
+    }
+
+    fn ipa_palette(&self) -> QStringList {
+        let rows = daw_frontend::ipa_palette::rows();
+        string_list(rows.iter().map(|row| row.join(" ")))
     }
 
     fn verse_syllables(&self, text: &QString) -> i32 {
