@@ -363,8 +363,19 @@ sings of it between slashes, as in "Glo /glɔ/". The words are inside the
 note where it is long enough, and beside a short note on a free row under
 or over it; notes that start together with the same words show them once.
 Faded instruments show theirs fainter. Zoomed far out, words that have no
-room are left out. Lyrics cannot be typed in Kadence yet: they show when a
-project file, or notes pasted from one, already has them.
+room are left out. The **Lyrics** button in the toolbar puts them away.
+
+To write lyrics, select the note the words begin at and press **Enter**
+(or choose **Edit Lyrics** from the notes' menu). Two fields open under
+the note: the spelling, which is only shown, and what is sung, in the
+International Phonetic Alphabet; **Tab** goes from one to the other.
+Kadence does not work one out from the other. **Space** keeps the
+syllable and goes to the next note of that instrument, and a **hyphen**
+does the same and marks that the word goes on ("Glo-"). Notes that start
+together get the syllable together. Space in empty fields leaves a note
+without words, **Backspace** in an empty field goes back a note, and
+**Enter**, **Escape** or a click on the notes ends. Everything typed
+from Enter to the end is one step for Undo.
 
 The **Tracks** list at the left has a header for each instrument track and
 each audio track, the same one as on the Arrange page: the arrow that

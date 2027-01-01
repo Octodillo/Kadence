@@ -64,6 +64,8 @@ pub mod qobject {
         #[qproperty(bool, edit_instruments_collapsed)]
         /// The Edit page shows the current instrument's automation lanes.
         #[qproperty(bool, edit_lanes_shown)]
+        /// The Edit page writes the notes' lyrics on them.
+        #[qproperty(bool, edit_lyrics_shown)]
         /// Stopping puts the playhead back where playback started.
         #[qproperty(bool, return_on_stop)]
         /// The timeline scrolls to keep the playhead in view while playing.
@@ -102,6 +104,8 @@ pub mod qobject {
         #[qinvokable]
         fn choose_edit_lanes_shown(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
+        fn choose_edit_lyrics_shown(self: Pin<&mut AppSettings>, on: bool);
+        #[qinvokable]
         fn choose_return_on_stop(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
         fn choose_follow_playhead(self: Pin<&mut AppSettings>, on: bool);
@@ -136,6 +140,7 @@ pub struct AppSettingsRust {
     edit_instruments_shown: bool,
     edit_instruments_collapsed: bool,
     edit_lanes_shown: bool,
+    edit_lyrics_shown: bool,
     return_on_stop: bool,
     follow_playhead: bool,
 }
@@ -246,6 +251,10 @@ impl qobject::AppSettings {
         self.change_general(|g| g.edit_lanes_shown = on);
     }
 
+    fn choose_edit_lyrics_shown(self: Pin<&mut Self>, on: bool) {
+        self.change_general(|g| g.edit_lyrics_shown = on);
+    }
+
     fn choose_return_on_stop(self: Pin<&mut Self>, on: bool) {
         self.change_general(|g| g.return_on_stop = on);
     }
@@ -270,6 +279,8 @@ impl qobject::AppSettings {
         self.as_mut()
             .set_edit_instruments_collapsed(general.edit_instruments_collapsed);
         self.as_mut().set_edit_lanes_shown(general.edit_lanes_shown);
+        self.as_mut()
+            .set_edit_lyrics_shown(general.edit_lyrics_shown);
         self.as_mut().set_return_on_stop(general.return_on_stop);
         self.as_mut().set_follow_playhead(general.follow_playhead);
         let folder = general.project_folder.clone().unwrap_or_default();

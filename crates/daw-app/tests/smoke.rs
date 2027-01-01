@@ -255,6 +255,13 @@ fn touches_reach_buttons_and_notes() {
     run_scripted_test("touch/TouchTest.qml", "touch test", Some(grabs));
 }
 
+/// Lyrics are typed onto notes in the two fields under them, note by
+/// note, as one undo step (see `tests/lyrics/LyricsTest.qml`).
+#[test]
+fn lyrics_are_typed_onto_notes() {
+    run_scripted_test("lyrics/LyricsTest.qml", "lyrics test", None);
+}
+
 /// Keys pressed while a dialog is open do not act on the project behind
 /// it, and the transport's keys work under the metronome's settings (see
 /// `tests/keys/KeysTest.qml`).

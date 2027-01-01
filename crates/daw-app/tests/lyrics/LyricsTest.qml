@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: MIT
+
+import QtQuick
+import QtTest
+
+import io.github.octodillo.daw
+
+import "../script"
+
+// Types lyrics onto the demo's notes with real key presses (`kadence
+// --test-script` loads this file; see tests/smoke.rs): Enter opens the
+// two fields at the first selected note, letters that are keys of the
+// page elsewhere are text in them, Tab changes field, Space and the
+// hyphen go to the next note, Backspace in an empty field goes back,
+// Escape ends, a click on the notes ends and keeps what was typed, and
+// all of it is one undo step.
+ScriptedTest {
+    id: test
+
+    name: "lyrics test"
+    property Item edit
+    property Item roll
+    readonly property Item fields: edit?.lyricFields ?? null
+
+    TestEvent {
+        id: events
+    }
+
+    function press(key: int): void {
+        events.keyClick(key, Qt.NoModifier, -1);
+    }
+
+    function type(text: string): void {
+        for (const character of text) {
+            events.keyClickChar(character, Qt.NoModifier, -1);
+        }
+    }
+
+    // The lyrics of the first `count` stops (notes that start together).
+    function lyrics(count: int): string {
+        return TestHelper.pianoLyrics().split("|").slice(0, count).join("|");
+    }
+
+    // What shows of the typing, for a failure's message.
+    function state(): string {
+        return "typing " + roll?.typingLyrics + ", fields \"" + fields?.spelling.text + "\" \"" + fields?.sung.text
+                + "\", focus " + window.activeFocusItem + ", lyrics " + lyrics(3) + ", undo " + Project.undoText
+                + ", muted " + roll?.selectionMuted;
+    }
+
+    steps: [
+        {
+            act: () => {
+                check(TestHelper.loadDemoProject(), "load the demo project");
+                window.pageActions[2].trigger();
+                check(TestHelper.openFirstNotes(), "show the demo's notes");
+            }
+        },
+        {
+            what: "the demo's notes show on the Edit page",
+            expect: () => {
+                edit = window.pageStack.currentItem;
+                roll = edit.roll ?? null;
+                roll?.refresh();
+                return roll !== null && TestHelper.pianoNoteCount() > 2 && roll.hasInstrument;
+            }
+        },
+        {
+            act: () => {
+                // A click gives the notes the keyboard.
+                events.mouseClick(roll, roll.width - 20, roll.rulerHeight / 2, Qt.LeftButton, Qt.NoModifier, -1);
+                check(!edit.editLyrics.enabled, "with no note selected there is nothing to write lyrics on");
+                edit.editActions[18].trigger();
+            }
+        },
+        {
+            what: "Select All selects the notes",
+            more: state,
+            expect: () => roll.hasSelection && edit.editLyrics.enabled
+        },
+        {
+            act: () => press(Qt.Key_Return)
+        },
+        {
+            what: "Enter opens the lyric fields, with the keyboard in the spelling",
+            more: state,
+            expect: () => roll.typingLyrics && fields.visible && fields.spelling.activeFocus
+        },
+        {
+            // M mutes the selected notes and Q quantizes them, elsewhere.
+            act: () => {
+                type("mq");
+                press(Qt.Key_Tab);
+                type("mo");
+            }
+        },
+        {
+            what: "letters are text in the fields, and Tab goes to what is sung",
+            more: state,
+            expect: () => fields.spelling.text === "mq" && fields.sung.text === "mo" && fields.sung.activeFocus
+                          && !roll.selectionMuted && lyrics(1) === "/"
+        },
+        {
+            act: () => press(Qt.Key_Space)
+        },
+        {
+            what: "Space keeps the lyric and goes to the next note, with empty fields",
+            more: state,
+            expect: () => lyrics(1) === "mq/mo" && roll.typingLyrics && fields.spelling.text === ""
+                          && fields.sung.text === "" && fields.spelling.activeFocus
+        },
+        {
+            act: () => {
+                type("ri");
+                press(Qt.Key_Minus);
+            }
+        },
+        {
+            what: "a hyphen marks that the word goes on, and goes on",
+            more: state,
+            expect: () => lyrics(2) === "mq/mo|ri-/" && roll.typingLyrics && fields.spelling.text === ""
+        },
+        {
+            act: () => press(Qt.Key_Backspace)
+        },
+        {
+            what: "Backspace in an empty field goes back to the note before",
+            more: state,
+            expect: () => roll.typingLyrics && fields.spelling.text === "ri-" && fields.spelling.activeFocus
+        },
+        {
+            // The words arrive selected, to be typed over; End puts the
+            // cursor after them.
+            act: () => {
+                press(Qt.Key_End);
+                press(Qt.Key_Backspace);
+                type("a");
+            }
+        },
+        {
+            what: "Backspace in a field with text is the field's own",
+            more: state,
+            expect: () => roll.typingLyrics && fields.spelling.text === "ria"
+        },
+        {
+            act: () => press(Qt.Key_Escape)
+        },
+        {
+            what: "Escape ends typing, keeps the field and gives the keyboard back to the notes",
+            more: state,
+            expect: () => !roll.typingLyrics && !fields.visible && lyrics(2) === "mq/mo|ria/"
+                          && !fields.spelling.activeFocus && !fields.sung.activeFocus
+                          && Project.undoText === "Edit Lyrics"
+        },
+        {
+            act: () => events.keyClick(Qt.Key_Z, Qt.ControlModifier, -1)
+        },
+        {
+            what: "all that was typed is one undo step",
+            more: state,
+            expect: () => lyrics(2) === "/|/" && Project.undoText !== "Edit Lyrics"
+        },
+        {
+            // Typing again, ended by a click on the ruler.
+            act: () => {
+                edit.editActions[18].trigger();
+                edit.editLyrics.trigger();
+            }
+        },
+        {
+            what: "Edit Lyrics from the menu opens the fields too",
+            more: state,
+            expect: () => roll.typingLyrics && fields.spelling.activeFocus
+        },
+        {
+            act: () => {
+                type("Glo");
+                events.mouseClick(roll, roll.width - 20, roll.rulerHeight / 2, Qt.LeftButton, Qt.NoModifier, -1);
+            }
+        },
+        {
+            what: "a click on the roll ends typing and keeps what the fields held",
+            more: state,
+            expect: () => !roll.typingLyrics && lyrics(1) === "Glo/"
+        },
+        {
+            act: () => {
+                check(roll.lyricsShown && AppSettings.editLyricsShown, "lyrics show to begin with");
+                edit.showLyrics.trigger();
+            }
+        },
+        {
+            what: "the Lyrics button puts the words away, and the setting is kept",
+            more: state,
+            expect: () => !roll.lyricsShown && !AppSettings.editLyricsShown && !edit.showLyrics.checked
+        }
+    ]
+}
