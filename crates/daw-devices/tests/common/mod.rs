@@ -202,6 +202,118 @@ pub fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
 }
 
+/// How much of a recording sounds at which frequency.
+pub struct Spectrum {
+    /// The power in each step of `step_hz` from 0 Hz up to half the rate.
+    power: Vec<f64>,
+    step_hz: f64,
+}
+
+impl Spectrum {
+    /// Of all of `x`, which is not empty, faded in and out (a Hann
+    /// window) so that a steady tone stays within two steps of its
+    /// frequency, or within two periods of the recording's length where
+    /// that is wider.
+    pub fn of(x: &[f32], sample_rate: f64) -> Self {
+        assert!(!x.is_empty());
+        let size = x.len().next_power_of_two();
+        let window = |i: usize| {
+            let turn = std::f64::consts::TAU * (i as f64 + 0.5) / x.len() as f64;
+            0.5 - 0.5 * turn.cos()
+        };
+        let mut re: Vec<f64> = (0..size)
+            .map(|i| x.get(i).map_or(0.0, |&s| f64::from(s) * window(i)))
+            .collect();
+        let mut im = vec![0.0; size];
+        fourier(&mut re, &mut im);
+        // So that a tone of amplitude 1 has a power of a quarter in all,
+        // however long the recording is.
+        let windowed: f64 = (0..x.len()).map(|i| window(i).powi(2)).sum();
+        let whole = size as f64 * windowed;
+        Self {
+            power: (0..=size / 2)
+                .map(|k| (re[k] * re[k] + im[k] * im[k]) / whole)
+                .collect(),
+            step_hz: sample_rate / size as f64,
+        }
+    }
+
+    /// The steps nearest `from` to nearest `to`, in Hz, both among them,
+    /// and the number of the first. A range the spectrum does not hold
+    /// is a mistake in the test that asks.
+    #[track_caller]
+    fn steps(&self, from: f64, to: f64) -> (usize, &[f64]) {
+        let half_rate = (self.power.len() - 1) as f64 * self.step_hz;
+        assert!(
+            0.0 <= from && from <= to && to <= half_rate,
+            "{from} to {to} Hz of a spectrum up to {half_rate} Hz"
+        );
+        let step = |hz: f64| (hz / self.step_hz).round() as usize;
+        (step(from), &self.power[step(from)..=step(to)])
+    }
+
+    /// How strongly the recording sounds between two frequencies, as the
+    /// half amplitude of one tone that would sound as strongly. The steps
+    /// at both ends count, so neighbouring ranges share one; a tone needs
+    /// two steps to either side, and one within them of 0 Hz or of half
+    /// the rate is not measured rightly.
+    #[track_caller]
+    pub fn between(&self, from: f64, to: f64) -> f64 {
+        self.steps(from, to).1.iter().sum::<f64>().sqrt()
+    }
+
+    /// The frequency in the middle of what sounds between two, by power;
+    /// of silence, not a number.
+    #[track_caller]
+    pub fn middle(&self, from: f64, to: f64) -> f64 {
+        let (first, steps) = self.steps(from, to);
+        let all: f64 = steps.iter().sum();
+        let weighed: f64 = steps
+            .iter()
+            .enumerate()
+            .map(|(i, power)| (first + i) as f64 * power)
+            .sum();
+        weighed / all * self.step_hz
+    }
+}
+
+/// The Fourier transform of `re + i im` in place; their length is a power
+/// of two.
+fn fourier(re: &mut [f64], im: &mut [f64]) {
+    let size = re.len();
+    assert!(size.is_power_of_two() && im.len() == size);
+    // Every sample to the place whose number is its own with the bits in
+    // reverse order.
+    let mut j = 0;
+    for i in 1..size {
+        let mut bit = size >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut half = 1;
+    while half < size {
+        let turn = -std::f64::consts::PI / half as f64;
+        for start in (0..size).step_by(2 * half) {
+            for k in 0..half {
+                let (sin, cos) = (turn * k as f64).sin_cos();
+                let (a, b) = (start + k, start + k + half);
+                let (r, i) = (re[b] * cos - im[b] * sin, re[b] * sin + im[b] * cos);
+                (re[b], im[b]) = (re[a] - r, im[a] - i);
+                re[a] += r;
+                im[a] += i;
+            }
+        }
+        half *= 2;
+    }
+}
+
 /// Compare against `tests/golden/<name>.f32`; see [`golden`] for rewriting
 /// the files. A small tolerance absorbs libm differences between platforms;
 /// real DSP changes are far larger.
