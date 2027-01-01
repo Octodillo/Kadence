@@ -26,7 +26,9 @@ pub struct WordsFeed {
 
 impl WordsFeed {
     /// The choir sings these from its next block: a written note that has
-    /// a word is sung on it from when the choir is next told of the note.
+    /// a word is sung on it, unless its singers have begun the note by
+    /// then, which a lyric's consonants make them do a little ahead of
+    /// it. Such a note is sung on the new word the next time it plays.
     /// Fails, handing the words back, when the choir has not taken the
     /// last few yet; send them again after its next block.
     ///
@@ -54,18 +56,23 @@ pub(super) struct Inbox {
 }
 
 impl Inbox {
-    /// Puts the newest words that were sent in place of `words`. Frees
-    /// nothing: while words wait to be handed back, no more are taken.
-    pub fn take(&mut self, words: &mut Arc<Words>) {
+    /// Puts the newest words that were sent in place of `words`, and
+    /// returns whether there were any. Frees nothing: while words wait to
+    /// be handed back, no more are taken.
+    pub fn take(&mut self, words: &mut Arc<Words>) -> bool {
+        let mut newer_taken = false;
         loop {
             if let Some(old) = self.unretired.take() {
                 self.unretired = self.retirer.retire(old).err();
             }
             if self.unretired.is_some() {
-                return;
+                return newer_taken;
             }
-            let Some(newer) = self.rx.pop() else { return };
+            let Some(newer) = self.rx.pop() else {
+                return newer_taken;
+            };
             self.unretired = Some(std::mem::replace(words, newer));
+            newer_taken = true;
         }
     }
 }

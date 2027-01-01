@@ -124,33 +124,37 @@ fn a_note_with_a_lyric_is_sung_on_it_in_playback_and_in_an_export() {
     assert!(led_into(&played) > 0.05, "{}", led_into(&played));
 }
 
+/// Also when the choir was told of the note already, half a second
+/// before it, as long as no singer has begun it.
 #[test]
 fn a_lyric_written_while_the_song_plays_is_sung_when_its_note_comes() {
-    let (mut doc, track, mut note) = song("");
-    add_choir(&mut doc, track);
-    let (mut session, mut proc) = session();
-    session.sync(&doc.snapshot()).unwrap();
-    session.play().unwrap();
-    let mut played = Vec::new();
-    play_on(&mut session, &mut proc, &mut played, RATE / 20);
+    for written_at in [RATE / 20, RATE / 2] {
+        let (mut doc, track, mut note) = song("");
+        add_choir(&mut doc, track);
+        let (mut session, mut proc) = session();
+        session.sync(&doc.snapshot()).unwrap();
+        session.play().unwrap();
+        let mut played = Vec::new();
+        play_on(&mut session, &mut proc, &mut played, written_at);
 
-    note.lyric = Lyric::new("Sa", "sɑ");
-    let (home, notes) = (NoteHome::Track(track), vec![note.clone()]);
-    doc.execute(EditNotes { home, notes }).unwrap();
-    session.sync(&doc.snapshot()).unwrap();
-    assert!(!session.wants_sync());
-    play_on(&mut session, &mut proc, &mut played, 2 * RATE);
-    assert!(led_into(&played) > 0.05, "{}", led_into(&played));
+        note.lyric = Lyric::new("Sa", "sɑ");
+        let (home, notes) = (NoteHome::Track(track), vec![note.clone()]);
+        doc.execute(EditNotes { home, notes }).unwrap();
+        session.sync(&doc.snapshot()).unwrap();
+        assert!(!session.wants_sync());
+        play_on(&mut session, &mut proc, &mut played, 2 * RATE);
+        assert!(led_into(&played) > 0.05, "{}", led_into(&played));
 
-    // And taken away again, the next time round the note has no words.
-    note.lyric = Lyric::default();
-    let (home, notes) = (NoteHome::Track(track), vec![note]);
-    doc.execute(EditNotes { home, notes }).unwrap();
-    session.sync(&doc.snapshot()).unwrap();
-    session.locate(TickTime(0)).unwrap();
-    let mut again = Vec::new();
-    play_on(&mut session, &mut proc, &mut again, 2 * RATE);
-    assert!(led_into(&again) < 0.001, "{}", led_into(&again));
+        // And taken away again, the next time round the note has no words.
+        note.lyric = Lyric::default();
+        let (home, notes) = (NoteHome::Track(track), vec![note]);
+        doc.execute(EditNotes { home, notes }).unwrap();
+        session.sync(&doc.snapshot()).unwrap();
+        session.locate(TickTime(0)).unwrap();
+        let mut again = Vec::new();
+        play_on(&mut session, &mut proc, &mut again, 2 * RATE);
+        assert!(led_into(&again) < 0.001, "{}", led_into(&again));
+    }
 }
 
 /// The notes were there first and do not change: the choir that comes to

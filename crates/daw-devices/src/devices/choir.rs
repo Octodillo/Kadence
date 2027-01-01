@@ -387,6 +387,19 @@ impl Choir {
         }
     }
 
+    /// The words are others: the notes told of that no singer has begun
+    /// are sung on the lyrics they have now.
+    fn reword(&mut self) {
+        let words = &self.words;
+        let lyric = |note: u64| words.of(note).copied();
+        let relaid = self.score.reword(self.clock, lyric).len();
+        for at in 0..relaid {
+            let note = self.score.relaid(at);
+            self.lay_out_anew(note);
+        }
+        self.begin_due();
+    }
+
     /// A note that was told of will not start: whoever began it stops.
     fn call_off(&mut self, id: NoteId) {
         let before = self.score.call_off(id, self.clock);
@@ -417,9 +430,9 @@ impl Choir {
 }
 
 impl_device!(Choir, INFO, PARAMS, {
-    /// A written note that has a lyric is sung on it from when the choir
-    /// is next told of the note; the others are sung on the vowel the
-    /// choir is set to. A second feed takes the place of the first, which
+    /// A written note that has a lyric is sung on it; the others are sung
+    /// on the vowel the choir is set to. Words that come when singers
+    /// have begun a note are for the next time it plays. A second feed takes the place of the first, which
     /// the choir lets go of then and there.
     fn open_words_feed(&mut self) -> Option<WordsFeed> {
         let (feed, inbox) = words_feed();
@@ -518,8 +531,10 @@ impl Node for Choir {
     fn process(&mut self, ctx: &mut ProcessContext) {
         // Before the block's notes: words sent ahead of a note's
         // announcement are the ones it is sung on.
-        if let Some(inbox) = &mut self.inbox {
-            inbox.take(&mut self.words);
+        if let Some(inbox) = &mut self.inbox
+            && inbox.take(&mut self.words)
+        {
+            self.reword();
         }
         process_segmented(self, ctx);
     }

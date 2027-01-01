@@ -1114,6 +1114,44 @@ fn a_note_whose_singers_were_stopped_ahead_of_it_is_sung_all_the_same() {
     }
 }
 
+/// Words that come when a note was told of already are sung that time
+/// round, as if they had been there from the start, unless singers have
+/// begun the note: those keep the lyric they began.
+#[test]
+fn a_lyric_written_before_singers_begin_its_note_is_sung_that_time() {
+    let line = |second: &'static str| [("lɑ", 52, 0.5, 1.0), (second, 55, 1.5, 1.0)];
+    let (_, events) = sung(&line("stɑ"), 0, 0.75);
+    let words = |second: &'static str| -> std::sync::Arc<Words> {
+        Words::new(sung(&line(second), 0, 0.75).0).into()
+    };
+    let setup = Setup::default();
+    let timeline = daw_core::time::Timeline::constant(setup.bpm, 4, 4);
+    // The choir has the words `first`, and `then` from `when` seconds on.
+    let rendered = |first: &'static str, then: &'static str, when: f64| {
+        let mut choir = soloist();
+        let mut feed = choir.open_words_feed().expect("a choir sings words");
+        feed.send(words(first)).expect("a new feed has room");
+        let split = at(when) / setup.block * setup.block;
+        let mut x = render(&mut choir, split, &[], &events, setup).channels[0].clone();
+        feed.send(words(then)).expect("the choir took the first");
+        let later = events.iter().filter(|(frame, _)| *frame >= split);
+        let later: Events = later.map(|&(frame, kind)| (frame - split, kind)).collect();
+        let rest = render_prepared(&mut choir, at(3.0) - split, &[], &later, setup, &timeline);
+        x.extend(&rest.channels[0]);
+        x
+    };
+    let always = |lyric: &'static str| rendered(lyric, lyric, 0.1);
+    let differs = |a: &[f32], b: &[f32]| a.iter().zip(b).any(|(a, b)| a != b);
+    assert!(differs(&always("stɑ"), &always("mi")) && differs(&always("stɑ"), &always("")));
+
+    // Half a second before the note: written, changed and taken off.
+    assert_eq!(rendered("", "stɑ", 1.0), always("stɑ"));
+    assert_eq!(rendered("stɑ", "mi", 1.0), always("mi"));
+    assert_eq!(rendered("stɑ", "", 1.0), always(""));
+    // As the s is sung, just before the note.
+    assert_eq!(rendered("stɑ", "mi", 1.49), always("stɑ"));
+}
+
 #[test]
 fn notes_begun_ahead_whose_singers_were_taken_for_others_are_not_begun_again() {
     // Three notes at once where two can sound: the note ons leave the
