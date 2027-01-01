@@ -69,6 +69,17 @@ ScriptedTest {
         slide(handle, middle, Qt.point(middle.x, middle.y + dy));
     }
 
+    // The same by a quick finger, whose one move is all of the way: the
+    // drag begins where it ends. (A busy machine made this of the slower
+    // drag now and then, by leaving out its moves in between.)
+    function flickEffect(row: Item, dy: real): void {
+        const handle = row.dragHandle;
+        const middle = Qt.point(handle.width / 2, handle.height / 2);
+        events.touchEvent(handle).press(0, handle, middle.x, middle.y).commit();
+        events.touchEvent(handle).move(0, handle, middle.x, middle.y + dy).commit();
+        events.touchEvent(handle).release(0, handle, middle.x, middle.y + dy).commit();
+    }
+
     TestEvent {
         id: events
     }
@@ -440,6 +451,22 @@ ScriptedTest {
         },
         {
             what: "each drag was one undo step",
+            more: () => effectUndo + " and " + Project.undoText,
+            expect: () => sameOrder(false) && Project.undoText === effectUndo
+        },
+        {
+            act: () => flickEffect(effectRows[0], effectRows[0].height)
+        },
+        {
+            what: "a drag that begins with the finger's last move lands where the finger is",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => sameOrder(true) && Project.undoText === "Move Device" && !effectRows.some(r => r.dropHere)
+        },
+        {
+            act: () => Project.undo()
+        },
+        {
+            what: "and is one undo step",
             more: () => effectUndo + " and " + Project.undoText,
             expect: () => sameOrder(false) && Project.undoText === effectUndo
         },

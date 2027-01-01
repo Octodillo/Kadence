@@ -379,12 +379,17 @@ Rectangle {
                 // Keep the drag from the list's touch scrolling, which
                 // would otherwise take it over once the finger moves.
                 grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApprovesTakeOverByNone
-                onCentroidChanged: {
+                // Marks the heading under the finger. Also as the drag
+                // begins: it may begin with the finger's last move, and
+                // then no later one says where it is.
+                function aim(): void {
                     if (active) {
                         const at = dragHandle.mapToItem(rowHeader.parent, centroid.position);
                         mark(rowHeader.effectAt(at.x, at.y));
                     }
                 }
+                onCentroidChanged: aim()
+                onActiveChanged: aim()
                 // The drop is the grab given back by the finger or button
                 // that held it. A grab that is taken away says so here
                 // too, and only here in time: `active` is already false
