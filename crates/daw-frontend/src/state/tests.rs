@@ -4,10 +4,11 @@
 use std::time::Duration;
 
 use daw_model::commands::AddTrack;
-use daw_model::{Track, TrackKind};
+use daw_model::{NoteView, Track, TrackKind};
 
 use super::*;
 use crate::engine::StubEngine;
+use crate::page::Page;
 use crate::settings::MemoryStore;
 
 fn state() -> AppState {
@@ -722,6 +723,38 @@ fn turning_the_preview_off_ends_the_note_a_held_key_sounds() {
     assert_eq!(s.auditioning, None);
     s.change_general(&mut store, |g| g.preview_notes = true);
     assert!(s.auditioning.is_some(), "the key is still held");
+}
+
+/// A change to the note editor made without its pointer ends the gesture
+/// under way there, and the note the gesture sounds stops with it, not at
+/// the pointer's next move.
+#[test]
+fn a_note_editor_change_without_the_pointer_ends_the_note_a_held_key_sounds() {
+    type Change = fn(&mut AppState, TrackId);
+    let changes: [Change; 5] = [
+        |s, track| s.set_note_view(track, NoteView::Faded),
+        |s, track| s.cycle_note_view(track),
+        |s, track| s.toggle_focus_on(track),
+        |s, track| s.show_notes_of(track),
+        |s, _| assert!(s.select_loop_range(Page::Notes)),
+    ];
+    for change in changes {
+        let mut s = state();
+        let track = Track::new(TrackKind::Instrument, "Keys");
+        let id = track.id;
+        s.doc.execute(AddTrack::new(0, track)).unwrap();
+        s.sync();
+        s.sync_piano();
+        s.piano.resize(800.0, 400.0);
+        // A loop, for the last of them.
+        s.toggle_loop(Page::Arrange);
+        let press = daw_arrange::Pointer::left(5.0, 100.0);
+        s.with_view(|roll: &mut PianoRoll, doc, env| roll.press(doc, env, press));
+        s.sync_audition();
+        assert!(s.auditioning.is_some(), "the key sounds");
+        change(&mut s, id);
+        assert_eq!(s.auditioning, None);
+    }
 }
 
 #[test]

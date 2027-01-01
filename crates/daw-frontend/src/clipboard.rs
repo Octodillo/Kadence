@@ -460,7 +460,7 @@ mod tests {
         let (mut s, keys, bass) = state();
         assert!(!s.holds_clipboard());
         assert_eq!(s.copy(Notes), None, "nothing is selected");
-        s.piano.select_all(s.doc.project());
+        s.piano.select_all(&mut s.doc);
         let text = s.copy(Notes).expect("two notes are selected");
         assert!(s.holds_clipboard());
 
@@ -492,7 +492,7 @@ mod tests {
     fn paste_at_the_pointer_leaves_the_playhead() {
         let (mut s, keys, _) = state();
         s.piano.resize(800.0, 600.0);
-        s.piano.select_all(s.doc.project());
+        s.piano.select_all(&mut s.doc);
         s.copy(Notes).unwrap();
         s.locate(TickTime(2 * PPQ));
         let x = s.piano.keyboard_width + s.piano.view.tick_to_x(TickTime(2 * PPQ)) + 1.0;
@@ -506,7 +506,7 @@ mod tests {
     fn a_menus_paste_goes_where_the_menu_says_whatever_the_pointer_does() {
         let (mut s, keys, _) = state();
         s.piano.resize(800.0, 600.0);
-        s.piano.select_all(s.doc.project());
+        s.piano.select_all(&mut s.doc);
         s.copy(Notes).unwrap();
         let x = |s: &AppState, beats: i64| {
             s.piano.keyboard_width + s.piano.view.tick_to_x(TickTime(beats * PPQ)) + 1.0
@@ -530,7 +530,7 @@ mod tests {
     #[test]
     fn cut_is_one_undo_step_and_a_paste_without_a_place_says_why() {
         let (mut s, keys, bass) = state();
-        s.piano.select_all(s.doc.project());
+        s.piano.select_all(&mut s.doc);
         let steps = s.doc.history().undo_len();
         assert!(s.cut(Notes).is_some());
         assert_eq!(starts(&s, keys), [] as [i64; 0]);

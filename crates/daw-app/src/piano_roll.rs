@@ -894,7 +894,7 @@ impl qobject::PianoRoll {
     }
 
     fn select_all(self: Pin<&mut Self>) {
-        self.act(|s| s.piano.select_all(s.doc.project()));
+        self.act(|s| s.piano.select_all(&mut s.doc));
     }
 
     fn set_point_shape(self: Pin<&mut Self>, i: i32) {

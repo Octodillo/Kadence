@@ -153,7 +153,7 @@ impl Rig {
 fn every_shown_instrument_is_drawn_and_edited_and_the_current_one_takes_new_notes() {
     let mut r = Rig::new();
     assert_eq!(r.drawn(), (5, 0));
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     assert_eq!(r.pr.selection.len(), 5);
 
     // A click picks a note of any shown instrument, and says whose it is.
@@ -171,7 +171,7 @@ fn every_shown_instrument_is_drawn_and_edited_and_the_current_one_takes_new_note
     assert_eq!(r.starts(r.keys), [Q, 3 * Q, 6 * Q]);
 
     // Commands reach every instrument with selected notes, in one step.
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     let steps = r.undo_steps();
     r.pr.transpose(&mut r.doc, 1);
     assert_eq!(r.notes(r.bass)[0].1, 49);
@@ -182,8 +182,8 @@ fn every_shown_instrument_is_drawn_and_edited_and_the_current_one_takes_new_note
 #[test]
 fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
     let mut r = Rig::new();
-    r.pr.select_all(r.doc.project());
-    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Faded);
+    r.pr.select_all(&mut r.doc);
+    r.pr.set_note_view(&mut r.doc, r.bass, NoteView::Faded);
     assert_eq!(r.pr.note_view(r.bass), NoteView::Faded);
     // Its notes leave the selection, and are drawn flat behind the rest.
     assert_eq!(r.pr.selection.len(), 3);
@@ -198,7 +198,7 @@ fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
     assert!(r.pr.touch_pans(r.doc.project(), x, y));
     r.drag((r.x(Q / 2), r.y(40)), (r.x(7 * Q), r.y(70)));
     assert_eq!(r.pr.selection.len(), 3);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     assert_eq!(r.pr.selection.len(), 3);
     r.pr.delete_selection(&mut r.doc);
     assert_eq!(r.starts(r.bass), [Q, 5 * Q]);
@@ -216,13 +216,13 @@ fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
     assert!(r.pr.selection.is_empty());
 
     assert_eq!(r.drawn(), (0, 2));
-    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Hidden);
+    r.pr.set_note_view(&mut r.doc, r.bass, NoteView::Hidden);
     assert_eq!(r.drawn(), (0, 0));
     assert_eq!(r.pr.instrument_at(r.doc.project(), x, y), None);
 
     // The current instrument always shows, and making a faded or hidden
     // instrument the current one shows it.
-    r.pr.set_note_view(r.doc.project(), r.keys, NoteView::Faded);
+    r.pr.set_note_view(&mut r.doc, r.keys, NoteView::Faded);
     assert_eq!(r.pr.note_view(r.keys), NoteView::Shown);
     assert_eq!(r.pr.view_settings().set_view_of(r.keys), NoteView::Faded);
     r.pr.show(r.doc.project(), r.bass);
@@ -233,9 +233,9 @@ fn a_faded_instrument_is_scenery_and_a_hidden_one_is_not_drawn() {
 #[test]
 fn focus_fades_the_others_and_ending_it_brings_them_back() {
     let mut r = Rig::new();
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Hidden);
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Hidden);
     let views = |r: &Rig| [r.keys, r.bass, r.pad].map(|t| r.pr.note_view(t));
-    r.pr.toggle_focus(r.doc.project(), r.bass);
+    r.pr.toggle_focus(&mut r.doc, r.bass);
     // A hidden one stays hidden; the current instrument shows.
     assert_eq!(
         views(&r),
@@ -243,17 +243,17 @@ fn focus_fades_the_others_and_ending_it_brings_them_back() {
     );
     r.pr.show(r.doc.project(), r.keys);
     r.pr.show(r.doc.project(), r.bass);
-    r.pr.toggle_focus(r.doc.project(), r.keys);
-    r.pr.toggle_focus(r.doc.project(), r.bass);
+    r.pr.toggle_focus(&mut r.doc, r.keys);
+    r.pr.toggle_focus(&mut r.doc, r.bass);
     r.pr.show(r.doc.project(), r.pad);
     assert_eq!(
         views(&r),
         [NoteView::Shown, NoteView::Faded, NoteView::Shown]
     );
     // Changing how one is set does not touch the others.
-    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Hidden);
+    r.pr.set_note_view(&mut r.doc, r.bass, NoteView::Hidden);
     assert_eq!(r.pr.note_view(r.keys), NoteView::Shown);
-    r.pr.toggle_focus(r.doc.project(), r.keys);
+    r.pr.toggle_focus(&mut r.doc, r.keys);
     assert_eq!(
         views(&r),
         [NoteView::Shown, NoteView::Hidden, NoteView::Shown]
@@ -263,7 +263,7 @@ fn focus_fades_the_others_and_ending_it_brings_them_back() {
 #[test]
 fn a_faded_instrument_shows_while_it_is_the_current_one() {
     let mut r = Rig::new();
-    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Faded);
+    r.pr.set_note_view(&mut r.doc, r.bass, NoteView::Faded);
     r.pr.show(r.doc.project(), r.bass);
     assert_eq!(r.pr.note_view(r.bass), NoteView::Shown);
     // Its own view is kept for when another is current again.
@@ -275,7 +275,7 @@ fn a_faded_instrument_shows_while_it_is_the_current_one() {
 #[test]
 fn saved_view_settings_are_taken_over_and_follow_the_tracks() {
     let mut r = Rig::new();
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Faded);
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Faded);
     r.pr.show(r.doc.project(), r.bass);
     let saved = r.pr.view_settings().clone();
 
@@ -297,7 +297,7 @@ fn saved_view_settings_are_taken_over_and_follow_the_tracks() {
 #[test]
 fn a_drag_over_two_instruments_is_one_undo_step() {
     let mut r = Rig::new();
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     let steps = r.undo_steps();
     // By the bass note, a beat later and two keys up.
     r.drag((r.x(Q + Q / 2), r.y(48)), (r.x(2 * Q + Q / 2), r.y(50)));
@@ -312,7 +312,7 @@ fn a_drag_over_two_instruments_is_one_undo_step() {
 
     // Escape takes the whole of it back.
     r.pr.sync(r.doc.project(), None);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     let steps = r.undo_steps();
     r.press(Pointer::left(r.x(Q + Q / 2), r.y(48)));
     let p = Pointer::left(r.x(3 * Q), r.y(50));
@@ -368,7 +368,7 @@ fn the_velocity_lane_draws_on_the_selection_or_else_the_current_instrument() {
 #[test]
 fn dragging_in_the_ruler_selects_a_stretch_of_time_with_its_notes() {
     let mut r = Rig::new();
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Faded);
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Faded);
     // From a little after beat 2 back to beat 1: on the grid, either way
     // round, and the notes that start in it, whatever their key.
     r.press(Pointer::left(r.x(3 * Q + 5), 5.0));
@@ -408,13 +408,13 @@ fn dragging_in_the_ruler_selects_a_stretch_of_time_with_its_notes() {
     assert_eq!(out.locate, Some(TickTime(5 * Q)));
     assert_eq!(r.pr.time_range(), None);
     assert_eq!(r.pr.selection.len(), 2);
-    r.pr.select_time_range(r.doc.project(), TickTime(0), TickTime(BAR));
+    r.pr.select_time_range(&mut r.doc, TickTime(0), TickTime(BAR));
     assert_eq!(r.pr.selection.len(), 3);
     r.click(r.x(3 * Q + 10), r.y(64));
     assert_eq!(r.pr.time_range(), None);
     assert_eq!(r.pr.selection.len(), 1);
     // An empty stretch is none.
-    r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(Q));
+    r.pr.select_time_range(&mut r.doc, TickTime(Q), TickTime(Q));
     assert_eq!(r.pr.time_range(), None);
     assert!(r.pr.selection.is_empty());
 }
@@ -422,7 +422,7 @@ fn dragging_in_the_ruler_selects_a_stretch_of_time_with_its_notes() {
 #[test]
 fn dragging_the_time_range_moves_its_notes_in_one_undo_step() {
     let mut r = Rig::new();
-    r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(3 * Q));
+    r.pr.select_time_range(&mut r.doc, TickTime(Q), TickTime(3 * Q));
     let steps = r.undo_steps();
     // Two beats and a bit later: the start of the stretch snaps.
     r.drag((r.x(2 * Q), 5.0), (r.x(4 * Q + 7), 5.0));
@@ -458,7 +458,7 @@ fn the_time_range_ends_when_it_no_longer_says_what_is_selected() {
     let range = Some((TickTime(Q), TickTime(3 * Q)));
     let ranged = || {
         let mut r = Rig::new();
-        r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(3 * Q));
+        r.pr.select_time_range(&mut r.doc, TickTime(Q), TickTime(3 * Q));
         r
     };
 
@@ -496,14 +496,14 @@ fn the_time_range_ends_when_it_no_longer_says_what_is_selected() {
     // Showing an instrument brings notes the stretch did not pick; fading
     // one takes some away.
     let mut r = Rig::new();
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Faded);
-    r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(3 * Q));
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Faded);
+    r.pr.select_time_range(&mut r.doc, TickTime(Q), TickTime(3 * Q));
     assert_eq!(r.pr.selection.len(), 2);
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Shown);
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Shown);
     assert_eq!(r.pr.time_range(), None);
     assert_eq!(r.pr.selection.len(), 2);
     let mut r = ranged();
-    r.pr.toggle_focus(r.doc.project(), r.bass);
+    r.pr.toggle_focus(&mut r.doc, r.bass);
     assert_eq!(r.pr.time_range(), None);
     // Choosing another instrument that shows already changes nothing.
     let mut r = ranged();
@@ -520,7 +520,7 @@ fn the_time_range_ends_when_it_no_longer_says_what_is_selected() {
 #[test]
 fn a_new_time_range_can_be_taken_back_and_a_refused_move_leaves_the_old_one() {
     let mut r = Rig::new();
-    r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(3 * Q));
+    r.pr.select_time_range(&mut r.doc, TickTime(Q), TickTime(3 * Q));
     let selected = r.pr.selection.clone();
 
     // Escape while dragging out another stretch: the first is back, with
@@ -552,7 +552,7 @@ fn a_new_time_range_can_be_taken_back_and_a_refused_move_leaves_the_old_one() {
 fn duplicate_and_nudge_take_the_time_range_along() {
     let mut r = Rig::new();
     // One bar from the start: every note but bass' D3 on beat 6.
-    r.pr.select_time_range(r.doc.project(), TickTime(0), TickTime(BAR));
+    r.pr.select_time_range(&mut r.doc, TickTime(0), TickTime(BAR));
     assert_eq!(r.pr.selection.len(), 4);
     let steps = r.undo_steps();
     r.pr.duplicate(&mut r.doc);
@@ -588,7 +588,7 @@ fn nudging_several_instruments_stops_them_together_at_the_start_of_the_song() {
         ("bass", vec![n(Q, Q, 48)]),
         ("pad", vec![]),
     ]);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.pr.nudge(&mut r.doc, -1);
     assert_eq!(r.starts(r.keys), [0]);
     assert_eq!(r.starts(r.bass), [Q - Q / 8]);
@@ -597,7 +597,7 @@ fn nudging_several_instruments_stops_them_together_at_the_start_of_the_song() {
 #[test]
 fn reverse_mirrors_the_instruments_together_and_legato_joins_each_ones_own_notes() {
     let mut r = Rig::new();
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     let steps = r.undo_steps();
     // The selection spans beats 2 to 7: bass' first note, at its start,
     // goes to its end, and the pad from beat 3 to 5.
@@ -644,13 +644,9 @@ fn a_long_song_costs_no_more_to_draw_or_to_point_at_than_what_is_in_view() {
     let mut r = Rig::with(instruments.collect());
     r.pr.resize(1280.0, 800.0);
     r.pr.view.scroll_x = 96.0 * 4.0 * 1_500.0;
-    r.pr.set_note_view(r.doc.project(), r.bass, NoteView::Faded);
-    r.pr.set_note_view(r.doc.project(), r.pad, NoteView::Hidden);
-    r.pr.select_time_range(
-        r.doc.project(),
-        TickTime(1_500 * BAR),
-        TickTime(1_502 * BAR),
-    );
+    r.pr.set_note_view(&mut r.doc, r.bass, NoteView::Faded);
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Hidden);
+    r.pr.select_time_range(&mut r.doc, TickTime(1_500 * BAR), TickTime(1_502 * BAR));
 
     let start = Instant::now();
     let mut prims = 0;
@@ -764,7 +760,7 @@ fn a_time_range_moved_onto_notes_stays_and_leaves_them() {
     // E4 on beat 4, which is not taken along.
     let moved = || {
         let mut r = Rig::new();
-        r.pr.select_time_range(r.doc.project(), TickTime(Q), TickTime(2 * Q));
+        r.pr.select_time_range(&mut r.doc, TickTime(Q), TickTime(2 * Q));
         r.drag((r.x(Q + Q / 2), 5.0), (r.x(3 * Q + Q / 2), 5.0));
         assert_eq!(r.pr.time_range(), Some((TickTime(3 * Q), TickTime(4 * Q))));
         assert_eq!(r.pr.selection.len(), 2);
@@ -996,4 +992,74 @@ fn clips_out_of_sight_are_skipped_and_many_tracks_start_over() {
     r.pr.resize(800.0, 300.0);
     r.pr.scroll_y = 0.0;
     assert!(r.pr.clip_boxes(r.doc.project()).is_empty());
+}
+
+/// A change made by a key or a click elsewhere while the button is held
+/// on the ruler ends the drag: the pointer's next move does not bring the
+/// time range back, or select over what the change selected.
+#[test]
+fn a_view_change_or_a_selection_made_during_a_ruler_drag_ends_the_drag() {
+    let drag = |r: &mut Rig| {
+        r.press(Pointer::left(r.x(Q), 5.0));
+        let p = Pointer::left(r.x(3 * Q), 5.0);
+        r.pr.motion(&mut r.doc, p);
+        assert_eq!(r.pr.time_range(), Some((TickTime(Q), TickTime(3 * Q))));
+        assert!(r.pr.dragging());
+    };
+    let on = Pointer::left(0.0, 5.0);
+    type Change = fn(&mut Rig);
+    let changes: [Change; 7] = [
+        |r| drop(r.pr.select_none(&mut r.doc)),
+        |r| drop(r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Hidden)),
+        |r| drop(r.pr.cycle_note_view(&mut r.doc, r.pad)),
+        |r| drop(r.pr.toggle_focus(&mut r.doc, r.bass)),
+        |r| drop(r.pr.show_notes_of(&mut r.doc, r.pad)),
+        |r| drop(r.pr.select_all(&mut r.doc)),
+        |r| drop(r.pr.select_time_range(&mut r.doc, TickTime(4 * Q), TickTime(6 * Q))),
+    ];
+    for change in changes {
+        let mut r = Rig::new();
+        drag(&mut r);
+        change(&mut r);
+        assert!(!r.pr.dragging());
+        let (range, selection) = (r.pr.time_range(), r.pr.selection.clone());
+        let p = Pointer {
+            x: r.x(5 * Q),
+            ..on
+        };
+        r.pr.motion(&mut r.doc, p);
+        assert_eq!(r.pr.time_range(), range);
+        assert_eq!(r.pr.selection, selection);
+    }
+}
+
+/// The same during a drag that edits: what it did so far stays as one undo
+/// step, the note it sounded stops, and the pointer's later moves and its
+/// release change nothing.
+#[test]
+fn a_view_change_during_a_note_drag_keeps_the_move_as_one_undo_step() {
+    let mut r = Rig::new();
+    let steps = r.undo_steps();
+    // Keys' C4 on beat 1, two beats later.
+    r.press(Pointer::left(r.x(Q) + 4.0, r.y(60) + 2.0));
+    let p = Pointer::left(r.x(3 * Q) + 4.0, r.y(60) + 2.0);
+    r.pr.motion(&mut r.doc, p);
+    assert!(r.pr.dragging());
+    let moved = r.notes(r.keys);
+    assert_eq!(r.undo_steps(), steps + 1);
+
+    r.pr.set_note_view(&mut r.doc, r.pad, NoteView::Hidden);
+    assert!(!r.pr.dragging());
+    assert!(r.pr.audition().is_none());
+    let p = Pointer::left(r.x(6 * Q) + 4.0, r.y(64) + 2.0);
+    r.pr.motion(&mut r.doc, p);
+    r.pr.release(&mut r.doc, p);
+    assert_eq!(r.notes(r.keys), moved);
+    assert_eq!(r.undo_steps(), steps + 1);
+    // The next edit is a step of its own (it would be without the drag
+    // having closed its step: a command closes the step before it).
+    r.pr.transpose(&mut r.doc, 1);
+    assert_eq!(r.undo_steps(), steps + 2);
+    r.doc.undo().unwrap();
+    assert_eq!(r.notes(r.keys), moved);
 }

@@ -129,8 +129,13 @@ impl PianoRoll {
         out
     }
 
-    pub fn select_all(&mut self, project: &Project) -> Outcome {
-        let layers = self.layers(project);
+    /// Selects every note that can be picked. Like each way here to
+    /// select or to change what is shown without the pointer, it ends a
+    /// gesture under way, keeping what the gesture did: the pointer's next
+    /// move would else go on from what is no longer so.
+    pub fn select_all(&mut self, doc: &mut Document) -> Outcome {
+        self.end_drag(doc);
+        let layers = self.layers(doc.project());
         if !layers.is_empty() {
             self.selection = layer::note_ids(&layers).into_iter().collect();
         }
@@ -139,7 +144,10 @@ impl PianoRoll {
         outcome_view()
     }
 
-    pub fn select_none(&mut self) -> Outcome {
+    /// Selects nothing. Ends a gesture under way (see
+    /// [`select_all`](Self::select_all)).
+    pub fn select_none(&mut self, doc: &mut Document) -> Outcome {
+        self.end_drag(doc);
         self.selection.clear();
         self.clear_time_range();
         self.lanes.clear_selection();

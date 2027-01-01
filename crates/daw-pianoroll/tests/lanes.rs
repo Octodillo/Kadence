@@ -134,7 +134,7 @@ fn notes_and_points_are_never_selected_together() {
     let mut r = Rig::new();
     let (x, y) = r.at(Q, 0.0);
     // A lane press leaves the notes, so Delete takes the point.
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     r.click(x, y);
     assert!(r.pr.selection.is_empty());
     assert!(r.pr.lanes.points_selected(r.doc.project()));
@@ -144,7 +144,7 @@ fn notes_and_points_are_never_selected_together() {
 
     // Select All leaves the points, so Delete takes the notes.
     r.click(x, y);
-    r.pr.select_all(r.doc.project());
+    r.pr.select_all(&mut r.doc);
     assert!(!r.pr.lanes.points_selected(r.doc.project()));
     r.pr.delete_selection(&mut r.doc);
     assert!(r.pr.notes(r.doc.project()).is_empty());
