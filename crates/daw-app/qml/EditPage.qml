@@ -7,8 +7,9 @@ import org.kde.kirigami as Kirigami
 import io.github.octodillo.daw
 
 // The Edit page: the piano roll with the notes of every instrument along
-// the whole song, and the list of the instruments at its left, which says
-// how each one's notes show and which instrument is the current one: the
+// the whole song and the audio clips behind them, and the list of the
+// instrument and audio tracks at its left, which says how each
+// instrument's notes show and which instrument is the current one: the
 // selected track's, which takes new notes. All editing goes through
 // PianoRoll.
 Kirigami.Page {
@@ -230,12 +231,12 @@ Kirigami.Page {
             onTriggered: roll.zoom(1 / 1.5)
         },
         Kirigami.Action {
-            text: i18nc("@action:button show the list of instrument tracks beside the notes", "Instruments")
+            text: i18nc("@action:button show the list of tracks beside the notes", "Tracks")
             icon.name: "view-list-details"
             checkable: true
             checked: page.instrumentsShown
             enabled: page.visible
-            tooltip: i18nc("@info:tooltip", "Show the list of instruments beside the notes")
+            tooltip: i18nc("@info:tooltip", "Show the list of tracks beside the notes")
             onToggled: {
                 AppSettings.chooseEditInstrumentsShown(checked);
                 // Toggling replaced the binding; follow the setting again.
@@ -333,7 +334,7 @@ Kirigami.Page {
     }
     onInstrumentsShownChanged: page.refresh()
     // Brings row `heading` of those under the track in `row` into view,
-    // in the list of instruments; the master's (`row` -1) are below it.
+    // in the list of tracks; the master's (`row` -1) are below it.
     // The track is the selected one by now, so the roll makes it the
     // current instrument.
     function revealRow(row: int, heading: int): void {

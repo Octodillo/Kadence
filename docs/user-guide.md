@@ -353,15 +353,20 @@ The **Edit** page shows the notes of every instrument along the whole
 song, one over the other, each in its track's colour. Edit and Arrange stay
 at the same place in the song, each with its own zoom.
 
-The **Instruments** list at the left has a header for each instrument track,
-the same one as on the Arrange page: the arrow that shows the track's
-rows (volume, pan, instrument, effects and sends), the eye, record arm with
-its MIDI input, mute and solo. **Instruments** in the
+The **Tracks** list at the left has a header for each instrument track and
+each audio track, the same one as on the Arrange page: the arrow that
+shows the track's rows (volume, pan, instrument, effects and sends), the
+eye, record arm with its input, mute and solo. An audio track has no notes
+and so no eye; clicking it selects it and leaves the current instrument,
+which still takes the notes you add, as it is. Its automation is drawn on
+the Arrange page. Buses are on the Arrange page only.
+**Tracks** in the
 toolbar puts the list away and brings it back, for more room on a small
 screen. The button at the top of the list **collapses** it to a narrow
-strip instead, which keeps each instrument's switches in reach: a button
-with the start of the instrument's name (its tooltip has all of it) that
-makes it the current one, then the eye, record, mute and solo. With the
+strip instead, which keeps each track's switches in reach: a button
+with the start of the track's name (its tooltip has all of it) that
+makes an instrument the current one or selects an audio track, then the
+eye, record, mute and solo. With the
 pointer on a note, the strip frames that note's instrument. The names, a
 track's menu, its rows and the Master are the list's: the same button
 opens it again. Kadence remembers which of the two you left. The list is
@@ -373,8 +378,9 @@ In the list:
   notes you add and the takes you record, its notes are drawn on top, and
   its automation shows, a row under the notes for each automated control
   (all but those whose eye, on the control's own row, keeps them out). It
-  is the selected track, so
-  selecting a track on the Arrange page, or double-clicking its row there
+  is the selected track (or, with an audio track selected, the instrument
+  that was current before), so
+  selecting an instrument track on the Arrange page, or double-clicking its row there
   to go straight to that bar, does the same.
 - The eye button **fades** an instrument's notes: they stay in sight,
   faint and behind the others, but clicks, selections and commands pass
@@ -406,13 +412,13 @@ deleting a stretch of time in this editor leaves them where they are.
 How the instruments show is remembered with the project. It is not an
 edit: it cannot be undone and does not ask to be saved.
 
-Below the instruments is the **Master**, which every sound goes through.
+Below the tracks is the **Master**, which every sound goes through.
 Its arrow shows its rows: its volume and its effects, with the same
 controls as a track's rows. It has no pan and no sends, and its rows scroll
 when they would take more than half of the list. A row of the master can
 arm automation for writing and remove it, as a track's can; the master's
 automation plays but is not drawn anywhere yet. The master is listed here
-only (with the list, so in a project with an instrument track); the Mix
+only, with the list; the Mix
 page has its strip in any project.
 
 Everything below acts on the shown instruments, on several at once when

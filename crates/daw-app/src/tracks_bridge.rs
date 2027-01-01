@@ -254,9 +254,11 @@ model_roles!(
         Armed => "armed",
         /// Whether it can be armed: a bus does not record.
         CanRecord => "canRecord",
-        /// Whether it holds notes: it then has a row beside the note
-        /// editor and a MIDI input.
+        /// Whether it holds notes: it then has a MIDI input, and the
+        /// switches for how its notes show in the note editor.
         TakesNotes => "takesNotes",
+        /// Whether the note editor lists it beside the notes.
+        BesideNotes => "besideNotes",
         /// The first hardware input an audio track records, from 0.
         Input => "input",
         /// Whether it records a stereo pair from that input on.
@@ -433,6 +435,7 @@ fn value(t: &TrackRow, role: Role) -> QVariant {
         Role::Armed => QVariant::from(&t.armed),
         Role::CanRecord => QVariant::from(&t.kind.model().records()),
         Role::TakesNotes => QVariant::from(&t.kind.model().takes_notes()),
+        Role::BesideNotes => QVariant::from(&daw_frontend::page::beside_notes(t.kind.model())),
         Role::Input => QVariant::from(&i32::from(t.audio_input.channels.first())),
         Role::InputStereo => QVariant::from(&matches!(
             t.audio_input.channels,
