@@ -52,6 +52,9 @@ Kirigami.Page {
         color: Kirigami.Theme.backgroundColor
     }
 
+    // The metronome's strip, after the channels'; for the self test.
+    readonly property MetronomeStrip metronomeStrip: strips.footerItem as MetronomeStrip
+
     // The strip in `row`, or null while it is not made; for the self test.
     function stripAt(row: int): ChannelStrip {
         return strips.itemAtIndex(row) as ChannelStrip;

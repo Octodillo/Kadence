@@ -24,7 +24,9 @@ QQC2.ToolButton {
             height: width
             radius: width / 2
             color: button.checked ? Kirigami.Theme.negativeTextColor : "transparent"
-            border.width: 2
+            // A sixth of the light, so the ring grows with the icon size
+            // (2 px at the usual one); Kirigami has no unit for a line.
+            border.width: Math.max(1, Math.round(width / 6))
             border.color: button.checked ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
         }
     }

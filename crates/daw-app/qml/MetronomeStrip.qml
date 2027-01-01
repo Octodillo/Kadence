@@ -13,17 +13,13 @@ import io.github.octodillo.daw
 StripFrame {
     id: strip
 
+    // The button that switches the metronome; for the self test.
+    readonly property alias onButton: onButton
+
     title: i18nc("@title metronome channel strip", "Metronome")
     subtitle: i18nc("@label strip type", "Click")
     dimmed: !Transport.metronome
     slack: fader.height - fader.Layout.minimumHeight
-
-    // The button sets its own value when used, which replaces a plain
-    // binding; follow the project (the transport bar's button) from here.
-    Connections {
-        target: Transport
-        function onMetronomeChanged() { onButton.checked = Transport.metronome; }
-    }
 
     // Where the channels have their effects.
     box: ColumnLayout {
@@ -82,16 +78,20 @@ StripFrame {
     QQC2.Button {
         id: onButton
         Layout.fillWidth: true
-        checkable: true
-        checked: Transport.metronome
-        icon.name: "chronometer"
+        // Shows the window's one metronome action and triggers it, as the
+        // transport bar's button does (see TransportActions).
+        readonly property TransportActions transport: applicationWindow().transport
+        checked: transport.metronome.checked
+        icon.name: transport.metronome.icon.name
         text: Transport.metronome ? i18nc("@action:button metronome is on", "On")
                                   : i18nc("@action:button metronome is off", "Off")
-        Accessible.name: i18nc("@action:button", "Metronome")
-        QQC2.ToolTip.text: i18nc("@info:tooltip", "Metronome: click on every beat while playing")
+        Accessible.name: transport.metronome.text
+        Accessible.checkable: true
+        Accessible.checked: checked
+        QQC2.ToolTip.text: transport.metronomeToolTip
         QQC2.ToolTip.visible: hovered
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-        onToggled: Transport.setMetronomeEnabled(checked)
+        onClicked: transport.metronome.trigger()
     }
 
     // Where the other strips choose their output.

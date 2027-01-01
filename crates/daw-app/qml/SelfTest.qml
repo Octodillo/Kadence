@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import QtQuick
+import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
 
 import io.github.octodillo.daw
@@ -540,11 +541,22 @@ Item {
             Project.undo();
             check(Transport.bpm === 98.5, "undo the fastest tempo");
             Transport.setTimeSignature(3, 4);
-            // The metronome, with its settings open, for a screenshot.
-            Transport.setMetronomeEnabled(true);
+            // The metronome, with its settings open, for a screenshot. The
+            // transport bar's button shows the window's one action for it
+            // and triggers it.
+            const arrange = window.pageStack.currentItem;
+            const metronome = arrange.transportBar.metronomeButton;
+            check(!metronome.checked && !window.transport.metronome.checked, "the metronome starts off");
+            metronome.clicked();
+            check(Transport.metronome && metronome.checked && window.transport.metronome.checked,
+                  "the transport bar's button switches the metronome on");
+            metronome.clicked();
+            check(!Transport.metronome && !metronome.checked, "and off again");
+            window.transport.metronome.trigger();
+            check(Transport.metronome && metronome.checked, "the button follows the action");
+            check(metronome.QQC2.ToolTip.text.includes("(C)"), "and names its key");
             Transport.setCountIn(1);
             check(Transport.metronome && Transport.countInBars === 1, "metronome settings");
-            const arrange = window.pageStack.currentItem;
             arrange.transportBar.openClickSettings();
         },
         () => {
@@ -674,6 +686,15 @@ Item {
             Mixer.setWriting(true);
             Mixer.touch(1, Mixer.VolumeControl, -1, true);
             Mixer.setVolume(1, -12);
+            // The metronome's strip switches it by the same action.
+            const click = window.pageStack.currentItem.metronomeStrip.onButton;
+            const was = Transport.metronome;
+            check(click.checked === was, "the strip's button shows the metronome");
+            click.clicked();
+            check(Transport.metronome === !was && click.checked === !was && window.transport.metronome.checked === !was,
+                  "and switches it");
+            click.clicked();
+            check(Transport.metronome === was && click.checked === was, "and back");
             shoot(window.title, "mix");
         },
         () => {
