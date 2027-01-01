@@ -956,6 +956,11 @@ Item {
             check(!edit.instrumentsShown && !edit.instrumentList.visible && roll.width > rollWidth, "hide the list of tracks");
             listToggle.trigger();
             check(edit.instrumentsShown && edit.instrumentList.visible && roll.width === rollWidth, "show the list of tracks again");
+            // Used, the action still follows the setting.
+            AppSettings.chooseEditInstrumentsShown(false);
+            check(!listToggle.checked, "the list's action follows the setting after it was used");
+            AppSettings.chooseEditInstrumentsShown(true);
+            check(listToggle.checked, "in both directions");
             // Below the instruments: the master, which opens to rows like
             // a track's, named by its ID.
             const master = edit.instrumentList.master;

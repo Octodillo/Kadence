@@ -506,6 +506,7 @@ Rectangle {
             checked: rowHeader.switchedOn
             onToggled: {
                 Tracks.setDeviceEnabled(rowHeader.device, checked);
+                // What the device says, also if the project refused.
                 checked = Qt.binding(() => rowHeader.switchedOn);
             }
             Accessible.name: i18nc("@option:check %1 is a device", "%1 on", rowHeader.name)

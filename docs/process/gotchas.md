@@ -25,9 +25,6 @@ Paths without a crate are in `crates/daw-app/`.
 - **Modifier-clicks on controls.** A `TapHandler` on a button or delegate
   does not stop the control's own click, and a child with `z < 0` gets
   events after its parent. Use a `MouseArea` that accepts only that press.
-- **Checkable menu items.** A `MenuItem` with a `checked:` binding loses
-  the binding on click. Use `autoExclusive` and set `checked` when the
-  menu opens.
 - **List literals** cannot mix ids with inline objects or use spread.
 - **New QML files** are listed in `QML_FILES` in `build.rs`; singletons
   are registered there with `.singleton(true)` instead.
@@ -52,12 +49,15 @@ Paths without a crate are in `crates/daw-app/`.
 - **A control's own change leaves its binding.** A click toggles a
   checkable button, check box, switch, menu item or action from C++, and
   that does not remove `checked: something`: when `something` changes,
-  the control follows. So a handler that sets a value which cannot be
-  refused (a setting) needs nothing more. Only where the change can be
-  refused, or picking the checked entry again unchecks it, nothing
-  notifies and the control stays wrong: there the handler ends with
+  the control follows. So a handler whose setter always stores the value
+  and notifies (a setting, the metronome) needs nothing more. Only where
+  the change can be refused (an edit of the project), or picking the
+  checked entry of a menu again unchecks it, nothing notifies and the
+  control stays wrong: there the handler ends with
   `checked = Qt.binding(() => something)`, which reads the value again
-  (a plain `checked = something` would remove the binding).
+  (a plain `checked = something` would remove the binding). The same
+  holds for a spin box's `value` and a combo box's `currentIndex`, which
+  a new model also puts back without a notice (`onModelChanged`).
 - **A button is drawn as switched on only when it is `checkable`.** The
   desktop style ignores `checked` otherwise. A button that shows an
   action without taking it as `action` is checkable, binds `checked` and

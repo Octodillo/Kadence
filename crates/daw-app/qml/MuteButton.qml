@@ -24,6 +24,8 @@ QQC2.ToolButton {
     Accessible.checked: muted
     onToggled: {
         Tracks.setMuted(track, checked);
+        // What the track says, also if the project refused the change
+        // (see "A control's own change" in gotchas.md).
         checked = Qt.binding(() => button.muted);
     }
     QQC2.ToolTip.text: i18nc("@info:tooltip", "Mute. A soloed track plays all the same.")
