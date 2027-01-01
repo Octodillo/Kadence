@@ -35,6 +35,7 @@ pub mod record;
 mod samples;
 mod state_files;
 mod tempo;
+mod words;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -44,10 +45,12 @@ use daw_core::level;
 use daw_core::meter::PeakMeter;
 use daw_core::plugin::PluginError;
 use daw_core::time::{SampleTime, TempoMap, TickTime};
+use daw_devices::Words;
 use daw_engine::{
     AutomationLane, Curve, EngineConfig, EngineController, EngineError, EngineProcessor, LoopRange,
     NodeKey, NodeMeter,
 };
+use daw_midi::model::Played;
 use daw_model::{ClipId, DeviceId, LaneId, ProjectSnapshot, SendId, TrackId};
 use daw_plugin_host::Realtime;
 
@@ -234,6 +237,9 @@ pub(crate) struct Built {
     /// What each MIDI player's sequence was last compiled from: the
     /// track's own notes and the linked regions that play on it.
     pub midi_notes: HashMap<TrackId, daw_model::NoteSource>,
+    /// Devices that sing their track's lyrics, with the way to send them
+    /// the words.
+    pub singing: HashMap<DeviceId, words::Singing>,
     /// Input taps of audio tracks.
     pub taps: HashMap<TrackId, capture::TapHandle>,
     /// The files of audio tracks' clips that could not be read, as they
@@ -483,7 +489,8 @@ impl Session {
     }
 
     /// Whether the last sync couldn't send everything (a player's queue was
-    /// full) and should run again even if the document hasn't changed.
+    /// full, or that of a device that sings the notes' words) and should
+    /// run again even if the document hasn't changed.
     pub fn wants_sync(&self) -> bool {
         // A graph the engine refused is [`tick`](Self::tick)'s to send
         // again, when its wait is over.
@@ -1378,11 +1385,27 @@ impl Session {
                 continue;
             };
             let compiled = built.midi_notes.get(&track.id);
-            if !all && compiled.is_some_and(|from| from.same(&source)) {
+            let target = built.note_targets.get(&track.id);
+            let mut singing = target.and_then(|d| built.singing.get_mut(d));
+            // A guard: words the device had no room for when its graph was
+            // built are owed even if the player has the notes.
+            let sung = singing.as_ref().is_none_or(|s| s.has(&source));
+            if sung && !all && compiled.is_some_and(|from| from.same(&source)) {
                 continue;
             }
-            let seq =
-                daw_midi::model::compile_track(snapshot, track.id, &self.tempo, self.sample_rate());
+            // The words before the notes, and no notes without them: the
+            // player tells the device of a note once. The notes are read
+            // once for both, and not at all while kept words are refused.
+            let mut played = None;
+            let words = || Words::new(played.insert(Played::by(snapshot, track.id)).lyrics());
+            if let Some(singing) = &mut singing
+                && !singing.follow(&source, words)
+            {
+                built.midi_notes.remove(&track.id);
+                continue;
+            }
+            let played = played.unwrap_or_else(|| Played::by(snapshot, track.id));
+            let seq = played.compile(&self.tempo, self.sample_rate());
             if handle.set_sequence(seq).is_err() {
                 // Left marked as stale, so the next sync tries again.
                 self.warnings.push(Warning::NotesDropped {
@@ -1445,6 +1468,9 @@ impl Session {
             }
             for t in b.taps.values_mut() {
                 t.collect_garbage();
+            }
+            for s in b.singing.values_mut() {
+                s.collect_garbage();
             }
         }
     }

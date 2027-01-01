@@ -4,7 +4,7 @@ use daw_arrange::{Button, Env, Pointer, Prim, Reach, Snap};
 use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
 use daw_midi::edit::Quantize;
 use daw_midi::grid::Grid;
-use daw_midi::model::{compile_track, new_note};
+use daw_midi::model::{Played, new_note};
 use daw_midi::{EditNote, NoteData};
 use daw_model::commands::{AddTrack, RemoveTrack};
 use daw_model::{Document, Note, Project, Track, TrackId, TrackKind};
@@ -859,7 +859,9 @@ fn a_velocity_edit_never_silences_a_note() {
     let mut r = Rig::new(vec![n(0, Q / 2, 60), n(Q, Q / 2, 62)]);
     let played = |r: &Rig| {
         let project = r.doc.project();
-        compile_track(project, project.tracks[0].id, &r.tempo, 48_000.0).len()
+        Played::by(project, project.tracks[0].id)
+            .compile(&r.tempo, 48_000.0)
+            .len()
     };
     // A stem dragged to the very bottom of the lane, and past it.
     let vel = r.pr.velocity_rect();
@@ -1019,7 +1021,9 @@ fn muting_keeps_notes_and_silences_them() {
     let mut r = Rig::new(vec![n(0, Q, 60), n(Q, Q, 62), n(2 * Q, Q, 64)]);
     let played = |r: &Rig| {
         let project = r.doc.project();
-        compile_track(project, project.tracks[0].id, &r.tempo, 48_000.0).len()
+        Played::by(project, project.tracks[0].id)
+            .compile(&r.tempo, 48_000.0)
+            .len()
     };
     let muted = |r: &Rig| -> Vec<bool> { r.notes().iter().map(|d| d.muted).collect() };
     assert_eq!(r.pr.selection_muted(r.doc.project()), None);
