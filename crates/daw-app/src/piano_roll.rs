@@ -344,6 +344,15 @@ pub mod qobject {
         /// How much text a lyric field takes, as a text field counts it.
         #[qinvokable]
         fn lyric_room(self: &PianoRoll) -> i32;
+        /// How many syllables `text` has for Lyrics from Text.
+        #[qinvokable]
+        fn verse_syllables(self: &PianoRoll, text: &QString) -> i32;
+        /// How many notes the selection has for them.
+        #[qinvokable]
+        fn verse_stops(self: &PianoRoll) -> i32;
+        /// Spreads `text` over the selected notes as their spelling.
+        #[qinvokable]
+        fn lyrics_from_text(self: Pin<&mut PianoRoll>, text: &QString);
 
         /// Asks for the menu a right click on the selection would open,
         /// at `x`, `y`: the Menu key's, which has no place on the grid.
@@ -693,6 +702,19 @@ impl qobject::PianoRoll {
 
     fn lyric_room(&self) -> i32 {
         LYRIC_FIELD_ROOM as i32
+    }
+
+    fn verse_syllables(&self, text: &QString) -> i32 {
+        daw_pianoroll::syllables(&text.to_string()).len() as i32
+    }
+
+    fn verse_stops(&self) -> i32 {
+        state::with(|s| s.piano.verse_stops(s.doc.project()) as i32)
+    }
+
+    fn lyrics_from_text(self: Pin<&mut Self>, text: &QString) {
+        let text = text.to_string();
+        self.act(|s| s.piano.lyrics_from_text(&mut s.doc, &text));
     }
 
     /// Applies an outcome, then redraws and tells QML.

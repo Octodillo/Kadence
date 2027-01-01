@@ -49,6 +49,7 @@ Kirigami.Page {
     readonly property alias noteMenu: noteMenu
     readonly property alias pointMenu: pointMenu
     readonly property alias lyricFields: lyricFields
+    readonly property alias verseDialog: verseDialog
 
     title: roll.hasInstrument ? i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName)
                               : i18nc("@title", "Edit")
@@ -83,6 +84,13 @@ Kirigami.Page {
         enabled: page.visible && roll.hasSelection
         displayHint: Kirigami.DisplayHint.AlwaysHide
         onTriggered: roll.editLyrics()
+    }
+    readonly property Kirigami.Action lyricsFromText: Kirigami.Action {
+        text: i18nc("@action:inmenu spread a text over the selected notes as their lyrics", "Lyrics from Text…")
+        icon.name: "insert-text"
+        enabled: page.visible && roll.hasSelection
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: verseDialog.open()
     }
     readonly property Kirigami.Action showLyrics: Kirigami.Action {
         text: i18nc("@action:button show the words sung on the notes", "Lyrics")
@@ -299,6 +307,7 @@ Kirigami.Page {
         page.clipboard.paste,
         page.pasteToRow,
         page.editLyrics,
+        page.lyricsFromText,
         page.editActions[0],
         page.editActions[1],
         page.editActions[2],
@@ -476,6 +485,13 @@ Kirigami.Page {
             id: lyricFields
             roll: roll
             onDone: pointer.forceActiveFocus()
+        }
+
+        LyricsFromText {
+            id: verseDialog
+            roll: roll
+            // What was written is shown.
+            onWritten: AppSettings.chooseEditLyricsShown(true)
         }
 
         // Between the notes and the velocity lane: drag it to resize the
@@ -663,6 +679,7 @@ Kirigami.Page {
             }
             QQC2.MenuSeparator {}
             QQC2.MenuItem { action: page.editLyrics }
+            QQC2.MenuItem { action: page.lyricsFromText }
             QQC2.MenuItem { action: page.editActions[0] }
             QQC2.MenuItem { action: page.editActions[4] }
             QQC2.MenuItem { action: page.editActions[5] }

@@ -90,7 +90,7 @@ impl PianoRoll {
 
     /// Runs an in-place edit on the selection. `op` gets the layer and its
     /// selected notes as they are stored.
-    fn edit_selected(
+    pub(crate) fn edit_selected(
         &mut self,
         doc: &mut Document,
         label: &str,

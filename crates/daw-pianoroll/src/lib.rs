@@ -54,9 +54,11 @@ mod lyrics;
 mod range;
 mod spans;
 mod typing;
+mod verse;
 mod view;
 
 pub use typing::{Begins, Caret, LYRIC_FIELD_ROOM, LyricField, LyricKey};
+pub use verse::{Syllable, syllables};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

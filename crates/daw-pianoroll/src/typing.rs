@@ -161,6 +161,16 @@ impl Typing {
     }
 }
 
+/// The spelling `text`, which fits a note, marked as a syllable whose
+/// word goes on: with a hyphen after it, said once, and only of a word.
+/// Made to fit again, as the hyphen may be one byte too many.
+pub(crate) fn goes_on(text: &str) -> String {
+    if text.is_empty() || text.ends_with('-') {
+        return text.to_owned();
+    }
+    Lyric::fitting(&format!("{text}-"), "").text().to_owned()
+}
+
 /// The notes of the stop at `at`.
 fn stop(layer: &Layer, at: TickTime) -> Vec<NoteUid> {
     layer.ids(|n| n.start == at)
@@ -289,14 +299,11 @@ impl PianoRoll {
             LyricKey::Space | LyricKey::Hyphen => Then::Next,
             LyricKey::Enter | LyricKey::Escape => Then::End,
         };
-        // The word goes on: said once, and only of a word.
-        let goes_on = key == LyricKey::Hyphen && !text.is_empty() && !text.ends_with('-');
-        let text = if goes_on {
-            format!("{text}-")
+        let text = if key == LyricKey::Hyphen {
+            goes_on(text)
         } else {
             text.to_owned()
         };
-        // Made to fit again: the hyphen may be one byte too many.
         let lyric = Lyric::fitting(&text, fitting.ipa());
         Some(self.keep_lyric(doc, lyric, then))
     }

@@ -14,7 +14,7 @@ import "../script"
 // hyphen go to the next note (with Ctrl they are text), Backspace in
 // empty fields goes back, Escape ends, a click on the notes or the
 // keyboard going elsewhere ends and keeps what was typed, and all of it
-// is one undo step.
+// is one undo step. Then writes a verse with Lyrics from Text.
 ScriptedTest {
     id: test
 
@@ -42,6 +42,19 @@ ScriptedTest {
     // The lyrics of the first `count` stops (notes that start together).
     function lyrics(count: int): string {
         return TestHelper.pianoLyrics().split("|").slice(0, count).join("|");
+    }
+
+    readonly property var verse: edit?.verseDialog ?? null
+
+    function stopCount(): int {
+        return TestHelper.pianoLyrics().split("|").length;
+    }
+
+    // What shows of Lyrics from Text, for a failure's message.
+    function verseState(): string {
+        return "dialog " + verse?.visible + ", text \"" + verse?.verse.text + "\", " + verse?.syllables + " for "
+                + verse?.stops + ", focus " + window.activeFocusItem + ", lyrics " + lyrics(4) + ", undo "
+                + Project.undoText;
     }
 
     // What shows of the typing, for a failure's message.
@@ -271,6 +284,59 @@ ScriptedTest {
             what: "the Lyrics button puts the words away, and the setting is kept",
             more: state,
             expect: () => !roll.lyricsShown && !AppSettings.editLyricsShown && !edit.showLyrics.checked
+        },
+        {
+            act: () => {
+                edit.editActions[18].trigger();
+                edit.lyricsFromText.trigger();
+            }
+        },
+        {
+            what: "Lyrics from Text opens with the keyboard in its field and counts the selected notes",
+            more: verseState,
+            expect: () => verse.opened && verse.verse.activeFocus && verse.stops === stopCount() && verse.stops > 2
+                          && verse.syllables === 0 && !verse.write.enabled
+        },
+        {
+            // M and Q are keys of the page, Enter is Edit Lyrics there.
+            act: () => {
+                type("Glo-ri-");
+                press(Qt.Key_Return);
+                type("mq _");
+            }
+        },
+        {
+            what: "the text is the field's, a line break too, and its syllables are counted",
+            more: verseState,
+            expect: () => verse.verse.text === "Glo-ri-\nmq _" && verse.syllables === 4 && verse.write.enabled
+                          && !roll.selectionMuted && !roll.typingLyrics
+        },
+        {
+            act: () => {
+                press(Qt.Key_Tab);
+            }
+        },
+        {
+            what: "Tab leaves the field",
+            more: verseState,
+            expect: () => !verse.verse.activeFocus && verse.verse.text === "Glo-ri-\nmq _"
+        },
+        {
+            act: () => verse.write.trigger()
+        },
+        {
+            what: "the text is written on the notes as their spelling, what is sung stays, and the words show",
+            more: verseState,
+            expect: () => !verse.visible && lyrics(4) === "Glo-/ki|ri-/" + "o".repeat(120) + "|mq/|/"
+                          && Project.undoText === "Lyrics from Text" && roll.lyricsShown && AppSettings.editLyricsShown
+        },
+        {
+            act: () => Project.undo()
+        },
+        {
+            what: "the verse is one undo step",
+            more: verseState,
+            expect: () => lyrics(2) === "/ki|/" + "o".repeat(120) && Project.undoText !== "Lyrics from Text"
         }
     ]
 }
