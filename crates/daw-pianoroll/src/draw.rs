@@ -13,6 +13,8 @@ use crate::spans::Spans;
 use crate::{PianoRoll, is_black, lyrics, note_name};
 
 const NOTE_RADIUS: f64 = 2.0;
+/// The least room inside a bar for the note's name, in pixels.
+const NAME_ROOM: f64 = 24.0;
 /// How much of its colour an audio clip behind the notes has.
 const CLIP_STRENGTH: f64 = 0.16;
 /// The height of the line a clip's name is written on, and the least
@@ -45,7 +47,11 @@ impl PianoRoll {
             let d = l.in_song(note);
             let r = v.note_rect(&d);
             let r = Rect::new(r.x + n.x, r.y + n.y + 0.5, r.w.max(2.0), r.h - 1.0);
-            let visible = rows.contains(&d.key) && r.right() >= n.x && r.x <= n.right();
+            // A little past the edges too: such a bar's words may reach
+            // into view, and it may be in the way of others'.
+            let reach = lyrics::REACH;
+            let visible =
+                rows.contains(&d.key) && r.right() >= n.x - reach && r.x <= n.right() + reach;
             visible.then_some(Bar {
                 note,
                 data: d,
@@ -132,9 +138,9 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let bars: Vec<Vec<Bar>> = all.map(|l| pr.bars(l)).collect();
     let (faded, visible) = bars.split_at(scenery.len());
     // The notes' words. Those inside a bar are written with the bar;
-    // those beside one once every bar is drawn, in the order of `bars`.
+    // those beside one once every bar is drawn.
     let words = if pr.lyrics_shown {
-        lyrics::place(&bars, pr.key_height, n)
+        lyrics::place(&bars, scenery.len(), pr.key_height, n)
     } else {
         Vec::new()
     };
@@ -207,9 +213,12 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
             // A bar that holds its words shows those, not the note's name.
             if let Some(words) = inside.remove(&(scenery.len() + layer, at)) {
                 s.text(words.r, words.text, text, false);
-            } else if r.w > 28.0 && pr.key_height >= lyrics::LEAST_ROW {
-                let name = note_name(d.key, pr.accidentals);
-                s.text(lyrics::inside(bar.rect, n.x), name, text, false);
+            } else if pr.key_height >= lyrics::LEAST_ROW {
+                // Where there is room for it in what shows of the bar.
+                let within = lyrics::inside(bar.rect, n.x);
+                if within.w > NAME_ROOM {
+                    s.text(within, note_name(d.key, pr.accidentals), text, false);
+                }
             }
         }
     }

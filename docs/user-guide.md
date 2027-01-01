@@ -177,7 +177,8 @@ text field never starts playback or mutes a track.
   synth; click the instrument button on the track's **Instrument** row
   (the arrow on its header opens the rows) or on its channel strip to
   choose the choir, the sampler or a plugin instrument instead.
-  The choir sings every note with several voices on a vowel: **Section**
+  The choir sings every note with several voices, on its lyric or else on
+  a vowel: **Section**
   chooses sopranos, altos, tenors or basses (**Auto** goes by the pitch of
   each note), **Singers** how many sing each note, and **Spread** how far
   apart they are in pitch and timing and how much each voice wanders in
@@ -362,8 +363,8 @@ sings of it between slashes, as in "Glo /glɔ/". The words are inside the
 note where it is long enough, and beside a short note on a free row under
 or over it; notes that start together with the same words show them once.
 Faded instruments show theirs fainter. Zoomed far out, words that have no
-room are left out. Lyrics cannot be typed in Kadence yet: they come with
-notes pasted from a project that has them.
+room are left out. Lyrics cannot be typed in Kadence yet: they show when a
+project file, or notes pasted from one, already has them.
 
 The **Tracks** list at the left has a header for each instrument track and
 each audio track, the same one as on the Arrange page: the arrow that

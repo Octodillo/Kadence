@@ -1129,8 +1129,7 @@ fn lyrics_are_written_on_shown_and_faded_notes() {
     assert!(picture.prims.iter().position(is_words).unwrap() > last_bar);
     let pal = r.pr.palette;
     assert_eq!(plain, pal.text);
-    let inside = written(&picture, "Glo /glɔ/").unwrap();
-    assert!(inside == pal.text || inside == pal.highlighted_text);
+    assert_eq!(written(&picture, "Glo /glɔ/"), written(&picture, "D4"));
     r.pr.selection = r.pr.notes(r.doc.project())[1..2]
         .iter()
         .map(|n| n.id)
@@ -1165,4 +1164,53 @@ fn a_faded_notes_words_inside_its_bar_stay_behind_the_shown_notes() {
     let is_bar = |p: &Prim| matches!(p, Prim::RoundRect { radius, .. } if *radius > 0.0);
     let bar = picture.prims.iter().position(is_bar).unwrap();
     assert!(at("Ky /ki/") < bar && bar < at("Glo /glɔ/"));
+    // Fainter than a shown note's, as the words beside a faded bar are.
+    let faint = written(&picture, "Ky /ki/").unwrap();
+    assert_ne!(faint, r.pr.palette.text);
+    assert_ne!(Some(faint), written(&picture, "Glo /glɔ/"));
+}
+
+/// A note's name stays in sight while its bar leaves on the left, for as
+/// long as what shows of the bar has room for it.
+#[test]
+fn a_notes_name_keeps_to_what_shows_of_its_bar() {
+    let mut r = Rig::with(vec![
+        ("choir", vec![n(Q, 2 * Q, 62)]),
+        ("altos", vec![]),
+        ("pad", vec![]),
+    ]);
+    let name = |r: &Rig| {
+        scene(r).prims.into_iter().find_map(|p| match p {
+            Prim::Text { text, r, .. } if text == "D4" => Some(r),
+            _ => None,
+        })
+    };
+    let whole = name(&r).unwrap();
+    assert_eq!(whole.x, r.x(Q) + 3.0);
+    // Half of the bar is off the edge: the name is where the grid begins.
+    let (middle, end) = (r.x(2 * Q) - r.x(0), r.x(3 * Q) - r.x(0));
+    r.pr.view.scroll_x = middle;
+    let half = name(&r).unwrap();
+    assert_eq!(half.x, r.pr.keyboard_width + 3.0);
+    assert_eq!(half.right(), whole.right() - middle);
+    // The last of the bar has no room for it.
+    r.pr.view.scroll_x = end - 20.0;
+    assert_eq!(name(&r), None);
+}
+
+/// Words beside a short note do not go out the moment its bar has left
+/// on the left: they leave with it.
+#[test]
+fn the_words_of_a_note_just_out_of_sight_are_still_written() {
+    let mut r = Rig::with(vec![
+        ("choir", vec![sung(Q, Q / 4, 62, "Glo", "glɔ")]),
+        ("altos", vec![]),
+        ("pad", vec![]),
+    ]);
+    let end = r.x(Q + Q / 4) - r.x(0);
+    r.pr.view.scroll_x = end + 10.0;
+    assert!(written(&scene(&r), "Glo /glɔ/").is_some());
+    // Far off, the note is not looked at.
+    r.pr.view.scroll_x = end + 500.0;
+    assert_eq!(written(&scene(&r), "Glo /glɔ/"), None);
 }
