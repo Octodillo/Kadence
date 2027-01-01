@@ -80,6 +80,15 @@ ScriptedTest {
         events.touchEvent(handle).release(0, handle, middle.x, middle.y + dy).commit();
     }
 
+    // And by a quick mouse.
+    function flickEffectByMouse(row: Item, dy: real): void {
+        const handle = row.dragHandle;
+        const middle = Qt.point(handle.width / 2, handle.height / 2);
+        events.mousePress(handle, middle.x, middle.y, Qt.LeftButton, Qt.NoModifier, -1);
+        events.mouseMove(handle, middle.x, middle.y + dy, -1, Qt.LeftButton, Qt.NoModifier);
+        events.mouseRelease(handle, middle.x, middle.y + dy, Qt.LeftButton, Qt.NoModifier, -1);
+    }
+
     TestEvent {
         id: events
     }
@@ -467,6 +476,22 @@ ScriptedTest {
         },
         {
             what: "and is one undo step",
+            more: () => effectUndo + " and " + Project.undoText,
+            expect: () => sameOrder(false) && Project.undoText === effectUndo
+        },
+        {
+            act: () => flickEffectByMouse(effectRows[0], effectRows[0].height)
+        },
+        {
+            what: "a mouse's quick drag lands too",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => sameOrder(true) && Project.undoText === "Move Device" && !effectRows.some(r => r.dropHere)
+        },
+        {
+            act: () => Project.undo()
+        },
+        {
+            what: "as one undo step",
             more: () => effectUndo + " and " + Project.undoText,
             expect: () => sameOrder(false) && Project.undoText === effectUndo
         },
