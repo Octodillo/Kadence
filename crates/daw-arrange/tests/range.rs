@@ -626,3 +626,57 @@ fn notes_moved_by_inserted_time_keep_their_lyrics() {
     assert_eq!(r.notes(), [(0, 4), (8, 4), (12, 4), (16, 8)]);
     assert_eq!(words(&r), before);
 }
+
+/// A drag in the ruler that comes back to where it began is a click: the
+/// playhead goes where a still click puts it, and the clips or points that
+/// were selected are selected again, but not a time range, which a click
+/// ends. Escape brings the time range back too.
+#[test]
+fn a_ruler_drag_that_comes_back_selects_again_what_was_selected_but_no_range() {
+    let tempo = SegmentTempoMap::new(120.0);
+    let env = Rig::env(&tempo);
+    let mut r = Rig::new();
+    let clip = r.clip(0, BAR);
+    // Off the grid, so that the click and the grid line differ.
+    let x = r.x(BEAT / 3);
+    let press = Pointer::left(x, 5.0);
+    let far = Pointer::left(r.x(3 * BAR), 5.0);
+    let back = Pointer::left(x + 2.0, 5.0);
+    r.arrange.press(&mut r.doc, press);
+    let still = r.arrange.release(&mut r.doc, press).locate;
+
+    r.arrange.selection = [clip].into();
+    r.arrange.press(&mut r.doc, press);
+    r.arrange.motion(&mut r.doc, &env, far);
+    assert!(r.arrange.selection.is_empty());
+    r.arrange.motion(&mut r.doc, &env, back);
+    let out = r.arrange.release(&mut r.doc, back);
+    assert_eq!(out.locate, still);
+    assert_eq!(r.arrange.time_range(), None);
+    assert_eq!(r.arrange.selection, [clip].into());
+
+    // A time range: Escape brings it back, a drag that came back does not.
+    r.arrange.selection.clear();
+    r.select(4 * BAR, 5 * BAR);
+    r.arrange.press(&mut r.doc, press);
+    r.arrange.motion(&mut r.doc, &env, far);
+    r.arrange.cancel(&mut r.doc);
+    let kept = Some((TickTime(4 * BAR), TickTime(5 * BAR)));
+    assert_eq!(r.arrange.time_range(), kept);
+    r.arrange.press(&mut r.doc, press);
+    r.arrange.motion(&mut r.doc, &env, far);
+    r.arrange.motion(&mut r.doc, &env, back);
+    let out = r.arrange.release(&mut r.doc, back);
+    assert_eq!(out.locate, still);
+    assert_eq!(r.arrange.time_range(), None);
+
+    // Automation points.
+    let lane = r.doc.project().track(r.audio).unwrap().automation[0].id;
+    r.arrange.lanes.select_point(r.doc.project(), lane, 1);
+    r.arrange.press(&mut r.doc, press);
+    r.arrange.motion(&mut r.doc, &env, far);
+    assert!(!r.arrange.lanes.points_selected(r.doc.project()));
+    r.arrange.motion(&mut r.doc, &env, back);
+    r.arrange.release(&mut r.doc, back);
+    assert!(r.arrange.lanes.points_selected(r.doc.project()));
+}

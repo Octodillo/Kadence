@@ -506,14 +506,10 @@ impl PianoRoll {
             }
         };
         check(&mut self.selection);
-        if let Some(
-            Gesture::Band { base: kept, .. }
-            | Gesture::Range {
-                before: (kept, _), ..
-            },
-        ) = &mut self.gesture
-        {
-            check(kept);
+        match &mut self.gesture {
+            Some(Gesture::Band { base: kept, .. }) => check(kept),
+            Some(Gesture::Range(draw)) => check(&mut draw.before_mut().0),
+            _ => {}
         }
     }
 
