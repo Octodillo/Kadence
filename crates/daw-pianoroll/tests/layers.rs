@@ -535,11 +535,12 @@ fn a_new_time_range_can_be_taken_back_and_a_refused_move_leaves_the_old_one() {
     assert_eq!(r.pr.selection, selected);
 
     // A drag that comes back to where it began is a click: the playhead
-    // goes there, the stretch ends and the notes stay selected.
-    r.press(Pointer::left(r.x(5 * Q), 5.0));
+    // goes to the grid line by the press, as a click's does, the stretch
+    // ends and the notes stay selected.
+    r.press(Pointer::left(r.x(5 * Q) + 2.0, 5.0));
     let p = Pointer::left(r.x(7 * Q), 5.0);
     r.pr.motion(&mut r.doc, p);
-    let p = Pointer::left(r.x(5 * Q), 5.0);
+    let p = Pointer::left(r.x(5 * Q) + 2.0, 5.0);
     r.pr.motion(&mut r.doc, p);
     let out = r.pr.release(&mut r.doc, p);
     assert_eq!(out.locate, Some(TickTime(5 * Q)));

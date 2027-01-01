@@ -1171,7 +1171,7 @@ impl Arrange {
                 Outcome::view()
             }
             Drag::Range(draw) => {
-                let (from, to) = (draw.from(), self.ruler_tick(doc.project(), p));
+                let (from, to) = (draw.anchor(), self.ruler_tick(doc.project(), p));
                 self.drag = Some(Drag::Range(draw));
                 self.select_time_range(from, to)
             }

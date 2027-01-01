@@ -24,8 +24,9 @@ use crate::{Area, Menu, PianoRoll, commands, outcome_view};
 /// fingertip, for touch screens too.
 const STEM_TOLERANCE: f64 = 10.0;
 
-/// The selected notes and the time range, to go back to.
-pub(crate) type Selected = (BTreeSet<NoteUid>, Option<(TickTime, TickTime)>);
+/// What a drag in the ruler goes back to: the selected notes and the time
+/// range before it.
+pub(crate) type BeforeRange = (BTreeSet<NoteUid>, Option<(TickTime, TickTime)>);
 
 #[derive(Clone, Debug)]
 pub(crate) enum Gesture {
@@ -67,7 +68,7 @@ pub(crate) enum Gesture {
         step: DragStep,
     },
     /// Dragging out a time range in the ruler.
-    Range(RangeDraw<Selected>),
+    Range(RangeDraw<BeforeRange>),
     /// Moving the time range and its notes: where the pointer took hold,
     /// the range and each note's song position then.
     RangeMove {
@@ -587,7 +588,7 @@ impl PianoRoll {
             }
             Gesture::Range(draw) => {
                 let to = self.ruler_tick(doc.project(), p);
-                let out = self.select_time_range(doc.project(), draw.from(), to);
+                let out = self.select_time_range(doc.project(), draw.anchor(), to);
                 self.gesture = Some(Gesture::Range(draw));
                 out
             }

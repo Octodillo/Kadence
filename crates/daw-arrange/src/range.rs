@@ -35,7 +35,8 @@ pub fn stretch(a: TickTime, b: TickTime) -> Option<(TickTime, TickTime)> {
 /// A time range being drawn in a ruler, in the arrangement and in the
 /// piano roll alike: from the press to wherever the pointer is. Each view
 /// says where on its grid a position is and selects the stretch as the
-/// pointer moves; what the gesture knows is how it ends.
+/// pointer moves; what the gesture knows is where the playhead goes when
+/// it ends and whether what was selected before comes back.
 #[derive(Debug, Clone)]
 pub struct RangeDraw<S> {
     click: TickTime,
@@ -56,7 +57,7 @@ impl<S> RangeDraw<S> {
     }
 
     /// The end of the range that stays where the press was.
-    pub fn from(&self) -> TickTime {
+    pub fn anchor(&self) -> TickTime {
         self.from
     }
 
@@ -70,8 +71,8 @@ impl<S> RangeDraw<S> {
     /// goes: the start of a new range, which plays from there. A drag
     /// that came back to where it began is a click after all: the
     /// playhead goes where a click puts it, and what was selected before
-    /// is given back to be selected again, without its time range, which
-    /// a click ends.
+    /// is given back as it was kept. The view selects that again but for
+    /// its time range, which a click ends.
     pub fn release(self, range: Option<(TickTime, TickTime)>) -> (TickTime, Option<S>) {
         match range {
             Some((start, _)) => (start, None),
@@ -211,15 +212,15 @@ mod tests {
     #[test]
     fn a_drawn_range_plays_from_its_start_and_a_drag_back_is_a_click() {
         let draw = RangeDraw::new(TickTime(130), TickTime(120), "before");
-        assert_eq!(draw.from(), TickTime(120));
+        assert_eq!(draw.anchor(), TickTime(120));
         // A range was drawn, backwards: it plays from its start and
         // nothing of before is selected again.
-        let range = stretch(draw.from(), TickTime(60));
+        let range = stretch(draw.anchor(), TickTime(60));
         assert_eq!(draw.clone().release(range), (TickTime(60), None));
         // Back where it began there is no range: the playhead goes where
         // the click was, not to the grid line, and what was selected
         // comes back.
-        let range = stretch(draw.from(), TickTime(120));
+        let range = stretch(draw.anchor(), TickTime(120));
         assert_eq!(draw.clone().release(range), (TickTime(130), Some("before")));
         assert_eq!(draw.cancel(), "before");
     }
