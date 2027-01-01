@@ -1,27 +1,30 @@
 //! A whole verse at once: text spread over the selected notes.
 //!
 //! The text is read as syllables: words are parted by white space, and
-//! a hyphen inside a word parts its syllables ("Glo-ri-a" is three).
-//! Each syllable goes on one stop, the selected notes of one instrument
-//! that start together, in time order, as its spelling; what is sung on
-//! a note is left as it is. A syllable whose word goes on keeps the
-//! hyphen, as one typed on the note does (see `typing.rs`). An
-//! underscore is a stop without a word of its own, for a syllable sung
-//! over several notes: its spelling is taken away.
+//! a hyphen inside a word parts its syllables ("Glo-ri-a" is three). A
+//! syllable has a letter or a digit: a dash that stands alone, or what
+//! does not show at all, is none and takes no note. Each syllable goes
+//! on one stop, the selected notes of one instrument that start
+//! together, in time order, as its spelling; what is sung on a note is
+//! left as it is. A syllable whose word goes on keeps the hyphen, as one
+//! typed on the note does (see `typing.rs`). An underscore, alone or
+//! between the hyphens of a word ("Glo-_-ri-a"), is a stop without a
+//! word of its own, for a syllable sung over several notes: its
+//! spelling is taken away.
 //!
 //! A line is an instrument's, as for Legato: with notes of several
 //! instruments selected, each instrument's notes get the text from its
-//! start. Stops the text does not reach stay as they are, and syllables
-//! past the last stop are left out; [`PianoRoll::verse_stops`] and
-//! [`syllables`] let the front end say both counts before that happens.
-
-use std::collections::BTreeSet;
+//! start. (The roll's layers are what "an instrument's notes" means
+//! here: today each layer is one track's notes.) Stops the text does
+//! not reach stay as they are, and syllables past the last stop are
+//! left out; [`PianoRoll::verse_stops`] and [`syllables`] let the front
+//! end say both counts before that happens.
 
 use daw_arrange::Outcome;
 use daw_model::{Document, Lyric, Note, Project};
 
 use crate::PianoRoll;
-use crate::typing::goes_on;
+use crate::typing;
 
 /// What one stop gets of a verse.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,53 +35,59 @@ pub enum Syllable {
     Held,
 }
 
-/// The two hyphens a keyboard or a pasted text parts syllables with.
+/// What parts the syllables of a word: the hyphen of the keyboard, the
+/// two that Unicode has for text (one of them non-breaking), and the soft
+/// hyphen that hyphenated text from web pages and PDFs carries unseen.
 fn is_hyphen(c: char) -> bool {
-    matches!(c, '-' | '\u{2010}')
+    matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{ad}')
 }
 
 /// The syllables of `text`, one for each stop it would take.
 pub fn syllables(text: &str) -> Vec<Syllable> {
     let mut out = Vec::new();
     for word in text.split_whitespace() {
-        if word.chars().all(|c| c == '_') {
-            out.extend(word.chars().map(|_| Syllable::Held));
-            continue;
-        }
-        let spelt = |part: &str| Lyric::fitting(part, "").text().to_owned();
-        let parts = word.split(is_hyphen).map(spelt);
-        let mut parts: Vec<String> = parts.filter(|part| !part.is_empty()).collect();
+        let held = |part: &str| !part.is_empty() && part.chars().all(|c| c == '_');
+        let spelt = |part: &str| part.chars().any(char::is_alphanumeric);
+        let parts = word
+            .split(is_hyphen)
+            .filter(|part| held(part) || spelt(part));
+        let parts: Vec<&str> = parts.collect();
         // A word that ends in a hyphen goes on in the next one: a line
         // broken inside a word.
         let open = word.ends_with(is_hyphen);
-        let last = parts.len().saturating_sub(1);
-        for (i, part) in parts.iter_mut().enumerate() {
-            if i < last || open {
-                *part = goes_on(part);
+        for (i, part) in parts.iter().enumerate() {
+            if held(part) {
+                out.extend(part.chars().map(|_| Syllable::Held));
+                continue;
             }
+            let goes_on = open || parts[i + 1..].iter().any(|later| spelt(later));
+            let text = Lyric::fitting(part, "").text().to_owned();
+            out.push(Syllable::Spelt(if goes_on {
+                typing::goes_on(&text)
+            } else {
+                text
+            }));
         }
-        out.extend(parts.into_iter().map(Syllable::Spelt));
     }
     out
+}
+
+/// Whether two notes of an instrument are one stop: they start together.
+fn one_stop(a: &Note, b: &Note) -> bool {
+    a.start == b.start
 }
 
 /// Gives the stops of `notes`, which are one instrument's in time
 /// order, the syllables in turn.
 fn spread(syllables: &[Syllable], notes: &mut [Note]) {
-    let mut syllables = syllables.iter();
-    let mut stop = None;
-    let mut syllable = None;
-    for note in notes {
-        if stop != Some(note.start) {
-            stop = Some(note.start);
-            syllable = syllables.next();
-        }
+    for (stop, syllable) in notes.chunk_by_mut(one_stop).zip(syllables) {
         let text = match syllable {
-            Some(Syllable::Spelt(text)) => text,
-            Some(Syllable::Held) => "",
-            None => break,
+            Syllable::Spelt(text) => text,
+            Syllable::Held => "",
         };
-        note.lyric = Lyric::fitting(text, note.lyric.ipa());
+        for note in stop {
+            note.lyric = Lyric::fitting(text, note.lyric.ipa());
+        }
     }
 }
 
@@ -89,7 +98,8 @@ impl PianoRoll {
         let layers = self.layers(project);
         let stops = layers.iter().map(|l| {
             let selected = l.notes.iter().filter(|n| self.selection.contains(&n.id));
-            selected.map(|n| n.start).collect::<BTreeSet<_>>().len()
+            let selected: Vec<&Note> = selected.collect();
+            selected.chunk_by(|a, b| one_stop(a, b)).count()
         });
         stops.max().unwrap_or(0)
     }

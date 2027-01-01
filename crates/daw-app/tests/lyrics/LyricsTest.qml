@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import QtQuick
+import QtQuick.Templates as T
 import QtTest
 
 import io.github.octodillo.daw
@@ -317,18 +318,34 @@ ScriptedTest {
             }
         },
         {
-            what: "Tab leaves the field",
+            what: "Tab leaves the field for one of the dialog's buttons",
             more: verseState,
-            expect: () => !verse.verse.activeFocus && verse.verse.text === "Glo-ri-\nmq _"
+            expect: () => window.activeFocusItem instanceof T.AbstractButton && verse.verse.text === "Glo-ri-\nmq _"
+        },
+        {
+            // Keys of the page, twice in a row: under the dialog they
+            // are nobody's.
+            act: () => {
+                press(Qt.Key_M);
+                press(Qt.Key_M);
+                press(Qt.Key_Delete);
+                press(Qt.Key_Delete);
+            }
+        },
+        {
+            what: "the page's keys leave the notes under the dialog alone",
+            more: verseState,
+            expect: () => verse.opened && TestHelper.pianoLyrics().split("|").length === verse.stops
+                          && !roll.selectionMuted && roll.hasSelection && Project.undoText !== "Delete Notes"
         },
         {
             act: () => verse.write.trigger()
         },
         {
-            what: "the text is written on the notes as their spelling, what is sung stays, and the words show",
+            what: "the text is written on the notes as their spelling and what is sung stays",
             more: verseState,
             expect: () => !verse.visible && lyrics(4) === "Glo-/ki|ri-/" + "o".repeat(120) + "|mq/|/"
-                          && Project.undoText === "Lyrics from Text" && roll.lyricsShown && AppSettings.editLyricsShown
+                          && Project.undoText === "Lyrics from Text" && !roll.lyricsShown && !AppSettings.editLyricsShown
         },
         {
             act: () => Project.undo()
@@ -337,6 +354,26 @@ ScriptedTest {
             what: "the verse is one undo step",
             more: verseState,
             expect: () => lyrics(2) === "/ki|/" + "o".repeat(120) && Project.undoText !== "Lyrics from Text"
+        },
+        {
+            act: () => edit.lyricsFromText.trigger()
+        },
+        {
+            what: "the dialog opens again with the text it had, marked",
+            more: verseState,
+            expect: () => verse.opened && verse.verse.activeFocus && verse.verse.selectedText === "Glo-ri-\nmq _"
+        },
+        {
+            act: () => {
+                type("la");
+                events.keyClick(Qt.Key_Return, Qt.ControlModifier, -1);
+            }
+        },
+        {
+            what: "Ctrl+Enter writes from the field",
+            more: verseState,
+            expect: () => !verse.visible && lyrics(2) === "la/ki|/" + "o".repeat(120)
+                          && Project.undoText === "Lyrics from Text"
         }
     ]
 }

@@ -163,7 +163,8 @@ impl Typing {
 
 /// The spelling `text`, which fits a note, marked as a syllable whose
 /// word goes on: with a hyphen after it, said once, and only of a word.
-/// Made to fit again, as the hyphen may be one byte too many.
+/// Made to fit again: on a spelling as long as a note can hold, the
+/// hyphen is the byte too many and is left out.
 pub(crate) fn goes_on(text: &str) -> String {
     if text.is_empty() || text.ends_with('-') {
         return text.to_owned();

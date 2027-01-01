@@ -620,45 +620,89 @@ fn a_verse_is_parted_at_white_space_and_hyphens_and_a_word_that_goes_on_says_so(
         parted("Glo-ri-a in  ex-\ncel-sis\tDe\u{2010}o"),
         ["Glo-", "ri-", "a", "in", "ex-", "cel-", "sis", "De-", "o"]
     );
+    // The non-breaking hyphen, and the soft one that shows nowhere.
+    assert_eq!(parted("Glo\u{2011}ri\u{ad}a"), ["Glo-", "ri-", "a"]);
     // Hyphens with nothing to part are no syllables, and part nothing
     // twice.
     assert_eq!(parted(" - a--b -c -- "), ["a-", "b", "c"]);
-    assert_eq!(parted("la _ __ la_ _a"), ["la", "_", "_", "_", "la_", "_a"]);
     assert_eq!(parted(" \n "), [""; 0]);
-    // A syllable is made to fit a note like one that is typed.
+}
+
+#[test]
+fn an_underscore_holds_alone_or_between_the_hyphens_of_a_word() {
+    assert_eq!(parted("la _ __ la"), ["la", "_", "_", "_", "la"]);
+    // The word goes on over the held notes, and ends where it ends.
+    assert_eq!(parted("Glo-_-ri-a"), ["Glo-", "_", "ri-", "a"]);
+    assert_eq!(parted("la-_ a-__-"), ["la", "_", "a-", "_", "_"]);
+    assert_eq!(parted("_-a"), ["_", "a"]);
+    // In a word it is a character of the spelling.
+    assert_eq!(parted("la_ _a"), ["la_", "_a"]);
+}
+
+#[test]
+fn a_syllable_has_a_letter_or_a_digit() {
+    // A dash or a mark alone, and what does not show, take no note.
+    assert_eq!(parted("word — word ... 2"), ["word", "word", "2"]);
+    assert_eq!(
+        parted("ri-\u{200b} \u{200f} ri-\u{1}-a"),
+        ["ri", "ri-", "a"]
+    );
+    // With a letter they are part of its spelling.
+    assert_eq!(
+        parted("men. “A-men!” שָׁלוֹם"),
+        ["men.", "“A-", "men!”", "שָׁלוֹם"]
+    );
+}
+
+#[test]
+fn a_syllable_is_made_to_fit_a_note_like_one_that_is_typed() {
     let long = "é".repeat(200);
     let [Syllable::Spelt(first), Syllable::Spelt(second)] = &syllables(&format!("{long}-a"))[..]
     else {
         panic!("two syllables");
     };
-    assert_eq!(first, &"é".repeat(128), "cut between characters");
+    // Cut between characters; at that length there is no room for the
+    // hyphen.
+    assert_eq!(first, &"é".repeat(128));
     assert_eq!(second, "a");
-    assert!(Lyric::new(first.as_str(), "").check().is_ok());
+    assert_eq!(parted(&format!("{}-a", "e".repeat(255)))[0].len(), 256);
+    // What breaks a line is a space on a note.
+    assert_eq!(parted("a\u{1}b"), ["a b"]);
+
+    let mut r = Rig::with(vec![n(Q, Q, 60)]);
+    r.pr.selection = r.notes().iter().map(|n| n.id).collect();
+    assert!(r.pr.lyrics_from_text(&mut r.doc, &long).document);
+    assert_eq!(r.notes()[0].lyric.text(), "é".repeat(128));
+    assert!(r.notes()[0].lyric.check().is_ok());
 }
 
 #[test]
 fn a_verse_goes_on_the_selected_stops_in_turn_as_their_spelling() {
+    // Two notes on one key, a chord on it and another key, then three
+    // more: six stops on three keys.
     let mut r = Rig::with(vec![
         sung(Q, 60, "old", "ɔ"),
-        sung(2 * Q, 62, "", "ri"),
+        sung(2 * Q, 60, "", "ri"),
         sung(2 * Q, 65, "low", ""),
-        n(3 * Q, Q, 64),
+        sung(3 * Q, 64, "gone", "o"),
         sung(4 * Q, 60, "stays", "a"),
         sung(5 * Q, 60, "kept", "e"),
+        sung(6 * Q, 60, "last", "u"),
     ]);
     let all: Vec<_> = r.notes().iter().map(|n| n.id).collect();
     // All but the fifth note.
     r.pr.selection = all.iter().copied().filter(|id| *id != all[4]).collect();
-    assert_eq!(r.pr.verse_stops(r.doc.project()), 4);
+    assert_eq!(r.pr.verse_stops(r.doc.project()), 5);
 
     let out = r.pr.lyrics_from_text(&mut r.doc, "Glo-ri _ a");
     assert!(out.document);
     assert_eq!(out.error, None);
     // The chord is one stop, what is sung stays, the underscore takes a
-    // spelling away, and the note that is not selected is passed by.
+    // spelling away, the note that is not selected is passed by, and the
+    // stop the text does not reach is as it was.
     assert_eq!(
         r.lyrics(),
-        ["Glo-/ɔ", "ri/ri", "ri/", "/", "stays/a", "a/e"]
+        ["Glo-/ɔ", "ri/ri", "ri/", "/o", "stays/a", "a/e", "last/u"]
     );
     assert_eq!(
         r.doc.history().undo_label().as_deref(),
@@ -667,7 +711,9 @@ fn a_verse_goes_on_the_selected_stops_in_turn_as_their_spelling() {
     assert!(r.doc.undo().unwrap().is_some());
     assert_eq!(
         r.lyrics(),
-        ["old/ɔ", "/ri", "low/", "/", "stays/a", "kept/e"]
+        [
+            "old/ɔ", "/ri", "low/", "gone/o", "stays/a", "kept/e", "last/u"
+        ]
     );
 }
 

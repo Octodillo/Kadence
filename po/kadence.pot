@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: kadence\n"
 "Report-Msgid-Bugs-To: https://github.com/Octodillo/Kadence/issues\n"
-"POT-Creation-Date: 2027-01-01 07:22+0000\n"
+"POT-Creation-Date: 2027-01-01 09:39+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2295,8 +2295,9 @@ msgstr ""
 #: crates/daw-app/qml/LyricsFromText.qml
 msgctxt "@info"
 msgid ""
-"A syllable for each selected note. Part the syllables of a word with hyphens "
-"(Glo-ri-a); an underscore (_) is a note that holds the syllable before it."
+"Each syllable goes on one selected note; notes that start together share "
+"one. Part the syllables of a word with hyphens (Glo-ri-a). An underscore (_) "
+"is a note that holds the syllable before it."
 msgstr ""
 
 #: crates/daw-app/qml/LyricsFromText.qml
@@ -2305,24 +2306,39 @@ msgid "Lyrics"
 msgstr ""
 
 #: crates/daw-app/qml/LyricsFromText.qml
-msgctxt "@info part of 'x syllables for y notes'"
-msgid "%1 syllable"
-msgid_plural "%1 syllables"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/daw-app/qml/LyricsFromText.qml
-msgctxt "@info part of 'x syllables for y notes'"
-msgid "%1 note"
-msgid_plural "%1 notes"
-msgstr[0] ""
-msgstr[1] ""
+msgctxt "@info how many syllables the typed text has"
+msgid "Syllables: %1"
+msgstr ""
 
 #: crates/daw-app/qml/LyricsFromText.qml
 msgctxt ""
-"@info %1 is how many syllables, as in '14 syllables'; %2 is how many notes, "
-"as in '12 notes'"
-msgid "%1 for %2"
+"@info how many notes there are for the syllables; notes that start together "
+"count as one"
+msgid "Notes for them: %1"
+msgstr ""
+
+#: crates/daw-app/qml/LyricsFromText.qml
+msgctxt "@info"
+msgid "Type or paste the lyrics."
+msgstr ""
+
+#: crates/daw-app/qml/LyricsFromText.qml
+msgctxt "@info"
+msgid "The last syllable is left out."
+msgid_plural "The last %1 syllables are left out."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/daw-app/qml/LyricsFromText.qml
+msgctxt "@info"
+msgid "The last note stays as it is."
+msgid_plural "The last %1 notes stay as they are."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/daw-app/qml/LyricsFromText.qml
+msgctxt "@info"
+msgid "Every note gets a syllable."
 msgstr ""
 
 #: crates/daw-app/qml/LyricsFromText.qml

@@ -390,18 +390,23 @@ them away.
 
 For a whole verse at once, select the notes (or a stretch of time in the
 ruler) and choose **Lyrics from Text…** from the notes' menu. Type or
-paste the text: each syllable goes on one note as its spelling, in the
-order of time, and notes that start together share one. Words are parted
-by spaces and line breaks, the syllables of a word by hyphens that you
-put in ("Glo-ri-a"); Kadence does not hyphenate. An underscore ("_") is
-a note that holds the syllable before it and gets no spelling. The line
-under the text says how many syllables it has and how many notes there
-are for them: notes the text does not reach stay as they are, and
-syllables past the last note are left out. What is sung on a note (its
-IPA) is not changed. With notes of several instruments selected, each
-instrument's notes get the text from its beginning, and the count is of
-the instrument with the most notes. The text stays in the dialog, so
-after an Undo it can be mended and written again.
+paste the text and press **Write on Notes** (or **Ctrl+Enter**): each
+syllable goes on one note as its spelling, in the order of time, and
+notes that start together share one. Words are parted by spaces and line
+breaks, the syllables of a word by hyphens that you put in ("Glo-ri-a");
+Kadence does not hyphenate. Hyphens that came with pasted text count
+too, also the soft ones that do not show. An underscore, alone or
+between hyphens ("Glo-_-ri-a"), is a note that holds the syllable before
+it and gets no spelling. A dash or a mark that stands alone takes no
+note. Under the text the dialog counts the syllables and the notes for
+them, and says what becomes of a difference: notes the text does not
+reach stay as they are, and syllables past the last note are left out.
+What is sung on a note (its IPA) is not changed. With notes of several
+instruments selected, each instrument's notes get the text from its
+beginning, and the count is of the instrument with the most notes. All
+of it is one step for Undo, and the text stays in the dialog, so it can
+be mended and written again. If the Lyrics button has put the words
+away, they are written all the same; press it to see them.
 
 The **Tracks** list at the left has a header for each instrument track and
 each audio track, the same one as on the Arrange page: the arrow that

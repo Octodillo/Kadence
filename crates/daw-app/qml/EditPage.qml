@@ -490,8 +490,6 @@ Kirigami.Page {
         LyricsFromText {
             id: verseDialog
             roll: roll
-            // What was written is shown.
-            onWritten: AppSettings.chooseEditLyricsShown(true)
         }
 
         // Between the notes and the velocity lane: drag it to resize the
