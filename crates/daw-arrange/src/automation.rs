@@ -132,7 +132,8 @@ impl LaneScale {
         }
     }
 
-    /// The value at height `n` (0 to 1).
+    /// The value at height `n` (0 to 1). On a level scale a height that
+    /// rounds to the bottom, or is no number, is silence ([`stored_db`]).
     pub fn from_norm(self, n: f64) -> f64 {
         let n = n.clamp(0.0, 1.0);
         match self {
@@ -598,6 +599,7 @@ mod tests {
         // A height that rounds to the bottom is the bottom, not a point
         // stored at the floor, which would play as a very quiet level.
         assert_eq!(LaneScale::LEVEL.from_norm(6e-5), SILENCE_DB);
+        assert_eq!(LaneScale::LEVEL.from_norm(f64::NAN), SILENCE_DB);
         assert_eq!(LaneScale::LEVEL.from_norm(1e-3), -59.93);
         assert_eq!(LaneScale::LEVEL.from_norm(1.0), FADER_MAX_DB);
         // On the scale a level is what a fader stores: silence at the
