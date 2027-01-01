@@ -67,14 +67,21 @@ pub fn gain_to_db_above(gain: f64, floor_db: f64) -> f64 {
     }
 }
 
-/// A fader position in dB as the level the project stores: the fader's
-/// bottom (and NaN) becomes [`SILENCE_DB`], and nothing goes above its top.
-pub fn fader_to_stored_db(db: f64) -> f64 {
-    if db > FADER_FLOOR_DB {
-        db.min(FADER_MAX_DB)
+/// A position in dB on a scale from `floor_db` to `max_db` as the level
+/// the project stores: the scale's bottom and anything under it (and NaN)
+/// becomes [`SILENCE_DB`], and nothing goes above its top.
+pub fn stored_db(db: f64, floor_db: f64, max_db: f64) -> f64 {
+    if db > floor_db {
+        db.min(max_db)
     } else {
         SILENCE_DB
     }
+}
+
+/// A fader position in dB as the level the project stores (see
+/// [`stored_db`]).
+pub fn fader_to_stored_db(db: f64) -> f64 {
+    stored_db(db, FADER_FLOOR_DB, FADER_MAX_DB)
 }
 
 /// Where a level in dB sits on a fader or meter, from 0 at
@@ -133,6 +140,10 @@ mod tests {
         assert_eq!(fader_to_stored_db(-59.9), -59.9);
         assert_eq!(fader_to_stored_db(12.0), FADER_MAX_DB);
         assert_eq!(fader_to_stored_db(f64::NAN), SILENCE_DB);
+        // The same rule on another scale.
+        assert_eq!(stored_db(-40.0, -40.0, 0.0), SILENCE_DB);
+        assert_eq!(stored_db(-39.5, -40.0, 0.0), -39.5);
+        assert_eq!(stored_db(3.0, -40.0, 0.0), 0.0);
     }
 
     #[test]

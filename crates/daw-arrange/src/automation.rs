@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use daw_core::event::ParamId;
-use daw_core::level::{FADER_FLOOR_DB, FADER_MAX_DB, SILENCE_DB};
+use daw_core::level::{FADER_FLOOR_DB, FADER_MAX_DB, SILENCE_DB, stored_db};
 use daw_core::plugin::{Stepped, Steps};
 use daw_core::time::TickTime;
 use daw_model::commands::{AddLane, LaneField, RemoveLane, SetLane};
@@ -125,13 +125,7 @@ impl LaneScale {
     /// back exactly.
     pub fn clamp(self, v: f64) -> f64 {
         match self {
-            Self::Db { floor, max } => {
-                if v <= floor {
-                    SILENCE_DB
-                } else {
-                    v.min(max)
-                }
-            }
+            Self::Db { floor, max } => stored_db(v, floor, max),
             Self::Range { min, max, .. } if max > min => self.snap(v.clamp(min, max)),
             Self::Range { min, .. } => min,
         }
@@ -601,6 +595,12 @@ mod tests {
             }
         }
         assert_eq!(LaneScale::LEVEL.from_norm(0.0), SILENCE_DB);
+        // On the scale a level is what a fader stores: silence at the
+        // bottom and under it, and for no number at all.
+        assert_eq!(LaneScale::LEVEL.clamp(FADER_FLOOR_DB), SILENCE_DB);
+        assert_eq!(LaneScale::LEVEL.clamp(-59.5), -59.5);
+        assert_eq!(LaneScale::LEVEL.clamp(20.0), FADER_MAX_DB);
+        assert_eq!(LaneScale::LEVEL.clamp(f64::NAN), SILENCE_DB);
         assert_eq!(LaneScale::LEVEL.to_norm(SILENCE_DB), 0.0);
         let log = LaneScale::Range {
             min: 20.0,
