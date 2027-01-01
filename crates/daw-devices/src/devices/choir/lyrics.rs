@@ -157,10 +157,13 @@ impl Sound {
     }
 
     fn spelled(text: &str) -> Option<(Sound, usize)> {
+        // Most spellings differ in their first letter, which is quick
+        // to tell: an editor asks this of every lyric in sight.
+        let first = text.chars().next()?;
         let spelled = Sound::ALL.iter().map(|&sound| (sound.ipa(), sound));
         spelled
             .chain(ALSO.iter().copied())
-            .filter(|(ipa, _)| text.starts_with(ipa))
+            .filter(|(ipa, _)| ipa.starts_with(first) && text.starts_with(ipa))
             .max_by_key(|(ipa, _)| ipa.len())
             .map(|(ipa, sound)| (sound, ipa.len()))
     }

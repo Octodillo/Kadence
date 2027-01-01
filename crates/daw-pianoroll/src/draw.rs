@@ -134,17 +134,18 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let color = |l: &Layer| colors.get(&l.track).copied().unwrap_or(pal.highlight);
     let scenery = pr.in_view(pr.scenery(project));
     // Every layer's notes in view, the faded ones' first.
-    let all = scenery.iter().chain(&layers);
-    let bars: Vec<Vec<Bar>> = all.map(|l| pr.bars(l)).collect();
+    let all: Vec<&Layer> = scenery.iter().chain(&layers).collect();
+    let bars: Vec<Vec<Bar>> = all.iter().map(|l| pr.bars(l)).collect();
     let (faded, visible) = bars.split_at(scenery.len());
     // The notes' words. Those inside a bar are written with the bar;
     // those beside one once every bar is drawn.
     // Words being typed are shown as they are kept, whatever the setting.
     let words = if pr.lyrics_shown || pr.typing_lyrics() {
-        let all: Vec<&Layer> = scenery.iter().chain(&layers).collect();
+        // Asked once of each layer's track, not of every lyric.
+        let check = |l: &&Layer| project.track(l.track).and_then(|t| (pr.unsung)(t));
+        let checks: Vec<Option<fn(&str) -> bool>> = all.iter().map(check).collect();
         let unsung = |layer: usize, lyric: &Lyric| {
-            let track = project.track(all[layer].track);
-            track.is_some_and(|track| (pr.unsung)(track, lyric))
+            checks[layer].is_some_and(|cannot_sing| cannot_sing(lyric.ipa()))
         };
         lyrics::place(&bars, scenery.len(), pr.key_height, n, &unsung)
     } else {

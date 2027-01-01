@@ -367,7 +367,7 @@ room are left out. The **Lyrics** button in the toolbar puts them away.
 On a track that plays the Choir, a star before the slashes, as in
 "Glo \*/glɔq/", marks a lyric the Choir cannot sing whole: a letter it
 does not know, or more sounds than one syllable holds. It leaves those
-out and sings the rest.
+out and sings the rest. Beside a note, such words are red as well.
 
 To write lyrics, select the note the words begin at and press **Enter**
 (or choose **Edit Lyrics** from the notes' menu). Two fields open at the

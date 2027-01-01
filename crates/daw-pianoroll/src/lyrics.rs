@@ -9,7 +9,7 @@
 //! What is sung has a star before it where the track's instrument sings
 //! lyrics and cannot sing all of it ("Glo */glɔq/"), as linguists mark a
 //! form that is not in the language; beside a bar such words are in the
-//! warning colour too.
+//! palette's negative colour too.
 //!
 //! The words go inside the note's bar where it has the room. A short bar
 //! has them beside it, on the row under it or the row over it: the first

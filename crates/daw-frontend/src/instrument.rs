@@ -14,11 +14,8 @@ use std::collections::HashSet;
 
 use daw_core::plugin::{PluginDescriptor, PluginFormatKind};
 use daw_devices::DeviceCategory;
-use daw_devices::devices::choir::lyrics::Syllable;
 use daw_model::commands::{AddDevice, AddTrack, Batch, RemoveDevice};
-use daw_model::{
-    Command, Device, DeviceId, DeviceSource, Lyric, Project, Track, TrackId, TrackKind,
-};
+use daw_model::{Command, Device, DeviceId, DeviceSource, Project, Track, TrackId, TrackKind};
 
 /// The instrument a new instrument track starts with.
 pub const DEFAULT_INSTRUMENT: &str = "daw.synth";
@@ -189,15 +186,14 @@ pub fn instrument_of(track: &Track) -> Option<&Device> {
     track.devices.first().filter(|d| is_instrument(&d.source))
 }
 
-/// Whether the track's instrument sings lyrics and cannot sing all of
-/// `lyric`: the Choir, for IPA that holds a letter it does not know or
-/// more sounds than a syllable takes.
-pub fn cannot_sing(track: &Track, lyric: &Lyric) -> bool {
-    let choir = daw_devices::devices::choir::INFO.id;
-    let sings = instrument_of(track).is_some_and(
-        |device| matches!(&device.source, DeviceSource::Builtin { kind } if kind == choir),
-    );
-    sings && Syllable::parse(lyric.ipa()).unsung > 0
+/// What the track's instrument cannot sing of a lyric, if it sings
+/// lyrics: the check of [`daw_devices::unsung`] for a built-in
+/// instrument. A plugin plays its notes whatever is written on them.
+pub fn unsung(track: &Track) -> Option<fn(&str) -> bool> {
+    match &instrument_of(track)?.source {
+        DeviceSource::Builtin { kind } => daw_devices::unsung(kind),
+        DeviceSource::Plugin { .. } => None,
+    }
 }
 
 /// How many devices at the start of the track's chain are its instrument
@@ -336,32 +332,22 @@ mod tests {
             track
         };
         let choir = with(TrackKind::Instrument, Some("daw.choir"));
-        let known = Lyric::new("Glo", "glɔ");
-        // A letter it does not know, a third vowel, a vowel after the end.
-        let unknown = ["glɔq", "aɪə", "ata"].map(|ipa| Lyric::new("", ipa));
-        assert!(!cannot_sing(&choir, &known));
-        assert!(!cannot_sing(&choir, &Lyric::new("Glo", "")));
-        assert!(
-            !cannot_sing(&choir, &Lyric::new("", "ˈglɔː")),
-            "marks are passed over"
-        );
-        for lyric in &unknown {
-            assert!(cannot_sing(&choir, lyric), "{lyric:?}");
-            // What does not sing plays its notes whatever is written.
-            assert!(!cannot_sing(
-                &with(TrackKind::Instrument, Some("daw.synth")),
-                lyric
-            ));
-            assert!(!cannot_sing(&with(TrackKind::Instrument, None), lyric));
-            assert!(!cannot_sing(
-                &with(TrackKind::Audio, Some("daw.choir")),
-                lyric
-            ));
+        let cannot = unsung(&choir).expect("a choir sings lyrics");
+        for sung in ["glɔ", "", "ˈglɔː"] {
+            assert!(!cannot(sung), "{sung}");
         }
+        // A letter it does not know, a third vowel, a vowel after the end.
+        for left_out in ["glɔq", "aɪə", "ata"] {
+            assert!(cannot(left_out), "{left_out}");
+        }
+        // What does not sing plays its notes whatever is written.
+        assert!(unsung(&with(TrackKind::Instrument, Some("daw.synth"))).is_none());
+        assert!(unsung(&with(TrackKind::Instrument, None)).is_none());
+        assert!(unsung(&with(TrackKind::Audio, Some("daw.choir"))).is_none());
         // The roll of the app asks this.
         let engine = Box::new(crate::engine::StubEngine::default());
         let state = crate::state::AppState::with_engine(engine);
-        assert!((state.piano.unsung)(&choir, &unknown[0]));
+        assert!((state.piano.unsung)(&choir).is_some_and(|cannot| cannot("glɔq")));
     }
 
     #[test]

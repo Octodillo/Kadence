@@ -195,6 +195,16 @@ pub fn param_specs(id: &str) -> Option<&'static [ParamSpec]> {
     CATALOG.iter().find(|e| e.info.id == id).map(|e| e.params)
 }
 
+/// What the device with this id leaves out of a lyric, if it is one that
+/// sings lyrics (one whose [`Device::open_words_feed`] gives a feed): a
+/// check that says of a lyric's phonetic writing whether the device
+/// cannot sing all of it. Known without creating the device, for an
+/// editor that marks such lyrics.
+pub fn unsung(id: &str) -> Option<fn(&str) -> bool> {
+    let choir: fn(&str) -> bool = |ipa| devices::choir::lyrics::Syllable::parse(ipa).unsung > 0;
+    (id == devices::choir::INFO.id).then_some(choir)
+}
+
 /// Implements the boilerplate parts of [`Device`] for a struct with
 /// `params: ParamStore` and an `apply_param(&mut self, id)` method.
 macro_rules! impl_device {
@@ -229,6 +239,20 @@ pub(crate) use impl_device;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is said of a device without creating it is true of the
+    /// device: the ones that take a track's words are the ones with a
+    /// check of what they leave out.
+    #[test]
+    fn the_devices_that_sing_say_what_they_cannot() {
+        for e in devices() {
+            let sings = create(e.info.id).unwrap().open_words_feed().is_some();
+            assert_eq!(unsung(e.info.id).is_some(), sings, "{}", e.info.id);
+        }
+        assert!(unsung("no.such.device").is_none());
+        let cannot = unsung(devices::choir::INFO.id).expect("the choir sings");
+        assert!(cannot("glɔq") && !cannot("glɔ"));
+    }
 
     #[test]
     fn catalog_ids_are_unique_and_creatable() {
