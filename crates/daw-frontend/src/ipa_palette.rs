@@ -1,5 +1,5 @@
-//! The sounds the Choir can sing, laid out for picking: the palette by
-//! the field a lyric's sounds are typed in, for those without an IPA
+//! The sounds the Choir can sing, laid out for picking: the palette
+//! shown while a lyric's sounds are typed, for those without an IPA
 //! keyboard.
 
 use daw_devices::devices::choir::lyrics::{Manner, Sound};
@@ -70,8 +70,8 @@ mod tests {
         assert_eq!(rows[0], ["i", "ɪ", "y", "e", "ɛ", "ø", "æ", "a"]);
         assert_eq!(rows[1], ["ə", "ɜ", "ʌ", "ɑ", "ɔ", "o", "ʊ", "u", "ː"]);
         assert_eq!(rows[2], ["j", "w", "l", "ɹ", "m", "n", "ŋ"]);
-        assert_eq!(rows[3].first(), Some(&"f"));
-        assert_eq!(rows[4].last(), Some(&"dʒ"));
+        assert_eq!(rows[3], ["f", "v", "θ", "ð", "s", "z", "ʃ", "ʒ", "x", "h"]);
+        assert_eq!(rows[4], ["p", "b", "t", "d", "k", "ɡ", "tʃ", "dʒ"]);
         assert_eq!(rows.len(), 5);
         // The front end is given a row as its sounds parted by spaces.
         assert!(rows.iter().flatten().all(|sound| !sound.contains(' ')));

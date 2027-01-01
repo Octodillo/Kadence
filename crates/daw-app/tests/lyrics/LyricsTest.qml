@@ -150,11 +150,11 @@ ScriptedTest {
                           && fields.y >= roll.rulerHeight && fields.y + fields.height <= roll.height
         },
         {
-            what: "with the keyboard in the spelling, the palette of sounds does not show and takes no room",
+            what: "with the keyboard in the spelling, the palette of sounds does not show, and its room is kept all the same",
             more: paletteState,
             expect: () => {
                 fieldsPlace = Qt.rect(fields.x, fields.y, fields.width, fields.height);
-                return !sounds.visible && fields.height === fields.spelling.height
+                return !sounds.visible && roll.lyricCover > 0 && fields.height === fields.spelling.height
                         && ["i", "a", "ə", "ː", "j", "ŋ", "f", "p", "dʒ"].every((sound) => soundButton(sound) !== null);
             }
         },
@@ -312,7 +312,7 @@ ScriptedTest {
             act: () => press(Qt.Key_Tab)
         },
         {
-            what: "in the smallest window the fields open over the palette, and all of the palette is in the window",
+            what: "in the smallest window the fields are over the palette, and all of the palette is in the window",
             more: paletteState,
             expect: () => window.width === window.minimumWidth && window.height === window.minimumHeight
                           && roll.typingLyrics && fields.sung.activeFocus && sounds.visible && clear() >= 0
@@ -336,6 +336,19 @@ ScriptedTest {
             what: "there too a click or a tap on a sound puts it in, wherever on the page the sound is",
             more: paletteState,
             expect: () => sungNow() === "ihp 3 true" && roll.typingLyrics
+        },
+        {
+            // A page narrower than the palette's ten buttons.
+            act: () => sounds.maximumWidth = 200
+        },
+        {
+            what: "with less room than its buttons want, the palette's buttons are smaller and it fits",
+            more: paletteState,
+            expect: () => sounds.width <= 200 && sounds.width > 190 && soundButton("h").width === sounds.side
+                          && sounds.side < soundButton("h").implicitWidth && roll.lyricCover === roll.height - sounds.mapToItem(roll, 0, 0).y
+        },
+        {
+            act: () => sounds.maximumWidth = Qt.binding(() => sounds.parent.width)
         },
         {
             act: () => press(Qt.Key_Escape)

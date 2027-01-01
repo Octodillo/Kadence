@@ -632,13 +632,14 @@ Kirigami.Page {
 
     // While the IPA of a lyric is typed: the sounds the Choir can sing,
     // at the page's bottom as an on-screen keyboard is, from where the
-    // notes begin or as far before as it needs. The roll keeps the note
-    // that is typed on over it (`lyricCover`).
+    // notes begin or as far before as it needs, over whatever is there.
+    // The roll brings each note that is typed on into view over it and
+    // keeps the fields over it (`lyricCover`), also while the spelling
+    // is typed, so that Tab moves nothing.
     IpaPalette {
         id: sounds
         x: Math.max(0, Math.min(notesArea.x + roll.keyboardWidth, parent.width - width))
         y: parent.height - height
-        z: 1
         visible: lyricFields.sung.activeFocus
         rows: roll.ipaPalette()
         maximumWidth: parent.width

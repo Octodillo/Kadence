@@ -175,8 +175,8 @@ pub struct PianoRoll {
     /// together (see [`LyricField::place`]).
     pub lyric_fields: (f64, f64),
     /// How much of the item, from its bottom up, the front end's palette
-    /// of sounds takes while lyrics are typed: the fields and the bar
-    /// they are at stay out of it.
+    /// of sounds takes while lyrics are typed: the fields stay out of
+    /// it, and so does the bar of each stop that is come to.
     pub lyric_cover: f64,
     /// Velocity of drawn notes, 0 to 1.
     pub new_velocity: f64,

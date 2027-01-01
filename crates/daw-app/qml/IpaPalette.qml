@@ -27,6 +27,28 @@ QQC2.Pane {
     readonly property real side: Math.min(Kirigami.Units.gridUnit * 2, Math.floor((maximumWidth - leftPadding - rightPadding) / columns))
 
     padding: Kirigami.Units.smallSpacing
+    // A tool area on the page, told from it by the window's colours and
+    // a line along the sides that meet the page.
+    Kirigami.Theme.colorSet: Kirigami.Theme.Window
+    Kirigami.Theme.inherit: false
+    background: Rectangle {
+        color: Kirigami.Theme.backgroundColor
+
+        Kirigami.Separator {
+            anchors {
+                left: parent.left
+                top: parent.top
+                right: parent.right
+            }
+        }
+        Kirigami.Separator {
+            anchors {
+                left: parent.left
+                top: parent.top
+                bottom: parent.bottom
+            }
+        }
+    }
     Accessible.role: Accessible.Grouping
     Accessible.name: i18nc("@info:accessible a group of buttons, one for each sound of speech", "Sounds the Choir can sing")
 
