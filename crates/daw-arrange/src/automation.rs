@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use daw_core::event::ParamId;
-use daw_core::level::{FADER_FLOOR_DB, FADER_MAX_DB, SILENCE_DB, stored_db};
+use daw_core::level::{FADER_FLOOR_DB, FADER_MAX_DB, stored_db};
 use daw_core::plugin::{Stepped, Steps};
 use daw_core::time::TickTime;
 use daw_model::commands::{AddLane, LaneField, RemoveLane, SetLane};
@@ -23,7 +23,7 @@ use crate::{Arrange, Button, Hit, Menu, Outcome, Pointer, Reach};
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum LaneScale {
     /// A level in dB from `floor` to `max`, linear in dB; the bottom is
-    /// silence ([`SILENCE_DB`]).
+    /// silence ([`daw_core::level::SILENCE_DB`]).
     Db { floor: f64, max: f64 },
     /// Plain values from `min` to `max`. `log` spaces them logarithmically
     /// (`min` must be positive). A parameter with `steps` (a switch, a
@@ -122,7 +122,8 @@ impl LaneScale {
 
     /// `v` if it is on the scale, else the nearest value that is. Unlike a
     /// trip through `to_norm` and `from_norm`, a value on the scale comes
-    /// back exactly.
+    /// back exactly. On a level scale the bottom and anything that is not
+    /// above it, a NaN included, is silence ([`stored_db`]).
     pub fn clamp(self, v: f64) -> f64 {
         match self {
             Self::Db { floor, max } => stored_db(v, floor, max),
@@ -136,12 +137,10 @@ impl LaneScale {
         let n = n.clamp(0.0, 1.0);
         match self {
             Self::Db { floor, max } => {
-                if n <= 0.0 {
-                    SILENCE_DB
-                } else {
-                    // Whole hundredths of a dB, as the mixer shows them.
-                    ((floor + n * (max - floor)) * 100.0).round() / 100.0
-                }
+                // Whole hundredths of a dB, as the mixer shows them. A height
+                // that rounds to the bottom is the bottom: silence.
+                let db = ((floor + n * (max - floor)) * 100.0).round() / 100.0;
+                stored_db(db, floor, max)
             }
             Self::Range {
                 min,
@@ -585,6 +584,7 @@ impl Arrange {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use daw_core::level::SILENCE_DB;
 
     #[test]
     fn scales_round_trip() {
@@ -595,6 +595,11 @@ mod tests {
             }
         }
         assert_eq!(LaneScale::LEVEL.from_norm(0.0), SILENCE_DB);
+        // A height that rounds to the bottom is the bottom, not a point
+        // stored at the floor, which would play as a very quiet level.
+        assert_eq!(LaneScale::LEVEL.from_norm(6e-5), SILENCE_DB);
+        assert_eq!(LaneScale::LEVEL.from_norm(1e-3), -59.93);
+        assert_eq!(LaneScale::LEVEL.from_norm(1.0), FADER_MAX_DB);
         // On the scale a level is what a fader stores: silence at the
         // bottom and under it, and for no number at all.
         assert_eq!(LaneScale::LEVEL.clamp(FADER_FLOOR_DB), SILENCE_DB);
