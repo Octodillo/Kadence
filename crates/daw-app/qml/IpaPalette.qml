@@ -17,9 +17,14 @@ QQC2.Pane {
     // A sound was picked: its IPA spelling.
     signal picked(sound: string)
 
-    // A side of a button: what a finger hits well, and no less than a
-    // sound of two letters needs.
-    readonly property real side: Kirigami.Units.gridUnit * 2
+    // The most room it has from side to side.
+    required property real maximumWidth
+
+    // The most sounds a row has.
+    readonly property int columns: Math.max(1, ...rows.map((row) => row.split(" ").length))
+    // A side of a button: what a finger hits well and a sound of two
+    // letters needs, or what the room leaves of that.
+    readonly property real side: Math.min(Kirigami.Units.gridUnit * 2, Math.floor((maximumWidth - leftPadding - rightPadding) / columns))
 
     padding: Kirigami.Units.smallSpacing
     Accessible.role: Accessible.Grouping

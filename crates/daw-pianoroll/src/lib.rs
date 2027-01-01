@@ -174,14 +174,10 @@ pub struct PianoRoll {
     /// The width and height the front end's two lyric fields take
     /// together (see [`LyricField::place`]).
     pub lyric_fields: (f64, f64),
-    /// The width and height of the front end's palette of sounds, which
-    /// shows by the fields while what is sung is typed (see
-    /// [`LyricField::palette`]).
-    pub lyric_palette: (f64, f64),
-    /// The room the front end has for that palette, in item coordinates:
-    /// it can reach past the item, over what is around the notes. Empty
-    /// where there is only the note grid.
-    pub lyric_surround: daw_arrange::Rect,
+    /// How much of the item, from its bottom up, the front end's palette
+    /// of sounds takes while lyrics are typed: the fields and the bar
+    /// they are at stay out of it.
+    pub lyric_cover: f64,
     /// Velocity of drawn notes, 0 to 1.
     pub new_velocity: f64,
     /// Length of drawn notes in ticks; `None` is one grid step.
@@ -265,8 +261,7 @@ impl PianoRoll {
             accidentals: Accidentals::default(),
             lyrics_shown: true,
             lyric_fields: (220.0, 32.0),
-            lyric_palette: (0.0, 0.0),
-            lyric_surround: daw_arrange::Rect::default(),
+            lyric_cover: 0.0,
             new_velocity: 0.8,
             new_length: None,
             lanes_shown: true,

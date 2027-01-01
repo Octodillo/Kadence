@@ -1,6 +1,6 @@
 //! Typing lyrics onto notes in the piano roll, and a whole verse at once.
 
-use daw_arrange::{Env, Pointer, Prim, Rect, Snap};
+use daw_arrange::{Env, Pointer, Prim, Snap};
 use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
 use daw_midi::NoteData;
 use daw_midi::grid::Grid;
@@ -507,113 +507,51 @@ fn the_fields_are_placed_at_the_bar_and_always_within_the_grid() {
     assert_eq!(r.field().place.x, grid.x);
 }
 
-/// The palette of sounds goes past the fields, away from the bar; where
-/// the grid ends there, past the bar; else beside the two; else out of
-/// the grid into the room the front end has around it; and only where
-/// that is too small over the fields, as little as can be. The fields
-/// are where they are without it.
+/// The palette of sounds takes the item's bottom: the stop typed on is
+/// brought into view over it, and the fields stay over it too.
 #[test]
-fn the_palette_goes_by_the_fields_where_it_covers_the_least() {
-    let mut r = Rig::with(vec![n(Q, Q, 60), n(2 * Q, Q, 64), n(3 * Q, Q, 62)]);
+fn fields_and_bar_stay_over_the_palette_of_sounds() {
+    let mut r = Rig::with(vec![n(Q, Q, 60), n(2 * Q, Q, 64), n(3 * Q, Q, 40)]);
     r.pr.lyric_fields = (200.0, 30.0);
-    r.begin_at(0);
-    let without = r.field().place;
-    r.pr.lyric_palette = (280.0, 140.0);
     let grid = r.pr.notes_rect();
     let row = r.pr.key_height;
+    // The palette's top, 150 under the grid's.
+    let top = grid.y + 150.0;
+    r.pr.lyric_cover = r.pr.height - top;
 
-    // A rising line: the fields under the bar, the palette under them.
-    let f = r.field();
-    assert_eq!(f.place, without, "the palette does not move the fields");
-    assert_eq!((f.palette.w, f.palette.h), (280.0, 140.0));
-    assert_eq!(
-        (f.palette.x, f.palette.y),
-        (f.place.x, f.place.bottom() + 4.0)
-    );
-    // A falling line: the fields over the bar, the palette over them.
-    r.key("", "", LyricKey::Space);
-    r.pr.scroll_y = (127.0 - 64.0) * row - 300.0;
-    let f = r.field();
-    assert_eq!(f.place.bottom(), grid.y + 300.0 - 4.0, "over the bar");
-    assert_eq!(f.palette.bottom(), f.place.y - 4.0);
-    // No room over the fields: under the bar, which stays clear.
-    r.pr.scroll_y = (127.0 - 64.0) * row - 100.0;
-    let f = r.field();
-    assert_eq!(f.palette.y, f.place.bottom() + 4.0 + row + 4.0);
-
-    // The same for a rising line's fields near the bottom: over the bar.
+    // A bar that was under it is brought to its edge, the fields over
+    // the bar: under it they would be in the palette.
+    r.pr.scroll_y = (127.0 - 60.0) * row - 300.0;
     r.begin_at(0);
-    r.pr.scroll_y = (127.0 - 60.0) * row - (grid.h - 100.0 - 30.0 - 4.0 - row);
     let f = r.field();
-    assert_eq!(f.place.bottom(), grid.bottom() - 100.0, "under the bar");
-    assert_eq!(f.palette.bottom(), f.place.y - 4.0 - row - 4.0);
-
-    // The first stop's bar at `y` under the grid's top, and its fields.
-    let bar_at = |r: &mut Rig, y: f64| {
-        r.begin_at(0);
-        r.pr.scroll_y = (127.0 - 60.0) * row - y;
-        r.field()
-    };
-    let shared = |a: Rect, b: Rect| a.intersects(&b);
-    // The roll `wide`, its grid 200 high.
-    let low = |r: &mut Rig, wide: f64| {
-        let spare = r.pr.notes_rect().h - 200.0;
-        r.pr.resize(wide, r.pr.height - spare);
-    };
-
-    // A grid too low for it over or under: after the fields, as low as
-    // the grid lets it.
-    low(&mut r, 800.0);
-    let grid = r.pr.notes_rect();
-    let f = bar_at(&mut r, 90.0);
-    let bar = Rect::new(f.place.x, grid.y + 90.0, 1.0, row);
-    assert_eq!(f.place.y, bar.bottom() + 4.0, "the fields under the bar");
+    assert_eq!(f.place.bottom(), top - row - 4.0);
+    // With the room for it the fields are under the bar as ever.
+    r.pr.scroll_y += 100.0;
+    let f = r.field();
     assert_eq!(
-        (f.palette.x, f.palette.y),
-        (f.place.right() + 4.0, grid.bottom() - 140.0)
+        (f.place.y, f.place.bottom()),
+        (top - 100.0 + 4.0, top - 66.0)
     );
-    // Where the grid ends after the fields: before them.
-    r.pr.lyric_palette = (90.0, 140.0);
-    low(&mut r, f.place.right() + 20.0);
-    let grid = r.pr.notes_rect();
-    let f = bar_at(&mut r, 90.0);
-    assert_eq!(
-        (f.palette.right(), f.palette.y),
-        (f.place.x - 4.0, grid.bottom() - 140.0)
-    );
+    // The view moved on without the bar: the fields stay over the palette.
+    r.pr.scroll_y -= 400.0;
+    assert_eq!(r.field().place.bottom(), top);
 
-    // No room in the grid at all: over the fields, and the least where
-    // only their end is covered.
-    r.pr.lyric_palette = (280.0, 140.0);
-    let f = bar_at(&mut r, 90.0);
-    assert_eq!((f.palette.x, f.palette.y), (grid.x, grid.bottom() - 140.0));
-    // With room around the grid it leaves the grid instead, as little
-    // as can be: over the bar here.
-    r.pr.lyric_surround = Rect::new(-300.0, -100.0, 1000.0, 600.0);
-    let f = bar_at(&mut r, 90.0);
-    assert_eq!((f.palette.x, f.palette.bottom()), (f.place.x, bar.y - 4.0));
-    assert!(!shared(f.palette, f.place) && !shared(f.palette, bar));
-    // And it stays in that room: from its top here, which leaves some
-    // of the fields in sight.
-    r.pr.lyric_surround = Rect::new(grid.x - 10.0, grid.y - 10.0, grid.w + 20.0, grid.h + 20.0);
-    let f = bar_at(&mut r, 90.0);
+    // The stop after the next, far down, is brought over it as well.
+    r.key("", "", LyricKey::Space);
+    r.key("", "", LyricKey::Space);
+    let f = r.field();
     assert_eq!(
-        (f.palette.right(), f.palette.y),
-        (grid.right() + 10.0, grid.y - 10.0)
+        f.place.bottom(),
+        top - row - 4.0,
+        "the last stop: nothing to keep clear"
     );
-    assert!(f.palette.bottom() < f.place.bottom());
-
-    // It lines up with the fields, which the grid's end has moved from
-    // the bar's start.
-    r.pr.lyric_surround = Rect::default();
-    r.pr.lyric_palette = (90.0, 140.0);
-    r.pr.resize(bar.x + 150.0, 600.0);
-    let f = bar_at(&mut r, 90.0);
-    assert_eq!(f.place.right(), bar.x + 150.0);
-    assert_eq!(
-        (f.palette.x, f.palette.y),
-        (f.place.x, f.place.bottom() + 4.0)
-    );
+    // A palette that leaves nothing of the grid: the fields at its top.
+    r.pr.lyric_cover = r.pr.height;
+    assert_eq!(r.field().place.y, grid.y);
+    // No palette: the whole grid.
+    r.pr.lyric_cover = 0.0;
+    r.pr.scroll_y -= 200.0;
+    assert_eq!(r.field().place.y, top + 200.0 + 4.0);
 }
 
 #[test]

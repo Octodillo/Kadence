@@ -15,10 +15,6 @@ import io.github.octodillo.daw
 // each such key is handed to `PianoRoll.lyricKey`. With Ctrl, Space and
 // the hyphen are characters of the text, as in notation programs.
 //
-// While the IPA field has the keyboard, a palette by the fields offers
-// the sounds the Choir can sing. Where it goes is the roll's to say too
-// (`lyricPaletteX`, `lyricPaletteY`): the fields stay where they are.
-//
 // A focus scope: it has the keyboard while either field does, also in
 // the moment one hands it to the other.
 FocusScope {
@@ -27,7 +23,6 @@ FocusScope {
     required property PianoRoll roll
     readonly property alias spelling: spelling
     readonly property alias sung: sung
-    readonly property alias sounds: sounds
 
     // Typing was ended from the fields, which had the keyboard: it is
     // the notes' again. Not emitted when the keyboard had gone elsewhere
@@ -115,7 +110,7 @@ FocusScope {
         }
     }
 
-    // Puts `text` in `field` where its cursor is, in place of what is
+    // Puts `text` in `field` (one of the two) where its cursor is, in place of what is
     // marked there, if the field takes all of it (a note may hold less:
     // it counts bytes).
     function put(field: Item, text: string): void {
@@ -153,15 +148,5 @@ FocusScope {
             Keys.onShortcutOverride: (event) => event.accepted = fields.isCharacter(event)
             Keys.onPressed: (event) => fields.key(event, sung)
         }
-    }
-
-    IpaPalette {
-        id: sounds
-        // The roll's place for it, from the fields' own.
-        x: fields.roll.lyricPaletteX - fields.x
-        y: fields.roll.lyricPaletteY - fields.y
-        visible: sung.activeFocus
-        rows: fields.roll.ipaPalette()
-        onPicked: (sound) => fields.put(sung, sound)
     }
 }

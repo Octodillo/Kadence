@@ -20,8 +20,6 @@
 //! (an undo, a take that ends): what was typed until then stays as it
 //! is then, and what is typed after is a step of its own.
 
-use std::cmp::Ordering;
-
 use daw_arrange::{DragStep, Outcome, Rect};
 use daw_core::time::TickTime;
 use daw_midi::model::edit_selection;
@@ -92,18 +90,10 @@ pub struct LyricField {
     /// [`PianoRoll::lyric_fields`]: at the bar of the stop's highest
     /// note, on the side the line does not go next (under it, or over
     /// it when the next stop is lower) or on the other where that side
-    /// has no room, and always within the note grid, also when the view
-    /// has left the bar behind.
+    /// has no room, and always within the note grid and over the
+    /// palette of sounds ([`PianoRoll::lyric_cover`]), also when the
+    /// view has left the bar behind.
     pub place: Rect,
-    /// Where the palette of sounds goes when it shows, of the size in
-    /// [`PianoRoll::lyric_palette`]: by the fields, where it covers the
-    /// least of them, then the least of the bar, and then leaves the
-    /// note grid the least. Of such places the first of: past the
-    /// fields on their side of the bar, past the bar on its other side,
-    /// after the fields and before them. It stays within
-    /// [`PianoRoll::lyric_surround`], so only a window too small for
-    /// fields, bar and palette has it over the fields.
-    pub palette: Rect,
     /// The spelling the stop has.
     pub text: String,
     /// What is sung on it.
@@ -246,11 +236,8 @@ impl PianoRoll {
         let next = next.map(|next| layer.notes.iter().filter(move |n| n.start == next.start));
         let next = next.and_then(|stop| stop.map(|n| n.key).max());
         let falls = next.is_some_and(|next| next < top.key);
-        let bar = self.bar_of(layer, top);
-        let place = self.fields_place(bar, falls);
         Some(LyricField {
-            place,
-            palette: self.palette_place(bar, place),
+            place: self.fields_place(self.bar_of(layer, top), falls),
             text: top.lyric.text().to_owned(),
             ipa: top.lyric.ipa().to_owned(),
             arrival: typing.arrival,
@@ -266,12 +253,20 @@ impl PianoRoll {
         Rect::new(r.x + n.x, r.y + n.y, r.w, r.h)
     }
 
+    /// The part of the note grid that lyrics are typed in: what the
+    /// palette of sounds leaves of it.
+    fn typing_rect(&self) -> Rect {
+        let n = self.notes_rect();
+        let bottom = n.bottom().min(self.height - self.lyric_cover);
+        Rect::new(n.x, n.y, n.w, (bottom - n.y).max(0.0))
+    }
+
     /// Where the fields go for a stop whose highest note has `bar`;
     /// `falls` is whether the next stop is lower. They are not to cover
     /// the notes that are typed on next, nor the words just kept, which
     /// are written on the line's side of a short note.
     fn fields_place(&self, bar: Rect, falls: bool) -> Rect {
-        let n = self.notes_rect();
+        let n = self.typing_rect();
         let (w, h) = self.lyric_fields;
         let (under, over) = (bar.bottom() + GAP, bar.y - GAP - h);
         let (room_under, room_over) = (under + h <= n.bottom(), over >= n.y);
@@ -281,48 +276,6 @@ impl PianoRoll {
             under
         };
         within(n, Rect::new(bar.x, y, w, h))
-    }
-
-    /// Where the palette of sounds goes for fields at `fields` by `bar`
-    /// (see [`LyricField::palette`]).
-    fn palette_place(&self, bar: Rect, fields: Rect) -> Rect {
-        let grid = self.notes_rect();
-        let surround = self.lyric_surround;
-        let room = if surround.w > 0.0 && surround.h > 0.0 {
-            surround
-        } else {
-            grid
-        };
-        let (w, h) = self.lyric_palette;
-        let (past_fields, past_bar) = if fields.y >= bar.y {
-            (fields.bottom() + GAP, bar.y - GAP - h)
-        } else {
-            (fields.y - GAP - h, bar.bottom() + GAP)
-        };
-        let top = fields.y.min(bar.y);
-        let corners = [
-            (fields.x, past_fields),
-            (fields.x, past_bar),
-            (fields.right() + GAP, top),
-            (fields.x - GAP - w, top),
-        ];
-        // Each as it is and moved into the grid, which may uncover the
-        // fields or cover them.
-        let places = corners.into_iter().flat_map(|(x, y)| {
-            let place = Rect::new(x, y, w, h);
-            [within(grid, place), place].map(|place| within(room, place))
-        });
-        let cost = |place: &Rect| {
-            let outside = |of: Rect| w * h - shared(place, &of);
-            [
-                shared(place, &fields),
-                shared(place, &bar),
-                outside(room),
-                outside(grid),
-            ]
-        };
-        let least = places.min_by(|a, b| cost(a).partial_cmp(&cost(b)).unwrap_or(Ordering::Equal));
-        least.unwrap_or_default()
     }
 
     /// A key pressed in one of the fields, which hold `text` and `ipa`.
@@ -468,7 +421,7 @@ impl PianoRoll {
     /// with room after it for the fields.
     fn reveal(&mut self, bar: Rect) {
         const BEFORE: f64 = 16.0;
-        let n = self.notes_rect();
+        let n = self.typing_rect();
         let after = self.lyric_fields.0;
         if bar.x < n.x + BEFORE {
             self.view.scroll_x += bar.x - n.x - BEFORE;
@@ -497,11 +450,4 @@ fn within(room: Rect, rect: Rect) -> Rect {
     let x = rect.x.min(room.right() - rect.w).max(room.x);
     let y = rect.y.min(room.bottom() - rect.h).max(room.y);
     Rect::new(x, y, rect.w, rect.h)
-}
-
-/// The area two rectangles share.
-fn shared(a: &Rect, b: &Rect) -> f64 {
-    let w = a.right().min(b.right()) - a.x.max(b.x);
-    let h = a.bottom().min(b.bottom()) - a.y.max(b.y);
-    w.max(0.0) * h.max(0.0)
 }
