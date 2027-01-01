@@ -95,7 +95,7 @@ pub mod qobject {
         fn choose_edit_instruments_shown(self: Pin<&mut AppSettings>, on: bool);
         #[qinvokable]
         fn choose_edit_instruments_collapsed(self: Pin<&mut AppSettings>, on: bool);
-        /// Shows the Edit page's list of instruments with their rows:
+        /// Shows the Edit page's list of tracks with their rows:
         /// not hidden, and not collapsed to a strip.
         #[qinvokable]
         fn show_edit_instrument_rows(self: Pin<&mut AppSettings>);

@@ -114,8 +114,7 @@ Item {
         check(!now.expanded, "rows closed again");
     }
 
-    // The rows in Tracks of the tracks that hold notes: the ones the
-    // Edit page lists.
+    // The rows in Tracks of the tracks that hold notes.
     function noteRows(): list<int> {
         const found = [];
         for (let row = 0; row < Tracks.count; row++) {
@@ -124,6 +123,16 @@ Item {
             }
         }
         return found;
+    }
+
+    // The first row in Tracks of a track that `fits`, or -1.
+    function rowWhere(fits: var): int {
+        for (let row = 0; row < Tracks.count; row++) {
+            if (fits(Tracks.get(row))) {
+                return row;
+            }
+        }
+        return -1;
     }
 
     function addTrackInFront(name: string): void {
@@ -750,7 +759,7 @@ Item {
             const entry = mix.stripAt(0)?.insertEntry(0) ?? null;
             check(entry !== null && entry.text !== "", "the strip lists its effect");
             entry?.clicked();
-            const onNotes = Tracks.get(0).kind === Tracks.InstrumentTrack;
+            const onNotes = Tracks.get(0).takesNotes;
             const page = window.pageStack.currentItem;
             check(page !== mix && window.pageActions[onNotes ? 2 : 0].checked,
                   "a device clicked in the mixer is shown where its track's rows are");
@@ -802,7 +811,7 @@ Item {
             button?.settingsRequested();
             const edit = window.pageStack.currentItem;
             check(window.pageActions[2].checked && edit.roll.trackIndex === keys, "an instrument is shown on the Edit page, as the current one");
-            check(edit.instrumentList.visible && !edit.instrumentList.collapsed, "with the list of instruments in sight");
+            check(edit.instrumentList.visible && !edit.instrumentList.collapsed, "with the list of tracks in sight");
             const rows = Tracks.get(keys).rows;
             const at = rows.findIndex(r => r.device === synth);
             check(Tracks.get(keys).expanded && at >= 0 && rows[at].kind === Automation.InstrumentGroup && rows[at].open,
@@ -810,7 +819,7 @@ Item {
             const heading = edit.instrumentList.header(keys)?.rowHeader(at) ?? null;
             check(test.inSight(heading, edit.instrumentList) && !heading.instrumentButton.settingsOffered,
                   "in sight, with an instrument button that leads nowhere else");
-            // The master's rows are below the instruments there.
+            // The master's rows are below the tracks there.
             const masterStrip = Tracks.master.strip;
             check(Mixer.addInsert(masterStrip, 0), "an effect on the master");
             const onMaster = Mixer.insertDevice(masterStrip, Mixer.get(masterStrip).inserts.length - 1);
@@ -820,7 +829,7 @@ Item {
             const masterRows = Tracks.master.rows;
             const eq = masterRows.findIndex(r => r.device === onMaster);
             check(window.pageActions[2].checked && Tracks.master.expanded && eq >= 0 && masterRows[eq].open,
-                  "a device of the master is shown below the instruments");
+                  "a device of the master is shown below the tracks");
             const master = window.pageStack.currentItem.instrumentList.master;
             check(test.inSight(master.rowHeader(eq), master) && test.inSight(master.rowHeader(eq + 1), master),
                   "its heading and its first parameter in sight");
@@ -940,9 +949,9 @@ Item {
             const listToggle = edit.editActions[23];
             const rollWidth = roll.width;
             listToggle.trigger();
-            check(!edit.instrumentsShown && !edit.instrumentList.visible && roll.width > rollWidth, "hide the list of instruments");
+            check(!edit.instrumentsShown && !edit.instrumentList.visible && roll.width > rollWidth, "hide the list of tracks");
             listToggle.trigger();
-            check(edit.instrumentsShown && edit.instrumentList.visible && roll.width === rollWidth, "show the list of instruments again");
+            check(edit.instrumentsShown && edit.instrumentList.visible && roll.width === rollWidth, "show the list of tracks again");
             // Below the instruments: the master, which opens to rows like
             // a track's, named by its ID.
             const master = edit.instrumentList.master;
@@ -953,7 +962,7 @@ Item {
             };
             check(master.visible && !master.expanded && master.rows.length === 0
                   && masterId !== "" && masterStrip().kind === Mixer.MasterStrip,
-                  "the master is listed below the instruments, closed, and knows its strip");
+                  "the master is listed below the tracks, closed, and knows its strip");
             check(master.expandButton.height > 0 && master.height === edit.instrumentList.trackHeight,
                   "its header is as high as a track's");
             master.expandButton.click();
@@ -1090,11 +1099,17 @@ Item {
             // Its notes fade and come back, and are shown again when it
             // becomes the current instrument.
             const list = edit.instrumentList;
-            const without = [...Array(Tracks.count).keys()].find(row => !instruments.includes(row));
+            const audio = test.rowWhere(t => t.besideNotes && !t.takesNotes);
+            const bus = test.rowWhere(t => !t.besideNotes);
             const listed = list.header(instruments[1]);
-            const unlisted = list.header(without);
             check(listed !== null && listed.visible && listed.height > 0, "the Edit page lists an instrument");
-            check(unlisted !== null && !unlisted.visible && unlisted.height === 0, "and no track without notes");
+            const audioHeader = list.header(audio);
+            check(audio >= 0 && audioHeader !== null && audioHeader.visible && audioHeader.height > 0
+                  && !audioHeader.eyeButton.visible && audioHeader.eyePlaceKept
+                  && audioHeader.armButton.visible && audioHeader.audioInputButton.visible,
+                  "and an audio track: no eye, since it has no notes, and record with its audio input");
+            const unlisted = list.header(bus);
+            check(bus >= 0 && unlisted !== null && !unlisted.visible && unlisted.height === 0, "and no bus");
             list.setView(instruments[1], PianoRoll.NotesFaded);
             check(roll.noteView(instruments[1]) === PianoRoll.NotesFaded, "fade an instrument's notes");
             // A number that names no view changes nothing.
@@ -1152,12 +1167,25 @@ Item {
             list.contentItem.ensurePolished();
             const strip = list.strip;
             const slim = strip.entryAt(instruments[1]);
-            const other = strip.entryAt(instruments[1] - 1);
+            const audio = test.rowWhere(t => t.besideNotes && !t.takesNotes);
+            const audioEntry = strip.entryAt(audio);
+            const other = strip.entryAt(test.rowWhere(t => !t.besideNotes));
             check(slim !== null && slim.visible && slim.height > 0 && !slim.current
                   && slim.pickButton.text === strip.shortName(Tracks.get(instruments[1]).name) && slim.pickButton.text.length === 2
                   && slim.eyeButton.visible && slim.armButton.visible && slim.muteButton.visible && slim.soloButton.visible,
                   "the strip has an instrument's name in short, its eye, record, mute and solo");
-            check(other !== null && !other.visible && other.height === 0, "a track without notes has no place in the strip");
+            check(other !== null && !other.visible && other.height === 0, "a bus has no place in the strip");
+            check(audioEntry !== null && audioEntry.visible && audioEntry.height > 0 && !audioEntry.eyeButton.visible
+                  && audioEntry.armButton.visible && audioEntry.muteButton.visible && !audioEntry.current,
+                  "an audio track has: its name, record, mute and solo, and no eye");
+            const picked = Arrangement.selectedTrack;
+            const wasCurrent = roll.trackIndex;
+            audioEntry.pickButton.click();
+            check(Arrangement.selectedTrack === audio && audioEntry.current && roll.trackIndex === wasCurrent,
+                  "its button selects it, and the current instrument stays");
+            Arrangement.selectTrack(picked);
+            roll.refresh();
+            check(roll.trackIndex === wasCurrent && !audioEntry.current, "selection back as it was");
             slim.eyeButton.click();
             check(roll.noteSetting(instruments[1]) === PianoRoll.NotesFaded && slim.eyeButton.setting === PianoRoll.NotesFaded,
                   "the strip's eye fades the notes");
@@ -1188,7 +1216,7 @@ Item {
             // The toolbar's button puts the strip away as it does the list.
             const listToggle = edit.editActions[23];
             listToggle.trigger();
-            check(!list.visible && AppSettings.editInstrumentsCollapsed, "the Instruments button hides the strip");
+            check(!list.visible && AppSettings.editInstrumentsCollapsed, "the Tracks button hides the strip");
             listToggle.trigger();
             check(list.visible && list.collapsed && list.width === list.collapsedWidth, "and shows it again, still collapsed");
             list.collapseButton.click();
