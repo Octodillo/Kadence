@@ -742,12 +742,7 @@ impl Track {
         if !self.notes.is_empty() && !self.kind.takes_notes() {
             return bad(format!("track {} can't hold notes", self.id));
         }
-        for n in self.notes.iter() {
-            n.check()?;
-        }
-        if !self.notes.is_sorted_by_key(crate::notes::sort_key) {
-            return bad(format!("notes on track {} are not sorted", self.id));
-        }
+        crate::notes::check_stored(&self.notes, None, format_args!("on track {}", self.id))?;
         for d in &self.devices {
             if d.params.values().any(|v| !v.is_finite()) {
                 return bad(format!("device {} has a non-finite parameter", d.id));

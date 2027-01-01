@@ -263,18 +263,8 @@ impl Region {
             return Err(invalid("a region needs instruments, each once"));
         }
         for part in &self.parts {
-            for n in part.notes.iter() {
-                n.check()?;
-                if n.start >= self.length {
-                    return Err(invalid("a linked note must start inside its region"));
-                }
-            }
-            if !part.notes.is_sorted_by_key(notes::sort_key) {
-                return Err(invalid(format!(
-                    "notes of region {} are not sorted",
-                    self.id
-                )));
-            }
+            let whose = format_args!("of region {}", self.id);
+            notes::check_stored(&part.notes, Some(self.length), whose)?;
         }
         if !self.nested.is_sorted_by_key(|n| n.start) {
             return Err(invalid("nested instances are not sorted"));

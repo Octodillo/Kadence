@@ -3,7 +3,9 @@
 
 use daw_core::time::TickTime;
 use daw_model::commands::{AddNotes, AddTrack, EditNotes};
-use daw_model::{Document, Lyric, MAX_LYRIC_BYTES, Note, NoteHome, Project, Track, TrackKind};
+use daw_model::{
+    Document, Lyric, MAX_LYRIC_BYTES, ModelError, Note, NoteHome, Project, Track, TrackKind,
+};
 
 fn note(start: i64, length: i64, key: u8) -> Note {
     Note::new(TickTime(start), TickTime(length), key, 0.8)
@@ -152,6 +154,12 @@ fn stored_notes_out_of_order_are_refused() {
     ] {
         assert_eq!(project_of(sorted.to_vec()).validate(), Ok(()), "{why}");
         let [a, b] = sorted;
-        assert!(project_of(vec![b, a]).validate().is_err(), "{why}");
+        let swapped = project_of(vec![b, a]);
+        let refusal = format!("notes on track {} are not sorted", swapped.tracks[0].id);
+        assert_eq!(
+            swapped.validate(),
+            Err(ModelError::Invalid(refusal)),
+            "{why}"
+        );
     }
 }

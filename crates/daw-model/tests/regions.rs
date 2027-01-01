@@ -1309,3 +1309,42 @@ fn a_region_starts_with_an_instance_that_plays_all_of_it() {
     assert!(link(r.project(), region.clone(), with_exception).is_err());
     assert!(link(r.project(), region, plain).is_ok());
 }
+
+/// What a file may say of a region's notes: what a track's notes are held
+/// to, and each starts inside the region.
+#[test]
+fn a_regions_stored_notes_are_checked_like_a_tracks() {
+    let mut r = Rig::new();
+    let (region, _) = r.region(&[r.keys], 1, vec![note(0, PPQ, 60), note(PPQ, PPQ, 62)], 0);
+    let crafted = |change: &dyn Fn(&mut Vec<Note>)| {
+        let mut project = r.project().clone();
+        let stored = project.regions.iter_mut().find(|x| x.id == region);
+        let part = &mut Arc::make_mut(stored.unwrap()).parts[0];
+        change(Arc::make_mut(&mut part.notes));
+        project.validate()
+    };
+    let refused = |why: &str| Err(ModelError::Invalid(why.into()));
+    assert_eq!(crafted(&|_| ()), Ok(()));
+    assert_eq!(
+        crafted(&|notes| notes.swap(0, 1)),
+        refused(&format!("notes of region {region} are not sorted"))
+    );
+    assert_eq!(
+        crafted(&|notes| notes[1].start = TickTime(BAR)),
+        refused("a linked note must start inside its region")
+    );
+    // Of several faults a note's own comes first, and the order last.
+    let outside = |notes: &mut Vec<Note>| notes[0].start = TickTime(BAR);
+    assert_eq!(
+        crafted(&|notes| {
+            outside(notes);
+            notes[1].length = TickTime(0);
+        }),
+        refused("note length must be positive")
+    );
+    assert_eq!(
+        crafted(&outside),
+        refused("a linked note must start inside its region"),
+        "it is out of order there too"
+    );
+}
