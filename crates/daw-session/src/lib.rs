@@ -1387,19 +1387,24 @@ impl Session {
             let compiled = built.midi_notes.get(&track.id);
             let target = built.note_targets.get(&track.id);
             let mut singing = target.and_then(|d| built.singing.get_mut(d));
+            // A guard: words the device had no room for when its graph was
+            // built are owed even if the player has the notes.
             let sung = singing.as_ref().is_none_or(|s| s.has(&source));
             if sung && !all && compiled.is_some_and(|from| from.same(&source)) {
                 continue;
             }
-            let played = Played::by(snapshot, track.id);
             // The words before the notes, and no notes without them: the
-            // player tells the device of a note once.
+            // player tells the device of a note once. The notes are read
+            // once for both, and not at all while kept words are refused.
+            let mut played = None;
+            let words = || Words::new(played.insert(Played::by(snapshot, track.id)).lyrics());
             if let Some(singing) = &mut singing
-                && !singing.follow(&source, || Words::new(played.lyrics()))
+                && !singing.follow(&source, words)
             {
                 built.midi_notes.remove(&track.id);
                 continue;
             }
+            let played = played.unwrap_or_else(|| Played::by(snapshot, track.id));
             let seq = played.compile(&self.tempo, self.sample_rate());
             if handle.set_sequence(seq).is_err() {
                 // Left marked as stale, so the next sync tries again.

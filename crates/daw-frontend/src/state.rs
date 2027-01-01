@@ -922,14 +922,15 @@ impl AppState {
 
     /// One beat of the UI clock, about 30 times a second: runs the engine,
     /// the touch-write takes and the plugin scan, sends the session an
-    /// update a full player queue refused, picks up drawn peaks, routes
+    /// update a full queue of the session refused, picks up drawn peaks, routes
     /// live MIDI, follows the playhead, polls a take and autosaves. The
     /// front end refreshes what it shows afterwards.
     pub fn tick(&mut self) {
         self.tick_engine();
         self.tick_mixer();
         self.tick_plugins();
-        // An update a full player queue refused; the queue has drained.
+        // An update a full queue (a note player's, a singing device's)
+        // refused; the queue has drained.
         if self
             .engine
             .session()

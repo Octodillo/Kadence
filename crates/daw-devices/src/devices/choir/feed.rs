@@ -11,8 +11,9 @@ use daw_core::queue::{Consumer, Producer, spsc};
 use super::Words;
 
 /// How many sets of words can wait for the choir's next block: as many
-/// as a note player lets sequences wait, since each edit of a track's
-/// notes sends one of each.
+/// as a note player lets sequences wait, since an edit of a track's notes
+/// sends one of each. Whoever sends both holds the notes back while the
+/// words are refused.
 const WAITING: usize = 8;
 
 /// Sends a track's words to its choir. Made by the choir's

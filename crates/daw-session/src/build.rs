@@ -522,8 +522,9 @@ impl<'a> Builder<'a> {
         // With the graph, not after it: a block may run in between, and
         // in it the device is told of notes it then sings without words.
         // Words it has no room for go with the track's next notes.
-        let source = self.project.note_source(track.id);
-        if let (Some(singing), Some(source)) = (self.built.singing.get_mut(&device), source) {
+        if let Some(singing) = self.built.singing.get_mut(&device)
+            && let Some(source) = self.project.note_source(track.id)
+        {
             singing.follow(&source, || {
                 Words::new(Played::by(self.project, track.id).lyrics())
             });

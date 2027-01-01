@@ -85,9 +85,12 @@ pub fn tempo_map(tempo: &TempoData) -> SegmentTempoMap {
 /// The notes a track plays, its own and those of linked regions, each
 /// under the name its player knows it by
 /// ([`SeqNote::uid`](crate::sequence::SeqNote::uid)).
+#[derive(Clone, Debug)]
 pub struct Played(Vec<HeardNote>);
 
 impl Played {
+    /// Reads the notes `track` plays. This copies and sorts them all:
+    /// read once and ask the result for everything.
     pub fn by(project: &Project, track: TrackId) -> Self {
         Self(project.heard_notes(track))
     }
