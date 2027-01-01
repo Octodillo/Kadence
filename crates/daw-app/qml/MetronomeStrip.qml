@@ -13,17 +13,13 @@ import io.github.octodillo.daw
 StripFrame {
     id: strip
 
+    // The button that switches the metronome; for the self test.
+    readonly property alias switchButton: switchButton
+
     title: i18nc("@title metronome channel strip", "Metronome")
     subtitle: i18nc("@label strip type", "Click")
-    dimmed: !Transport.metronome
+    dimmed: !switchButton.checked
     slack: fader.height - fader.Layout.minimumHeight
-
-    // The button sets its own value when used, which replaces a plain
-    // binding; follow the project (the transport bar's button) from here.
-    Connections {
-        target: Transport
-        function onMetronomeChanged() { onButton.checked = Transport.metronome; }
-    }
 
     // Where the channels have their effects.
     box: ColumnLayout {
@@ -80,18 +76,23 @@ StripFrame {
 
     // Where the other strips have mute and solo.
     QQC2.Button {
-        id: onButton
+        id: switchButton
         Layout.fillWidth: true
+        // Shows the window's one metronome action and triggers it, as the
+        // transport bar's button does (see TransportActions).
+        readonly property TransportActions transport: applicationWindow().transport
         checkable: true
-        checked: Transport.metronome
-        icon.name: "chronometer"
-        text: Transport.metronome ? i18nc("@action:button metronome is on", "On")
+        // A click on a button that cannot trigger would switch the button alone.
+        enabled: transport.metronome.enabled
+        checked: transport.metronome.checked
+        icon.name: transport.metronome.icon.name
+        text: checked ? i18nc("@action:button metronome is on", "On")
                                   : i18nc("@action:button metronome is off", "Off")
-        Accessible.name: i18nc("@action:button", "Metronome")
-        QQC2.ToolTip.text: i18nc("@info:tooltip", "Metronome: click on every beat while playing")
+        Accessible.name: transport.metronome.text
+        QQC2.ToolTip.text: transport.metronomeToolTip
         QQC2.ToolTip.visible: hovered
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-        onToggled: Transport.setMetronomeEnabled(checked)
+        onClicked: transport.metronome.trigger()
     }
 
     // Where the other strips choose their output.

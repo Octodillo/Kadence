@@ -15,6 +15,9 @@ QQC2.ToolBar {
 
     position: QQC2.ToolBar.Header
 
+    // The button that switches the metronome; for the self test.
+    readonly property alias metronomeButton: metronomeButton
+
     // Opens the metronome settings; the self test uses it for a screenshot.
     function openClickSettings(): void {
         clickPopup.open();
@@ -31,7 +34,6 @@ QQC2.ToolBar {
         function onBpmChanged() { tempoField.value = Math.round(Transport.bpm * tempoField.scale); }
         function onMeterNumeratorChanged() { numeratorField.value = Transport.meterNumerator; }
         function onMeterDenominatorChanged() { denominatorField.currentIndex = Transport.meterDenominators.indexOf(Transport.meterDenominator); }
-        function onMetronomeChanged() { metronomeButton.checked = Transport.metronome; }
     }
 
     contentItem: Flow {
@@ -185,13 +187,20 @@ QQC2.ToolBar {
 
             QQC2.ToolButton {
                 id: metronomeButton
-                icon.name: "chronometer"
-                text: i18nc("@action:button", "Metronome")
+                // Shows the window's one metronome action and triggers it
+                // (see TransportActions). Checkable, or the style does not
+                // draw it as switched on; its own toggle on a click leaves
+                // the binding of `checked` in place.
+                readonly property TransportActions transport: applicationWindow().transport
+                icon.name: transport.metronome.icon.name
+                text: transport.metronome.text
                 display: QQC2.AbstractButton.IconOnly
                 checkable: true
-                checked: Transport.metronome
-                onToggled: Transport.setMetronomeEnabled(checked)
-                QQC2.ToolTip.text: i18nc("@info:tooltip", "Metronome: click on every beat while playing")
+                // A click on a button that cannot trigger would switch the button alone.
+                enabled: transport.metronome.enabled
+                checked: transport.metronome.checked
+                onClicked: transport.metronome.trigger()
+                QQC2.ToolTip.text: transport.metronomeToolTip
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             }

@@ -31,6 +31,16 @@ QtObject {
         onTriggered: Transport.toggleRecord()
     }
 
+    // The metronome's switch: one of the sidebar's entries below, and what
+    // the buttons of the transport bar and of the mixer's strip show and
+    // trigger. They read it and do not take it as their `action`: a key
+    // whose action a button in sight shows stops working under a popup
+    // (see gotchas.md), and the metronome's must work under its settings.
+    readonly property alias metronome: metronomeAction
+    // Its key, and what such a button says of it.
+    readonly property string metronomeKey: "C"
+    readonly property string metronomeToolTip: i18nc("@info:tooltip %1 is a key", "Metronome: click on every beat while playing (%1)", metronomeKey)
+
     // The sidebar's Transport entry: everything else, so that each key can
     // be looked up there.
     readonly property Kirigami.Action menu: Kirigami.Action {
@@ -75,9 +85,10 @@ QtObject {
             separator: true
         }
         Kirigami.Action {
-            text: i18nc("@action:inmenu", "Metronome")
+            id: metronomeAction
+            text: i18nc("@action:inmenu also the name of the buttons that show it", "Metronome")
             icon.name: "chronometer"
-            shortcut: actions.keys.letters ? "" : "C"
+            shortcut: actions.keys.letters ? "" : actions.metronomeKey
             checkable: true
             checked: Transport.metronome
             onTriggered: {
