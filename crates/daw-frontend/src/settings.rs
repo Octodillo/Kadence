@@ -202,6 +202,8 @@ pub struct GeneralSettings {
     /// Whether the Edit page shows the current instrument's automation
     /// lanes under the notes.
     pub edit_lanes_shown: bool,
+    /// Whether the Edit page writes the notes' lyrics on them.
+    pub edit_lyrics_shown: bool,
     /// Whether stopping puts the playhead back where playback started.
     pub return_on_stop: bool,
     /// Whether the timeline scrolls to keep the playhead in view while
@@ -229,6 +231,7 @@ impl Default for GeneralSettings {
             edit_instruments_shown: true,
             edit_instruments_collapsed: false,
             edit_lanes_shown: true,
+            edit_lyrics_shown: true,
             return_on_stop: true,
             follow_playhead: true,
         }
@@ -313,6 +316,12 @@ pub fn load_general_settings(store: &dyn SettingsStore) -> GeneralSettings {
             defaults.edit_instruments_collapsed,
         ),
         edit_lanes_shown: read_bool(store, GENERAL, "EditLanesShown", defaults.edit_lanes_shown),
+        edit_lyrics_shown: read_bool(
+            store,
+            GENERAL,
+            "EditLyricsShown",
+            defaults.edit_lyrics_shown,
+        ),
         return_on_stop: read_bool(store, GENERAL, "ReturnOnStop", defaults.return_on_stop),
         follow_playhead: read_bool(store, GENERAL, "FollowPlayhead", defaults.follow_playhead),
     }
@@ -350,6 +359,11 @@ pub fn save_general_settings(store: &mut dyn SettingsStore, settings: &GeneralSe
         GENERAL,
         "EditLanesShown",
         &settings.edit_lanes_shown.to_string(),
+    );
+    store.write(
+        GENERAL,
+        "EditLyricsShown",
+        &settings.edit_lyrics_shown.to_string(),
     );
     store.write(
         GENERAL,
@@ -617,6 +631,7 @@ mod tests {
             edit_instruments_shown: false,
             edit_instruments_collapsed: true,
             edit_lanes_shown: false,
+            edit_lyrics_shown: false,
             return_on_stop: false,
             follow_playhead: false,
         };

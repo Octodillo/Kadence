@@ -64,6 +64,7 @@ QtObject {
         "Duplicate Notes": i18nc("@item:inmenu name of an edit", "Duplicate Notes"),
         "Duplicate": i18nc("@item:inmenu name of an edit", "Duplicate"),
         "Edit Automation": i18nc("@item:inmenu name of an edit", "Edit Automation"),
+        "Edit Lyrics": i18nc("@item:inmenu name of an edit", "Edit Lyrics"),
         "Edit Note": i18nc("@item:inmenu name of an edit", "Edit Note"),
         "Edit Notes": i18nc("@item:inmenu name of an edit", "Edit Notes"),
         "Fix Overlaps": i18nc("@item:inmenu name of an edit", "Fix Overlaps"),

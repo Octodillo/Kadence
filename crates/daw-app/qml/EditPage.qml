@@ -48,6 +48,7 @@ Kirigami.Page {
     readonly property alias instrumentList: instrumentList
     readonly property alias noteMenu: noteMenu
     readonly property alias pointMenu: pointMenu
+    readonly property alias lyricFields: lyricFields
 
     title: roll.hasInstrument ? i18nc("@title %1 is the name of an instrument track", "Edit — %1", roll.instrumentName)
                               : i18nc("@title", "Edit")
@@ -70,6 +71,27 @@ Kirigami.Page {
         enabled: page.clipboard.paste.enabled
         displayHint: Kirigami.DisplayHint.AlwaysHide
         onTriggered: roll.pasteToRow()
+    }
+
+    // Begins typing lyrics at the first selected note.
+    readonly property Kirigami.Action editLyrics: Kirigami.Action {
+        text: i18nc("@action:inmenu type the words sung on the selected notes", "Edit Lyrics")
+        icon.name: "edit-rename"
+        // Enter is its key while the keyboard is the notes' (see
+        // `pointer`): as a shortcut it would take Enter from every
+        // button and text field of the window.
+        enabled: page.visible && roll.hasSelection
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: roll.editLyrics()
+    }
+    readonly property Kirigami.Action showLyrics: Kirigami.Action {
+        text: i18nc("@action:button show the words sung on the notes", "Lyrics")
+        icon.name: "draw-text"
+        checkable: true
+        checked: AppSettings.editLyricsShown
+        enabled: page.visible
+        tooltip: i18nc("@info:tooltip", "Write the lyrics of the notes on them")
+        onToggled: AppSettings.chooseEditLyricsShown(checked)
     }
 
     readonly property list<Kirigami.Action> editActions: [
@@ -276,6 +298,7 @@ Kirigami.Page {
         page.clipboard.copy,
         page.clipboard.paste,
         page.pasteToRow,
+        page.editLyrics,
         page.editActions[0],
         page.editActions[1],
         page.editActions[2],
@@ -302,6 +325,7 @@ Kirigami.Page {
         page.editActions[23],
         page.editActions[24],
         page.editActions[25],
+        page.showLyrics,
         page.editActions[26]
     ]
 
@@ -384,6 +408,9 @@ Kirigami.Page {
             readonly property real maximumVelocityHeight: Math.max(page.velocitySize.minimumPixels, height - rulerHeight - lanesHeight - Kirigami.Units.gridUnit * 3)
             velocityHeight: Math.round(Math.min(page.velocitySize.pixels, maximumVelocityHeight))
             lanesShown: page.lanesShown
+            lyricsShown: AppSettings.editLyricsShown
+            lyricFieldsWidth: lyricFields.implicitWidth
+            lyricFieldsHeight: lyricFields.implicitHeight
             laneHeight: Math.round(Kirigami.Units.gridUnit * 2.5)
             flatNoteNames: AppSettings.flatNoteNames
             backgroundColor: Kirigami.Theme.backgroundColor
@@ -398,6 +425,9 @@ Kirigami.Page {
             onHeightChanged: refresh()
             onVelocityHeightChanged: refresh()
             onLanesShownChanged: refresh()
+            onLyricsShownChanged: refresh()
+            onLyricFieldsWidthChanged: refresh()
+            onLyricFieldsHeightChanged: refresh()
             onLaneHeightChanged: refresh()
             onFlatNoteNamesChanged: refresh()
             onBackgroundColorChanged: refresh()
@@ -438,6 +468,14 @@ Kirigami.Page {
 
             Keys.onLeftPressed: (e) => roll.nudge(-1)
             Keys.onRightPressed: (e) => roll.nudge(1)
+            Keys.onReturnPressed: (e) => page.editLyrics.trigger()
+            Keys.onEnterPressed: (e) => page.editLyrics.trigger()
+        }
+
+        LyricFields {
+            id: lyricFields
+            roll: roll
+            onDone: pointer.forceActiveFocus()
         }
 
         // Between the notes and the velocity lane: drag it to resize the
@@ -621,6 +659,7 @@ Kirigami.Page {
             onTriggered: roll.pasteAt(noteMenu.pasteAt.x, noteMenu.pasteAt.y)
         }
         QQC2.MenuSeparator {}
+        QQC2.MenuItem { action: page.editLyrics }
         QQC2.MenuItem { action: page.editActions[0] }
         QQC2.MenuItem { action: page.editActions[4] }
         QQC2.MenuItem { action: page.editActions[5] }

@@ -224,6 +224,8 @@ impl PianoRoll {
 
     pub fn press(&mut self, doc: &mut Document, _env: &Env, p: Pointer) -> Outcome {
         doc.seal();
+        // A press on the roll is not in the fields: typing is over.
+        self.end_lyrics();
         self.gesture = None;
         self.audition = None;
         // At most one gesture at a time: a lane drag whose release got

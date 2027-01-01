@@ -18,6 +18,7 @@ const KF6: &[(&[&str], &str)] = &[
 
 const QML_FILES: &[&str] = &[
     "qml/Main.qml",
+    "qml/LyricFields.qml",
     "qml/ArrangePage.qml",
     "qml/MixPage.qml",
     "qml/ChannelStrip.qml",

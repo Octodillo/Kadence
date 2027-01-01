@@ -53,7 +53,10 @@ mod layer;
 mod lyrics;
 mod range;
 mod spans;
+mod typing;
 mod view;
+
+pub use typing::{Begins, Caret, LYRIC_FIELD_ROOM, LyricField, LyricKey};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -166,6 +169,9 @@ pub struct PianoRoll {
     pub accidentals: Accidentals,
     /// Whether the notes' lyrics are written on them.
     pub lyrics_shown: bool,
+    /// The width and height the front end's two lyric fields take
+    /// together (see [`LyricField::place`]).
+    pub lyric_fields: (f64, f64),
     /// Velocity of drawn notes, 0 to 1.
     pub new_velocity: f64,
     /// Length of drawn notes in ticks; `None` is one grid step.
@@ -181,6 +187,8 @@ pub struct PianoRoll {
     /// Lanes on the current instrument, as of the last [`sync`](Self::sync).
     lane_count: usize,
     gesture: Option<Gesture>,
+    /// The lyrics being typed, if any (see `typing.rs`).
+    typing: Option<typing::Typing>,
     /// The note the pointer is sounding, if any.
     audition: Option<Audition>,
     /// The context menu the last press asked for.
@@ -246,6 +254,7 @@ impl PianoRoll {
             selection: BTreeSet::new(),
             accidentals: Accidentals::default(),
             lyrics_shown: true,
+            lyric_fields: (220.0, 32.0),
             new_velocity: 0.8,
             new_length: None,
             lanes_shown: true,
@@ -254,6 +263,7 @@ impl PianoRoll {
             lanes: LaneEditor::default(),
             lane_count: 0,
             gesture: None,
+            typing: None,
             audition: None,
             fit_pending: None,
             sized: false,
@@ -488,6 +498,7 @@ impl PianoRoll {
             }
         }
         self.check_selection(project, notes_changed);
+        self.check_typing(project);
         if notes_changed {
             self.check_time_range(project, edit);
         }

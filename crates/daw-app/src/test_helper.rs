@@ -59,6 +59,12 @@ pub mod self_test {
         #[qinvokable]
         fn piano_note_count(self: &TestHelper) -> i32;
 
+        /// The lyrics of the piano roll's notes, one for the notes that
+        /// start together, in the order of time: each as "spelling/ipa",
+        /// with a "|" between them.
+        #[qinvokable]
+        fn piano_lyrics(self: &TestHelper) -> QString;
+
         /// How many audio clips the project has.
         #[qinvokable]
         fn clip_count(self: &TestHelper) -> i32;
@@ -176,6 +182,16 @@ impl self_test::TestHelper {
 
     fn piano_note_count(&self) -> i32 {
         daw_frontend::state::with(|s| s.piano.notes(s.doc.project()).len() as i32)
+    }
+
+    fn piano_lyrics(&self) -> QString {
+        let lyrics = daw_frontend::state::with(|s| {
+            let mut notes: Vec<_> = s.piano.notes(s.doc.project()).iter().collect();
+            notes.dedup_by_key(|n| n.start);
+            let lyric = |n: &&daw_model::Note| format!("{}/{}", n.lyric.text(), n.lyric.ipa());
+            notes.iter().map(lyric).collect::<Vec<_>>().join("|")
+        });
+        QString::from(&lyrics)
     }
 
     fn clip_count(&self) -> i32 {

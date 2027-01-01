@@ -363,8 +363,30 @@ sings of it between slashes, as in "Glo /glɔ/". The words are inside the
 note where it is long enough, and beside a short note on a free row under
 or over it; notes that start together with the same words show them once.
 Faded instruments show theirs fainter. Zoomed far out, words that have no
-room are left out. Lyrics cannot be typed in Kadence yet: they show when a
-project file, or notes pasted from one, already has them.
+room are left out. The **Lyrics** button in the toolbar puts them away.
+
+To write lyrics, select the note the words begin at and press **Enter**
+(or choose **Edit Lyrics** from the notes' menu). Two fields open at the
+note: the spelling, which is only shown, and what is sung, in the
+International Phonetic Alphabet; **Tab** goes from one to the other.
+Kadence does not work one out from the other. **Space** keeps the
+syllable and goes to the next note of that instrument, and a **hyphen**
+does the same and marks that the word goes on: it is kept at the end of
+the spelling ("Glo-"), so a syllable without a spelling has no such
+mark. For a space or a hyphen inside the text, hold **Ctrl**. A note you
+only pass over keeps its words; clearing both fields takes them away.
+Notes that start together are one stop: the fields show the highest
+note's words, and when you change them, what they then hold is written
+on all of the stop's notes. (Left as they were shown, nothing is
+written, so notes under the highest keep words of their own.)
+**Backspace** in empty fields goes back a note (press it again for each
+note: held down, it stops when the field is empty). **Enter** or
+**Escape** ends, and so does a click anywhere else or going past the
+last note; each of them keeps what the fields hold. A text longer than
+a note can hold (256 bytes, which is 256 plain letters) is cut when it
+is kept. Everything typed from beginning to end is one step for Undo.
+The words show while you type them even when the Lyrics button has put
+them away.
 
 The **Tracks** list at the left has a header for each instrument track and
 each audio track, the same one as on the Arrange page: the arrow that

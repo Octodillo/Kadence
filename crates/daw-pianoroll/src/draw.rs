@@ -139,7 +139,8 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
     let (faded, visible) = bars.split_at(scenery.len());
     // The notes' words. Those inside a bar are written with the bar;
     // those beside one once every bar is drawn.
-    let words = if pr.lyrics_shown {
+    // Words being typed are shown as they are kept, whatever the setting.
+    let words = if pr.lyrics_shown || pr.typing_lyrics() {
         lyrics::place(&bars, scenery.len(), pr.key_height, n)
     } else {
         Vec::new()

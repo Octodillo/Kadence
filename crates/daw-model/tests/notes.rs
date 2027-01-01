@@ -96,6 +96,35 @@ fn the_document_knows_where_its_content_ends_after_every_change() {
     assert_eq!(doc.content_end(), doc.project().content_end());
 }
 
+/// What is typed or pasted as a lyric is made to fit a note instead of
+/// being refused.
+#[test]
+fn a_fitting_lyric_is_one_short_line_without_space_around_it() {
+    let fitting = |text: &str| {
+        let lyric = Lyric::fitting(text, text);
+        lyric.check().unwrap();
+        assert_eq!(lyric.text(), lyric.ipa());
+        lyric.text().to_owned()
+    };
+    assert_eq!(fitting("Glo"), "Glo");
+    assert_eq!(fitting("  a men \t"), "a men");
+    assert_eq!(fitting("a\tb\nc\u{2028}d"), "a b c d");
+    assert_eq!(fitting(" \n "), "");
+    assert!(Lyric::fitting("\t", "").is_empty());
+    assert_eq!(fitting(&"o".repeat(300)), "o".repeat(MAX_LYRIC_BYTES));
+    // Cut between characters, and not to end in a space.
+    let wide = fitting(&"ɔ".repeat(200));
+    assert_eq!(wide, "ɔ".repeat(MAX_LYRIC_BYTES / 2));
+    let odd = fitting(&format!("a{}", "ɔ".repeat(200)));
+    assert_eq!(odd.len(), MAX_LYRIC_BYTES - 1);
+    let spaced = fitting(&format!(
+        "{} {}",
+        "o".repeat(MAX_LYRIC_BYTES - 1),
+        "o".repeat(9)
+    ));
+    assert_eq!(spaced, "o".repeat(MAX_LYRIC_BYTES - 1));
+}
+
 #[test]
 fn a_lyric_is_edited_like_any_other_value_of_a_note() {
     let (mut doc, home) = doc_with_track(vec![note(0, 100, 60), note(200, 100, 62)]);
