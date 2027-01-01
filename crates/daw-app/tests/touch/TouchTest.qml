@@ -69,6 +69,26 @@ ScriptedTest {
         slide(handle, middle, Qt.point(middle.x, middle.y + dy));
     }
 
+    // The same by a quick finger, whose one move is all of the way: the
+    // drag begins where it ends. (The slower drag became this now and
+    // then: Qt merges the moves that arrive before a frame into one.)
+    function flickEffect(row: Item, dy: real): void {
+        const handle = row.dragHandle;
+        const middle = Qt.point(handle.width / 2, handle.height / 2);
+        events.touchEvent(handle).press(0, handle, middle.x, middle.y).commit();
+        events.touchEvent(handle).move(0, handle, middle.x, middle.y + dy).commit();
+        events.touchEvent(handle).release(0, handle, middle.x, middle.y + dy).commit();
+    }
+
+    // And by a quick mouse.
+    function flickEffectByMouse(row: Item, dy: real): void {
+        const handle = row.dragHandle;
+        const middle = Qt.point(handle.width / 2, handle.height / 2);
+        events.mousePress(handle, middle.x, middle.y, Qt.LeftButton, Qt.NoModifier, -1);
+        events.mouseMove(handle, middle.x, middle.y + dy, -1, Qt.LeftButton, Qt.NoModifier);
+        events.mouseRelease(handle, middle.x, middle.y + dy, Qt.LeftButton, Qt.NoModifier, -1);
+    }
+
     TestEvent {
         id: events
     }
@@ -440,6 +460,38 @@ ScriptedTest {
         },
         {
             what: "each drag was one undo step",
+            more: () => effectUndo + " and " + Project.undoText,
+            expect: () => sameOrder(false) && Project.undoText === effectUndo
+        },
+        {
+            act: () => flickEffect(effectRows[0], effectRows[0].height)
+        },
+        {
+            what: "a drag that begins with the finger's last move lands where the finger is",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => sameOrder(true) && Project.undoText === "Move Device" && !effectRows.some(r => r.dropHere)
+        },
+        {
+            act: () => Project.undo()
+        },
+        {
+            what: "and is one undo step",
+            more: () => effectUndo + " and " + Project.undoText,
+            expect: () => sameOrder(false) && Project.undoText === effectUndo
+        },
+        {
+            act: () => flickEffectByMouse(effectRows[0], effectRows[0].height)
+        },
+        {
+            what: "a mouse's quick drag lands too",
+            more: () => effectNames + " to " + addedEffects(),
+            expect: () => sameOrder(true) && Project.undoText === "Move Device" && !effectRows.some(r => r.dropHere)
+        },
+        {
+            act: () => Project.undo()
+        },
+        {
+            what: "as one undo step",
             more: () => effectUndo + " and " + Project.undoText,
             expect: () => sameOrder(false) && Project.undoText === effectUndo
         },
