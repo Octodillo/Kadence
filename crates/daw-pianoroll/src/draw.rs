@@ -9,56 +9,8 @@ use daw_midi::grid::Meter;
 use daw_model::{Note, Project, TrackId};
 
 use crate::layer::Layer;
+use crate::spans::Spans;
 use crate::{PianoRoll, is_black, lyrics, note_name};
-
-/// The stretches of time that the notes of the layers above cover on one
-/// key. Before one is looked for they are put in order and overlapping
-/// ones made one, so a note finds whether it is under another without a
-/// look at each: with the whole song in view that is every note of the
-/// key.
-#[derive(Default)]
-struct Covered {
-    /// From and to, in song ticks.
-    spans: Vec<(i64, i64)>,
-    /// Notes came in since the stretches were last put in order.
-    unsettled: bool,
-}
-
-impl Covered {
-    /// Takes a note in.
-    fn add(&mut self, note: &NoteData) {
-        self.spans.push((note.start.0, note.end().0));
-        self.unsettled = true;
-    }
-
-    /// Orders the stretches by start, which also orders their ends: no
-    /// two overlap after it.
-    fn settle(&mut self) {
-        self.unsettled = false;
-        self.spans.sort_unstable();
-        self.spans.dedup_by(|next, kept| {
-            let overlap = next.0 < kept.1;
-            if overlap {
-                kept.1 = kept.1.max(next.1);
-            }
-            overlap
-        });
-    }
-
-    /// Whether a note above sounds during some of `note`.
-    fn covers(&mut self, note: &NoteData) -> bool {
-        if self.unsettled {
-            self.settle();
-        }
-        let (start, end) = (note.start.0, note.end().0);
-        // The first stretch that ends after the note starts is the one
-        // that starts earliest of those that do.
-        let reaching = self.spans.partition_point(|&(_, to)| to <= start);
-        self.spans
-            .get(reaching)
-            .is_some_and(|&(from, _)| from < end)
-    }
-}
 
 const NOTE_RADIUS: f64 = 2.0;
 /// How much of its colour an audio clip behind the notes has.
@@ -69,12 +21,21 @@ const CLIP_LABEL_HEIGHT: f64 = 16.0;
 const CLIP_LABEL_ROOM: f64 = 12.0;
 /// How much of its colour a faded instrument's note keeps.
 const FADED_STRENGTH: f64 = 0.3;
+/// How much of the text colour a faded instrument's words keep: more
+/// than its bars, since thin letters fade sooner than a filled bar.
+const FADED_TEXT_STRENGTH: f64 = 0.6;
 /// How far a note under another instrument's note sticks out above and
 /// below it, in pixels.
 const STACKED_GROWTH: f64 = 2.0;
 
-/// A note in view, what it is in the song and its bar.
-type Bar<'a> = (&'a Note, NoteData, Rect);
+/// A note in view.
+pub(crate) struct Bar<'a> {
+    pub note: &'a Note,
+    /// What it is in the song.
+    pub data: NoteData,
+    /// Its bar, in item coordinates.
+    pub rect: Rect,
+}
 
 impl PianoRoll {
     /// A layer's notes in view, with their bars.
@@ -85,7 +46,11 @@ impl PianoRoll {
             let r = v.note_rect(&d);
             let r = Rect::new(r.x + n.x, r.y + n.y + 0.5, r.w.max(2.0), r.h - 1.0);
             let visible = rows.contains(&d.key) && r.right() >= n.x && r.x <= n.right();
-            visible.then_some((note, d, r))
+            visible.then_some(Bar {
+                note,
+                data: d,
+                rect: r,
+            })
         });
         placed.collect()
     }
@@ -161,50 +126,56 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
 
     // Notes, layer over layer in their tracks' colours.
     let color = |l: &Layer| colors.get(&l.track).copied().unwrap_or(pal.highlight);
-    // Faded instruments are scenery: faint, flat and behind the rest.
-    // The words of a layer's notes, where they are shown: written once
-    // every bar is drawn, so that no bar covers the words under another.
-    let words = |notes: &[Bar]| {
-        let bars = notes.iter().map(|(note, _, r)| (*note, *r));
-        let shown = pr.lyrics_shown.then(|| lyrics::place(bars, pr.key_height));
-        shown.unwrap_or_default()
+    let scenery = pr.in_view(pr.scenery(project));
+    // Every layer's notes in view, the faded ones' first.
+    let all = scenery.iter().chain(&layers);
+    let bars: Vec<Vec<Bar>> = all.map(|l| pr.bars(l)).collect();
+    let (faded, visible) = bars.split_at(scenery.len());
+    // The notes' words. Those inside a bar are written with the bar;
+    // those beside one once every bar is drawn, in the order of `bars`.
+    let words = if pr.lyrics_shown {
+        lyrics::place(&bars, pr.key_height, n)
+    } else {
+        Vec::new()
     };
-    let mut written: Vec<(lyrics::Placed, Rgba)> = Vec::new();
-    let faded_text = pal.background.mix(pal.text, 2.0 * FADED_STRENGTH);
-    for l in &pr.in_view(pr.scenery(project)) {
+    let (inside, beside): (Vec<_>, Vec<_>) = words.into_iter().partition(|p| p.inside);
+    let mut inside: HashMap<(usize, usize), lyrics::Placed> =
+        inside.into_iter().map(|p| ((p.layer, p.bar), p)).collect();
+    let faded_text = pal.background.mix(pal.text, FADED_TEXT_STRENGTH);
+    // Faded instruments are scenery: faint, flat and behind the rest.
+    for (layer, (l, notes)) in scenery.iter().zip(faded).enumerate() {
         let fill = pal.background.mix(color(l), FADED_STRENGTH);
-        let notes = pr.bars(l);
-        for (_, _, r) in &notes {
-            s.rect(*r, fill);
+        for (at, bar) in notes.iter().enumerate() {
+            s.rect(bar.rect, fill);
+            if let Some(words) = inside.remove(&(layer, at)) {
+                s.text(words.r, words.text, faded_text, false);
+            }
         }
-        written.extend(words(&notes).into_iter().map(|p| (p, faded_text)));
     }
     // Shown ones: selected notes in the highlight colour, muted ones
     // greyed, velocity as opacity. A note under another instrument's note
     // on the same key is drawn taller, so its outline stays in sight.
-    let visible: Vec<_> = layers.iter().map(|l| pr.bars(l)).collect();
-    let mut above: HashMap<u8, Covered> = HashMap::new();
+    let mut above: HashMap<u8, Spans> = HashMap::new();
     let mut hidden_under: Vec<Vec<bool>> = vec![Vec::new(); layers.len()];
     for (i, notes) in visible.iter().enumerate().rev() {
-        let mut covered = |d: &NoteData| above.get_mut(&d.key).is_some_and(|c| c.covers(d));
-        hidden_under[i] = notes.iter().map(|(_, d, _)| covered(d)).collect();
-        for (_, d, _) in notes {
-            above.entry(d.key).or_default().add(d);
+        let mut covered = |d: &NoteData| {
+            let above = above.get_mut(&d.key);
+            above.is_some_and(|c| c.covers(d.start.0, d.end().0))
+        };
+        hidden_under[i] = notes.iter().map(|bar| covered(&bar.data)).collect();
+        for Bar { data: d, .. } in notes {
+            above.entry(d.key).or_default().add(d.start.0, d.end().0);
         }
     }
-    for ((l, notes), under) in layers.iter().zip(&visible).zip(&hidden_under) {
+    let shown = layers.iter().zip(visible).zip(&hidden_under);
+    for (layer, ((l, notes), under)) in shown.enumerate() {
         let own = color(l);
-        // A bar that holds its words shows those, not the note's name.
-        let (inside, below): (Vec<_>, Vec<_>) = words(notes).into_iter().partition(|p| p.inside);
-        let mut inside: HashMap<usize, lyrics::Placed> =
-            inside.into_iter().map(|p| (p.bar, p)).collect();
-        written.extend(below.into_iter().map(|p| (p, pal.text)));
-        for (at, ((note, d, r), under)) in notes.iter().zip(under).enumerate() {
-            let id = &note.id;
+        for (at, (bar, under)) in notes.iter().zip(under).enumerate() {
+            let (id, d, r) = (&bar.note.id, &bar.data, bar.rect);
             let r = if *under {
                 Rect::new(r.x, r.y - STACKED_GROWTH, r.w, r.h + 2.0 * STACKED_GROWTH)
             } else {
-                *r
+                r
             };
             let selected = pr.selection.contains(id);
             let base = match (selected, d.muted) {
@@ -233,20 +204,23 @@ pub(crate) fn scene(pr: &PianoRoll, project: &Project, env: &Env) -> Scene {
             } else {
                 pal.highlighted_text
             };
-            if let Some(words) = inside.remove(&at) {
+            // A bar that holds its words shows those, not the note's name.
+            if let Some(words) = inside.remove(&(scenery.len() + layer, at)) {
                 s.text(words.r, words.text, text, false);
-            } else if r.w > 28.0 && pr.key_height >= 12.0 {
-                s.text(
-                    Rect::new(r.x + 3.0, r.y, r.w - 4.0, r.h),
-                    note_name(d.key, pr.accidentals),
-                    text,
-                    false,
-                );
+            } else if r.w > 28.0 && pr.key_height >= lyrics::LEAST_ROW {
+                let name = note_name(d.key, pr.accidentals);
+                s.text(lyrics::inside(bar.rect, n.x), name, text, false);
             }
         }
     }
-    for (placed, color) in written {
-        s.text(placed.r, placed.text, color, false);
+    // Words beside their bars, on the grid: as strong as their notes.
+    for words in beside {
+        let color = match bars[words.layer][words.bar].data.muted {
+            _ if words.layer < scenery.len() => faded_text,
+            true => pal.disabled_text,
+            false => pal.text,
+        };
+        s.text(words.r, words.text, color, false);
     }
     // A take being recorded, outlined in the highlight colour.
     let live_origin = current.map_or(0, |l| l.origin.0);
@@ -399,55 +373,5 @@ impl PianoRoll {
             width: n.w,
             palette: self.palette,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Instant;
-
-    use super::*;
-
-    fn covered(notes: impl IntoIterator<Item = (i64, i64)>) -> Covered {
-        let mut covered = Covered::default();
-        for (start, length) in notes {
-            covered.add(&NoteData::new(start, length, 60, 1.0));
-        }
-        covered
-    }
-
-    #[test]
-    fn a_note_is_covered_by_a_note_that_sounds_during_it() {
-        // Lengths and gaps of every kind, from a fixed scramble of numbers.
-        let mut seed = 7u64;
-        let mut next = |below: i64| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            (seed >> 33) as i64 % below
-        };
-        let above: Vec<_> = (0..200).map(|_| (next(1_000), next(40))).collect();
-        let mut spans = covered(above.iter().copied());
-        for _ in 0..2_000 {
-            let (start, length) = (next(1_100) - 50, next(40));
-            let overlaps = |&(s, l): &(i64, i64)| s < start + length && start < s + l;
-            let note = NoteData::new(start, length, 60, 1.0);
-            let expected = above.iter().any(overlaps);
-            assert_eq!(spans.covers(&note), expected, "{start} for {length}");
-        }
-    }
-
-    #[test]
-    fn a_long_song_in_view_is_not_searched_note_by_note() {
-        // Notes with gaps between them, so none makes one stretch with
-        // its neighbour.
-        let count = 200_000;
-        let mut spans = covered((0..count).map(|k| (k * 10, 5)));
-        assert!(!spans.covers(&NoteData::new(-10, 5, 60, 1.0)));
-        assert_eq!(spans.spans.len(), count as usize);
-        let start = Instant::now();
-        let under = (0..count).filter(|k| spans.covers(&NoteData::new(k * 10 + 7, 2, 60, 1.0)));
-        assert_eq!(under.count(), 0);
-        // A look at every stretch for every note would be 40 000 million
-        // looks; this is 200 000 searches.
-        assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
     }
 }

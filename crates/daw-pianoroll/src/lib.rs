@@ -52,6 +52,7 @@ pub mod lanes;
 mod layer;
 mod lyrics;
 mod range;
+mod spans;
 mod view;
 
 use std::collections::BTreeSet;

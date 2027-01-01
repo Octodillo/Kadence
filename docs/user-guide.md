@@ -357,6 +357,14 @@ The **Edit** page shows the notes of every instrument along the whole
 song, one over the other, each in its track's colour. Edit and Arrange stay
 at the same place in the song, each with its own zoom.
 
+A note that has a **lyric** shows it: its spelling, then what the choir
+sings of it between slashes, as in "Glo /glɔ/". The words are inside the
+note where it is long enough, and beside a short note on a free row under
+or over it; notes that start together with the same words show them once.
+Faded instruments show theirs fainter. Zoomed far out, words that have no
+room are left out. Lyrics cannot be typed in Kadence yet: they come with
+notes pasted from a project that has them.
+
 The **Tracks** list at the left has a header for each instrument track and
 each audio track, the same one as on the Arrange page: the arrow that
 shows the track's rows (volume, pan, instrument, effects and sends), the

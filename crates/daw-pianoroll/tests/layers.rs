@@ -1119,9 +1119,50 @@ fn lyrics_are_written_on_shown_and_faded_notes() {
     r.pr.set_note_view(&mut r.doc, altos, NoteView::Hidden);
     assert_eq!(written(&scene(&r), "A /ɑ/"), None);
 
+    // Words beside a bar are written once every bar is drawn, so that
+    // none covers them; a muted note's are as grey as its bar, and words
+    // inside a bar read on its colour.
+    let picture = scene(&r);
+    let is_bar = |p: &Prim| matches!(p, Prim::RoundRect { radius, .. } if *radius > 0.0);
+    let is_words = |p: &Prim| matches!(p, Prim::Text { text, .. } if text == "/ri/");
+    let last_bar = picture.prims.iter().rposition(is_bar).unwrap();
+    assert!(picture.prims.iter().position(is_words).unwrap() > last_bar);
+    let pal = r.pr.palette;
+    assert_eq!(plain, pal.text);
+    let inside = written(&picture, "Glo /glɔ/").unwrap();
+    assert!(inside == pal.text || inside == pal.highlighted_text);
+    r.pr.selection = r.pr.notes(r.doc.project())[1..2]
+        .iter()
+        .map(|n| n.id)
+        .collect();
+    r.pr.toggle_mute(&mut r.doc);
+    r.pr.selection.clear();
+    assert_eq!(written(&scene(&r), "/ri/"), Some(pal.disabled_text));
+
     // Switched off, no note shows words, and each has its name again.
     r.pr.lyrics_shown = false;
     let names = texts(&r);
     assert!(!names.iter().any(|t| t.contains('/')), "{names:?}");
     assert!(names.iter().any(|t| t == "C♯4"), "{names:?}");
+}
+
+/// A faded note's words inside its bar are scenery with the bar: a shown
+/// note over it covers them.
+#[test]
+fn a_faded_notes_words_inside_its_bar_stay_behind_the_shown_notes() {
+    let mut r = Rig::with(vec![
+        ("choir", vec![sung(Q, 2 * Q, 61, "Glo", "glɔ")]),
+        ("altos", vec![sung(Q, 2 * Q, 61, "Ky", "ki")]),
+        ("pad", vec![]),
+    ]);
+    let altos = r.bass;
+    r.pr.set_note_view(&mut r.doc, altos, NoteView::Faded);
+    let picture = scene(&r);
+    let at = |wanted: &str| {
+        let is = |p: &Prim| matches!(p, Prim::Text { text, .. } if text == wanted);
+        picture.prims.iter().position(is).expect(wanted)
+    };
+    let is_bar = |p: &Prim| matches!(p, Prim::RoundRect { radius, .. } if *radius > 0.0);
+    let bar = picture.prims.iter().position(is_bar).unwrap();
+    assert!(at("Ky /ki/") < bar && bar < at("Glo /glɔ/"));
 }
