@@ -1,4 +1,4 @@
-//! Typing lyrics onto notes in the piano roll.
+//! Typing lyrics onto notes in the piano roll, and a whole verse at once.
 
 use daw_arrange::{Env, Pointer, Prim, Snap};
 use daw_core::time::{PPQ, SegmentTempoMap, TickTime};
@@ -7,7 +7,9 @@ use daw_midi::grid::Grid;
 use daw_midi::model::new_note;
 use daw_model::commands::AddTrack;
 use daw_model::{Document, Lyric, Note, Project, Track, TrackId, TrackKind};
-use daw_pianoroll::{Begins, Caret, LYRIC_FIELD_ROOM, LyricField, LyricKey, PianoRoll};
+use daw_pianoroll::{
+    Begins, Caret, LYRIC_FIELD_ROOM, LyricField, LyricKey, PianoRoll, Syllable, syllables,
+};
 
 const Q: i64 = PPQ;
 
@@ -600,4 +602,180 @@ fn typing_ends_when_the_roll_is_pressed_or_its_notes_go() {
     r.pr.select_all(&mut r.doc);
     r.pr.delete_selection(&mut r.doc);
     assert!(!r.pr.typing_lyrics());
+}
+
+/// The syllables as the text would write them: a stop without a word of
+/// its own as "_".
+fn parted(text: &str) -> Vec<String> {
+    let written = |syllable: Syllable| match syllable {
+        Syllable::Spelt(text) => text,
+        Syllable::Held => "_".to_owned(),
+    };
+    syllables(text).into_iter().map(written).collect()
+}
+
+#[test]
+fn a_verse_is_parted_at_white_space_and_hyphens_and_a_word_that_goes_on_says_so() {
+    assert_eq!(
+        parted("Glo-ri-a in  ex-\ncel-sis\tDe\u{2010}o"),
+        ["Glo-", "ri-", "a", "in", "ex-", "cel-", "sis", "De-", "o"]
+    );
+    // The non-breaking hyphen, and the soft one that shows nowhere.
+    assert_eq!(parted("Glo\u{2011}ri\u{ad}a"), ["Glo-", "ri-", "a"]);
+    // Hyphens with nothing to part are no syllables, and part nothing
+    // twice.
+    assert_eq!(parted(" - a--b -c -- "), ["a-", "b", "c"]);
+    assert_eq!(parted(" \n "), [""; 0]);
+    // The spaces of other scripts and of pasted text part words too.
+    assert_eq!(parted("a\u{a0}b\u{3000}c\u{2028}d"), ["a", "b", "c", "d"]);
+    // A line broken in a word, by any of the hyphens.
+    assert_eq!(
+        parted("ex\u{ad}\ncel\u{2010} sis\u{2011} a\u{ff0d}b"),
+        ["ex-", "cel-", "sis-", "a-", "b"]
+    );
+}
+
+#[test]
+fn an_underscore_holds_alone_or_between_the_hyphens_of_a_word() {
+    assert_eq!(parted("la _ __ la"), ["la", "_", "_", "_", "la"]);
+    // The word goes on over the held notes, and ends where it ends.
+    assert_eq!(parted("Glo-_-ri-a"), ["Glo-", "_", "ri-", "a"]);
+    assert_eq!(parted("la-_ a-__-"), ["la", "_", "a-", "_", "_"]);
+    assert_eq!(parted("_-a"), ["_", "a"]);
+    // In a word it is a character of the spelling.
+    assert_eq!(parted("la_ _a"), ["la_", "_a"]);
+    // The marks of its phrase on it do not take the hold away.
+    assert_eq!(
+        parted("oh, _ _ _! la-_, (__) la"),
+        ["oh,", "_", "_", "_", "la", "_", "_", "_", "la"]
+    );
+}
+
+#[test]
+fn a_syllable_has_a_letter_or_a_digit() {
+    // A dash or a mark alone, and what does not show, take no note.
+    assert_eq!(parted("word — word ... 2"), ["word", "word", "2"]);
+    assert_eq!(
+        parted("ri-\u{200b} \u{200f} ri-\u{1}-a"),
+        ["ri", "ri-", "a"]
+    );
+    // With a letter they are part of its spelling.
+    assert_eq!(
+        parted("men. “A-men!” שָׁלוֹם"),
+        ["men.", "“A-", "men!”", "שָׁלוֹם"]
+    );
+}
+
+#[test]
+fn a_syllable_is_made_to_fit_a_note_like_one_that_is_typed() {
+    let long = "é".repeat(200);
+    let [Syllable::Spelt(first), Syllable::Spelt(second)] = &syllables(&format!("{long}-a"))[..]
+    else {
+        panic!("two syllables");
+    };
+    // Cut between characters; at that length there is no room for the
+    // hyphen.
+    assert_eq!(first, &"é".repeat(128));
+    assert_eq!(second, "a");
+    assert_eq!(parted(&format!("{}-a", "e".repeat(255)))[0].len(), 256);
+    // What breaks a line is a space on a note.
+    assert_eq!(parted("a\u{1}b"), ["a b"]);
+
+    let mut r = Rig::with(vec![n(Q, Q, 60)]);
+    r.pr.selection = r.notes().iter().map(|n| n.id).collect();
+    assert!(r.pr.lyrics_from_text(&mut r.doc, &long).document);
+    assert_eq!(r.notes()[0].lyric.text(), "é".repeat(128));
+    assert!(r.notes()[0].lyric.check().is_ok());
+}
+
+#[test]
+fn a_verse_goes_on_the_selected_stops_in_turn_as_their_spelling() {
+    // Two notes on one key, a chord on it and another key, then three
+    // more: six stops on three keys.
+    let mut r = Rig::with(vec![
+        sung(Q, 60, "old", "ɔ"),
+        sung(2 * Q, 60, "", "ri"),
+        sung(2 * Q, 65, "low", ""),
+        sung(3 * Q, 64, "gone", "o"),
+        sung(4 * Q, 60, "stays", "a"),
+        sung(5 * Q, 60, "kept", "e"),
+        sung(6 * Q, 60, "last", "u"),
+    ]);
+    let all: Vec<_> = r.notes().iter().map(|n| n.id).collect();
+    // All but the fifth note.
+    r.pr.selection = all.iter().copied().filter(|id| *id != all[4]).collect();
+    assert_eq!(r.pr.verse_stops(r.doc.project()), 5);
+
+    let out = r.pr.lyrics_from_text(&mut r.doc, "Glo-ri _ a");
+    assert!(out.document);
+    assert_eq!(out.error, None);
+    // The chord is one stop, what is sung stays, the underscore takes a
+    // spelling away, the note that is not selected is passed by, and the
+    // stop the text does not reach is as it was.
+    assert_eq!(
+        r.lyrics(),
+        ["Glo-/ɔ", "ri/ri", "ri/", "/o", "stays/a", "a/e", "last/u"]
+    );
+    assert_eq!(
+        r.doc.history().undo_label().as_deref(),
+        Some("Lyrics from Text")
+    );
+    assert!(r.doc.undo().unwrap().is_some());
+    assert_eq!(
+        r.lyrics(),
+        [
+            "old/ɔ", "/ri", "low/", "gone/o", "stays/a", "kept/e", "last/u"
+        ]
+    );
+}
+
+#[test]
+fn a_verse_too_short_leaves_the_rest_and_one_too_long_is_cut_off() {
+    let mut r = Rig::with(vec![
+        sung(Q, 60, "one", ""),
+        sung(2 * Q, 60, "two", ""),
+        sung(3 * Q, 60, "three", ""),
+    ]);
+    r.pr.selection = r.notes().iter().map(|n| n.id).collect();
+    r.pr.lyrics_from_text(&mut r.doc, "a");
+    assert_eq!(r.lyrics(), ["a/", "two/", "three/"]);
+    r.pr.lyrics_from_text(&mut r.doc, "b c d e f");
+    assert_eq!(r.lyrics(), ["b/", "c/", "d/"]);
+
+    // Nothing to write is no undo step: no text, the same text, no notes.
+    let steps = r.doc.history().position();
+    for text in ["", " \n", "b c d"] {
+        let out = r.pr.lyrics_from_text(&mut r.doc, text);
+        assert!(!out.document, "{text:?}");
+    }
+    r.pr.selection.clear();
+    assert_eq!(r.pr.verse_stops(r.doc.project()), 0);
+    assert!(!r.pr.lyrics_from_text(&mut r.doc, "x").document);
+    assert_eq!(r.doc.history().position(), steps);
+    assert_eq!(r.lyrics(), ["b/", "c/", "d/"]);
+}
+
+#[test]
+fn each_instruments_selected_notes_get_the_verse_from_its_start() {
+    let mut r = Rig::with(vec![n(Q, Q, 60), n(2 * Q, Q, 62), n(3 * Q, Q, 64)]);
+    let organ = r.organ().notes[0].id;
+    r.pr.selection = r.notes().iter().map(|n| n.id).chain([organ]).collect();
+    assert_eq!(r.pr.verse_stops(r.doc.project()), 3, "of the longest line");
+
+    r.pr.lyrics_from_text(&mut r.doc, "A-men.");
+    assert_eq!(r.lyrics(), ["A-/", "men./", "/"]);
+    assert_eq!(r.organ().notes[0].lyric.text(), "A-");
+    // One step for both instruments.
+    assert!(r.doc.undo().unwrap().is_some());
+    assert_eq!(r.lyrics(), ["/", "/", "/"]);
+    assert_eq!(r.organ().notes[0].lyric.text(), "");
+}
+
+#[test]
+fn a_verse_ends_typing_under_way() {
+    let mut r = Rig::new();
+    r.begin_at(0);
+    r.pr.lyrics_from_text(&mut r.doc, "la");
+    assert!(!r.pr.typing_lyrics());
+    assert_eq!(r.lyrics()[0], "la/");
 }

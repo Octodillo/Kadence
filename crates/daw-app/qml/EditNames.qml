@@ -73,6 +73,7 @@ QtObject {
         "Import Audio": i18nc("@item:inmenu name of an edit", "Import Audio"),
         "Insert Time": i18nc("@item:inmenu name of an edit", "Insert Time"),
         "Legato": i18nc("@item:inmenu name of an edit", "Legato"),
+        "Lyrics from Text": i18nc("@item:inmenu name of an edit", "Lyrics from Text"),
         "Move Clip": i18nc("@item:inmenu name of an edit", "Move Clip"),
         "Move Clips": i18nc("@item:inmenu name of an edit", "Move Clips"),
         "Move Device": i18nc("@item:inmenu name of an edit", "Move Device"),

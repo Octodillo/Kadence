@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import QtQuick
+import QtQuick.Templates as T
 import QtTest
 
 import io.github.octodillo.daw
@@ -14,7 +15,7 @@ import "../script"
 // hyphen go to the next note (with Ctrl they are text), Backspace in
 // empty fields goes back, Escape ends, a click on the notes or the
 // keyboard going elsewhere ends and keeps what was typed, and all of it
-// is one undo step.
+// is one undo step. Then writes a verse with Lyrics from Text.
 ScriptedTest {
     id: test
 
@@ -42,6 +43,22 @@ ScriptedTest {
     // The lyrics of the first `count` stops (notes that start together).
     function lyrics(count: int): string {
         return TestHelper.pianoLyrics().split("|").slice(0, count).join("|");
+    }
+
+    readonly property var verse: edit?.verseDialog ?? null
+
+    function stopCount(): int {
+        return TestHelper.pianoLyrics().split("|").length;
+    }
+
+    // What shows of Lyrics from Text, for a failure's message.
+    // What the verse dialog said of each text it was given.
+    property string verdicts: ""
+
+    function verseState(): string {
+        return "dialog " + verse?.visible + ", text \"" + verse?.verse.text + "\", " + verse?.syllables + " for "
+                + verse?.stops + ", focus " + window.activeFocusItem + ", lyrics " + lyrics(4) + ", undo "
+                + Project.undoText;
     }
 
     // What shows of the typing, for a failure's message.
@@ -271,6 +288,140 @@ ScriptedTest {
             what: "the Lyrics button puts the words away, and the setting is kept",
             more: state,
             expect: () => !roll.lyricsShown && !AppSettings.editLyricsShown && !edit.showLyrics.checked
+        },
+        {
+            act: () => {
+                edit.editActions[18].trigger();
+                edit.lyricsFromText.trigger();
+            }
+        },
+        {
+            what: "Lyrics from Text opens with the keyboard in its field and counts the selected notes",
+            more: verseState,
+            expect: () => verse.opened && verse.verse.activeFocus && verse.stops === stopCount() && verse.stops > 2
+                          && verse.syllables === 0 && !verse.write.enabled
+        },
+        {
+            // M and Q are keys of the page, Enter is Edit Lyrics there.
+            act: () => {
+                type("Glo-ri-");
+                press(Qt.Key_Return);
+                type("mq _");
+            }
+        },
+        {
+            what: "the text is the field's, a line break too, and its syllables are counted",
+            more: verseState,
+            expect: () => verse.verse.text === "Glo-ri-\nmq _" && verse.syllables === 4 && verse.write.enabled
+                          && !roll.selectionMuted && !roll.typingLyrics
+        },
+        {
+            act: () => {
+                press(Qt.Key_Tab);
+            }
+        },
+        {
+            what: "Tab leaves the field for one of the dialog's buttons",
+            more: verseState,
+            expect: () => window.activeFocusItem instanceof T.AbstractButton && verse.verse.text === "Glo-ri-\nmq _"
+        },
+        {
+            // Keys of the page, twice in a row: under the dialog they
+            // are nobody's.
+            act: () => {
+                press(Qt.Key_M);
+                press(Qt.Key_M);
+                press(Qt.Key_Delete);
+                press(Qt.Key_Delete);
+            }
+        },
+        {
+            what: "the page's keys leave the notes under the dialog alone",
+            more: verseState,
+            expect: () => verse.opened && TestHelper.pianoLyrics().split("|").length === verse.stops
+                          && !roll.selectionMuted && roll.hasSelection && Project.undoText !== "Delete Notes"
+        },
+        {
+            act: () => verse.write.trigger()
+        },
+        {
+            what: "the text is written on the notes as their spelling and what is sung stays",
+            more: verseState,
+            expect: () => !verse.visible && lyrics(4) === "Glo-/ki|ri-/" + "o".repeat(120) + "|mq/|/"
+                          && Project.undoText === "Lyrics from Text" && !roll.lyricsShown && !AppSettings.editLyricsShown
+        },
+        {
+            act: () => Project.undo()
+        },
+        {
+            what: "the verse is one undo step",
+            more: verseState,
+            expect: () => lyrics(2) === "/ki|/" + "o".repeat(120) && Project.undoText !== "Lyrics from Text"
+        },
+        {
+            act: () => edit.lyricsFromText.trigger()
+        },
+        {
+            what: "the dialog opens again with the text it had, marked",
+            more: verseState,
+            expect: () => verse.opened && verse.verse.activeFocus && verse.verse.selectedText === "Glo-ri-\nmq _"
+        },
+        {
+            act: () => {
+                type("la");
+                events.keyClick(Qt.Key_Return, Qt.ControlModifier, -1);
+            }
+        },
+        {
+            what: "Ctrl+Enter writes from the field",
+            more: verseState,
+            expect: () => !verse.visible && lyrics(2) === "la/ki|/" + "o".repeat(120)
+                          && Project.undoText === "Lyrics from Text"
+        },
+        {
+            act: () => {
+                Project.undo();
+                edit.lyricsFromText.trigger();
+            }
+        },
+        {
+            what: "the dialog is open for what it says of the counts",
+            more: verseState,
+            expect: () => verse.opened && verse.verse.activeFocus
+        },
+        {
+            act: () => {
+                // In turn: nothing typed, a syllable for every note, two
+                // too many, one too few.
+                const said = [];
+                for (const count of [0, verse.stops, verse.stops + 2, verse.stops - 1]) {
+                    verse.verse.text = "la ".repeat(count);
+                    said.push(verse.syllables + ": " + verse.verdict);
+                }
+                verdicts = said.join(" | ");
+                verse.verse.text = " - ";
+                events.keyClick(Qt.Key_Return, Qt.ControlModifier, -1);
+            }
+        },
+        {
+            what: "the dialog says in words what becomes of too many or too few syllables",
+            more: () => verdicts,
+            expect: () => verdicts === "0: Type or paste the lyrics. | " + verse.stops + ": Every note gets a syllable. | "
+                          + (verse.stops + 2) + ": The last 2 syllables are left out. | " + (verse.stops - 1)
+                          + ": The last note stays as it is."
+        },
+        {
+            what: "with no syllable to write, Ctrl+Enter writes nothing and breaks no line",
+            more: verseState,
+            expect: () => verse.opened && !verse.write.enabled && verse.verse.text === " - "
+                          && Project.undoText !== "Lyrics from Text"
+        },
+        {
+            act: () => verse.close()
+        },
+        {
+            what: "the dialog closes",
+            expect: () => !verse.visible
         }
     ]
 }
